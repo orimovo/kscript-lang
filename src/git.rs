@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// What one command may take for all that it reads, and each fetch on the disk.
 pub(super) const SECONDS: u64 = 300;
@@ -144,9 +144,16 @@ fn leave_to_handler(likely: bool) {
     }
 }
 
-/// How the folders of this process are named.
+/// How the folders of this process are named. A process id is not enough:
+/// containers that share the temporary folder give out the same ones.
 fn prefix() -> String {
-    format!("kscript-git-{}-", std::process::id())
+    static STARTED: OnceLock<u128> = OnceLock::new();
+    let started = STARTED.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |at| at.as_nanos())
+    });
+    format!("kscript-git-{}-{started:x}-", std::process::id())
 }
 
 /// Removes them, for a command that is interrupted.
@@ -542,6 +549,12 @@ pub(super) fn hash(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_with_the_same_id_has_other_folders() {
+        let other = format!("kscript-git-{}-0", std::process::id());
+        assert!(!other.starts_with(&super::prefix()), "{other}");
+    }
 
     #[test]
     fn the_options_of_ssh_hold_whatever_command_the_person_has() {

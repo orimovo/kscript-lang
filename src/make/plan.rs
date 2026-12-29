@@ -4,7 +4,11 @@ use super::words::{answer, attended, refused};
 use super::*;
 use std::{
     process::Stdio,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// What the generated code imports. No other package gets a right from here.
@@ -52,6 +56,22 @@ const LOCKS: [(&str, &[&str]); 2] = [
 /// How the folder of a copy begins, and the file that a running command holds.
 const STAGE: &str = "kscript-make-";
 const HELD: &str = ".held";
+
+/// How many names this process has taken.
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// The name of a copy. A process id is not enough: containers that share the
+/// temporary folder give out the same ones, and a removal under way takes a
+/// folder by name.
+fn name(number: usize) -> String {
+    static STARTED: OnceLock<u128> = OnceLock::new();
+    let started = STARTED.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |at| at.as_nanos())
+    });
+    format!("{STAGE}{}-{started:x}-{number}", std::process::id())
+}
 const COPY_FILES: usize = 20_000;
 const COPY_BYTES: u64 = 256 << 20;
 
@@ -160,8 +180,8 @@ impl Stage {
         let unable = |_| failed("The folder for temporary files does not work");
         let base = env::temp_dir().canonicalize().map_err(unable)?;
         let mut made = None;
-        for i in 0..100 {
-            let path = base.join(format!("{STAGE}{}-{i}", std::process::id()));
+        for _ in 0..100 {
+            let path = base.join(name(NEXT.fetch_add(1, Ordering::Relaxed)));
             #[cfg_attr(not(unix), allow(unused_mut))]
             let mut dir = fs::DirBuilder::new();
             #[cfg(unix)]
@@ -759,11 +779,19 @@ pub(super) fn replace(root: &Path, file: &str, text: &str) -> Result<()> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{HELD, STAGE, Stage};
+    use super::{HELD, NEXT, Stage, name};
     use std::{
         env, fs,
         sync::atomic::{AtomicBool, Ordering},
     };
+
+    /// Another command may still be clearing away the copy of one that ended:
+    /// no later copy has its name, also with the same process id.
+    #[test]
+    fn a_name_of_a_copy_is_not_taken_again() {
+        let name = || Stage::empty().unwrap().0.clone();
+        assert_ne!(name(), name());
+    }
 
     /// A command that starts removes each copy whose file it can lock. A copy
     /// that is being made must never have such a file.
@@ -773,11 +801,11 @@ mod tests {
         // The unsafe moment is short, so it is tried often.
         for _ in 0..200 {
             let ended = AtomicBool::new(false);
+            let first = NEXT.load(Ordering::Relaxed);
             std::thread::scope(|scope| {
                 let other = scope.spawn(|| {
-                    for i in 0..10 {
-                        let name = format!("{STAGE}{}-{i}", std::process::id());
-                        let held = base.join(name).join(HELD);
+                    for number in first..first + 10 {
+                        let held = base.join(name(number)).join(HELD);
                         loop {
                             if let Ok(file) = fs::File::open(&held) {
                                 assert!(file.try_lock().is_err(), "the copy was free");
@@ -789,7 +817,7 @@ mod tests {
                         }
                     }
                 });
-                // All stay alive, so that no name is used twice.
+                // All stay alive until the other has looked.
                 let made: Vec<_> = (0..10).map(|_| Stage::empty().unwrap()).collect();
                 ended.store(true, Ordering::Relaxed);
                 other.join().unwrap();
