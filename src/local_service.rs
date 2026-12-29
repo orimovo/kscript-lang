@@ -773,15 +773,10 @@ impl Folder {
     }
 }
 
-/// Writes what the service needs, and nothing that is there already.
-fn prepare(
-    root: &Path,
-    packages: &Map<String, Value>,
-    program: &[u8],
-    queue: Option<&str>,
-) -> Result<(PathBuf, Option<SocketAddr>)> {
+/// A folder `.kscript/name` of the project that only its owner can open.
+fn own_folder(root: &Path, name: &str) -> Result<Folder> {
     let outer = root.join(FOLDER[0]);
-    let path = outer.join(FOLDER[1]);
+    let path = outer.join(name);
     directory(&outer)?;
     directory(&path)?;
     let fail = io(&path);
@@ -799,10 +794,92 @@ fn prepare(
         }
     }
     private(&path, 0o700).map_err(&fail)?;
-    let folder = Folder {
-        path: path.clone(),
-        user,
+    drop(fail);
+    Ok(Folder { path, user })
+}
+
+const CONNECT: &str = "--connect-host";
+/// The most hosts of one run.
+const MOST_HOSTS: usize = 32;
+
+/// The `https` origin of a `--connect-host` value, `HOST` or `HOST:PORT`.
+fn origin(value: &str) -> Option<String> {
+    let (host, port) = match value.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (value, None),
     };
+    let plain = |b: u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.');
+    let port = port.is_none_or(|port| {
+        port.parse::<u16>()
+            .is_ok_and(|n| n > 0 && n.to_string() == port)
+    });
+    (!host.is_empty() && host.len() <= 253 && host.bytes().all(plain) && port)
+        .then(|| format!("https://{value}"))
+}
+
+/// `--connect-host HOST[:PORT]` starts the service beside `kscript` with these
+/// origins and nothing else: it has no store, asks no other address and
+/// follows no redirect.
+pub(crate) fn connect_hosts(args: &mut Vec<String>) -> Result<()> {
+    let end = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let mut hosts = Vec::new();
+    let mut at = 0;
+    let mut kept = Vec::new();
+    while at < end {
+        if args[at] == CONNECT {
+            let given = args.get(at + 1).filter(|_| at + 1 < end);
+            let found = given.and_then(|value| origin(value));
+            hosts.push(found.ok_or_else(|| {
+                refused(
+                    "--connect-host takes a host name, or a name and a port",
+                    "Write it in small letters, such as --connect-host api.example.com.".into(),
+                )
+            })?);
+            at += 2;
+        } else {
+            kept.push(args[at].clone());
+            at += 1;
+        }
+    }
+    if hosts.is_empty() {
+        return Ok(());
+    }
+    let other = kept.iter().any(|arg| arg == "--service");
+    if other || matches!(kept[0].as_str(), "build" | "test") || hosts.len() > MOST_HOSTS {
+        return Err(refused(
+            "--connect-host starts its own service, for a run",
+            "Leave out --service, or set the origins in the settings of your service. Up to 32 hosts.".into(),
+        ));
+    }
+    hosts.sort();
+    hosts.dedup();
+    let bytes = program()?;
+    let settings = json!({ "origins": hosts }).to_string();
+    let name = format!("connect-{:x}", Sha256::digest(&settings));
+    let folder = own_folder(&folder(&kept)?, &name[..20])?;
+    folder.put(".gitignore", b"*\n", 0o600)?;
+    folder.put(SETTINGS, settings.as_bytes(), 0o600)?;
+    let service = format!("kscript-services{}", env::consts::EXE_SUFFIX);
+    folder.put(&service, &bytes, 0o700)?;
+    kept.extend(["--service".into(), text(&folder.path.join(service))?]);
+    kept.extend_from_slice(&args[end..]);
+    *args = kept;
+    Ok(())
+}
+
+/// Writes what the service needs, and nothing that is there already.
+fn prepare(
+    root: &Path,
+    packages: &Map<String, Value>,
+    program: &[u8],
+    queue: Option<&str>,
+) -> Result<(PathBuf, Option<SocketAddr>)> {
+    let folder = own_folder(root, FOLDER[1])?;
+    let (path, user) = (folder.path.clone(), folder.user);
+    let fail = io(&path);
     folder.put(".gitignore", b"*\n", 0o600)?;
     let mut settings = Map::new();
     let mut made = Vec::new();

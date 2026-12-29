@@ -1573,6 +1573,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         let asked = local_service::migrate_flag(&mut args)?;
         let local = local_service::expand(&mut args)?;
+        local_service::connect_hosts(&mut args)?;
         if asked && local.is_none() {
             local_service::ask_to_migrate(&args)?;
         }

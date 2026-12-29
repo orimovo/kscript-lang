@@ -87,6 +87,7 @@ Permissions for host programs
                        for a queue of this project while you develop
   --jobs now           Run each job where it is dispatched, without a service
   --connect IP:PORT    Allow an outbound connection
+  --connect-host HOST  Fetch from HOST over https, up to 32 hosts
   --listen 127.0.0.1:PORT
   --listen-public IPV4:PORT
   --serve [--workers 1..32]

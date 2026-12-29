@@ -664,3 +664,58 @@ environment theirs { run(as: script); config({jobs: "kscript-services-state"}) }
     let errors = String::from_utf8_lossy(&output.stderr);
     assert_eq!(errors.matches(note).count(), 1, "{output:?}");
 }
+
+// The provider itself keeps to the origins, so what it is started with is the
+// guard.
+#[test]
+fn connect_host_starts_the_service_beside_kscript_for_those_hosts_only() {
+    let place = Place::new("connect");
+    let run = |more: &[&str]| {
+        Command::new(place.at("bin/kscript"))
+            .current_dir(place.at("app"))
+            .env_remove("KSCRIPT_ENV")
+            .args(["run", "main.kscript"])
+            .args(more)
+            .output()
+            .unwrap()
+    };
+    let two = [
+        "--connect-host",
+        "b.example.com:8443",
+        "--connect-host",
+        "a.test",
+    ];
+    let output = run(&two);
+    assert!(output.status.success(), "{output:?}");
+    let made = fs::read_dir(place.at("app/.kscript"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with("connect-")
+        })
+        .unwrap();
+    let settings = fs::read_to_string(made.join("kscript-services.json")).unwrap();
+    assert_eq!(
+        settings,
+        r#"{"origins":["https://a.test","https://b.example.com:8443"]}"#
+    );
+    assert_eq!(
+        fs::read(made.join("kscript-services")).unwrap(),
+        b"provider"
+    );
+    for refused in [
+        &["--connect-host", "https://a.test"][..],
+        &["--connect-host", "A.test"],
+        &["--connect-host", "*.test"],
+        &["--connect-host", "a.test/x"],
+        &["--connect-host", "a.test@b.test"],
+        &["--connect-host"],
+        &["--connect-host", "a.test", "--service", "local"],
+    ] {
+        let output = run(refused);
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let code = &data["diagnostics"][0]["code"];
+        assert_eq!(code, "KS_LOCAL_SERVICE", "{refused:?} {data}");
+    }
+}

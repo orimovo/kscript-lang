@@ -131,6 +131,14 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
+### Fetching from a few hosts
+
+`kscript changes.kscript --connect-host api.example.com` lets [`kscript/client`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-client) ask that host over HTTPS, without `--service` and without settings. Repeat it for up to 32 hosts, each a name or `name:port`. The package still needs `"service": true` in `kscript.json`.
+
+Decided 29 December 2026 by the owner. `kscript` starts the `kscript-services` beside it, after checking that it is the one of its release, from `.kscript/connect-…` of the project, with settings that list these origins and nothing else: no database, store or queue. **The program that enforces the list is the provider**, not the host: it answers `denied` for another address, and it follows no redirect, so each hop that `client.get` follows is checked again (checked by hand with `catalog/1305.1`). Private addresses stay refused. It cannot stand beside `--service`, and `build` and `test` refuse it. Tests: `local_service::connect_host_starts_the_service_beside_kscript_for_those_hosts_only`.
+
+⚠️ No longer guaranteed: that nothing is fetched unless a person names a service program. A flag with a host name now starts one. Anything that may call the client in that run reaches those hosts.
+
 **Further databases.** A service grant does not open the provider's further [`databases`](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#further-connections). The application lists each one that its program may reach, beside `kscript/sql`:
 
 ```json
