@@ -276,6 +276,12 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             );
             #[cfg(feature = "ide")]
             added(value);
+            if let Some(url) = value["notRemembered"].as_str() {
+                let url = clean(url);
+                println!(
+                    "Your computer's list could not be changed. To allow its server: kscript lib repo add {url} --global"
+                );
+            }
             if let Some(url) = value["remembered"].as_str() {
                 let url = clean(url);
                 println!(
