@@ -98,7 +98,7 @@ jobs:
           persist-credentials: false
       - name: Fetch the catalogue named by catalogue.json
         run: python3 -B tools/catalogue.py fetch --services --output target
-      - uses: orimovo/scurry/wait-artifacts@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry/wait-artifacts@latest
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'

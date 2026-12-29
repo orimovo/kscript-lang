@@ -263,7 +263,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - if: runner.os == 'Linux'
         run: bash tools/debian12.sh true
-      - uses: orimovo/scurry/wait-artifacts@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry/wait-artifacts@latest
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
@@ -283,7 +283,7 @@ jobs:
         run: python3 -B tests/compatibility/migration.py --kscript target/release/kscript
       - name: Package developer tools
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
-      - uses: orimovo/scurry/wait-artifacts@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry/wait-artifacts@latest
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
@@ -338,7 +338,7 @@ jobs:
         uses: ./.github/actions/apt
         with:
           package: valgrind
-      - uses: orimovo/scurry/wait-artifacts@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry/wait-artifacts@latest
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
@@ -397,7 +397,7 @@ jobs:
         run: rustup target add x86_64-unknown-linux-musl
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry/wait-artifacts@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry/wait-artifacts@latest
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'

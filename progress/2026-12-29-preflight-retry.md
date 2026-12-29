@@ -11,7 +11,10 @@ Scurry beta.16 identifies receipt and archive timeouts separately. For
 downloads up to 32 MiB, it gives the first transfer up to 15 seconds and
 can retry once using the remainder of the same 45-second budget. It keeps
 the verified artifact ID. Untrusted origins and invalid bytes still miss.
-All 25 Scurry references use the same reviewed revision.
+The new update policy supersedes the single-commit rule. All 25 Scurry
+references follow the latest release tag, including the direct compatibility
+checkout, cleanup and release checks. The tag resolved to beta.16 at the
+time of the change. Permissions and verification rules are unchanged.
 
 Run `python3 -B tools/check.py` and compare push jobs with the original
 17,336 named observations. A successful warm run by itself cannot

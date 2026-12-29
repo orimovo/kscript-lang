@@ -129,7 +129,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
-        uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+        uses: orimovo/scurry@latest
         with:
           role: preflight
           preflight: restore
@@ -192,7 +192,7 @@ jobs:
           rustc -vV >> target/layout.txt
           cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
       - if: matrix.suite == 'host' && runner.os != 'Windows'
-        uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+        uses: orimovo/scurry@latest
         env:
           SCURRY_BUILD: '1'
         with:
@@ -326,7 +326,7 @@ jobs:
       # Try the current attempt directly then fall back to local compilation.
       - if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && (matrix.os != 'windows-2022' || matrix.suite != 'host' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate))
         continue-on-error: true
-        uses: orimovo/scurry/wait-artifacts@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+        uses: orimovo/scurry/wait-artifacts@latest
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
@@ -559,7 +559,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py parallel >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key
-        uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+        uses: orimovo/scurry@latest
         with:
           role: preflight
           preflight: restore
@@ -638,7 +638,7 @@ jobs:
       - *native-compiler
       - *install-nextest
       - run: python3 -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry@latest
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}
         with:
@@ -659,7 +659,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry@latest
         with:
           role: verify
           workers: *host-count
@@ -689,7 +689,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry@latest
         with:
           role: verify
           workers: *host-count

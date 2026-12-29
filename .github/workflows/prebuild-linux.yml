@@ -43,7 +43,7 @@ jobs:
           save-if: false
       - run: rustup target add x86_64-unknown-linux-musl
       - run: cargo build --locked --release --features host,fast-build --bin kscript
-      - uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+      - uses: orimovo/scurry@latest
         with:
           role: preflight
           preflight: save
@@ -74,7 +74,7 @@ jobs:
           rustc --edition=2024 tools/host_test_rustc.rs -o target/site-rustc
           RUSTC_WORKSPACE_WRAPPER="$PWD/target/site-rustc" cargo build --locked --features ide --bin kscript
       - name: Save site compiler
-        uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
+        uses: orimovo/scurry@latest
         with:
           role: preflight
           preflight: save

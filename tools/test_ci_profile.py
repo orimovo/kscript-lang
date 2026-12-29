@@ -17,6 +17,13 @@ import ci_profile as profile  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def scurry_latest(line, following):
+    """Accept the action or the explicit tag checkout, never a branch fallback."""
+    if re.fullmatch(r"\s*repository: orimovo/scurry", line):
+        return bool(re.fullmatch(r"\s*ref: refs/tags/latest(?: #.*)?", following))
+    return bool(re.fullmatch(r"\s*(?:- )?uses: orimovo/scurry(?:/[a-z-]+)?@latest(?: #.*)?", line))
+
+
 class Profiles(unittest.TestCase):
     def test_preflight_input_policies_match_the_artifact(self):
         # A test-only merge can reuse binaries, never stale test executables.
@@ -33,21 +40,26 @@ class Profiles(unittest.TestCase):
                         if line.strip().startswith("preflight-key:")]
             self.assertEqual(policies, ["preflight-noninputs: " + roots] * count, path)
 
-    def test_scurry_is_one_full_commit_in_workflows_and_nested_actions(self):
-        # Every line that names Scurry has one of two plain shapes, so a quoted
-        # or otherwise written reference fails here rather than passing unseen.
-        refs = set()
+    def test_scurry_follows_latest_in_workflows_and_nested_actions(self):
+        seen = False
         for path in (ROOT / ".github").rglob("*.y*ml"):
             lines = path.read_text(encoding="utf-8").splitlines() + [""]
             for number, line in enumerate(lines):
                 if "orimovo/scurry" not in line.lower():
                     continue
-                found = re.fullmatch(r"\s*(?:- )?uses: orimovo/scurry(?:/[a-z-]+)?@([0-9a-f]{40})(?: #.*)?", line)
-                if re.fullmatch(r"\s*repository: orimovo/scurry", line):
-                    found = re.fullmatch(r"\s*ref: ([0-9a-f]{40})(?: #.*)?", lines[number + 1])
-                self.assertIsNotNone(found, f"{path}:{number + 1}: {line.strip()}")
-                refs.add(found[1])
-        self.assertEqual(len(refs), 1, refs)
+                self.assertTrue(scurry_latest(line, lines[number + 1]), f"{path}:{number + 1}: {line.strip()}")
+                seen = True
+        self.assertTrue(seen)
+
+    def test_scurry_rejects_mixed_versions_and_branch_checkouts(self):
+        for name in ("orimovo/scurry", "orimovo/scurry/cleanup", "orimovo/scurry/wait-artifacts"):
+            self.assertTrue(scurry_latest(f"  - uses: {name}@latest", ""))
+            for ref in ("main", "a" * 40, "v0.3.0-beta.16", "latest-other", ""):
+                self.assertFalse(scurry_latest(f"uses: {name}@{ref}", ""))
+        repo = "repository: orimovo/scurry"
+        self.assertTrue(scurry_latest(repo, "ref: refs/tags/latest"))
+        for ref in ("ref: refs/heads/latest", "ref: main", "ref: " + "b" * 40, ""):
+            self.assertFalse(scurry_latest(repo, ref))
 
     def test_ci_targets_and_link_settings(self):
         for system, arch in (("Linux", "X64"), ("Windows", "X64"), ("Linux", "ARM64"),
