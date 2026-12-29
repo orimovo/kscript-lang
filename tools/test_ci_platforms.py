@@ -123,6 +123,8 @@ class PullRequestTests(unittest.TestCase):
         self.git("switch", "-q", "main")
         self.save("site/locale", "website")
         self.save("progress/build.md", "note")
+        for name in ("PROGRESS.md", "SCRATCHPAD.md", "SUGGESTIONS.md"):
+            self.save(name, "updated tracking notes")
         self.assertTrue(eligible())
         self.git("switch", "-q", "main")
         self.save("tests/a.rs", "new test")
