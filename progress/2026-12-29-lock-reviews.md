@@ -4,3 +4,7 @@
 - Without a lock, a delegated `service` or database, `allowPlainHttp` and `http.redirectOrigins` now give `KS_LOCK_MISSING`, as [packages](../docs/packages.md) says of any right. Test: `plain_http::without_a_lock_no_right_is_used`. A project that delegates a service and has no lock has to run `kscript lock` once.
 
 Not checked: other `http` settings without a lock, Windows and macOS.
+
+`kscript lock` on a terminal now lists what each package gained and lost, as its JSON already did. Test: `plain_http::a_lock_on_a_terminal_shows_what_was_given_and_taken`, Linux only.
+
+The load before a rename in a `bootstrap` project now also refuses a re-export that the held program did not have. No test of its own.

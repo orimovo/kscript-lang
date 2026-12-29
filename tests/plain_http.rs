@@ -122,3 +122,42 @@ fn without_a_lock_no_right_is_used() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+/// `script` of util-linux gives the program a terminal of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lock_on_a_terminal_shows_what_was_given_and_taken() {
+    let root = std::env::temp_dir().join(format!("ks-plain-shown-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let put = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+    let manifest = |listed: &str| format!("{{\"schemaVersion\":1,\"allowPlainHttp\":{listed}}}");
+    put("main.kscript", "echo \"ran\"\n");
+    let shown = || {
+        let run = format!("{} lock main.kscript", env!("CARGO_BIN_EXE_kscript"));
+        let output = Command::new("script")
+            .current_dir(&root)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", root.join("home"))
+            .args(["-qec", &run, "/dev/null"])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap().replace('\r', "")
+    };
+    put("kscript.json", &manifest(r#"["files"]"#));
+    let first = shown();
+    assert!(
+        first.contains("application gained allowPlainHttp:files\n"),
+        "{first}"
+    );
+    put("kscript.json", &manifest(r#"["other"]"#));
+    let next = shown();
+    assert!(
+        next.contains("application gained allowPlainHttp:other\n"),
+        "{next}"
+    );
+    assert!(
+        next.contains("application lost allowPlainHttp:files\n"),
+        "{next}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
