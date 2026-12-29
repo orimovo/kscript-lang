@@ -1,6 +1,6 @@
-//! A package of another publisher, straight from GitHub (parity row 15-135).
+//! A package of another publisher, from a git repository (parity row 15-135).
 //! `"acme/slugs": {"version": .., "commit": .., "sha256": ..}` in an
-//! application is repository slugs of account acme. The line locks the bytes of
+//! application, with `git` and `dir` where it is not github.com/acme/slugs. The line locks the bytes of
 //! its manifest and code. The package has the rights written beside the line,
 //! and reaches nothing of the project that such a line does not name.
 use super::*;
@@ -26,6 +26,24 @@ pub(super) fn line(id: &str, line: &Value) -> bool {
         && hex("commit", 40)
         && hex("sha256", 64)
         && line["version"].as_str().is_some_and(release)
+        && origin(line)
+}
+
+/// Where a line or a library's dependency says a package is: `git`, an address
+/// for git, and `dir`, the folder of a repository that has several. Without
+/// `git` it is the repository of the same name on GitHub.
+pub(super) fn origin(line: &Value) -> bool {
+    let address = |url: &str| {
+        (url.starts_with("https://") || url.starts_with("ssh://"))
+            && url.len() <= 512
+            && url.bytes().all(|b| b.is_ascii_graphic())
+    };
+    let folder = |dir: &str| super::identifier_part(dir) && dir.len() <= 100;
+    line.get("git")
+        .is_none_or(|url| url.as_str().is_some_and(address))
+        && line
+            .get("dir")
+            .is_none_or(|dir| line.get("git").is_some() && dir.as_str().is_some_and(folder))
 }
 
 /// GitHub gives an account 39 characters and a repository 100.
@@ -73,7 +91,7 @@ pub(super) fn sha256(manifest: &str, code: &str) -> String {
 pub(super) fn refused() -> Value {
     error(
         "KS_MANIFEST",
-        "A package from GitHub adds no commands or folders, finds no blocks of the project, brings no copy of a package, and shares only kscript packages and packages from GitHub",
+        "A package from git adds no commands or folders, finds no blocks of the project, brings no copy of a package, and shares only kscript packages and packages from git",
     )
 }
 
