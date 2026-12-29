@@ -43,7 +43,9 @@ jobs:
           cache-bin: 'false'
           # Main writes key + job ID. A plain key here would append "profile".
           shared-key: >-
-            ${{ inputs.os == 'ubuntu-24.04-arm' && 'package-debian-12-package-linux-arm64' ||
+            ${{ inputs.os == 'ubuntu-24.04-arm' && matrix.profile == 'minimal' && 'package-debian-12-package-linux-arm64-minimal' ||
+                inputs.os == 'windows-11-arm' && matrix.profile == 'minimal' && 'package-debian-12-minimal-package-native' ||
+                inputs.os == 'ubuntu-24.04-arm' && 'package-debian-12-package-linux-arm64' ||
                 inputs.os == 'windows-11-arm' && 'package-debian-12-package-native' ||
                 matrix.profile == 'static' && 'package-debian-12-static-package' ||
                 inputs.os == 'ubuntu-24.04' && matrix.profile == 'minimal' && 'package-debian-12-minimal-package-linux-minimal' ||
