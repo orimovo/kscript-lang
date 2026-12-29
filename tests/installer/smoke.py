@@ -291,50 +291,63 @@ class InstallSmoke(unittest.TestCase):
         self.invoke(self.asset(False), "--root", self.root, ok=False)
         self.assertEqual(self.cli.read_bytes(), b"existing")
 
+    # Windows can spend the full retry window on a provider running inside
+    # bin. Give each mode its own home so both waits can start together.
+    def test_active_bin_during_upgrade(self):
+        for prod in (True, False):
+            self.check_running_program(prod, self.bin, (True,))
+
+    def test_active_bin_during_reinstall(self):
+        for prod in (True, False):
+            self.check_running_program(prod, self.bin, (False,))
+
     def test_upgrade_keeps_files_of_others_and_a_running_program(self):
+        for prod in (True, False):
+            self.check_running_program(prod, self.home, (True, False))
+
+    def check_running_program(self, prod, cwd, updates):
         marker = self.bin / ".kscript-install"
         other = self.bin / ("kscript-services" + dist.EXE)
         settings = self.bin / "kscript-services.json"
-        for prod in (True, False):
-            asset = self.asset(prod)
-            profile = "prod" if prod else "dev"
-            self.invoke(asset, "--root", self.root)
-            # Any program that waits for input stands for the provider.
-            shutil.copy(self.cli, other)
-            settings.write_bytes(b"{}")
-            program = other.read_bytes()
-            # The provider runs with its own folder as the current one. Windows
-            # refuses to move a folder in use, and then nothing may change.
-            for cwd in (self.home, self.bin):
-                for update in (True, False):
-                    with self.subTest(prod=prod, cwd=cwd.name, update=update):
-                        args = ["--root", self.root]
-                        if update:
-                            marker.write_bytes(b"0.0.1\n")
-                            args += ["--upgrade-from", "0.0.1", dist.VERSION, profile]
-                        self.cli.write_bytes(b"old")
-                        before = {p.name: p.read_bytes() for p in self.bin.iterdir()}
-                        with subprocess.Popen([other, "build", "example.kscript", "--session"], cwd=cwd,
-                                              env=self.env, stdin=subprocess.PIPE,
-                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as running:
-                            time.sleep(1)
-                            self.assertIsNone(running.poll())
-                            result = subprocess.run([asset, *args], cwd=self.home, env=self.env,
-                                                    capture_output=True, timeout=60)
-                            self.assertIsNone(running.poll())
-                            running.kill()
-                        if result.returncode and os.name == "nt" and cwd == self.bin:
-                            print(f"refused while running in {cwd.name}, update={update}", file=sys.stderr)
-                            self.assertEqual({p.name: p.read_bytes() for p in self.bin.iterdir()}, before)
-                        else:
-                            self.assertEqual(result.returncode, 0, result)
-                            self.assertNotEqual(self.cli.read_bytes(), b"old")
-                        self.assertEqual((other.read_bytes(), settings.read_bytes()), (program, b"{}"))
-                        self.assertFalse((self.root / ".kscript-setup").exists())
-                        # A refused run keeps the old program, so put a real one back.
-                        self.invoke(asset, "--root", self.root)
-            other.unlink()
-            settings.unlink()
+        asset = self.asset(prod)
+        profile = "prod" if prod else "dev"
+        self.invoke(asset, "--root", self.root)
+        # Any program that waits for input stands for the provider.
+        shutil.copy(self.cli, other)
+        settings.write_bytes(b"{}")
+        program = other.read_bytes()
+        for update in updates:
+            with self.subTest(prod=prod, cwd=cwd.name, update=update):
+                args = ["--root", self.root]
+                if update:
+                    marker.write_bytes(b"0.0.1\n")
+                    args += ["--upgrade-from", "0.0.1", dist.VERSION, profile]
+                self.cli.write_bytes(b"old")
+                before = {p.name: p.read_bytes() for p in self.bin.iterdir()}
+                with subprocess.Popen([other, "build", "example.kscript", "--session"], cwd=cwd,
+                                      env=self.env, stdin=subprocess.PIPE,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as running:
+                    time.sleep(1)
+                    self.assertIsNone(running.poll())
+                    result = subprocess.run([asset, *args], cwd=self.home, env=self.env,
+                                            capture_output=True, timeout=60)
+                    self.assertIsNone(running.poll())
+                    running.kill()
+                if result.returncode and os.name == "nt" and cwd == self.bin:
+                    print(f"refused while running in {cwd.name}, update={update}", file=sys.stderr)
+                    self.assertEqual({p.name: p.read_bytes() for p in self.bin.iterdir()}, before)
+                else:
+                    self.assertEqual(result.returncode, 0, result)
+                    self.assertNotEqual(self.cli.read_bytes(), b"old")
+                self.assertEqual((other.read_bytes(), settings.read_bytes()), (program, b"{}"))
+                self.assertFalse((self.root / ".kscript-setup").exists())
+                # A refused run keeps the old program, so put a real one back.
+                self.invoke(asset, "--root", self.root)
+                self.assertEqual(self.cli.read_bytes(), program)
+                self.assertEqual(marker.read_bytes(), f"{dist.VERSION}\n".encode())
+                self.assertEqual((other.read_bytes(), settings.read_bytes()), (program, b"{}"))
+        other.unlink()
+        settings.unlink()
 
     def editor_stub(self):
         # Build a fake editor once on the builder, never in the installer.

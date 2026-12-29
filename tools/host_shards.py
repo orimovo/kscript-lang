@@ -82,11 +82,12 @@ def partition(cases, times, shard, count, *, default=False, platform=sys.platfor
         if count > 2:
             loads[1] = min(meter * slots * 1000, cap)
         loads[-1] = min(formatter * slots * 1000, cap)
-    elif platform == "win32" and count == 8:
+    elif platform == "win32" and count in (8, 10):
         # Median seconds for each worker's preceding offline catalogue tests,
         # converted to test milliseconds at four slots. Leave room for the
         # largest group so even a small, skewed inventory uses all workers.
-        offline = (1, 4, 1, 6, 1, 14, 3, 21)
+        offline = ((1, 4, 1, 6, 1, 14, 3, 21) if count == 8 else
+                   (1, 14, 3, 5, 1, 1, 1, 21, 1, 2))
         cap = max(0, sum(costs.values()) // count - max(costs.values(), default=0))
         loads = [min(seconds * 4000, cap) for seconds in offline]
     names = set()

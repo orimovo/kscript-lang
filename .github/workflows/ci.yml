@@ -20,7 +20,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  # The caller and a manual CI run can both dispatch on main. Only an
+  # ordinary run or a second request for the same candidate supersedes it.
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.candidate || 'ordinary' }}
   cancel-in-progress: true
 
 # A warning stops the build. Every workflow that shares a cache or a prebuilt

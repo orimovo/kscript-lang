@@ -84,8 +84,8 @@ class TestArchives(unittest.TestCase):
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3]' || inputs.shards) }}", consumer)
                 self.assertIn("inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 3 ||", WORKFLOW)
             elif suffix == "-windows":
-                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8]' || inputs.shards) }}", consumer)
-                self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8 ||", WORKFLOW)
+                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || inputs.shards) }}", consumer)
+                self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 10 ||", WORKFLOW)
             else:
                 self.assertIn("inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && 2 ||", WORKFLOW)
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2]' || inputs.shards) }}", consumer)
@@ -142,9 +142,9 @@ class TestArchives(unittest.TestCase):
         self.assertIn("nextest-windows-2022-host-{n}", cleanup)
 
     def test_weighted_host_workers_use_the_same_planner_on_fallback(self):
-        self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8", WORKFLOW)
+        self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 10", WORKFLOW)
         planner = WORKFLOW.split(" -B tools/host_shards.py ${{")[0].rsplit("- if:", 1)[1]
-        self.assertIn("matrix.suite == 'host' && runner.os == 'Windows' && inputs.only == '' && env.PARTITIONS == 8", planner)
+        self.assertIn("matrix.suite == 'host' && runner.os == 'Windows' && inputs.only == '' && (env.PARTITIONS == 8 || env.PARTITIONS == 10)", planner)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", planner)
         self.assertIn("KSCRIPT_TEST_BATCH_NATIVE", planner)
         self.assertIn("KSCRIPT_TEST_DOCS_DIR", planner)
@@ -152,7 +152,12 @@ class TestArchives(unittest.TestCase):
         command = WORKFLOW.split(" -B tools/host_shards.py ${{")[1].split("      # Every target")[0]
         self.assertIn("--archive-file target/archive/tests.tar.zst", command)
         self.assertIn('--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests', command)
-        self.assertEqual(WORKFLOW.count("env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready"), 2)
+        self.assertIn("runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10 "
+                      "&& inputs.only == '' && steps.archive.outputs.ready == 'true'", WORKFLOW)
+        # Eight and ten are special only for the Windows weighted planner.
+        self.assertIn("(runner.os != 'Windows' && !inputs.archives || "
+                      "runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10) "
+                      "&& inputs.only == '' && steps.archive.outputs.ready != 'true'", WORKFLOW)
 
     def test_extra_partitions_cover_each_default_suite_once(self):
         for suffix, os_name, count in (("", "ubuntu-24.04", 11), ("-macos", "macos-15", 13),
@@ -207,16 +212,22 @@ class TestArchives(unittest.TestCase):
         self.assertIn("workers: 10", config)
         workers = WORKFLOW.split("\n  scurry-host:\n")[1].split("\n  scurry-coverage:")[0]
         self.assertNotIn("needs:", workers)
-        self.assertIn("worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]", workers)
+        self.assertIn("worker: [0, 1, 2, 3, 4, 5, 6, 7]", workers)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'", workers)
         self.assertIn("KSCRIPT_TEST_BATCH_NATIVE: '0'", workers)
         self.assertIn("needs: [archives, scurry-host]", WORKFLOW)
         self.assertIn("needs: [archives-macos, scurry-macos]", WORKFLOW)
         mac = WORKFLOW.split("\n  scurry-macos:\n")[1].split("\n  scurry-macos-coverage:")[0]
-        self.assertIn("strategy: *scurry-pool", mac)
+        self.assertIn("worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]", mac)
+        self.assertIn("workers: &host-count ${{ runner.os == 'Linux' && '8' || '10' }}", WORKFLOW)
+        self.assertEqual(WORKFLOW.count("workers: *host-count"), 3)
+        mode = "(github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/'))"
+        self.assertIn(mode, mac)
+        self.assertIn("runner.os == 'macOS' && " + mode + " && 'kscript-host-195-batched' || ''", WORKFLOW)
+        self.assertEqual(WORKFLOW.count("history-key: *host-history"), 2)
         self.assertIn("steps: *scurry-steps", mac)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'", mac)
-        self.assertIn("runner.os == 'Windows' && env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready == 'true'", WORKFLOW)
+        self.assertIn("runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10 && inputs.only == '' && steps.archive.outputs.ready == 'true'", WORKFLOW)
         self.assertEqual(WORKFLOW.count("role: verify"), 2)
         for role in ("producer", "worker"):
             self.assertEqual(WORKFLOW.count("role: " + role), 1)

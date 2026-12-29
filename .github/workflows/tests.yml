@@ -97,7 +97,7 @@ jobs:
         ${{ inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'default' && 16 ||
             inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'default' && 13 ||
             inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'default' && 11 ||
-            inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8 ||
+            inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 10 ||
             inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 3 ||
             inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && 2 || inputs.of }}
     # Use the same hosted image and absolute paths as the Scurry workers.
@@ -129,7 +129,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
-        uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
+        uses: orimovo/scurry@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
         with:
           role: preflight
           preflight: restore
@@ -192,11 +192,14 @@ jobs:
           rustc -vV >> target/layout.txt
           cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
       - if: matrix.suite == 'host' && runner.os != 'Windows'
-        uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
+        uses: orimovo/scurry@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
         env:
           SCURRY_BUILD: '1'
         with:
           role: producer
+          workers: &host-count ${{ runner.os == 'Linux' && '8' || '10' }}
+          # Batched macOS runs have different per-test compilation costs.
+          history-key: &host-history ${{ runner.os == 'macOS' && (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && 'kscript-host-195-batched' || '' }}
           preflight: ${{ steps.identity.outputs.key && 'restore' || 'off' }}
           preflight-early: true
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
@@ -323,7 +326,7 @@ jobs:
       # Try the current attempt directly then fall back to local compilation.
       - if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && (matrix.os != 'windows-2022' || matrix.suite != 'host')
         continue-on-error: true
-        uses: orimovo/scurry/wait-artifacts@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
+        uses: orimovo/scurry/wait-artifacts@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
@@ -410,7 +413,7 @@ jobs:
             cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E "$filter"
           fi
       # Every worker uses the same planner, including a local fallback.
-      - if: matrix.suite == 'host' && runner.os == 'Windows' && inputs.only == '' && env.PARTITIONS == 8
+      - if: matrix.suite == 'host' && runner.os == 'Windows' && inputs.only == '' && (env.PARTITIONS == 8 || env.PARTITIONS == 10)
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
           KSCRIPT_TEST_BATCH_NATIVE: ${{ runner.os == 'Windows' && steps.archive.outputs.ready == 'true' && '1' || '0' }}
@@ -421,14 +424,14 @@ jobs:
           ${{ steps.archive.outputs.ready == 'true' && '--archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite' ||
               '--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests' }}
       # Every target, with no filter. The archive and local build use the same features.
-      - if: matrix.suite == 'host' && runner.os == 'Windows' && env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready == 'true'
+      - if: matrix.suite == 'host' && runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10 && inputs.only == '' && steps.archive.outputs.ready == 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
           # Only tests that explicitly build --native may batch this leg.
           KSCRIPT_TEST_BATCH_NATIVE: ${{ (runner.os == 'macOS' || runner.os == 'Windows') && (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && '1' || '0' }}
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
         run: cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}
-      - if: matrix.suite == 'host' && (runner.os == 'Windows' || !inputs.archives) && env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready != 'true'
+      - if: matrix.suite == 'host' && (runner.os != 'Windows' && !inputs.archives || runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10) && inputs.only == '' && steps.archive.outputs.ready != 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
@@ -456,7 +459,7 @@ jobs:
     steps: *frontend-steps
 
   frontend-windows:
-    # Avoid tying up eight Windows runners during a cold archive build.
+    # Avoid tying up ten Windows runners during a cold archive build.
     # Keep !cancelled() so filtered runs and local fallbacks still execute.
     needs: archives-windows
     if: ${{ !cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022') }}
@@ -465,7 +468,7 @@ jobs:
       matrix:
         os: [windows-2022]
         suite: [host]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || inputs.shards) }}
     env: *test-environment
     runs-on: *test-runner
     timeout-minutes: 25
@@ -546,7 +549,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py parallel >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key
-        uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
+        uses: orimovo/scurry@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
         with:
           role: preflight
           preflight: restore
@@ -602,10 +605,10 @@ jobs:
     if: inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'ubuntu-24.04')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy: &scurry-pool
+    strategy:
       fail-fast: false
       matrix:
-        worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        worker: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
@@ -620,11 +623,12 @@ jobs:
       - *native-compiler
       - *install-nextest
       - run: python3 -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
+      - uses: orimovo/scurry@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}
         with:
           role: worker
+          workers: *host-count
           # Twenty workers wait at once on one API allowance.
           interval: '45'
           fast-start: 'true'
@@ -640,9 +644,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
+      - uses: orimovo/scurry@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
         with:
           role: verify
+          workers: *host-count
+          history-key: *host-history
           group: linux-host
           config-file: .config/scurry.yml
 
@@ -650,7 +656,10 @@ jobs:
     if: inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15')
     runs-on: macos-15
     timeout-minutes: 25
-    strategy: *scurry-pool
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_TEST_NO_OPT: '1'
@@ -665,9 +674,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
+      - uses: orimovo/scurry@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
         with:
           role: verify
+          workers: *host-count
+          history-key: *host-history
           group: macos-host
           config-file: .config/scurry.yml
 

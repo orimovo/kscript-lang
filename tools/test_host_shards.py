@@ -34,11 +34,13 @@ class HostShards(unittest.TestCase):
         # One second of wall time per four seconds of test cases.
         cases = [("it", f"case-{i}") for i in range(800)]
         times = {name: 4000 for _, name in cases}
-        parts = [partition(cases if i % 2 else list(reversed(cases)), times, i, 8, platform="win32")
-                 for i in range(1, 9)]
-        self.assertCountEqual([case for part in parts for case in part], cases)
-        totals = [len(part) + offline for part, offline in zip(parts, [1, 4, 1, 6, 1, 14, 3, 21])]
-        self.assertLessEqual(max(totals) - min(totals), 1)
+        for offline in ([1, 4, 1, 6, 1, 14, 3, 21], [1, 14, 3, 5, 1, 1, 1, 21, 1, 2]):
+            count = len(offline)
+            parts = [partition(cases if i % 2 else list(reversed(cases)), times, i, count, platform="win32")
+                     for i in range(1, count + 1)]
+            self.assertCountEqual([case for part in parts for case in part], cases)
+            totals = [len(part) + cost for part, cost in zip(parts, offline)]
+            self.assertLessEqual(max(totals) - min(totals), 1)
         for count, platform in ((8, "linux"), (4, "win32")):
             for i in range(1, count + 1):
                 self.assertEqual(len(partition(cases, times, i, count, platform=platform)), 800 // count)
