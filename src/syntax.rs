@@ -4268,9 +4268,14 @@ impl<'a> Parser<'a> {
                 });
                 ty.truncate(from);
                 ty += &name;
-            } else if self.text() == "<" && !self.peek().newline && &ty[from..] == "list" {
+            } else if self.text() == "<"
+                && !self.peek().newline
+                && matches!(&ty[from..], "list" | "map")
+            {
                 // `list<T>` is the canonical spelling; the checker keeps the
-                // element-first form `T[]` internally.
+                // element-first form `T[]` internally. `map<V>` stays as
+                // written, and its keys are text.
+                let map = &ty[from..] == "map";
                 self.join();
                 let at = self.peek();
                 self.enter()?;
@@ -4284,10 +4289,18 @@ impl<'a> Parser<'a> {
                 {
                     return Err(at.error("Expected one plain element type"));
                 }
+                if map && self.text() == "," {
+                    let mut error = self.peek().error("Keys are text. Write map<V>");
+                    error["code"] = json!("KS_TYPE");
+                    return Err(error);
+                }
                 self.tokens[self.at].left = true;
                 self.need(">")?;
                 ty.truncate(from);
-                ty += &format!("{item}[]");
+                ty += &match map {
+                    true => format!("map<{item}>"),
+                    false => format!("{item}[]"),
+                };
             } else if self.text() == "<"
                 && self.glued()
                 && ty[from..]

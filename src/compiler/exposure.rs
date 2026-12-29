@@ -16,7 +16,7 @@ type Skipped = maps::BTreeMap<(usize, String), (String, String)>;
 /// The declared type a field, a list or a nullable one holds.
 fn held(ty: &str) -> Option<usize> {
     let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
-    rule_id(ty.trim_end_matches('?').trim_end_matches("[]"))
+    rule_id(innermost(ty))
 }
 
 /// The same type, naming the copy of a rule that has one. A list of lists has
@@ -248,7 +248,7 @@ impl Compiler<'_, '_> {
     /// A view's own markup is not checked, but a model posing as a view (a
     /// program's own `declare` returning one) is still not a view.
     pub(super) fn renderable(&self, actual: &str, at: Span) -> Result<()> {
-        let item = actual.trim_end_matches('?').trim_end_matches("[]");
+        let item = innermost(actual);
         if rule_id(item).is_some_and(|id| self.cx.unexposed(id).is_some()) {
             return self
                 .cx
@@ -324,6 +324,9 @@ impl Compiler<'_, '_> {
                 self.cx.program.rules.push(rule);
                 self.cx.program.rules.len() - 1
             }
+            (None, _) if entry(plain).is_some() => {
+                self.cx.container_rule(plain).ok_or_else(|| unseen(at))?
+            }
             _ => return Err(unseen(at)),
         };
         let pc = self.emit(Op::Refine(id, ty.ends_with('?'), false));
@@ -359,7 +362,7 @@ impl Context<'_> {
     ) -> Result<()> {
         let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
         let ty = ty.trim_end_matches('?');
-        if let Some(item) = ty.strip_suffix("[]") {
+        if let Some(item) = within(ty) {
             return self.visible(item, at, seen, skipped);
         }
         let Some(id) = rule_id(ty) else {

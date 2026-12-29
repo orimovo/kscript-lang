@@ -38,8 +38,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-linux-musl
+      - name: Install the compiler and targets used by this test suite
+        shell: bash
+        env:
+          WORKER: ${{ runner.environment }}
+        run: bash tools/archive_toolchain.sh
       - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       - id: identity
         shell: bash
@@ -62,7 +65,7 @@ jobs:
         env:
           RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - uses: orimovo/scurry@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+      - uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         with:
           role: preflight
           preflight: save

@@ -1059,6 +1059,22 @@ impl Val {
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(List(Shared::new(checked)));
         }
+        if let Some(inner) = crate::refinement::entry(ty) {
+            let Map(items) = self else {
+                return Err("KS_TYPE".into());
+            };
+            // As for a list: a map that already conforms needs no copy.
+            if inner == "any" || items.values().all(|v| v.ty() == inner) {
+                return Ok(Map(items));
+            }
+            room::items(items.len())?;
+            let mut items = items;
+            for value in items.make_mut().values_mut() {
+                crate::memory::check()?;
+                *value = value.clone().coerce(inner)?;
+            }
+            return Ok(Map(items));
+        }
         if ty == "any" || ty == self.ty() {
             return Ok(self);
         }

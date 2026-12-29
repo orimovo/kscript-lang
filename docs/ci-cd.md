@@ -68,7 +68,7 @@ The queue candidate's site is built once, by the `site` job of `ci.yml`, which `
 
 ### The library tests before a merge
 
-A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux. It fails only for what the change breaks. The libraries themselves are released when they pass with the newest KScript release, so they [do not wait for main](https://github.com/orimovo/kscript-libraries#tested-and-released-on-their-own).
+A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux. It fails only for what the change breaks. The libraries themselves are released when they pass with the [latest main](#decision-libraries-are-tested-with-kscript-lang-main).
 
 | Question | Answer |
 | --- | --- |
@@ -101,6 +101,8 @@ Preflight groups its 25 runner jobs by target. The Linux and Windows x64 groups 
 
 Standalone compatibility looks for the last successful scheduled or manual run on main. Each producer checks its exact input fingerprint, the hosted job's upload receipt, run attempt, main ancestry, artifact digest and executable list. The CLI includes the checkout tree, runner image, architecture and Rust toolchain. The isolated service includes the staged service, workflow and build tools, Cargo configuration and pinned Rust version. A miss builds locally. The current run publishes its own artifacts for the workers in either case. The pinned release check never requests reuse.
 
+Standalone compatibility runs the main, plain and database fixtures in parallel. Each fixture compares the build, native and VM targets in one job. The main job also checks compiler authority, and the database job builds and runs the seed application. Every job is required.
+
 Standalone compatibility tests build their own release-mode host with 64 codegen units, optimisation level 1 and LTO off. These settings apply only to the test CLI. The embedded image keeps its own profile, native tests still use rustc -O, and packaging and release jobs keep their existing settings.
 
 The [CI build commands](../tools/ci_profile.py) use Debian 12 on Linux, with ThinLTO for the Linux and Windows x64 developer CLI. Linux x64 CI uses four codegen units and size optimisation (z) to fit the developer setup and its catalogue under the 32 MiB download limit. Read-only Intel macOS and Windows ARM64 developer package checks use the release profile with optimisation level 1, LTO off and 64 codegen units. They check functionality, not optimised performance or size. Apple Silicon keeps 16 codegen units and LTO off. Linux ARM64 uses the full developer optimisation on the PR, main and release candidates. Apple Silicon workers cross-compile Intel PR and CI profiles in parallel with the x86_64-apple-darwin target. The Preflight key includes that target and the Xcode and SDK versions. A native Intel worker packages and executes the smaller production profile as soon as it is ready, then waits for the developer profile from the same attempt. Partial retries rebuild any missing profile locally. Intel releases still build natively. The queue verifies the catalogue again, repackages the binaries and runs the existing installer, preview and compatibility checks. Intel macOS and Windows ARM64 each run both profile checks on the PR and again on the queue or manual branch run. Two Linux Preflight jobs cross-compile the Apple Silicon profiles with the pinned Zig linker. Both suites run natively on macOS.
@@ -115,7 +117,7 @@ Each transfer carries only the expected executables for its profile. A failed lo
 
 Each platform starts its frontend workers alongside its archive producers. Workers prepare the toolchain, catalogue, checkout layout and any meter tests before waiting for their own archive. Each archive belongs to one run attempt. Partial reruns try a direct download for the current attempt and rebuild locally when necessary. Full CI uses eight workers on Linux, ten on macOS and twelve on Windows. Unfiltered branch runs still use three on Linux. The [partitioner](../tools/host_shards.py) uses [three-run averages](../tools/default_times.tsv) to balance the current list of tests and reserves time for the second worker's meter checks and the last worker's examples and formatter checks. The same planner handles a local rebuild. Each worker checks that JUnit records every assigned case exactly once. Within each weighted shard, the next free nextest slot takes a long case first. Project rules for exclusive tests take precedence. Workers never skip their own tests based on another runner’s progress.
 
-Full and unfiltered branch jobs build a nextest archive per platform and feature set. Main refreshes Cargo caches on the producers. The Linux and macOS host producers use [Scurry](../.config/scurry.yml). Eight GitHub-hosted workers per platform prepare the same checkout during compilation. The active nextest inventory must match the successful worker reports exactly. The archive key includes the actual revision, paths, Rust version, catalogue, lockfile and configuration. History carries durations across commits and never replaces test execution. Rerun the entire workflow to start a new Scurry attempt. The other consumers check revision, toolchain and paths and fall back to local builds for missing or incompatible archives. Full CI reuses the same archives for the offline catalogue checks on two Linux and three macOS workers. The first Linux worker also checks starter upgrades.
+Full and unfiltered branch jobs build a nextest archive per platform and feature set. When building locally, main refreshes each platform’s Cargo cache from one archive producer. Windows uses the host suite. Linux and macOS use the default suite because Scurry normally bypasses the host dependency cache. Preflight and the archive producers [select the same pinned compiler](../tools/archive_toolchain.sh) before restoring dependencies. The Cargo cache key includes the RUSTUP_TOOLCHAIN environment variable even when rustc reports the same version. The Linux and macOS host producers use [Scurry](../.config/scurry.yml). Eight GitHub-hosted workers per platform prepare the same checkout during compilation. The active nextest inventory must match the successful worker reports exactly. The archive key includes the actual revision, paths, Rust version, catalogue, lockfile and configuration. History carries durations across commits and never replaces test execution. Rerun the entire workflow to start a new Scurry attempt. The other consumers check revision, toolchain and paths and fall back to local builds for missing or incompatible archives. Full CI reuses the same archives for the offline catalogue checks on two Linux and three macOS workers. The first Linux worker also checks starter upgrades.
 
 ⚠️ A merge by hand with admin rights skips the queue and `ci-ok`. Of the last 66 merged PRs, 62 match their tested tree and four were merged by hand: #298, #299 and #300 before their CI run ended, and #305 behind main.
 
@@ -168,6 +170,20 @@ One approved exception (25 December) to raising the tag through the compatibilit
 | Regression test | `tests/attacks/attacks.py` with `--service`: the address comes from `http.origin`, and reading a session, signing in and changing something refuse other addresses |
 
 Planned, not built: the job opens its pull request also when it is red, held from merging, so the repair goes on that branch.
+
+### Decision: libraries are tested with kscript-lang main
+
+**Agreed (29 December).** The user decided that the libraries are always tested with the latest kscript-lang main. It replaces the decision of 25 December that they are released when they pass with the newest KScript release ([record](https://github.com/orimovo/kscript-libraries/blob/main/progress/2026-12-25-independent-release.md)).
+
+| Before | Now |
+| --- | --- |
+| The newest release decides a library change | Main decides it. The newest release is [only reported on](https://github.com/orimovo/kscript-libraries#tested-with-kscript-main) |
+| `needs-newer-kscript.txt` lets main decide until the next release | Gone |
+| A catalogue does not say what it was tested with | It records the full commit as `testedCompiler` |
+
+**What a released KScript gets.** It keeps the catalogue that its own release names. A newer catalogue can hold libraries that need main. Setup refuses the whole catalogue (`KS_CATALOG_INCOMPATIBLE`) if its `http`, `io`, `net`, `process`, `redis` or `service` adapter is not one that the release has reviewed. Other libraries that need main fail when an application is checked or locked. The next release ends that.
+
+**Security.** Main is unreleased code. The digest table and the digest checks before signing are unchanged. A job that builds or runs the compiler gets no signing key and no write token.
 
 ## Translate the docs
 
@@ -296,4 +312,4 @@ After successful CI, [cleanup](../.github/workflows/artifact-cleanup.yml) remove
 
 Scurry workers, artifact waits and cleanup run one reviewed commit of Scurry, named in full in each workflow. A new release is taken by changing that commit everywhere in one PR.
 
-Preflight keeps the latest successful open PR head for up to two days. Cleanup keeps a merged head until the matching main run succeeds or retention expires. Closed unmerged and superseded builds remain eligible for cleanup. The [Scurry cleanup action](https://github.com/orimovo/scurry/blob/9e1c2862bc0db7e69091be9f5dbde11504c6bd0a/cleanup/action.yml) reads GitHub metadata with the rules configured on main. Set `dry-run: true` to preview changes to the allowlist. It never downloads PR code or artifacts.
+Preflight keeps the latest successful open PR head for up to two days. Cleanup keeps a merged head until the matching main run succeeds or retention expires. Closed unmerged and superseded builds remain eligible for cleanup. The [Scurry cleanup action](https://github.com/orimovo/scurry/blob/cad158ecf17882cbeb1d6317bec6bf77b60ed153/cleanup/action.yml) reads GitHub metadata with the rules configured on main. Set `dry-run: true` to preview changes to the allowlist. It never downloads PR code or artifacts.

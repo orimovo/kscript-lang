@@ -1006,7 +1006,11 @@ def main():
     parser.add_argument("--production", type=Path)
     parser.add_argument("--entry", choices=("main", "plain"), help="Run one native application in package CI")
     parser.add_argument("--only", default="", help="run the cases whose name holds this text")
+    parser.add_argument("--fixture", choices=("main", "plain", "database"),
+                        help="Partition the full service CI comparison by application")
     args = parser.parse_args()
+    if args.fixture and (not args.service or args.entry or args.only or args.production):
+        parser.error("--fixture is for the full --service comparison only")
     if args.entry and (args.targets != "native" or args.service):
         parser.error("--entry requires --targets native without --service")
     if not args.catalog:
@@ -1018,7 +1022,7 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         work = Path(directory).resolve()
         source = project(args.catalog, work / "source")
-        if not args.only:
+        if not args.only and args.fixture in (None, "main"):
             results.run("compiler", "", "authority", lambda: authority(cli, args.catalog, work))
         if args.production:
             def refused():
@@ -1030,8 +1034,10 @@ def main():
                 command([production, "build", "main.kscript", "--out", folder / ("main" + SUFFIX), "--locked"], folder, "KS_[A-Z_]+")
             results.run("minimal", "main", "the_minimal_cli_does_not_serve", refused)
         for target in targets:
-            attack(results, target, source, work, args.only, [args.entry] if args.entry else ["main", "plain"])
-            if args.service and not args.only:
+            if args.fixture != "database":
+                entry = args.fixture or args.entry
+                attack(results, target, source, work, args.only, [entry] if entry else ["main", "plain"])
+            if args.service and not args.only and args.fixture in (None, "database"):
                 launch, seed = target.prepare(source, "data", work), target.prepare(source, "seed", work)
                 seed = ([cli, "run", "seed.kscript"], seed[1], ["--locked"]) if target.flags is None else ([seed[0][0]], seed[1], [])
                 for name, check in stored(launch, seed, args.service.resolve(strict=True), work, target.name):

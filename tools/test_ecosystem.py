@@ -56,6 +56,13 @@ class Classify(unittest.TestCase):
                     self.assertEqual(e.lane_for(args, part), lane)
             self.assertEqual(e.lane_for(["-B", "tests/future.py"], part), "default")
 
+    def test_slow_package_scripts_share_the_two_shorter_workers(self):
+        for script, lane in (("static_files", "interfaces"), ("http_answers", "documents"),
+                             ("io_files", "documents")):
+            args = ["-B", f"tests/{script}.py"]
+            self.assertEqual(e.lane_for(args, "packages"), lane)
+            self.assertEqual(e.lane_for(args, "rest"), "default")
+
     def test_a_lane_where_nothing_passed_hides_no_count_of_the_others(self):
         workflow = (Path(e.__file__).parents[1] / ".github/workflows/compatibility.yml").read_text()
         job = workflow.split("\n  ecosystem:\n", 1)[1].split("    steps:", 1)[0]

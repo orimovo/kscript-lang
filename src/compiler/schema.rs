@@ -72,6 +72,16 @@ impl Compiler<'_, '_> {
         if let Some(item) = kind.strip_suffix("[]") {
             return list(at, self.of_kind(item, at, seen));
         }
+        if let Some(item) = crate::refinement::entry(kind) {
+            let value = self.of_kind(item, at, seen);
+            return map(
+                at,
+                vec![
+                    ("type", text(at, "object")),
+                    ("additionalProperties", value),
+                ],
+            );
+        }
         let Some(id) = rule_id(kind) else {
             return scalar(at, kind);
         };

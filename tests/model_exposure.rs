@@ -126,6 +126,32 @@ fn an_unexposed_model_cannot_be_returned() {
 }
 
 #[test]
+fn a_map_of_a_model_is_held_to_the_same_rule() {
+    let p = Project::new("maps");
+    let one = "{id: 1, hash: 'x'}";
+    for declarations in [
+        format!("fn show(): map<Book> => {{a: {one}}}"),
+        format!("fn show(): map<list<Book>> => {{a: [{one}]}}"),
+        format!("fn show(): list<map<Book>> => [{{a: {one}}}]"),
+        format!("struct Card {{ books: map<Book> }}\nfn show(): Card => {{books: {{a: {one}}}}}"),
+    ] {
+        let source = app(&format!("{BOOK}{declarations}"), "get(\"/a\", show)");
+        let d = p.diagnostic(&source);
+        assert_eq!(d["code"], "KS_EXPOSE", "{source}\n{d}");
+        assert_eq!(d["model"], "Book", "{source}\n{d}");
+    }
+    // A model that is left out stays out of each value of a map.
+    let models = "orm Shelf(exposed) { id: int, book: Book }\n\
+                  fn show(): map<Shelf> => {a: {id: 5, book: {id: 1, hash: 'x'}}}";
+    let source = app(&format!("{BOOK}{models}"), "get(\"/a\", show)");
+    let (json, notes) = sent(&p, &source);
+    assert_eq!(
+        (json, notes.len()),
+        (serde_json::json!({"a": {"id": 5}}), 1)
+    );
+}
+
+#[test]
 fn a_result_the_compiler_cannot_see_through_is_refused() {
     let p = Project::new("opaque");
     for declarations in [

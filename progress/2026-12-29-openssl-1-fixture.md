@@ -1,0 +1,3 @@
+**29 December · macOS hosted TLS fixture.** [Main](https://github.com/orimovo/kscript-lang/actions/runs/52497281254) reached the encrypted legacy key case and failed before it could run the CLI rejection. The [runner image](https://github.com/actions/runner-images/blob/macos-15-arm64/20261215.0602/images/macos/macos-15-arm64-Readme.md) lists OpenSSL 1.1.1w. That version reproduced `openssl rsa failed` at a00a37e2. It writes the legacy form by default, like LibreSSL.
+
+Put each provider's bin directory first on PATH and run `cargo test --locked --features host,ide --test it -- tls_key::`. Passed locally on macOS with OpenSSL 1.1.1w, 3.1.8 and 4.1.1, and LibreSSL 3.3.6. All four reached the RSA header, encryption marker and refusal assertions. Hosted rerun pending.

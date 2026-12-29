@@ -384,11 +384,11 @@ jobs:
           if [[ -n "$BASE" ]]; then args+=(--base target/base); fi
           $py -B tools/ecosystem.py run "${args[@]}"
       # ci.yml has a job of its own for this, without the database.
-      - name: Send hostile traffic to a built application with a database and sign-in
+      - name: Compare the same application across all three targets
         if: matrix.part == 'integration'
         run: >-
           python3 -B tests/attacks/attacks.py target/release/kscript --targets build,native,vm
-          --service target/native/release/kscript-services
+          --service target/native/release/kscript-services --fixture "${{ matrix.lane }}"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always() && matrix.part != 'integration'
         with:
@@ -401,10 +401,11 @@ jobs:
     needs: [library-service, ecosystem-host]
     if: inputs.ref == '' && !inputs.cli && !inputs.pinned-only
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04]
         part: [integration]
-        lane: [default]
+        lane: [main, plain, database]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: *ecosystem-defaults
@@ -457,7 +458,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orimovo/scurry
-          ref: 9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+          ref: cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
           path: target/scurry
           persist-credentials: false
       - &native-catalogue

@@ -82,6 +82,8 @@ for name, count in stock { echo "{name}: {count}" }
 // plum: 2
 ```
 
+Write [`map<V>`](language.md#typed-maps) to say what the values are, as in `map<int>`.
+
 `values` and `entries` return lists. `entries` gives `{key, value}` records. For records with fixed fields, use a [struct](types.md).
 
 ## Sets
