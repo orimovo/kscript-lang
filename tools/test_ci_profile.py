@@ -26,6 +26,32 @@ def scurry_latest(line, following):
 
 
 class Profiles(unittest.TestCase):
+    def test_closed_queue_push_is_separate_from_branch_wide_pr_cleanup(self):
+        workflow = (ROOT / ".github/workflows/cancel-closed.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
+        self.assertIn("!startsWith(github.head_ref, 'mergify/merge-queue/')", workflow)
+        self.assertNotIn("event=push", workflow)
+        self.assertNotIn("actions/checkout", workflow)
+        self.assertIn("pull-requests: read", workflow)
+        queue = workflow.split("      - if: >-")[-1]
+        for rule in ("github.event.pull_request.draft", "!github.event.pull_request.merged",
+                     "github.event.pull_request.user.login == 'mergify[bot]'",
+                     "startsWith(github.head_ref, 'mergify/merge-queue/')",
+                     "uses: orimovo/scurry/cancel-queue@latest",
+                     "workflow: ci.yml", "dry-run: 'false'"):
+            self.assertIn(rule, queue)
+
+    def test_only_merged_preflight_consumers_enable_single_parent(self):
+        consumers = 0
+        for path in (ROOT / ".github").rglob("*.yml"):
+            text = path.read_text(encoding="utf-8")
+            for step in text.split("uses: orimovo/scurry@latest")[1:]:
+                inputs = step.split("\n      - ")[0]
+                self.assertEqual("preflight-single-parent: true" in inputs,
+                                 "preflight-merged:" in inputs, path)
+                consumers += "preflight-single-parent: true" in inputs
+        self.assertGreater(consumers, 0)
+
     def test_preflight_input_policies_match_the_artifact(self):
         notes = " PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md"
         # A test-only merge can reuse binaries, never stale test executables.

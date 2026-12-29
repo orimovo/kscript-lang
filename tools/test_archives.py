@@ -19,6 +19,33 @@ WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml")
 
 
 class TestArchives(unittest.TestCase):
+    def test_only_one_hosted_mac_saves_fresh_verified_downloads(self):
+        restore = WORKFLOW.split("      - &mac-downloads", 1)[1].split("      - &install-nextest", 1)[0]
+        self.assertIn("runner.os == 'macOS' && runner.environment == 'github-hosted' && !inputs.candidate", restore)
+        self.assertIn("hashFiles('catalogue.json', 'tools/nextest.py', 'tools/catalogue.py', 'tools/ci_downloads.py')", restore)
+        self.assertNotIn("restore-keys", restore)
+        self.assertIn("steps.downloads.outputs.cache-hit == 'true' && 'read'", WORKFLOW)
+        self.assertEqual(WORKFLOW.count("key: *download-key"), 1)
+        writer = WORKFLOW.split("        id: writer\n", 1)[1].split("      # The other crates", 1)[0]
+        for condition in ("github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate",
+                          "runner.os == 'macOS' && runner.environment == 'github-hosted'",
+                          "matrix.suite == 'default' && matrix.shard == 1",
+                          "steps.downloads.outcome == 'success' && !steps.downloads.outputs.cache-matched-key",
+                          "steps.writer.outcome == 'success' && env.STAGE_TEST_DOWNLOADS == 'write'"):
+            self.assertIn(condition, writer)
+        for check in ("tools/catalogue.py fetch", "*install-nextest"):
+            self.assertLess(writer.index(check), writer.index("actions/cache/save@"))
+        script = textwrap.dedent(writer.split("        run: |\n", 1)[1].split("      # After rust-cache", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "env"
+            env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_ENV=str(out))
+            subprocess.run(["bash", "-c", script], env=env, check=True)
+            self.assertEqual(out.read_text().strip(), "STAGE_TEST_DOWNLOADS=write")
+            out.unlink()
+            (Path(tmp) / "kscript-test-downloads").mkdir()
+            subprocess.run(["bash", "-c", script], env=env, check=True)
+            self.assertFalse(out.exists())
+
     def test_archive_has_the_same_targets_and_unfiltered_partitions(self):
         producer, tests = WORKFLOW.split("\n  archives:\n")[1].split("\n  frontend:\n")
         partition = "--no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}"
