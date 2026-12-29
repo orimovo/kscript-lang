@@ -114,6 +114,40 @@ def install(path, folder, expected):
             (Path(stage) / name).replace(folder / name)
 
 
+def main_key(profile, recipe_key):
+    # The commit binds the workflow, lockfile, embedded docs, catalogue
+    # pin and Debian image. The runner image pins the native SDKs.
+    platform = [os.environ[k] for k in ("GITHUB_SHA", "RUNNER_OS", "RUNNER_ARCH", "ImageVersion")]
+    if not all(platform):
+        raise ValueError("Missing platform identity")
+    sdk = {k: v for k, v in os.environ.items() if k.upper().startswith((
+        "WINDOWSSDK", "VCTOOLS", "VCINSTALLDIR", "VSINSTALLDIR", "INCLUDE", "LIBPATH",
+        "CXX", "LDFLAGS", "RUSTUP_TOOLCHAIN", "KSCRIPT_TEST_"))}
+    inputs = json.dumps([platform, sdk, profile, recipe_key], sort_keys=True).encode()
+    return f"ci-x64-{profile}-" + hashlib.sha256(inputs).hexdigest()
+
+
+def receipt(path, key):
+    with path.open("rb") as stream:
+        return key + " " + hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def store_main(cache, folder, expected, key):
+    cache.mkdir()
+    path = cache / "profile.zip"
+    pack(path, folder, expected)
+    (cache / "receipt").write_text(receipt(path, key), encoding="ascii")
+
+
+def restore_main(cache, folder, expected, key):
+    path, note = cache / "profile.zip", cache / "receipt"
+    if (cache.is_symlink() or path.is_symlink() or note.is_symlink()
+            or not path.is_file() or not note.is_file() or path.stat().st_size > MAX_SIZE
+            or note.stat().st_size > 256 or note.read_text(encoding="ascii") != receipt(path, key)):
+        raise ValueError("Invalid cached profile")
+    install(path, folder, expected)
+
+
 def arm_name(command, flags):
     # Include embedded docs, fixtures and catalogue pins as well as Cargo inputs.
     # Only progress notes and site translations are outside the build.
@@ -210,7 +244,20 @@ def main(mode, profile):
     command, flags = recipe(profile, system, arch, native_ci=mode != "build-full")
     target = command[command.index("--target") + 1] if "--target" in command else ""
     folder = Path("target") / target / "release"
-    if mode in ("warm", "seed"):
+    if mode in ("main-key", "main-save", "main-restore"):
+        if system not in ("Windows", "Linux") or arch != "X64" or profile not in ("minimal", "dev"):
+            raise ValueError("Unsupported main profile")
+        cache = Path(os.environ["RUNNER_TEMP"]) / "ci-package"
+        if mode == "main-key":
+            if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != os.environ["GITHUB_SHA"]:
+                raise ValueError("Different checkout")
+            print("key=" + main_key(profile, identity(command, flags)))
+        elif mode == "main-save":
+            store_main(cache, folder, names(profile, system), os.environ["PROFILE_KEY"])
+        else:
+            restore_main(cache, folder, names(profile, system), os.environ["PROFILE_KEY"])
+            print("hit=true")
+    elif mode in ("warm", "seed"):
         if (system, arch, profile) != ("Linux", "ARM64", "dev"):
             raise ValueError("Expected Linux ARM64 developer build")
         name = arm_name(command, flags)

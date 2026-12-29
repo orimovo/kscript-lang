@@ -79,8 +79,31 @@ jobs:
         with:
           mode: restore
           profile: ${{ matrix.profile }}
+      # Manual main CI has no PR source. Cache only its own test binaries.
+      - id: main-key
+        if: >-
+          !inputs.candidate && !inputs.restore && github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' &&
+          runner.arch == 'X64' && (matrix.profile == 'dev' || matrix.profile == 'minimal')
+        continue-on-error: true
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py main-key ${{ matrix.profile }} >> "$GITHUB_OUTPUT"
+      - id: main-cache
+        if: steps.main-key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with: &main-profile
+          key: ${{ steps.main-key.outputs.key }}
+          path: ${{ runner.temp }}/ci-package
+      - id: main-hit
+        if: steps.main-cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        shell: bash
+        env: &main-key
+          PROFILE_KEY: ${{ steps.main-key.outputs.key }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py main-restore ${{ matrix.profile }} >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.profile.outputs.hit != 'true'
+        if: steps.profile.outputs.hit != 'true' && steps.main-hit.outputs.hit != 'true'
         with:
           cache-bin: 'false'
           # A cache for each build. The developer tools keep the key both had.
@@ -89,7 +112,8 @@ jobs:
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - if: steps.profile.outputs.hit != 'true' && (matrix.profile != 'dev' || !inputs.candidate)
+      - id: local-build
+        if: steps.profile.outputs.hit != 'true' && steps.main-hit.outputs.hit != 'true' && (matrix.profile != 'dev' || !inputs.candidate)
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ matrix.profile }}
       - name: Rehearse unsigned production preview
         if: matrix.profile == 'minimal'
@@ -135,6 +159,16 @@ jobs:
             target/release/kscript-css${{ runner.os == 'Windows' && '.exe' || '' }}
           if-no-files-found: error
           retention-days: 3
+      # Publish the required run artifacts before saving an optional cache.
+      - id: pack-main
+        if: steps.main-key.outputs.key != '' && steps.local-build.outcome == 'success'
+        continue-on-error: true
+        env: *main-key
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py main-save ${{ matrix.profile }}
+      - if: steps.pack-main.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with: *main-profile
 
   # Compile the ordinary Linux CLI at the same time as its static installer.
   package-linux-minimal:
