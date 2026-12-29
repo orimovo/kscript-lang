@@ -27,8 +27,9 @@ runs:
         preflight: ${{ inputs.mode }}
         preflight-early: true
         preflight-merged: ${{ inputs.mode == 'restore' && runner.environment == 'github-hosted' }}
+        preflight-single-parent: true
         preflight-key: ${{ steps.identity.outputs.key }}
-        preflight-noninputs: progress site tests
+        preflight-noninputs: progress site tests PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
         preflight-path: target/preflight-${{ inputs.profile }}.zip
         preflight-exclude: site/locales
     - if: inputs.mode == 'restore' && steps.transfer.outputs.preflight-hit == 'true'
