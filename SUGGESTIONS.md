@@ -31,15 +31,7 @@ Raw captures for the experiments below are retired from the tree; see the [evide
 
 ## 1. Write interpolated values into one bounded string
 
-**Implemented on 15 December 2026.** [Change 1d3d6d0](https://github.com/orimovo/kscript-lang/commit/1d3d6d0bdc98ddb79fb535d11acf6d0159d0079c) extends the trial to every value kind and reserves a small initial buffer. [The renderer](src/values.rs) tracks the size of each value separately while writing into the combined string. It finishes validating the current operand even if the result is full. This preserves which error the caller sees. Ordinary interpolation performs no HTML escaping.
-
-The release comparison against `c6265a5` measured elapsed reductions of 48.2% for warm VM runs and 49.3% for native processes. [Raw pairs and allocation counters](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-15/formatter-pairs.json) include the mixed-type fixture. Recompute with `python3 -B evidence/2026-12-15/check_release.py`. The [regression tests](tests/interpolation.rs) cover both execution paths. Repeat the performance measurements on Windows and macOS.
-
-**Follow-up at `3bfb5c0`.** Sharing immutable text reduced memory use for large repeated values. The first trial slowed simple native interpolation by 32.8% relative to `7fafa49`. After improving the join buffer, the remaining regression was 6.2% on that case. Track it separately from the original formatter speedup. Run `python3 -B evidence/2026-12-15/check_scalar.py` to verify the paired measurements.
-
-**0.1.3 measurement.** The standard Linux build passed the interpolation and mixed-formatting limits. The optional static Linux experiment missed both VM limits in two runs. A follow-up uses short fixed-width byte copies, writes short decimal integers directly, shares immutable values, and keeps one cleared allocation of at most 128 bytes per thread. The [join tests](tests/interpolation.rs) cover aliasing, Unicode and spill behaviour. The paired comparisons brought both below their ceilings. The Linux CI jobs check the GNU and static configurations separately.
-
-The original isolated trial (−31.4% VM, −33.4% standalone over 30 pairs) is in git history at [624c124](https://github.com/orimovo/kscript-lang/tree/624c124/evidence/2026-12-15).
+**Implemented** 15 December 2026 ([change](https://github.com/orimovo/kscript-lang/commit/1d3d6d0bdc98ddb79fb535d11acf6d0159d0079c), [renderer](src/values.rs), [tests](tests/interpolation.rs)). Each value's size is tracked separately and the current operand is validated even when the result is full, so the caller sees the same error. No HTML escaping. Against `c6265a5`, elapsed time fell 48.2% (warm VM) and 49.3% (native) ([raw pairs](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-15/formatter-pairs.json), `python3 -B evidence/2026-12-15/check_release.py`). Sharing immutable text at `3bfb5c0` cut memory but left simple native interpolation 6.2% slower than `7fafa49` (first 32.8%); track it apart from the speedup (`check_scalar.py`). In 0.1.3 the static Linux VM limits were missed, then met with short byte copies, direct small integers and one kept allocation of at most 128 bytes per thread; CI checks GNU and static separately. The original isolated trial (−31.4% VM, −33.4% standalone over 30 pairs) is at [624c124](https://github.com/orimovo/kscript-lang/tree/624c124/evidence/2026-12-15). Repeat the measurements on Windows and macOS.
 
 ## 2. Reuse prepared PostgreSQL statements per physical connection
 
@@ -84,64 +76,23 @@ Define cancellation at the host interface. Preserve cancellation before work sta
 
 ## 6. Abort on panic in the production CLI
 
-**Status:** Implemented.
-
-| Question | Result |
-| --- | --- |
-| Hypothesis | Unwind tables are 8% of the CLI and the speed cost of `opt-level = "z"` is avoidable |
-| Measured | `panic = "abort"`: 2,093,768 → 1,923,880 bytes, VM geomean 0.95, worst 1.01 |
-| Rejected | `z`: −106 KB but VM 1.1–3.1× slower. Dependencies at `z`: no saving |
-| Limit | A panic kills the whole process. HTTP requests per second unmeasured (Linux only) |
-| Reproduce | [opt_compare.py](benchmarks/build/opt_compare.py), [evidence](evidence/2026-12-17/opt-level-panic.json) |
+**Implemented.** `panic = "abort"`: 2,093,768 → 1,923,880 bytes, VM geomean 0.95, worst 1.01. Rejected: `opt-level = "z"` (−106 KB, VM 1.1–3.1× slower), dependencies at `z` (no saving). Limit: a panic kills the whole process; HTTP requests per second unmeasured (Linux only). Reproduce: [opt_compare.py](benchmarks/build/opt_compare.py), [evidence](evidence/2026-12-17/opt-level-panic.json).
 
 ## 7. Prune unreachable library functions from fast images
 
-**Status:** Implemented.
-
-| Question | Result |
-| --- | --- |
-| Problem | The developer fast image encoded every body of every imported module. 400 unused functions add 256,512 bytes |
-| Native builds | `rustc` removes the functions. Since 23 December the emitter also leaves out host modules only they use: issues app −27,136 bytes on x64 musl |
-| Change | [prune.rs](src/prune.rs) keeps the bodies and argument layouts reachable from the entry before the image is emitted |
-| Result | 400 unused functions: image 1,039,296 → 793,056 bytes, median peak RSS 2,179,072 → 1,867,776 (macOS arm64) |
-| Limits | Unused strings and rules stay. `kscript run` is unchanged. The issues app was not re-measured |
-| Reproduce | [Test](tests/fast_build.rs): `cargo test --features fast-build --test it fast_build::`. [Measurement](docs/performance.md#unused-library-functions-in-applications) |
+**Implemented** ([prune.rs](src/prune.rs)): only bodies and argument layouts reachable from the entry go into a fast image. 400 unused functions: image 1,039,296 → 793,056 bytes, median peak RSS 2,179,072 → 1,867,776 (macOS arm64). Native builds: `rustc` removes the functions, and since 23 December the emitter leaves out host modules only they use (issues app −27,136 bytes, x64 musl). Limits: unused strings and rules stay, `kscript run` is unchanged, the issues app was not re-measured. Reproduce: `cargo test --features fast-build --test it fast_build::`, [measurement](docs/performance.md#unused-library-functions-in-applications).
 
 ## 8. Entropy-code the runtime sources embedded for native builds
 
-**Status:** Implemented.
-
-| Question | Result |
-| --- | --- |
-| Problem | The CLI embeds 131,815 bytes of Rust runtime source for `kscript build`. The old byte-oriented packer stored it in 64,826 bytes. Every new runtime feature (F21b regex) paid for its code twice |
-| Change | [build.rs](build.rs) drops whole-line comments and blank lines, then [pack_codec.rs](src/pack_codec.rs) stores one stream with longest-match copies and canonical Huffman codes. The compiler decodes it only when it builds a native program |
-| Result | 29,096 bytes. CLI −28,864 (musl, `rust-lld`, main `48ea1b7`). Source growth now costs about 22% instead of about 49% |
-| Limits | Decoding is bit by bit, so it adds a few milliseconds only to `kscript build`. No VM change |
-| Reproduce | Build with and without the commit, compare `target/.../out/runtime.pack` and the CLI |
+**Implemented.** [build.rs](build.rs) drops whole-line comments and blank lines; [pack_codec.rs](src/pack_codec.rs) stores one stream with longest-match copies and canonical Huffman codes. 131,815 bytes of source now take 29,096 (was 64,826), CLI −28,864 (musl, `rust-lld`, main `48ea1b7`); source growth costs about 22% instead of 49%. Decoding adds a few milliseconds to `kscript build` only. Reproduce: build with and without the commit, compare `target/.../out/runtime.pack` and the CLI.
 
 ## 9. Drop unwind tables and duplicate map sorts
 
-**Status:** Implemented.
-
-| Question | Result |
-| --- | --- |
-| Problem | Two costs that did no work: unwind tables in a build that aborts, and one stable sort per `collect` into a `BTreeMap` |
-| Result | musl CLI 2,966,296 → 2,675,400 bytes in CI. No workload slower or heavier |
-| Limits | The tables go only from musl release builds. Next candidates: packed relocations after a Rust upgrade (−114,880), identical code folding (−64,928) |
-| Reproduce | [Measurements and rejected options](docs/performance.md#trimming-the-cli-without-slowing-it) |
+**Implemented.** musl CLI 2,966,296 → 2,675,400 bytes in CI, no workload slower or heavier. Tables are dropped from musl release builds only. Next candidates: packed relocations after a Rust upgrade (−114,880), identical code folding (−64,928). [Measurements and rejected options](docs/performance.md#trimming-the-cli-without-slowing-it).
 
 ## 10. Do no work that a small request does not need
 
-**Status:** Implemented.
-
-| Question | Result |
-| --- | --- |
-| Problem | "starter fast / request health" went from 201,608 to about 224,000 instructions. [Measured](evidence/2026-12-24/request-instructions.json): #267 added 17,805, #259 with #266 added 7,613, everything since stays between 221,602 and 224,820 |
-| Cause | Each read of a request cleared 8,192 bytes, and the second read only learns that nothing is left. Closing cleared 4,096 more. On x86-64 `memset` counted 20,550 instructions for each request |
-| Result | x86-64: health −17.3%, page −10.2%, html −11.0%, template −5.4%, json −14.0%. arm64: health −7.9%, page −4.9%, html −5.5%, template −2.8%, json −6.6%. The program grew by 136 bytes on x86-64 |
-| Limits | Clearing 20 KB is fast, so the counted instructions fall more than the time does. Three measurements of processor time on arm64 showed no clear difference |
-| Next | The baseline can go down to the figures of CI run 51678173691. Reading a short text checks its UTF-8 each time (about 5,600), which needs another way to store it |
-| Reproduce | [Commands, steps and what did not help](progress/2026-12-24-request-instructions.md) |
+**Implemented.** "starter fast / request health" had risen from 201,608 to about 224,000 instructions ([measured](evidence/2026-12-24/request-instructions.json)), mostly buffers cleared on each read and close. x86-64 now: health −17.3%, page −10.2%, html −11.0%, template −5.4%, json −14.0%; arm64 −2.8% to −7.9%; program +136 bytes on x86-64. Processor time on arm64 showed no clear difference. Next: lower the baseline to CI run 51678173691's figures; re-checking a short text's UTF-8 on each read (about 5,600 instructions) needs another storage. [Commands and what did not help](progress/2026-12-24-request-instructions.md).
 
 ## How to decide whether Rust beats the competition
 
