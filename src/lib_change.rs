@@ -50,6 +50,14 @@ struct Ready {
     was: Option<Value>,
 }
 
+/// Refuses anything at `path` but a real folder or nothing.
+fn no_link(path: &Path) -> Result<()> {
+    match missing(path) || regular(path)?.is_dir() {
+        true => Ok(()),
+        false => Err(denied()),
+    }
+}
+
 /// Where a package of the project goes: a web starter has its copies beside
 /// kscript.json, everything else is in `libraries/`.
 fn home(id: &str, dep: Option<&Dependency>) -> String {
@@ -320,9 +328,18 @@ impl Change {
             let plan: Value =
                 serde_json::from_str(&read(&path, &mut (1024 * 1024))?).unwrap_or_default();
             let app = Package::load(self.root.clone(), None, PathBuf::new())?;
-            for item in plan.as_array().into_iter().flatten() {
+            let items = plan.as_array().into_iter().flatten().map(|item| {
                 let id = item["id"].as_str().filter(|id| identity(id));
-                let id = id.ok_or_else(denied)?;
+                Ok((id.ok_or_else(denied)?, item))
+            });
+            let items: Vec<_> = items.collect::<Result<_>>()?;
+            // All of them, before the first one moves.
+            no_link(&self.work.join("old"))?;
+            no_link(&self.work.join("new"))?;
+            for (id, _) in &items {
+                no_link(&self.old(id))?;
+            }
+            for (id, item) in items {
                 let dep = app.dependencies.get(id);
                 let (at, old) = (home(id, dep), self.old(id));
                 let place = self.root.join(&at);
