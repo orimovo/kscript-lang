@@ -31,11 +31,38 @@ Start-Sleep -Milliseconds 500
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 [void][Win.Console]::GenerateConsoleCtrlEvent(0, 0)
 $rest = $child.StandardOutput.ReadToEndAsync()
+# A second event once the file that a test names is there.
+if ($env:CTRL_C_AGAIN) {
+  $again = Join-Path $env:CTRL_C_FOLDER $env:CTRL_C_AGAIN
+  while (-not (Test-Path -LiteralPath $again) -and $clock.ElapsedMilliseconds -lt 4000) { Start-Sleep -Milliseconds 20 }
+  [void][Win.Console]::GenerateConsoleCtrlEvent(0, 0)
+}
 if (-not $child.WaitForExit(60000)) { $child.Kill(); $child.WaitForExit() }
 $lines = @("$($child.ExitCode)", "$($clock.ElapsedMilliseconds)", "$first")
 $lines += $rest.Result -split "`r?`n" | Where-Object { $_ -ne '' }
 Set-Content -LiteralPath (Join-Path $env:CTRL_C_FOLDER 'result.txt') -Value $lines
 "#;
+
+/// The words of a program and its flags, as one line that Windows splits.
+fn arguments(words: &str, flags: &[&std::ffi::OsStr]) -> String {
+    let flags = flags
+        .iter()
+        .map(|f| format!(" \"{}\"", f.to_string_lossy()));
+    format!("{words}{}", flags.collect::<String>())
+}
+
+/// Ignores Ctrl+C, says it started, and nine seconds later that it lived on.
+#[cfg(feature = "host")]
+const STUBBORN: &str = r#"extern "system" {
+    fn SetConsoleCtrlHandler(handler: usize, add: i32) -> i32;
+}
+fn main() {
+    unsafe { SetConsoleCtrlHandler(0, 1) };
+    let file = std::env::args().nth(1).unwrap();
+    std::fs::write(format!("{file}.started"), "").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(9));
+    std::fs::write(format!("{file}.lived"), "").unwrap();
+}"#;
 
 struct Folder(PathBuf);
 
@@ -67,7 +94,17 @@ impl Folder {
     }
 
     /// Exit code, milliseconds from Ctrl+C and the lines that were printed.
-    fn stopped(&self, (program, words): &(PathBuf, &str)) -> (i64, u64, Vec<String>) {
+    fn stopped(&self, way: &(PathBuf, &str)) -> (i64, u64, Vec<String>) {
+        self.stopped_twice(way, "", &[])
+    }
+
+    /// The same with a second Ctrl+C once the file `again` is there.
+    fn stopped_twice(
+        &self,
+        (program, words): &(PathBuf, &str),
+        again: &str,
+        flags: &[&std::ffi::OsStr],
+    ) -> (i64, u64, Vec<String>) {
         let _ = fs::remove_file(self.0.join("result.txt"));
         let system = std::env::var_os("SystemRoot").unwrap();
         let shell = PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
@@ -81,7 +118,8 @@ impl Folder {
             .args(["-File", "helper.ps1"])
             .current_dir(&self.0)
             .env("CTRL_C_PROGRAM", program)
-            .env("CTRL_C_ARGUMENTS", words)
+            .env("CTRL_C_ARGUMENTS", arguments(words, flags))
+            .env("CTRL_C_AGAIN", again)
             .env("CTRL_C_FOLDER", &self.0)
             .creation_flags(CREATE_NEW_CONSOLE)
             .status()
@@ -154,5 +192,65 @@ fn a_finally_that_does_not_end_is_stopped_after_five_seconds() {
             "{way:?}"
         );
         assert!(took >= 4000, "{took}");
+    }
+}
+
+/// The second Ctrl+C ends the process at once, and a program that ignores the
+/// event with it.
+#[cfg(feature = "host")]
+#[test]
+fn a_second_ctrl_c_leaves_no_started_program() {
+    let folder = Folder::new(
+        "twice",
+        "import \"acme/run\" as run\ntry {\n    echo \"start\"\n    while true { }\n} \
+         finally {\n    run.start(\"late\")\n}\n",
+    );
+    let dir = &folder.0;
+    fs::write(dir.join("stubborn.rs"), STUBBORN).unwrap();
+    let helper = dir.join("stubborn.exe");
+    let made = Command::new("rustc")
+        .arg(dir.join("stubborn.rs"))
+        .arg("-o")
+        .arg(&helper)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    fs::create_dir(dir.join("run")).unwrap();
+    fs::write(
+        dir.join("run/index.kscript"),
+        "export fn start(file: string): map => hostProcess([file], 30s)\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("run/kscript.json"),
+        r#"{"schemaVersion":1,"name":"acme/run","kind":"library","version":"1.0.0",
+        "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("kscript.json"),
+        r#"{"schemaVersion":1,"dependencies":{"acme/run":{"path":"run","host":["exec"]}}}"#,
+    )
+    .unwrap();
+    let locked = Command::new(KSCRIPT)
+        .args(["lock", "main.kscript"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(locked.status.success(), "{locked:?}");
+    for way in folder.ways() {
+        let since = std::time::Instant::now();
+        let flags = ["--exec".as_ref(), helper.as_os_str()];
+        let (code, _, shown) = folder.stopped_twice(&way, "late.started", &flags);
+        assert_eq!(
+            (code, shown),
+            (130, ["start"].map(str::to_owned).to_vec()),
+            "{way:?}"
+        );
+        assert!(dir.join("late.started").exists(), "{way:?}");
+        // Longer than a program that is left would still sleep.
+        std::thread::sleep(std::time::Duration::from_secs(11).saturating_sub(since.elapsed()));
+        assert!(!dir.join("late.lived").exists(), "{way:?}");
+        fs::remove_file(dir.join("late.started")).unwrap();
     }
 }

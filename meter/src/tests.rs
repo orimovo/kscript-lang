@@ -145,3 +145,32 @@ fn every_started_program_is_ended_by_a_stop_only() {
     assert!(!one.wait().unwrap().success());
     assert!(!two.wait().unwrap().success());
 }
+
+/// As on Unix: the end of a run leaves a started program, a stop ends it, and a
+/// program that is let go of is left alone.
+#[cfg(windows)]
+#[test]
+fn a_started_program_is_ended_by_a_stop_only() {
+    use std::process::{Command, Stdio};
+    let start = || {
+        Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let (mut one, mut freed) = (start(), start());
+    let _one = crate::orphan::started(one.id());
+    drop(crate::orphan::started(freed.id()));
+    crate::orphan::end();
+    assert!(one.try_wait().unwrap().is_none());
+    crate::orphan::end_started();
+    assert!(!one.wait().unwrap().success());
+    assert!(freed.try_wait().unwrap().is_none());
+    let mut tied = start();
+    let _tie = crate::orphan::tie(tied.id());
+    crate::orphan::end();
+    assert!(!tied.wait().unwrap().success());
+    let _ = freed.kill();
+    let _ = freed.wait();
+}
