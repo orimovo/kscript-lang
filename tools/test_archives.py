@@ -84,7 +84,7 @@ class TestArchives(unittest.TestCase):
         workers = WORKFLOW.split("steps: &scurry-steps")[1].split("  scurry-coverage:")[0]
         self.assertIn("interval: ${{ runner.os == 'macOS' && '30' || '45' }}\n          fast-start: 'true'", workers)
 
-    def test_frontend_workers_overlap_their_archive_on_main(self):
+    def test_frontend_workers_match_their_archive_and_reserve_the_default_mac_producer(self):
         for suffix, system in (("", "ubuntu-24.04"), ("-macos", "macos-15"),
                                ("-windows", "windows-2022"), ("-default", "ubuntu-24.04"),
                                ("-default-macos", "macos-15"), ("-default-windows", "windows-2022")):
@@ -95,7 +95,10 @@ class TestArchives(unittest.TestCase):
                 self.assertIn(f"os: [{system}]", job)
                 self.assertIn("suite: [default]" if suffix.startswith("-default") else "suite: [host]", job)
                 self.assertIn("fail-fast: false", job)
-            self.assertNotIn("needs:", consumer)
+            if suffix == "-default-macos":
+                self.assertIn("needs: archives-default-macos", consumer)
+            else:
+                self.assertNotIn("needs:", consumer)
             self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
             self.assertIn("!cancelled() && !inputs.docs", consumer)
             if suffix:
@@ -147,19 +150,25 @@ class TestArchives(unittest.TestCase):
         self.assertIn("early_macos: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
                       "!inputs.candidate && needs.platforms.outputs.archive_match == 'true' }}", caller)
         self.assertIn("tools/ci_platforms.py --archive-match --head HEAD --branch HEAD^2", caller)
-        for pool, archive, steps in (("frontend-default-macos", "archives-default-macos", "frontend"),
-                                     ("scurry-macos", "archives-macos", "scurry")):
-            early = WORKFLOW.split(f"\n  {pool}:\n")[1].split("\n\n")[0]
-            ordered = WORKFLOW.split(f"\n  {pool}-ordered:\n")[1].split("\n\n")[0]
-            self.assertNotIn("needs:", early)
-            self.assertIn("needs: " + archive, ordered)
-            condition = re.search(r"^    if: (.+)$", early, re.M)[1]
-            self.assertIn(" && " + main, condition)
-            self.assertIn("if: " + condition.replace(main, "!" + main), ordered)
-            for key in ("strategy", "env", "runs-on", "steps"):
-                value = re.search(f"^    {key}: (.+)$", early, re.M)[1]
-                self.assertIn(key + ": " + value.replace("&", "*"), ordered)
-            self.assertIn("steps: *" + steps + "-steps", ordered)
+        default = WORKFLOW.split("\n  frontend-default-macos:\n")[1].split("\n\n")[0]
+        self.assertIn("needs: archives-default-macos", default)
+        self.assertNotIn("early_macos", default)
+        # A skipped producer must still allow archive-free test runs.
+        self.assertIn("!cancelled() && !inputs.docs && inputs.only == '' && "
+                      "contains(fromJSON(inputs.os), 'macos-15') }}", default)
+        self.assertIn("steps: *frontend-steps", default)
+        self.assertNotIn("frontend-default-macos-ordered:", WORKFLOW)
+        early = WORKFLOW.split("\n  scurry-macos:\n")[1].split("\n\n")[0]
+        ordered = WORKFLOW.split("\n  scurry-macos-ordered:\n")[1].split("\n\n")[0]
+        self.assertNotIn("needs:", early)
+        self.assertIn("needs: archives-macos", ordered)
+        condition = re.search(r"^    if: (.+)$", early, re.M)[1]
+        self.assertIn(" && " + main, condition)
+        self.assertIn("if: " + condition.replace(main, "!" + main), ordered)
+        for key in ("strategy", "env", "runs-on", "steps"):
+            value = re.search(f"^    {key}: (.+)$", early, re.M)[1]
+            self.assertIn(key + ": " + value.replace("&", "*"), ordered)
+        self.assertIn("steps: *scurry-steps", ordered)
         gate = WORKFLOW.split("\n  scurry-macos-coverage:\n")[1].split("\n\n")[0]
         self.assertIn("needs: [archives-macos, scurry-macos, scurry-macos-ordered]", gate)
         self.assertIn("if: ${{ !cancelled() && needs.archives-macos.result == 'success' }}", gate)
