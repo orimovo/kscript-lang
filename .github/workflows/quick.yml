@@ -116,6 +116,9 @@ jobs:
 
   # Every test and example of kscript-libraries main, with its service.
   library-tests:
+    permissions:
+      contents: read
+      actions: read
     needs: [touched, host, library-service]
     uses: ./.github/workflows/compatibility.yml
     with:
