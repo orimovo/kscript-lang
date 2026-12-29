@@ -293,10 +293,14 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
             false => install::install(&root, release, libraries.as_ref(), &[])?,
         };
         let done = bundle::gather(&members, global, false)?;
-        return Ok(json!({
+        let mut reply = json!({
             "package": id, "version": ver, "bundle": true, "members": done.added,
             "skipped": done.skipped, "needs": done.needs
-        }));
+        });
+        if !done.commands.is_empty() {
+            reply["commands"] = json!(done.commands);
+        }
+        return Ok(reply);
     }
     let mut installed = json!({"package":id,"version":ver,"sourceSha256":package_digest(&release.source,&release.parts),"manifestSha256":digest(&release.manifest)});
     if let Some(entries) = data["commands"].as_object()
@@ -311,6 +315,7 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
             return Err(manifest_error());
         }
         installed["commands"] = json!(entries.keys().collect::<Vec<_>>());
+        // The install gives a longer list when other packages come along.
         merge(
             &mut installed,
             install::install(Path::new("."), release, libraries.as_ref(), allow)?,

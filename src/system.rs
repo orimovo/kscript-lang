@@ -4153,7 +4153,7 @@ impl Host {
                 }
             }
         } else {
-            retry(deadline, || listener.accept())?
+            retry(deadline, || crate::process::accept(listener))?
         };
         self.admit(stream, peer, addr, delimiter, deadline, false)
     }
@@ -4374,7 +4374,7 @@ impl Host {
                 self.begin();
                 return Ok(event);
             }
-            match listener.accept() {
+            match crate::process::accept(&listener) {
                 Ok((stream, peer)) => {
                     let head = self.admit(stream, peer, addr, "\r\n\r\n", deadline, true)?;
                     return Ok(crate::sockets::http(head));

@@ -28,30 +28,17 @@ def default_durations(platform=sys.platform, *, unbatched=False):
     # Runs 52157509268, 52159805483, 52163113557. For each OS sum PASS ms
     # per name through the first frontend-default summary on each worker.
     # Average across runs and keep names averaging >= 2 s on any OS.
-    with Path(__file__).with_name("default_times.tsv").open(newline="") as table:
-        times = {row["name"]: int(row[platform]) for row in csv.DictReader(table, delimiter="\t")
-                 if int(row[platform]) > 0}
-    if platform == "darwin" and unbatched:
-        # See progress/2026-12-29-macos-push-times.md for the replay and input runs.
-        times.update({
-            "ctrl_c::a_finally_has_five_seconds_and_a_second_signal_ends_at_once": 21333,
-            "derived_types::another_file_derives_a_private_set_field_with_its_mark": 32626,
-            "generic_graph_blocks::what_the_library_builds_is_checked_against_the_wanted_type": 10186,
-            "model_filters::a_condition_takes_no_model_from_an_earlier_call": 10193,
-            "model_filters::a_variable_keeps_one_model": 20989,
-            "native_text::reductions_and_checked_remainder_match_vm": 41189,
-            "refinements::escaped_punctuation_in_classes_is_literal_and_anchors_are_places": 38884,
-            "refinements::mapping_flags_run_before_checks_on_both_backends": 28023,
-        })
-    if platform == "win32" and unbatched:
-        # Median push times differing by at least 30s from the batched estimates.
-        # See progress/2026-12-29-windows-push-times.md.
-        times.update({
-            "struct_unions::a_value_checked_as_another_struct_is_no_longer_the_member": 80007,
-            "large_values::one_operation_asks_before_it_takes_the_memory": 62144,
-            "field_rules::every_boundary_runs_the_rules": 60993,
-            "tagged_enums::implicit_checks_reject_a_map_that_only_looks_like_a_variant": 41961,
-        })
+    def read(filename):
+        with Path(__file__).with_name(filename).open(newline="") as table:
+            return {row["name"]: int(row[platform]) for row in csv.DictReader(table, delimiter="\t")
+                    if int(row[platform]) > 0}
+
+    times = read("default_times.tsv")
+    if unbatched and platform in ("linux", "darwin", "win32"):
+        # See progress/2026-12-29-native-default-workers.md for the measured
+        # Windows and Mac overrides and 2026-12-29-linux-default-workers.md
+        # for Linux. A zero leaves that platform's base estimate intact.
+        times.update(read("default_push_times.tsv"))
     return times
 
 

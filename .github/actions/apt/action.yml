@@ -15,7 +15,7 @@ runs:
         case "$PACKAGE" in valgrind|redis-server) ;; *) exit 1 ;; esac
         if ! command -v "$PACKAGE" >/dev/null; then
           version=v1
-          if [[ "$PACKAGE" == redis-server ]]; then version=v2; fi
+          if [[ "$PACKAGE" == redis-server || "$PACKAGE" == valgrind ]]; then version=v2; fi
           echo "key=apt-$version-$RUNNER_ARCH-${ImageVersion:-$(date -u +%F)}-$PACKAGE" >> "$GITHUB_OUTPUT"
         fi
     - if: steps.plan.outputs.key

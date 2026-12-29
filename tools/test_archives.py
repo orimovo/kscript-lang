@@ -144,6 +144,25 @@ class TestArchives(unittest.TestCase):
             self.assertIn("- *test-checkout\n      - *test-toolchain", worker)
         self.assertNotIn("*test-toolchain", WORKFLOW.split("\n  parallel:\n")[1].split("\n  scurry-host:")[0])
 
+    def test_windows_lint_uses_the_archive_cache_toolchain_and_both_components(self):
+        parallel = WORKFLOW.split("\n  parallel:\n")[1].split("\n  scurry-host:")[0]
+        setup = parallel.split("Swatinem/rust-cache@")[0]
+        self.assertIn("if: runner.os == 'Windows' && matrix.check == 'lint'", setup)
+        self.assertIn("WORKER: ${{ runner.environment }}", setup)
+        self.assertIn("run: bash tools/archive_toolchain.sh --lint", setup)
+        shell = Path(__file__).with_name("archive_toolchain.sh").read_text(encoding="utf-8")
+        script = 'rustup() { echo "$*"; }\n' + shell
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "rust-toolchain.toml").write_bytes(b'[toolchain]\r\nchannel = "1.95.0"\r\n')
+            out = root / "worker"
+            env = dict(os.environ, RUNNER_OS="Windows", WORKER="github-hosted", GITHUB_ENV=str(out))
+            command = subprocess.check_output(["bash", "-eo", "pipefail", "-c", script, "bash", "--lint"],
+                                              cwd=root, env=env, text=True)
+            self.assertEqual(command.strip(), "toolchain install 1.95.0 --profile minimal --no-self-update "
+                             "--component rustfmt --component clippy")
+            self.assertEqual(out.read_text().strip(), "RUSTUP_TOOLCHAIN=1.95.0")
+
     def test_mac_workers_use_one_matrix_per_archive_and_verify_the_selected_host_pool(self):
         main = "inputs.early_macos"
         caller = (Path(__file__).parents[1] / ".github/workflows/ci.yml").read_text()
@@ -237,7 +256,7 @@ class TestArchives(unittest.TestCase):
                       "&& inputs.only == '' && steps.archive.outputs.ready != 'true'", WORKFLOW)
 
     def test_extra_partitions_cover_each_default_suite_once(self):
-        for suffix, os_name, count in (("", "ubuntu-24.04", 11), ("-macos", "macos-15", 13),
+        for suffix, os_name, count in (("", "ubuntu-24.04", 11), ("-macos", "macos-15", 16),
                                        ("-windows", "windows-2022", 16)):
             self.assertIn(f"inputs.of == 4 && matrix.os == '{os_name}' && matrix.suite == 'default' && {count} ||",
                           WORKFLOW)

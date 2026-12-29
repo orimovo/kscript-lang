@@ -84,6 +84,15 @@ fn removing_it_takes_its_folder_too() {
     assert!(!project.0.join(FOLDER).exists());
 }
 
+// `lib add` writes it too, and would not take a folder that is there.
+#[test]
+fn removing_it_takes_its_licence_too() {
+    let project = Project::new("licence", None);
+    project.put(&format!("{FOLDER}/LICENSE"), "Yours to use\n");
+    assert!(project.removed().get("left").is_none());
+    assert!(!project.0.join(FOLDER).exists());
+}
+
 #[test]
 fn removing_it_leaves_and_names_a_folder_that_was_changed() {
     let project = Project::new("changed", None);

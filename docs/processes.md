@@ -102,10 +102,10 @@ No grant changes: `--exec` still decides what runs, and `timeout:` only how long
 | System | How a program is kept from the pipes of another |
 | --- | --- |
 | Linux | Each pipe is private from the moment it is made (`pipe2`) |
-| macOS | It cannot do that, so programs and providers start one after another. Each start took 16 ms at most, also when macOS then checked a new program for seconds. No start waits for a program to end |
+| macOS | It cannot do that, so programs and providers start one after another, and `serve` takes no connection while one starts. Each start took 16 ms at most, also when macOS then checked a new program for seconds. No start waits for a program to end |
 | Windows | The standard library starts one program after another (read in Rust 1.100.1, not tested) |
 
-A program with the pipe of another would keep the caller of that one waiting until its deadline. Check: `cargo test --locked --features host --bin kscript process::tests`, on macOS and Linux.
+A program with the pipe of another would keep the caller of that one waiting until its deadline, and one with a client's connection would keep that client waiting after the host closed it. Check: `cargo test --locked --features host --bin kscript process::tests`, on macOS and Linux.
 
 On the first run of a newly built program, Windows can take longer than usual to start it, probably because of an antivirus scan (not measured). Check: `cargo test --locked --all-features --test it -- process_timeout:: process::`.
 
@@ -197,6 +197,8 @@ Decided 29 December 2026 by the owner. `kscript` starts the `kscript-services` b
 | Written in another package, with a host call | `KS_GRANT` until `kscript/desktop` has the same right in `kscript.json` |
 
 A library of yours can get the same with `"handlers": true` in the application's manifest. `kscript tree --why` shows it. Without it the [older rule](language.md#function-values-and-callbacks) holds: a library that calls functions needs every right that any function value of the application uses.
+
+A package without `handlers` cannot hand a function on to a package that has them (`KS_GRANT`), as it could be yours and would run there with your rights and that package's arguments. This covers a function, also inside a list, a typed map or a record, unless it is written at that call. ⚠️ A function hidden in `any` or in an untyped `map` still passes, and so does one that a package gives back when it is asked. Trust a package with `handlers` as you trust the code it is given.
 
 **A packaged app.** `kscript build --app` puts the script's program and the window program together. The person opens the window program, and that starts the script. Nobody types a flag, so the rights come from the app.
 
