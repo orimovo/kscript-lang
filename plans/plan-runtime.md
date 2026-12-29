@@ -32,7 +32,7 @@ let estimate = estimatePoints(issue)
 
 Keep the visibility check outside the group. Roll back by restoring the two individual bindings.
 
-**Built: concurrent reads (step 11, slice 5, unreleased).** The reads of a block start together in every `host` build ([rules](../docs/security.md#reading-ahead), [executor](../src/ahead.rs)). It replaces the tests-only prototype `src/reads.rs`.
+**Built: concurrent reads (step 11, slice 5, unreleased).** The reads of a block start together in every `host` build ([rules](../docs/processes.md#reading-ahead), [executor](../src/ahead.rs)). It replaces the tests-only prototype `src/reads.rs`.
 
 | Choice | Why |
 | --- | --- |
@@ -41,7 +41,7 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 | A read is claimed, never retried | A discarded attempt cannot repeat it |
 | Calculations stay on the caller | Only `parallel-exec` joins those, and it stays experimental |
 
-**Decided 22 December (user).** Entries may do every read, concurrently in every build ([decision and slices](../docs/roadmap.md#decided-reads-in-parallel-blocks)). Slice 1: entries admit `hostRead`, `hostByteLength` and `hostServiceRead`, which sends listed provider reads only and marks them ([rules](../docs/security.md#reads-in-parallel-blocks)). Slice 4 adds `hostRedisRead` ([rules](../docs/security.md#redis-reads)).
+**Decided 22 December (user).** Entries may do every read, concurrently in every build ([decision and slices](../docs/roadmap.md#decided-reads-in-parallel-blocks)). Slice 1: entries admit `hostRead`, `hostByteLength` and `hostServiceRead`, which sends listed provider reads only and marks them ([rules](../docs/processes.md#reads-in-parallel-blocks)). Slice 4 adds `hostRedisRead` ([rules](../docs/processes.md#redis-reads)).
 
 **Decided 21 December (user).** `parallel { ... }` parses in every build and runs sequentially, keeping [one language in every profile](../docs/performance.md#one-language-in-every-profile).
 

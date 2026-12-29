@@ -17,7 +17,7 @@ Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. It has one item for ea
 | A file: `readBytes`, `writeBytes`, `replaceBytes`, `appendBytes` | [kscript/io](storage.md#pictures-and-other-bytes) |
 | An HTTP answer, a request body, a file in a form | [kscript/http and kscript/routes](http.md#files) |
 | Another server: `getBytes`, `requestBytes`, `download` | [kscript/client](http.md#files-of-other-servers) |
-| A [server socket](security.md#server-sockets), once the route asks for binary messages | kscript/socket |
+| A [server socket](processes.md#server-sockets), once the route asks for binary messages | kscript/socket |
 
 A file larger than 1 MiB is never read at once. It is read in parts, or the host moves it ([rules](security.md#files-from-outside)). See the [tests](../tests/bytes.rs).
 
@@ -134,7 +134,7 @@ echo {up: fn(s) => s->upper()}.up("hi")
 | Display and equality | `echo` prints `<function>`. JSON output and sorting reject a function with `KS_TYPE`. `==` is true for the same function with equal captures, so `f == f` and `adder(1) == adder(1)` hold |
 | Cost | Creating a value checks every captured value and counts that work against the step limit |
 
-A function that is not a value of one parameter reports `KS_ARGUMENT` as a callback. A library that calls a function value needs every host delegation that any function value in the program requires, as for block methods. `kscript/desktop`, and a package with `"handlers": true`, calls the functions of the application [with their own rights](security.md#a-librarys-own-program). The check does not follow which values reach the library, so a generic helper such as `apply(f)` fails to lock with `KS_GRANT` once the application creates any function value that uses a granted library.
+A function that is not a value of one parameter reports `KS_ARGUMENT` as a callback. A library that calls a function value needs every host delegation that any function value in the program requires, as for block methods. `kscript/desktop`, and a package with `"handlers": true`, calls the functions of the application [with their own rights](processes.md#a-librarys-own-program). The check does not follow which values reach the library, so a generic helper such as `apply(f)` fails to lock with `KS_GRANT` once the application creates any function value that uses a granted library.
 
 `terminal.askAs` of `kscript/terminal` is the one exception. It is reviewed and calls only the function you give it, so whoever calls `askAs` answers for that function: your application may use any library in it, another package only what it was given.
 
@@ -1290,7 +1290,7 @@ echo "Running on {os.name}"
 
 ## Parallel blocks
 
-`parallel { name: value, ... }` evaluates independent values and returns one record. **Its reads can run at the same time.** Entries are still evaluated in the order written, and in `host` builds the file, provider and Redis reads of later ones are started early ([limits](security.md#reading-ahead)). Calculations are not sped up: only the experimental `parallel-exec` build feature joins those, in `kscript run` ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). Use a block for two or more slow reads. For small local files it costs slightly more than it saves.
+`parallel { name: value, ... }` evaluates independent values and returns one record. **Its reads can run at the same time.** Entries are still evaluated in the order written, and in `host` builds the file, provider and Redis reads of later ones are started early ([limits](processes.md#reading-ahead)). Calculations are not sped up: only the experimental `parallel-exec` build feature joins those, in `kscript run` ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). Use a block for two or more slow reads. For small local files it costs slightly more than it saves.
 
 ```kscript
 fn heading(title: string): string => "Issue: {title}"
@@ -1310,7 +1310,7 @@ echo "{summary.heading} ({summary.estimate})"
 | Result | Each field keeps its own type. An unknown field is `KS_FIELD` |
 | Names | At least one entry, each name once (`KS_DUPLICATE`). An entry cannot read a sibling |
 | Independence | An entry that reads or assigns a `var`, writes output, uses a host operation other than a listed read, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
-| Reads | An entry may call a library that reads a file (`hostRead`, `hostReadBytes`), measures text (`hostByteLength`) or asks the service provider for a read (`hostServiceRead`: a SQL `SELECT`, or HTTP `GET` or `HEAD`) or Redis for one (`hostRedisRead`: `GET`, `EXISTS` or `PING`). The grants are those needed outside a block ([limits](security.md#reads-in-parallel-blocks)) |
+| Reads | An entry may call a library that reads a file (`hostRead`, `hostReadBytes`), measures text (`hostByteLength`) or asks the service provider for a read (`hostServiceRead`: a SQL `SELECT`, or HTTP `GET` or `HEAD`) or Redis for one (`hostRedisRead`: `GET`, `EXISTS` or `PING`). The grants are those needed outside a block ([limits](processes.md#reads-in-parallel-blocks)) |
 | Limits | All entries spend the same request budget |
 
 The check is conservative: what it cannot prove, it refuses. A callback written in place, such as `items->map(fn(x) => x + 1)`, is allowed. `parallel` is contextual: it stays an ordinary name elsewhere, and an import named `parallel` keeps its library block.

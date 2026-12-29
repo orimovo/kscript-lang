@@ -2429,22 +2429,33 @@ impl Drop for Beside {
     }
 }
 
-/// Takes `--with-docs` and `--docs-port N` out of the arguments of `serve`.
+/// Takes `--with-docs` and `--docs-port N` out of the arguments of `serve`, and
+/// gives the port of the docs when they were asked for.
 #[cfg(feature = "docs")]
-fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
+fn docs_flags(args: &mut Vec<String>) -> Result<Option<String>> {
+    // What follows `--` is the program's own, whatever it looks like.
     let own = args.iter().take_while(|arg| *arg != "--").count();
     let Some(at) = args[..own].iter().position(|arg| arg == "--with-docs") else {
         return Ok(None);
     };
     args.remove(at);
-    let mut port = "4180".to_owned();
-    if let Some(at) = args.iter().position(|arg| arg == "--docs-port") {
-        args.remove(at);
-        if at >= args.len() {
-            return Err(usage());
-        }
-        port = args.remove(at);
+    let own = own - 1;
+    let Some(at) = args[..own].iter().position(|arg| arg == "--docs-port") else {
+        return Ok(Some("4180".to_owned()));
+    };
+    if at + 1 >= own {
+        return Err(usage());
     }
+    args.remove(at);
+    Ok(Some(args.remove(at)))
+}
+
+/// Starts the docs that `serve --with-docs` asked for.
+#[cfg(feature = "docs")]
+fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
+    let Some(port) = docs_flags(args)? else {
+        return Ok(None);
+    };
     // The docs hold one end of a pipe and end when it closes, so they also
     // end when this process is killed.
     let child = this_program(false)
@@ -2630,5 +2641,30 @@ fn main() -> ExitCode {
             }
             stopped.unwrap_or(ExitCode::from(status))
         }
+    }
+}
+
+#[cfg(all(test, feature = "docs"))]
+mod docs_flags_tests {
+    #[test]
+    fn what_follows_the_separator_stays_with_the_program() {
+        let found = |given: &str| {
+            let mut args: Vec<String> = given.split(' ').map(str::to_owned).collect();
+            let port = super::docs_flags(&mut args).map_err(|_| ());
+            (port, args.join(" "))
+        };
+        let port = |port: &str| Ok(Some(port.to_owned()));
+        assert_eq!(
+            found("a --with-docs --docs-port 9 b"),
+            (port("9"), "a b".into())
+        );
+        let kept = "a -- --docs-port 7 --with-docs";
+        assert_eq!(found(kept), (Ok(None), kept.into()));
+        let own = "--with-docs a -- --docs-port 7";
+        assert_eq!(found(own), (port("4180"), "a -- --docs-port 7".into()));
+        let both = "--with-docs --docs-port 9 -- x";
+        assert_eq!(found(both), (port("9"), "-- x".into()));
+        // The separator is no port.
+        assert_eq!(found("--with-docs --docs-port -- 7").0, Err(()));
     }
 }

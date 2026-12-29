@@ -4,7 +4,7 @@ Unreleased, `host` builds. Security-relevant: a package starts a program of its 
 
 | What | Where | Rows |
 | --- | --- | --- |
-| A window that waits uses no steps and has no time limit | [rules](../docs/security.md#a-librarys-own-program) | 13-003 |
+| A window that waits uses no steps and has no time limit | [rules](../docs/processes.md#a-librarys-own-program) | 13-003 |
 | `kscript counter.kscript` finds and checks the window program | [guide](../docs/desktop.md) | 13-002, once a library release has the program |
 | Handlers save files and run programs. A database or an HTTP client beside the window | the same | 13-004, 13-005 |
 | Close, a title that follows the state, second windows, questions, errors in the window | `kscript/desktop` 0.3.0-rc.1 | 13-007, 13-009, 13-010, 13-068 |

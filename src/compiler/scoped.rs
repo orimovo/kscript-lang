@@ -2333,7 +2333,7 @@ impl Compiler<'_, '_> {
                 if known.is_empty() || known.contains(&name.as_str()) {
                     return Ok(None);
                 }
-                known.sort_unstable();
+                crate::maps::sort(&mut known);
                 known.dedup();
                 let text = format!(
                     "{model} has no ability {name}. It has: {}",
@@ -3914,7 +3914,7 @@ impl Compiler<'_, '_> {
         names.retain(|name| {
             !f.params.iter().any(|p| &p.name == name) && self.find(name).is_ok_and(|b| b.mutable)
         });
-        names.sort();
+        crate::maps::sort(&mut names);
         names.dedup();
         names
     }
