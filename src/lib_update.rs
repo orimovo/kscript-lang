@@ -8,6 +8,7 @@
 use super::super::locks::Renewal;
 use super::bundle;
 use super::change::{Change, exact, folder, missing, occupied, slug};
+use super::global::{registration, replace_all};
 use super::install::{Check, Release, conflict, declared, manifest, shares};
 use super::*;
 
@@ -70,8 +71,8 @@ pub(super) fn refused(id: &str, reason: &str) -> Value {
             "The old version stays. Add the library to a project to give it the right.",
         ),
         "command" => (
-            "The new version no longer offers a user-wide command like this one",
-            "The old version stays. Add the new one to a project.",
+            "The new version no longer offers a command like this one",
+            "The old version stays. Run kscript lib add to take the new one.",
         ),
         "changed" => (
             "The folder of this library was changed",
@@ -164,10 +165,23 @@ pub(super) fn after(mut e: Value, reply: &Value, dry: bool) -> Value {
     e
 }
 
+/// The commands that a package folder declares.
+fn command_names(folder: &Path) -> Option<Vec<String>> {
+    let text = read(&folder.join(MANIFEST), &mut 65536).ok()?;
+    let info: Value = serde_json::from_str(&text).ok()?;
+    Some(info["commands"].as_object()?.keys().cloned().collect())
+}
+
 /// Puts what the bundles brought into the reply of an update.
 pub(super) fn merge(reply: &mut Value, done: bundle::Added, dropped: Vec<Value>, dry: bool) {
     if !dry && !done.added.is_empty() {
         reply["changed"] = json!(true);
+    }
+    if !done.commands.is_empty() {
+        let had = reply["commands"].as_array().into_iter().flatten();
+        let mut all: BTreeSet<String> = had.filter_map(Value::as_str).map(str::to_owned).collect();
+        all.extend(done.commands);
+        reply["commands"] = json!(all);
     }
     // One entry for a package: that its bundle dropped it says more.
     if let Some(kept) = reply["kept"].as_array_mut() {
@@ -218,6 +232,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
     let mut added = vec![];
     let mut kept = vec![];
     let mut queue = VecDeque::new();
+    // The new registrations of those commands.
     let mut again = vec![];
     // What each folder holds.
     let mut pins: BTreeMap<&str, Value> = BTreeMap::new();
@@ -305,6 +320,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
     if !edited.is_empty() {
         return Err(changed(&edited));
     }
+    // Every form is checked here, before the first one is written.
     for info in &commands {
         let (Some(id), had) = (info["package"].as_str(), info["version"].as_str()) else {
             continue;
@@ -312,16 +328,27 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
         if !wanted(id) {
             continue;
         }
-        match Release::read(&libraries, id) {
-            Ok(release) if newer(release.version(), had) => {
-                release.compiler()?;
-                updated.push(json!({"package": id, "from": had, "to": release.version()}));
-                again.push(id);
+        let release = match Release::read(&libraries, id) {
+            Ok(release) if newer(release.version(), had) => release,
+            _ => {
+                kept.push(outcome(id, had, "current"));
+                continue;
             }
-            _ => kept.push(outcome(id, had, "current")),
+        };
+        release.compiler()?;
+        let command = info["command"].as_str().ok_or_else(manifest_error)?;
+        match registration(root, &release, command, "project")? {
+            Ok(file) => {
+                updated.push(json!({"package": id, "from": had, "to": release.version()}));
+                again.push(file);
+            }
+            Err(reason) if names.is_empty() => kept.push(outcome(id, had, reason)),
+            Err(reason) => return Err(refused(id, reason)),
         }
     }
     let mut ids: Vec<String> = vec![];
+    // The commands that the project did not have.
+    let mut commands_added = BTreeSet::new();
     // What each of them needs of the packages that the project has.
     let mut beside: Vec<(String, String)> = vec![];
     while let Some(release) = queue.pop_front() {
@@ -339,10 +366,14 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
             data["dependencies"][id] = new.declaration();
             queue.push_back(new);
         }
+        let had = app.dependencies.get(&release.id);
+        let has = had.and_then(|dep| command_names(&root.join(dep.path.as_ref()?)));
+        let has = has.unwrap_or_default();
+        let new = release.commands()?.into_iter();
+        commands_added.extend(new.filter(|name| !has.contains(name)));
         if let Some(dep) = declared(&mut data, &release.id) {
             dep["pin"] = release.declaration()["pin"].take();
         }
-        let had = app.dependencies.get(&release.id);
         change.stage(&release, false, had, pins.get(release.id.as_str()))?;
         ids.push(release.id);
     }
@@ -466,9 +497,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
                 |item| json!({"why": "right", "package": item["package"], "rights": item["needs"]}),
             )
         };
-        for id in again {
-            super::add(id, false, &[])?;
-        }
+        replace_all(&again)?;
         change.commit(&data, &omit)?;
         locks = renewal.renew(&moved, &clean, blocked);
     }
@@ -480,6 +509,9 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
     });
     if !locks.is_null() {
         reply["locks"] = locks;
+    }
+    if !commands_added.is_empty() {
+        reply["commands"] = json!(commands_added);
     }
     if !problems.is_null() {
         reply["problems"] = problems;

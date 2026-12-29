@@ -272,7 +272,7 @@ After the build above, run `python3 -B load.py --workers 4` in the same director
 | --- | --- |
 | Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed, 220 for the collection stress loop and 115 for validated types and 14 for shared text. |
 | Package overhead | Imported median divided by local median must be at most 1.30. Both execute 100,000 function calls with the same answer. This excludes module loading. |
-| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation, 115 ms for validated types and 18 ms for shared text. Each stripped file must fit in 1,100,000 bytes. The production CLI must fit in 3,000,000 bytes, a fixed budget the user approved on 21 December with a size review at step 13 before 1.0. The ceiling rose from 2,000,000 on 17 December to make room for the elegant blocks compiler features F3 to F8: main was at 1,989,448 bytes, and F7 plus F8 measured 2,013,832. It rose from 2,100,000 on 18 December so typed views and sealed types can ship in every build profile; with them the Linux x64 binary measured 2,183,896 bytes. `opt-level = "z"` would have fitted the old ceiling but slowed some VM workloads by up to three times. The user approved both raises. Review it before the next release. It rose from 2,250,000 on 19 December, approved by the user, because typed views with `<k:...>` tags and named imports together left under 500 bytes in a local build and CI had measured about 4 KB more than local. It rose from 2,350,000 on 20 December, approved by the user, because typed function values add 40,960 bytes in every profile: CI measured 2,388,696 bytes against 2,347,736 on main. 2,400,000 would have left about 11 KB for the next plan steps. |
+| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation, 115 ms for validated types and 18 ms for shared text. Each stripped file must fit in 1,100,000 bytes. The production CLI had a fixed budget of 3,000,000 bytes, approved by the user on 21 December with a size review at step 13 before 1.0. On 29 December the user approved [profile-guided optimisation](#profile-guided-production-command), which takes it over that figure: [budgets.json](../benchmarks/budgets.json) has the ceiling. The ceiling rose from 2,000,000 on 17 December to make room for the elegant blocks compiler features F3 to F8: main was at 1,989,448 bytes, and F7 plus F8 measured 2,013,832. It rose from 2,100,000 on 18 December so typed views and sealed types can ship in every build profile; with them the Linux x64 binary measured 2,183,896 bytes. `opt-level = "z"` would have fitted the old ceiling but slowed some VM workloads by up to three times. The user approved both raises. Review it before the next release. It rose from 2,250,000 on 19 December, approved by the user, because typed views with `<k:...>` tags and named imports together left under 500 bytes in a local build and CI had measured about 4 KB more than local. It rose from 2,350,000 on 20 December, approved by the user, because typed function values add 40,960 bytes in every profile: CI measured 2,388,696 bytes against 2,347,736 on main. 2,400,000 would have left about 11 KB for the next plan steps. |
 | Peak RAM | GNU time reports peak RSS for three fresh processes on both the alias and typed fixtures. Every run must fit in 12,288 KiB for the CLI or 10,240 KiB for native output. Check results on each launch. |
 | VM heap | A separate build enables `stats_alloc` for one execution after compilation. Count allocations plus reallocations, and bytes requested including positive growth. Check each fixture against its own limits, including the shop. These totals measure allocation traffic. They do not measure peak live memory. |
 
@@ -299,7 +299,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 28 December | [Programs that a stopped script started](language.md#ctrlc), after review | musl, local builds after the merge of main: CLI 3,075,640 to 3,077,432 (+1,792), a built program with a `finally` 946,344 to 949,736 (+3,392) | The time of the signal, noted by a thread, and the limit of a started program | Unchanged | None needed |
 | 29 December | [Trim: sorts that came back](../progress/2026-12-29-cli-sorts-trim.md) | glibc 3,005,288 to 2,971,824 (−33,464), musl 2,956,792 to 2,923,192 (−33,600), local builds on `7bae885` | Eight kinds of item had a standard sort of their own again. They use [`maps`](../src/maps.rs) or insert one by one | 3,005,432 to 2,971,888 | None needed |
 
-`cli_bytes` was fixed at 3,000,000 (approved by the user, 21 December). Release 0.20.0 went over it and raised it to 3,005,432. The [trim of 29 December](../progress/2026-12-29-cli-sorts-trim.md) lowered it to the measured 2,971,888. It was then 2,976,000, [with room to spare](../progress/2026-12-29-cli-bytes-headroom.md), and is 2,988,000 [for typed maps](../progress/2026-12-29-typed-maps-size.md), to be trimmed later. It went to the measured 2,942,368 ([less inlining](../progress/2026-12-29-cli-inline-trim.md)) and then 2,927,912, after merging main ([short texts](../progress/2026-12-29-short-text-reads.md)). It is back at 2,988,000, the ceiling the user had approved, [so that open feature work is not blocked](../progress/2026-12-29-cli-bytes-room.md). Trim it again later. Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+`cli_bytes` was fixed at 3,000,000 (approved by the user, 21 December). Release 0.20.0 went over it and raised it to 3,005,432. The [trim of 29 December](../progress/2026-12-29-cli-sorts-trim.md) lowered it to the measured 2,971,888. It was then 2,976,000, [with room to spare](../progress/2026-12-29-cli-bytes-headroom.md), and is 2,988,000 [for typed maps](../progress/2026-12-29-typed-maps-size.md), to be trimmed later. It went to the measured 2,942,368 ([less inlining](../progress/2026-12-29-cli-inline-trim.md)) and then 2,927,912, after merging main ([short texts](../progress/2026-12-29-short-text-reads.md)). It is back at 2,988,000, the ceiling the user had approved, [so that open feature work is not blocked](../progress/2026-12-29-cli-bytes-room.md). It is 3,220,000 since the static command is [profile-guided](#profile-guided-production-command): CI measured 3,155,832, and the rest is room for feature work, to be trimmed later. Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
 #### Less inlining in the Linux x64 production command
 
@@ -342,6 +342,26 @@ Also measured, not proposed: profile-guided optimisation trained on the programs
 | Instructions of `run types` | 383.6 M | 355.0 M (−7.5%) |
 | Instructions of `run mixed` and `run interpolate` | 69.1 M, 202.8 M | −0.6%, −0.9% |
 | Instructions of `check`, and `run` of `loop`, `aliases`, `inline` | | within +0.2% |
+
+#### Profile-guided production command
+
+29 December. The static Linux x64 production command is built by [tools/pgo.py](../tools/pgo.py): once to count what it executes, then again with those counts. The release, the CI build that rehearses it and the musl budgets job all use it. The user approved the size it costs. Other platforms and developer builds are built once.
+
+| Question | Answer |
+| --- | --- |
+| Where the profile comes from | The same job makes it, from the checked-out commit. None is committed, downloaded, cached or passed between jobs |
+| What runs while counting | `check` and `run` of the listed programs under `examples/`, without a grant, with only `HOME` (an empty temporary folder) and the profile path in the environment |
+| Tools | `llvm-profdata` of the pinned toolchain, from `rustup component add llvm-tools` |
+| Same again | Two local builds of one commit gave identical files |
+| What training does not see | `examples/bench` and `benchmarks/types`, which the timed budgets use. Their results are not from programs the build was tuned to |
+| Instrumented command | Stays in `target/pgo`. `tools/dist.py` packages `target/TARGET/release` only |
+
+| Static musl, local builds | Once | Profile-guided |
+| --- | ---: | ---: |
+| Bytes | 2,877,816 | 3,155,704 (+277,888) |
+| Median time of the nine VM cases, geometric mean, 9 rounds in turns | 1.00 | 0.80 |
+| Instructions of `run mixed`, `types`, `interpolate` | | −15%, −16%, −18% |
+| Instructions of `check types` and `check mixed` | | −25% and −20% |
 
 ### What a list of every mistake costs
 
