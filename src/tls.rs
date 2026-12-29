@@ -239,8 +239,9 @@ fn accept(listener: TcpListener, each: impl Fn(TcpStream) + Send + Sync + 'stati
     let each = Arc::new(each);
     let open = Arc::new(Mutex::new((0_usize, BTreeMap::<IpAddr, usize>::new())));
     thread::spawn(move || {
-        for client in listener.incoming() {
-            let Ok((client, peer)) = client.and_then(|client| {
+        loop {
+            let client = crate::process::accept_next(&listener);
+            let Ok((client, peer)) = client.and_then(|(client, _)| {
                 let peer = client.peer_addr()?.ip();
                 Ok((client, crate::proxy::network(peer)))
             }) else {

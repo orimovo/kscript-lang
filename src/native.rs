@@ -581,7 +581,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let process = if owns || holds("hostProcess") || SERVICE.map(holds).contains(&true) {
             include_str!("process.rs")
         } else {
-            r#"use std::path::PathBuf;
+            r#"use std::{net::{SocketAddr,TcpListener,TcpStream},path::PathBuf};
+            // This program starts none, so a connection needs no turn.
+            pub fn accept(listener: &TcpListener) -> std::io::Result<(TcpStream,SocketAddr)> {listener.accept()}
+            pub fn accept_next(listener: &TcpListener) -> std::io::Result<(TcpStream,SocketAddr)> {listener.accept()}
             pub type Programs = Vec<(String, PathBuf)>;
             pub const MAX_PROGRAMS: usize = 0;
             pub fn grant(_: &str) -> Result<PathBuf,&'static str> {Err("KS_GRANT")}
