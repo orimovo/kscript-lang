@@ -82,11 +82,20 @@ pub fn named(value: &str) -> Checked<(String, PathBuf)> {
     let name = name.filter(|name| !name.is_empty() && (split.is_none() || name.bytes().all(plain)));
     let name = name.ok_or_else(|| refused("not a name of letters, digits, `-`, `_` and `.`"))?;
     let path = found(file).map_err(refused)?;
-    if path.to_str() != Some(file) {
+    if led_elsewhere(file) {
         let real = path.display();
         crate::runtime::report(format_args!("--exec {name} runs {real}"));
     }
     Ok((name, path))
+}
+
+/// Whether PATH or a link chose the file that runs. One that was named in full
+/// and reached by no link is the one typed, however the system writes its path:
+/// Windows puts `\\?\` before a canonical one and lengthens its short names.
+fn led_elsewhere(file: &str) -> bool {
+    let typed = Path::new(file);
+    let link = |at: &Path| at.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
+    !typed.is_absolute() || typed.ancestors().any(link)
 }
 
 /// The file that runs for `file`: PATH is searched and links are followed once,

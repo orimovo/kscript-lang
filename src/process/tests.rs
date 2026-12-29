@@ -481,3 +481,24 @@ fn a_name_is_found_on_path_and_a_link_is_followed_once() {
         assert!(named(refused).is_err(), "{refused}");
     }
 }
+
+/// A run says which file `--exec` starts only when PATH or a link chose it.
+#[test]
+fn only_path_or_a_link_choose_another_file() {
+    let dir = std::env::temp_dir().join(format!("ks-led-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The system's own folder for such files can be behind a link, as on macOS.
+    #[cfg(unix)]
+    let dir = dir.canonicalize().unwrap();
+    let file = dir.join("tool");
+    std::fs::write(&file, "").unwrap();
+    assert!(!led_elsewhere(file.to_str().unwrap()));
+    assert!(led_elsewhere("tool"));
+    #[cfg(unix)]
+    {
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(led_elsewhere(link.to_str().unwrap()));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
