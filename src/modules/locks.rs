@@ -31,6 +31,8 @@ pub(crate) struct Reached {
     /// The record of each package file.
     files: Files,
     names: Names,
+    /// The rights that the signed list adds to each package, in words.
+    listed: BTreeMap<String, String>,
 }
 
 #[cfg(feature = "ide")]
@@ -100,6 +102,12 @@ impl Reached {
             if let Some(parts) = manifest.get("parts") {
                 file["parts"] = parts.clone();
             }
+            if let Some(rights) = manifest["listedRights"].as_array() {
+                let rights: Vec<_> = rights.iter().filter_map(Value::as_str).collect();
+                file["listed"] = json!(listed(&rights));
+                let name = manifest["name"].as_str().unwrap_or_default();
+                found.listed.insert(name.to_owned(), rights.join(", "));
+            }
             found
                 .names
                 .extend(manifest["name"].as_str().map(str::to_owned));
@@ -114,7 +122,26 @@ impl Reached {
         self.manifest = self.manifest.take().or(other.manifest);
         self.files.extend(other.files);
         self.names.extend(other.names);
+        self.listed.extend(other.listed);
     }
+}
+
+/// What a lock holds of the rights that the signed list adds to a package: the
+/// SHA-256 of their names in order, with a comma between them.
+fn listed(rights: &[&str]) -> String {
+    digest(&rights.join(","))
+}
+
+/// Whether two records of a file differ in the listed rights alone.
+fn rights_alone(held: &Value, file: &Value) -> bool {
+    let without = |record: &Value| {
+        let mut record = record.clone();
+        if let Some(fields) = record.as_object_mut() {
+            fields.remove("listed");
+        }
+        record
+    };
+    held["listed"] != file["listed"] && without(held) == without(file)
 }
 
 #[derive(Default)]
@@ -243,8 +270,15 @@ fn refresh(project: &Project, dev: bool, found: &Reached) -> Result<()> {
             .map(str::to_owned)
             .collect();
         lock.dev = dev;
+        let changed: Names = (found.files.iter())
+            .filter(|(path, file)| {
+                let held = lock.files.get(*path);
+                held.is_some_and(|held| held["listed"] != file["listed"])
+            })
+            .filter_map(|(_, file)| file["name"].as_str().map(str::to_owned))
+            .collect();
         lock.take(&project.root, found);
-        (before != Some(lock.text())).then_some((lock, lost))
+        (before != Some(lock.text())).then_some((lock, lost, changed))
     };
     let old = stored(&path, dev)?;
     // A project that loads no package needs no lock of its own accord.
@@ -253,16 +287,26 @@ fn refresh(project: &Project, dev: bool, found: &Reached) -> Result<()> {
     }
     // Read again, now that nobody else writes.
     let _turn = turn(&project.root);
-    let Some((lock, lost)) = merged(stored(&path, dev)?) else {
+    let Some((lock, lost, changed)) = merged(stored(&path, dev)?) else {
         return Ok(());
     };
     // Nothing here rests on the lock, so a read-only checkout runs.
-    if lock.write(&path).is_ok() && !lost.is_empty() {
+    if lock.write(&path).is_err() {
+        return Ok(());
+    }
+    if !lost.is_empty() {
         let _ = writeln!(
             std::io::stderr(),
             "kscript: {} now holds other contents of {}",
             file_name(dev),
             lost.join(", ")
+        );
+    }
+    for name in changed {
+        let rights = found.listed.get(&name).map_or("nothing", String::as_str);
+        let _ = writeln!(
+            std::io::stderr(),
+            "kscript: the signed list now gives {name} {rights}"
         );
     }
     Ok(())
@@ -337,6 +381,20 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode) -> Result<()> {
     // Name the first package file that differs, so the fix is clear.
     for (path, file) in &found.files {
         if lock.files.get(path) != Some(file) {
+            if lock
+                .files
+                .get(path)
+                .is_some_and(|held| rights_alone(held, file))
+            {
+                let mut e = drift(dev, &command, Some((path, "rights-changed")));
+                let name = file["name"].as_str().unwrap_or_default();
+                let now = found.listed.get(name).map_or("nothing", String::as_str);
+                e["help"] = json!(format!(
+                    "The signed list of this kscript gives {name} {now}, not what the lock \
+                     holds. Review it, then run {command}"
+                ));
+                return Err(e);
+            }
             let known = lock.files.values().any(|held| held["name"] == file["name"]);
             let fix = if known {
                 "package-changed"
@@ -605,5 +663,16 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
             detail[key] = json!(true);
         }
     }
+    // Those that no line of kscript.json gives: the signed list does.
+    if let Some(listed) = manifest.get("listedRights") {
+        detail["listedRights"] = listed.clone();
+    }
     Ok(detail)
+}
+
+#[test]
+fn the_listed_rights_have_one_text() {
+    // SHA-256 of `service,write`.
+    let known = "eb33bc2c021e61d82b828cf9978aa8acf11f8ebb078e7c10bd0b16099bc072f0";
+    assert_eq!(listed(&["service", "write"]), known);
 }

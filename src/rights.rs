@@ -175,6 +175,21 @@ fn installed() -> Option<&'static List> {
     LIST.get_or_init(load).as_ref()
 }
 
+/// A list of one package, as a signed one would give these bytes. It is kept
+/// for the rest of the test run.
+#[cfg(test)]
+pub(crate) fn one(name: &str, files: &[(&str, &str)], rights: &[&'static str]) -> &'static List {
+    let files = files
+        .iter()
+        .map(|(path, text)| ((*path).to_owned(), crate::modules::digest(text)));
+    let entry = Entry {
+        version: "1.0.0".into(),
+        files: files.collect(),
+        rights: rights.to_vec(),
+    };
+    Box::leak(Box::new(List::from([(name.to_owned(), entry)])))
+}
+
 #[cfg(test)]
 thread_local! {
     /// The list that a test of the compiler puts in the place of the installed one.
