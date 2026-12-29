@@ -22,15 +22,15 @@ def script(path, text):
     path.chmod(0o700)
 
 
-def check(work, name, wget, downgrade, installs, asked, says=""):
+def check(work, name, wget, downgrade, installs, asked, says="", env={}, **plan):
     tools, mark = work / name, work / (name + "-installed")
     tools.mkdir()
     for tool in TOOLS:
         (tools / tool).symlink_to(shutil.which(tool))
     wget(tools / "wget")
     command = ["/bin/sh", str(ROOT / "install.sh"), "--production", "--root", str(work / "home")]
-    plan = {"command": command, "folder": str(work / "files"), "downgrade": downgrade,
-            "env": {"KSCRIPT_TEST_MARK": str(mark), "PATH": str(tools)}}
+    plan |= {"command": command, "folder": str(work / "files"), "downgrade": downgrade,
+             "env": {"KSCRIPT_TEST_MARK": str(mark), "PATH": str(tools), **env}}
     done = subprocess.run([sys.executable, "-B", ROOT / "tests/support/releases.py", json.dumps(plan)],
                           check=True, capture_output=True, timeout=90)
     seen = json.loads(done.stdout)
@@ -55,24 +55,30 @@ def main():
             sums += f"{digest}  {name}\n"
         (files / "SHA256SUMS").write_text(sums)
 
-        def wrapped(option):
+        def wrapped(before, option):
             def make(path):
                 script(path, f'#!/bin/sh\n[ "$1" != --version ] || exec "{wget2}" --version\n'
-                             f'exec "{wget2}" "$@" {option}\n')
+                             f'{before}exec "{wget2}" "$@" --ca-certificate="$CURL_CA_BUNDLE" {option}\n')
             return make
 
-        # The stand-in host is reached as a proxy, which the installer turns off
-        # for Wget2. This turns it on again and keeps every other option.
-        proxied = wrapped("--proxy=on")
+        # The stand-in host is reached as a proxy, which the installer does not
+        # have with Wget2. This gives it to Wget2 alone and keeps its options.
+        proxied = wrapped('export https_proxy="$KSCRIPT_TEST_PROXY"\n', "--proxy=on")
         # Bound to loopback, a direct connection cannot leave the machine, and
         # the stand-in would still hear one made through the proxy.
-        kept = wrapped("--bind-address=127.0.0.1")
+        kept = wrapped("", "--bind-address=127.0.0.1")
+        names = ("https_proxy", "http_proxy", "HTTPS_PROXY", "HTTP_PROXY")
+        unset = dict.fromkeys(names)
 
-        check(work, "wget2", proxied, False, True, lambda paths: len(paths) >= 4)
+        check(work, "wget2", proxied, False, True, lambda paths: len(paths) >= 4, env=unset)
         check(work, "wget2-to-plain-http", proxied, True, False,
-              lambda paths: paths == ["SHA256SUMS"], "Could not download SHA256SUMS")
+              lambda paths: paths == ["SHA256SUMS"], "Could not download SHA256SUMS", env=unset)
+        # A proxy that only the start file of Wget2 names.
         check(work, "wget2-uses-no-proxy", kept, False, False, lambda paths: paths == [],
-              "no proxy is used")
+              "Could not download SHA256SUMS", env=unset, rc_proxy=True)
+        for name in names:
+            check(work, f"wget2-refuses-{name}", lambda path: path.symlink_to(wget2), False, False,
+                  lambda paths: paths == [], "Install curl", env={**unset, name: "http://127.0.0.1:1"})
         check(work, "busybox", lambda path: path.symlink_to(busybox), False, False,
               lambda paths: paths == [], "cannot keep a download on HTTPS")
 

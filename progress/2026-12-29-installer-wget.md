@@ -25,4 +25,13 @@ It had no test. `tests/installer/powershell.py` now runs it against redirecting 
 
 It passes with `pwsh` 7.4.6 on Linux. `package-x64` runs it with Windows PowerShell on Windows.
 
+## A proxy with Wget2, later the same day
+
+| | |
+| --- | --- |
+| A proxy variable is set | The installer stops and asks for curl. Before, it connected without the proxy and said nothing |
+| A proxy in `wget2rc` | Was still used, `--no-proxy` or not. The installer now passes `--no-config` |
+
+`python3 -B tests/installer/wget.py` covers both: each of the four variables, and a proxy that only the start file names.
+
 Not covered: macOS, Wget2 versions other than 2.1.0, and the developer downloads of `install.ps1`.
