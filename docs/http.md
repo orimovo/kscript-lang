@@ -718,4 +718,4 @@ For full control, call `http.receive()` and `http.respond(request, status, body)
 | Order | Host limits, `OPTIONS` of other sites, the check of other sites, guards from the outside in, `->can`, the body, the handler, `after` from the inside out |
 | Other sites | They cannot read or change anything unless `corsOrigins` names them |
 
-See [serving HTTP](security.md#serving-http), [server sockets](security.md#server-sockets) and [sign-in](auth.md).
+See [serving HTTP](security.md#serving-http), [server sockets](processes.md#server-sockets) and [sign-in](auth.md).

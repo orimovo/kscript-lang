@@ -310,4 +310,4 @@ See [routes and guards](http.md#guards-and-groups). A guard does not replace the
 | Not provided | Two-factor codes, roles |
 | Logs | Keep passwords, tokens and cookies out |
 
-More: [OpenID Connect boundaries](security.md#signing-in-with-openid-connect).
+More: [OpenID Connect boundaries](processes.md#signing-in-with-openid-connect).

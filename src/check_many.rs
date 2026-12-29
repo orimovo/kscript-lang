@@ -19,7 +19,7 @@ fn scripts(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> 
         .map_err(unread)?
         .collect::<std::io::Result<_>>()
         .map_err(unread)?;
-    entries.sort_by_key(fs::DirEntry::file_name);
+    crate::maps::arrange(&mut entries, &mut |a, b| a.file_name().cmp(&b.file_name()));
     for entry in entries {
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -76,7 +76,8 @@ pub(crate) fn targets(args: &mut Vec<String>) -> Result<Option<Vec<String>>> {
         }
     }
     // A program first: what it reaches is checked as part of it.
-    files.sort_by_key(|file| file.file_name().is_none_or(|name| name != "main.kscript"));
+    let other = |file: &PathBuf| file.file_name().is_none_or(|name| name != "main.kscript");
+    crate::maps::arrange(&mut files, &mut |a, b| other(a).cmp(&other(b)));
     let files: Vec<String> = files
         .into_iter()
         .filter_map(|file| file.to_str().map(str::to_owned))

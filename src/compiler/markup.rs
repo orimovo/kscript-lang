@@ -345,7 +345,7 @@ impl Compiler<'_, '_> {
                 .keys()
                 .filter_map(|k| k.strip_prefix(&*start))
                 .collect();
-            known.sort_unstable();
+            crate::maps::sort(&mut known);
             let message = format!("{name} has no action {action}. It has {}", known.join(", "));
             return Err(err("KS_NAME", self.at, &message));
         };
