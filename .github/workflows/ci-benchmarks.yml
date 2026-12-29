@@ -29,7 +29,8 @@ jobs:
       matrix:
         target: [host, x86_64-unknown-linux-musl]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # The musl command is built twice (tools/pgo.py).
+    timeout-minutes: 10
     env:
       # Measured as the release builds it (docs/performance.md).
       RUSTFLAGS: -D warnings -Cllvm-args=--inlinehint-threshold=50 -Cllvm-args=--inline-threshold=20
@@ -48,6 +49,7 @@ jobs:
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
           rustup target add x86_64-unknown-linux-musl
+          rustup component add llvm-tools
           python3 -B tools/performance.py --parallel-builds --target x86_64-unknown-linux-musl
 
   # The six isolated checks start with the same compiler. Save the attempt

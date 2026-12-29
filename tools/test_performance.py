@@ -26,7 +26,7 @@ class BudgetTests(unittest.TestCase):
         from threading import Barrier
 
         for target in ([], ["--target", "x86_64-unknown-linux-musl"]):
-            for failure in (None, "--no-default-features", "stats_alloc"):
+            for failure in (None, "production", "stats_alloc"):
                 with self.subTest(target=target, failure=failure), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp) / "target"
                     self.assertFalse(root.exists())
@@ -34,15 +34,19 @@ class BudgetTests(unittest.TestCase):
                     finished = []
 
                     def build(cmd, **kwargs):
-                        self.assertEqual(kwargs, dict(cwd=perf.ROOT, check=True, timeout=150))
+                        metered = cmd[-1] == "stats_alloc"
+                        timeout = 400 if "tools/pgo.py" in cmd else 150
+                        self.assertEqual(kwargs, dict(cwd=perf.ROOT, check=True, timeout=timeout))
                         self.assertTrue(root.is_dir(), "Cargo stages meter next to its target")
                         meet.wait()
                         finished.append(cmd)
-                        if cmd[-1] == failure:
+                        if failure == ("stats_alloc" if metered else "production"):
                             raise perf.subprocess.CalledProcessError(1, cmd)
 
                     prefix = ["cargo", "build", "--locked", "--release", *target, "--target-dir"]
-                    expected = [[*prefix, root, "--no-default-features"],
+                    production = ([perf.sys.executable, "-B", "tools/pgo.py", *target, "--target-dir", root]
+                                  if target else [*prefix, root, "--no-default-features"])
+                    expected = [production,
                                 [*prefix, root / "meter", "--features", "stats_alloc"]]
                     with patch.object(perf, "ROOT", Path(tmp)), \
                             patch.object(perf.sys, "argv", ["performance.py", "--parallel-builds", *target]), \
