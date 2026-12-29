@@ -181,6 +181,9 @@ jobs:
   # The tests of kscript-libraries on this compiler, with the CLI package built. A
   # change to the language can break every library while all other jobs pass.
   libraries:
+    permissions:
+      contents: read
+      actions: read
     needs: [package-linux-dev, library-service]
     # A failed service build still leaves the package-only checks runnable.
     if: >-
