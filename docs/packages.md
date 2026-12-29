@@ -478,7 +478,7 @@ The lock names no programs. The editor reads a program in a folder of the projec
 
 ### Rights of the first-party libraries
 
-Decided 29 December 2026 by the owner. A `kscript/` library that the application names by its own path has the rights that the publisher's signed list gives it, without a line beside `"path"`. This is not released: no signed list exists yet. A release that has one carries it, with the index and its signature, in both profiles; `kscript update` and uninstall treat the three files as part of the program.
+Decided 29 December 2026 by the owner. A `kscript/` library that the application names by its own path has the rights that the publisher's signed list gives it, without a line beside `"path"`. This is not released: no signed list exists yet. A release that has one carries it, with the index and its signature, in the developer profile; `kscript update` and uninstall treat it as part of the program. The production `kscript` is built without host support, so it applies no right and reads no list, and its archive carries none. An application that was built has its rights from the build.
 
 | Rule | Detail |
 | --- | --- |

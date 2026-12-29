@@ -47,13 +47,12 @@ def archive_name(production):
 
 
 def binaries(production):
-    rights = (RIGHTS.name,) if signed_rights() else ()
     if production:
-        # A production installation has no catalogue, but checks the same list.
-        return (CLI, *((INDEX.name, SIGNATURE.name) if rights else ()), *rights)
+        return (CLI,)
     check_release_catalogue()
     # Only a signed index says which program belongs to the catalogue.
     signed = (SERVICES, INDEX.name, SIGNATURE.name) if signed_catalogue() else ()
+    rights = (RIGHTS.name,) if signed_rights() else ()
     return (CLI, FORMATTER, STYLES, VSIX, CATALOG.name, *signed, *rights)
 
 
@@ -127,6 +126,10 @@ def verify_profile(stage, production):
 
     if run(CLI, "--version").strip() != f"kscript {VERSION}".encode("ascii"):
         raise ValueError("Unexpected KScript version")
+    # The list of rights is read by a build with host support alone, which
+    # production is not, so it has no file of it to carry.
+    if production and RIGHTS.name.encode("ascii") in (stage / CLI).read_bytes():
+        raise ValueError("The production command reads the list of rights")
     info = json.loads(run(CLI, "context"))["result"]
     tools = info["toolLibraries"]
     dev = not production
@@ -199,10 +202,9 @@ def setup(bin_dir, dest, production, target=None):
     env = dict(os.environ, KSCRIPT_RELEASE_CATALOG=str(CATALOG), KSCRIPT_IDE_VSIX=str(EXTENSION), KSCRIPT_CLI=str((bin_dir / CLI).resolve()),
                KSCRIPT_FMT=str((bin_dir / FORMATTER).resolve()),
                KSCRIPT_CSS=str((bin_dir / STYLES).resolve()), KSCRIPT_VERSION=VERSION)
-    if signed_rights():
+    if not production and signed_rights():
         flags.extend(["--cfg", "signed_rights"])
-        env.update(KSCRIPT_RELEASE_INDEX=str(INDEX), KSCRIPT_RELEASE_SIGNATURE=str(SIGNATURE),
-                   KSCRIPT_RELEASE_RIGHTS=str(RIGHTS))
+        env.update(KSCRIPT_RELEASE_RIGHTS=str(RIGHTS))
     if not production and signed_catalogue():
         flags.extend(["--cfg", "signed_catalogue"])
         env.update(KSCRIPT_RELEASE_INDEX=str(INDEX), KSCRIPT_RELEASE_SIGNATURE=str(SIGNATURE))

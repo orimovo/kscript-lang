@@ -45,8 +45,8 @@ const EXTENSION: &str = "kscript-ide.vsix";
 // A signed catalogue release adds its index and signature beside it.
 const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
-// The rights of the first-party libraries, which a signed index names. Both
-// profiles carry it, production without a catalogue.
+// The rights of the first-party libraries, which a signed index names. Only the
+// developer profile reads it: production has no host support.
 const RIGHTS: &str = "kscript-rights-v1.json";
 const MARKER: &str = ".kscript-install";
 // Only a staged service replacement makes the installed service ours to remove.
@@ -549,20 +549,6 @@ fn write_catalogue(stage: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The three files that a production installation checks its rights with.
-#[cfg(production)]
-fn write_list(_stage: &Path) -> Result<()> {
-    #[cfg(signed_rights)]
-    for (name, bytes) in [
-        (INDEX, &include_bytes!(env!("KSCRIPT_RELEASE_INDEX"))[..]),
-        (SIGNATURE, include_bytes!(env!("KSCRIPT_RELEASE_SIGNATURE"))),
-        (RIGHTS, include_bytes!(env!("KSCRIPT_RELEASE_RIGHTS"))),
-    ] {
-        fs::write(_stage.join(name), bytes)?;
-    }
-    Ok(())
-}
-
 /// Windows gives no write access to the file of a running program. A scanner
 /// holds one only briefly, so this waits less than a swap does: nothing has
 /// moved yet, and the answer is to run setup again.
@@ -738,19 +724,13 @@ fn install_over(
         (Ok(old), Ok(new)) if old != new
     );
     let tag = verify(&stage)?;
-    // Production installs no catalogue. Its list of rights goes by the tag of
-    // the index, so that an older one does not take its place.
-    #[cfg(production)]
-    write_list(&stage)?;
+    // Production installs no catalogue, so there is nothing to roll back.
     if !PRODUCTION {
         check_rollback(&bin, tag.as_deref())?;
-    } else if let Ok(index) = fs::read_to_string(stage.join(INDEX)) {
-        let staged = catalogue_tag(&index).ok_or("Unexpected catalogue tag")?;
-        check_rollback(&bin, Some(&format!("catalog/{}.{}", staged.0, staged.1)))?;
     }
     // Keep an index only when the staged CLI verified it. An unverified one
     // must never become the next install's rollback baseline.
-    if tag.is_none() && !PRODUCTION {
+    if tag.is_none() {
         for name in [INDEX, SIGNATURE, RIGHTS] {
             match fs::remove_file(stage.join(name)) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
@@ -959,11 +939,7 @@ mod tests {
         );
         let files = if PRODUCTION { 2 } else { 6 };
         let signed = if checks_signatures(&bin) { 2 } else { 0 };
-        let listed = match cfg!(signed_rights) {
-            true if PRODUCTION => 3,
-            true if signed > 0 => 1,
-            _ => 0,
-        };
+        let listed = usize::from(cfg!(signed_rights) && signed > 0);
         assert_eq!(fs::read_dir(&bin)?.count(), files + signed + listed);
         assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
         assert_eq!(bin.join(STYLES).exists(), !PRODUCTION);
@@ -1046,8 +1022,7 @@ mod tests {
         fs::write(bin.join(INDEX), r#"{"tag":"catalog/45.1"}"#)?;
         fs::write(bin.join(SIGNATURE), [7; 64])?;
         install(&root.0, false)?;
-        let listed = if cfg!(signed_rights) { 3 } else { 0 };
-        assert_eq!(fs::read_dir(&bin)?.count(), 2 + listed);
+        assert_eq!(fs::read_dir(&bin)?.count(), 2);
         Ok(())
     }
 
