@@ -11,7 +11,7 @@ use crate::{
         buffers::{self, Reads},
         open::{Spelled, member_alias},
     },
-    syntax::{self, S, Stmt},
+    syntax::{self, E, S, Stmt},
     values::MAX_BYTES,
 };
 use std::{
@@ -295,6 +295,22 @@ fn entries(root: &Path) -> Option<Vec<PathBuf>> {
         }
     }
     Some(entries)
+}
+
+/// The paths that a `bootstrap` block lists.
+fn listed_paths(e: &syntax::Expr) -> impl Iterator<Item = &String> {
+    let children = match &e.kind {
+        E::Scope(target, _, children) if matches!(&target.kind, E::Name(name) if name == "bootstrap") => {
+            children.as_slice()
+        }
+        _ => &[],
+    };
+    children
+        .iter()
+        .filter_map(|child| match &child.args.first()?.value.kind {
+            E::Str(path) => Some(path),
+            _ => None,
+        })
 }
 
 /// What a file imports, by its own names.
@@ -1033,13 +1049,66 @@ impl Server {
                 }
             }
             let none = HashMap::new();
+            let bootstrap = graph.iter().any(|m| !m.listed.is_empty());
             for (edits, budget) in [(&none, &mut before), (edits, &mut after)] {
-                let graph = self.rebuild(entry, None, edits, budget, None)?.ok()?;
+                let graph = match bootstrap {
+                    true => self.reload(entry, edits, budget)?,
+                    false => self.rebuild(entry, None, edits, budget, None)?.ok()?,
+                };
                 compiler::compile(&graph).ok()?;
             }
             checked = true;
         }
         checked.then_some(())
+    }
+
+    /// `rebuild` of a program with a `bootstrap` block. The loader rewrites
+    /// that block and joins its files, so parsing each file again is not
+    /// enough: the program is loaded again over the text that is held. It has
+    /// to name the same files as before, so none that only unsaved text names
+    /// is read.
+    fn reload(
+        &self,
+        entry: &str,
+        edits: &HashMap<String, String>,
+        budget: &mut usize,
+    ) -> Option<Vec<Module>> {
+        let held = &self.workspace.roots.get(entry)?.graph;
+        let mut texts = BTreeMap::new();
+        for module in held {
+            let key = file_uri(&module.path)?;
+            let parts = &self.workspace.files.get(&key)?.parts;
+            for uri in std::iter::once(&key).chain(parts) {
+                let doc = self.snapshot(uri)?;
+                let text = edits.get(uri).unwrap_or(&doc.text);
+                *budget = budget.checked_sub(text.len())?;
+                for stmt in syntax::parse_source(text, doc.test_source).ok()? {
+                    let same = match &stmt.kind {
+                        S::Import { path, alias, .. } => {
+                            self.workspace.imported(uri, alias, path).is_some()
+                        }
+                        S::Expr(e) => listed_paths(e)
+                            .all(|path| module.listed.iter().any(|(spec, _)| spec == path)),
+                        _ => true,
+                    };
+                    if !same {
+                        return None;
+                    }
+                }
+                texts.insert(self.workspace.files.get(uri)?.path.clone(), text.clone());
+            }
+        }
+        let mut reads = Reads::of(texts);
+        let mut graph = buffers::load(&held.first()?.path, &mut reads, None).ok()?;
+        if graph.iter().any(|m| !m.members.is_empty()) {
+            graph = modules::open::rename_members(graph, None).ok()?;
+        }
+        let same = graph.len() == held.len()
+            && graph
+                .iter()
+                .zip(held)
+                .all(|(new, old)| new.path == old.path && new.imports == old.imports);
+        same.then_some(graph)
     }
 
     fn rebuild(
