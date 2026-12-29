@@ -153,6 +153,8 @@ Inside a step the compiler checks field names and values against `Book`, and `Fi
 
 A model whose key is a uuid that you give is written `id: orm.Uuid`, and `Country.Id` then links to it as it does for `orm.Id`. Its value is a uuid in small letters, and `create` needs it, since no database numbers it. This needs a `kscript/orm` that has `orm.Uuid`.
 
+A key that is a code or another text you give is `orm.Code`: `orm Country(key: "code") { code: orm.Code, name: string }` declares `Country.Id` for 1 to 191 characters, and `create` needs it. This needs a release later than 0.20.0 and `kscript/orm` 0.1.0-rc.47.
+
 ```kscript service
 import "kscript/orm" as orm
 

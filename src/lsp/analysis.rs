@@ -80,7 +80,7 @@ struct Contract<'a> {
     typed: bool,
     /// Its named blocks are components: typed fields and any methods.
     component: bool,
-    id: [Option<syntax::Refinement>; 2],
+    id: [Option<syntax::Refinement>; 3],
     selection: bool,
 }
 

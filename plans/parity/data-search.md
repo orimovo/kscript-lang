@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 129 of 131 work.
+[All areas](README.md). 130 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -133,5 +133,5 @@
 | 09-127 | Meilisearch: a search server for large sites and typos | ✅ Works |  | `kscript/search-server`: `index`, `find` with typos forgiven, filters, sort and pages, `put` and `forget`. Test: tests/search_server.py in kscript-libraries, also against the pinned Meilisearch image |  |  |
 | 09-128 | Fill, empty and check search indexes from the command line | ✅ Works |  | Written differently: for a search server a script calls `fill`, `clear` and `status`, run by `kscript run`. Test: tests/search_server.py in kscript-libraries |  |  |
 | 09-129 | Computed fields: a value worked out from a record's other fields | ✅ Works |  | A method on a composed interface, `person->full()`. JSON leaves it out until you ask: `person->toJson(PersonView, {id: person.id, full: person->full()})` (docs/language.md, Write a value as another struct) |  |  |
-| 09-130 | Relations to a model whose key is a uuid, a code or another text field | 🔨 Partly | medium | A model with `id: orm.Uuid` has its own `Country.Id`, so another links to it with `with` and a foreign key, and the program gives the key. Test: tests/storage-uuid.test.kscript in kscript-libraries, and tests/model_filters.rs | A key that is a code or another text has no `Country.Id`. Keep it in a plain field and ask with `City->where(country: france.code)` | Open: a key that is a code or another text has no ID type. |
+| 09-130 | Relations to a model whose key is a uuid, a code or another text field | ✅ Works | medium | A model with `id: orm.Uuid`, or a text key written `code: orm.Code`, has its own `Country.Id`, so another links to it with `with` and a foreign key, and the program gives the key. Test: tests/storage-uuid.test.kscript and tests/storage-code.test.kscript in kscript-libraries, and tests/model_filters.rs | A text key needs a release later than 0.20.0 and kscript/orm 0.1.0-rc.47 |  |
 | 09-131 | Check a migration plan before it runs, and say which migration and step is wrong | ✅ Works | medium | A fault in a plan names the migration and the number of its step. Test: libraries/kscript-migration/src/migration.test.kscript::testAFaultNamesTheMigrationAndTheStep in kscript-libraries |  |  |

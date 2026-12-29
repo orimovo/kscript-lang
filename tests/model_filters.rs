@@ -200,6 +200,35 @@ let city: City.Id = 1
     }
 }
 
+// A library's `Code` is the same for a key that is a text of the program's.
+#[test]
+fn a_code_key_is_an_id_of_its_model_that_is_given() {
+    let p = project();
+    p.put(
+        "orm.kscript",
+        &format!("{LIB}export type Code with [string] {{ min: 1, max: 191 }}\n"),
+    );
+    let models = "orm Country { id: orm.Code, name: string }
+orm City { id: orm.Id, country_id: Country.Id, name: string }
+let at: Country.Id = \"fr\"
+let city: City.Id = 1
+";
+    p.parity(
+        &format!("{models}echo City->where(.country_id == at)"),
+        &["{field: country_id, op: eq, value: fr}"],
+    );
+    for (call, code, at) in [
+        ("City->where(.country_id == city)", "KS_TYPE", "city"),
+        (
+            "Country->create(name: \"France\")",
+            "KS_FIELD",
+            "Country->create(name: \"France\")",
+        ),
+    ] {
+        p.refused(&format!("{models}echo {call}"), code, at);
+    }
+}
+
 // An application names steps of its own on the rows of one model. They keep
 // the model, so the library's verbs and checked conditions follow them.
 #[test]
