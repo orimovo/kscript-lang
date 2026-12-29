@@ -83,6 +83,22 @@ impl Release {
         dep.pin.is_none() || dep.pin.as_ref() == self.declaration().get("pin")
     }
 
+    /// The commands that it adds to a project. One name that `lib add` refuses
+    /// refuses the whole package.
+    pub(super) fn commands(&self) -> Result<Vec<String>> {
+        let all = self.info["commands"].as_object();
+        let Some(all) = all.filter(|all| all.values().any(Value::is_object)) else {
+            return Ok(vec![]);
+        };
+        let refused = |(name, spec): (&String, &Value)| {
+            name == "ide" || !super::valid(name) || !spec.is_object()
+        };
+        if all.iter().any(refused) {
+            return Err(of(&self.id, manifest_error()));
+        }
+        Ok(all.keys().cloned().collect())
+    }
+
     /// Whether a command of it is a developer tool. One that runs in the
     /// project is not: programs import that library as well.
     fn tool(&self) -> bool {
@@ -275,7 +291,9 @@ pub(super) fn install(
         data["dependencies"][&id] = release.declaration();
         new.push(release);
     }
+    let mut commands = BTreeSet::new();
     for release in &new {
+        commands.extend(release.commands()?);
         let place = root.join(folder(&release.id));
         if !missing(&place) {
             // A link, or a folder with a file missing, is no copy of it either.
@@ -318,6 +336,9 @@ pub(super) fn install(
     let mut reply = json!({"installed": items, "members": members, "needs": needs});
     if !allow.is_empty() {
         reply["allowed"] = json!(given);
+    }
+    if !commands.is_empty() {
+        reply["commands"] = json!(commands);
     }
     Ok(reply)
 }
@@ -716,6 +737,12 @@ pub(crate) fn remove(ids: &[String]) -> Result<Value> {
             _ => None,
         };
         let mut item = json!({"package": id, "grants": grants(dep)});
+        // `lib add` wrote the licence of a package from GitHub. No line locks it.
+        let licence = dep.published.is_some();
+        let clean = clean.map(|mut files| {
+            files.extend(licence.then(|| "LICENSE".to_owned()));
+            files
+        });
         match (place, clean) {
             (Some(place), Some(files)) => folders.push((id, place, files)),
             (Some(place), None) if !missing(&place) => item["left"] = json!(dep.path),

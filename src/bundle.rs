@@ -79,6 +79,8 @@ pub(super) struct Added {
     /// Those that are only for a project.
     pub(super) skipped: Vec<Value>,
     pub(super) needs: Vec<Value>,
+    /// The commands that they bring into a project.
+    pub(super) commands: BTreeSet<String>,
 }
 
 /// Adds the listed packages that are not there yet. Each is whole or absent;
@@ -108,6 +110,9 @@ pub(super) fn gather(ids: &[String], global: bool, dry: bool) -> Result<Added> {
                 let needs = item["needs"].as_array_mut();
                 done.needs
                     .extend(needs.map(std::mem::take).unwrap_or_default());
+                let commands = item["commands"].as_array().into_iter().flatten();
+                let names = commands.filter_map(Value::as_str).map(str::to_owned);
+                done.commands.extend(names);
                 done.added
                     .push(json!({"package": id, "version": item["version"]}));
             }

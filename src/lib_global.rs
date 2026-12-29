@@ -87,46 +87,13 @@ pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
             continue;
         }
         release.compiler()?;
-        let declares = &release.info["commands"][command];
-        let export = match id {
-            // The package declares no command: this one is part of the CLI.
-            CHROME => Some("extension"),
-            _ => declares.as_str(),
-        };
-        let Some(export) = export.filter(|_| release.parts.is_empty()) else {
-            // One that runs in a project needs that project's rights.
-            let reason = if declares.is_object() {
-                "right"
-            } else {
-                "command"
-            };
-            stays(id, Some(had), reason)?;
-            continue;
-        };
-        if id != CHROME {
-            match Handler::compile(&release.source, export) {
-                Ok(_) => {}
-                // A user-wide command has no rights, and none can be given.
-                Err(code) if matches!(code.as_str(), "KS_HOST" | "KS_GRANT") => {
-                    stays(id, Some(had), "right")?;
-                    continue;
-                }
-                Err(code) => {
-                    let mut e = crate::failure(&code);
-                    e["package"] = json!(id);
-                    return Err(e);
-                }
+        match registration(&root, &release, command, "global")? {
+            Ok(file) => {
+                updated.push(json!({"package": id, "from": had, "to": release.version()}));
+                snapshots.push(file);
             }
+            Err(reason) => stays(id, Some(had), reason)?,
         }
-        let next = json!({
-            "package": id, "version": release.version(), "command": command, "export": export,
-            "source": release.source, "sourceSha256": digest(&release.source),
-            "manifestSha256": digest(&release.manifest), "scope": "global"
-        });
-        updated.push(json!({"package": id, "from": had, "to": release.version()}));
-        let path = root.join("tools");
-        let path = path.join(format!("{}.json", tools_registry::key(command, id)));
-        snapshots.push((path, next.to_string()));
     }
     let changed = !updated.is_empty();
     if !dry {
@@ -154,10 +121,64 @@ pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
     Ok(reply)
 }
 
+/// The file that registers `command` at this release, and its new text, or why
+/// the old one stays. Nothing is written.
+pub(super) fn registration(
+    root: &Path,
+    release: &Release,
+    command: &str,
+    scope: &str,
+) -> Result<std::result::Result<(PathBuf, String), &'static str>> {
+    let id = release.id.as_str();
+    let declares = &release.info["commands"][command];
+    let export = match id {
+        // The package declares no command: this one is part of the CLI.
+        CHROME => Some("extension"),
+        _ => declares.as_str(),
+    };
+    let one = id == CHROME
+        || release.info["commands"]
+            .as_object()
+            .is_some_and(|c| c.len() == 1);
+    let Some(export) = export.filter(|_| release.parts.is_empty() && one) else {
+        // One that runs in a project needs that project's rights.
+        return Ok(Err(if declares.is_object() {
+            "right"
+        } else {
+            "command"
+        }));
+    };
+    if id != CHROME {
+        match Handler::compile(&release.source, export) {
+            Ok(_) => {}
+            // Such a command has no rights, and none can be given.
+            Err(code) if matches!(code.as_str(), "KS_HOST" | "KS_GRANT") => {
+                return Ok(Err("right"));
+            }
+            Err(code) => {
+                let mut e = crate::failure(&code);
+                e["package"] = json!(id);
+                return Err(e);
+            }
+        }
+    }
+    let next = json!({
+        "package": id, "version": release.version(), "command": command, "export": export,
+        "source": release.source, "sourceSha256": digest(&release.source),
+        "manifestSha256": digest(&release.manifest), "scope": scope
+    });
+    let folder = match scope {
+        "global" => "tools",
+        _ => ".kscript-tools",
+    };
+    let name = format!("{}.json", tools_registry::key(command, id));
+    Ok(Ok((root.join(folder).join(name), next.to_string())))
+}
+
 /// Replaces every file, or none. All are written beside their places first, so
 /// that only renames are left. A process that is killed between two of them
 /// leaves each file whole, some new and some old.
-fn replace_all(files: &[(PathBuf, String)]) -> Result<()> {
+pub(super) fn replace_all(files: &[(PathBuf, String)]) -> Result<()> {
     let waits = |path: &PathBuf| path.with_extension(format!("{}.new", std::process::id()));
     let failed = || error("KS_WRITE", "Cannot save the tools");
     let mut before = vec![];

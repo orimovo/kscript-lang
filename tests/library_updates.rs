@@ -1193,6 +1193,107 @@ fn a_global_update_keeps_a_declared_tool_that_is_current() {
     assert_eq!(app.text("home/kscript.json"), declared);
 }
 
+/// A library with the command `name` that runs in a project.
+#[cfg(feature = "host")]
+fn runs(id: &str, version: &str, name: &str, shared: &[&str]) -> Package {
+    let source = "export fn run(): int => 1";
+    library(id, version, source, shared).program(name, "run")
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn every_command_that_comes_into_a_project_is_told() {
+    let page = runs(PAGE, "1.0.0", "page", &[WIRE]);
+    let wire = runs(WIRE, "1.0.0", "wire", &[]);
+    let mut app = App::new(Catalogue::new().add(page).add(wire));
+    let reply = app.ok(&["lib", "add", PAGE]);
+    assert_eq!(reply["commands"], json!(["page", "wire"]), "{reply}");
+    // A new version brings one command more, and a package with another.
+    let wire = runs(WIRE, "1.1.0", "wire", &[TINT]).program("more", "run");
+    let tint = runs(TINT, "1.0.0", "tint", &[]);
+    let page = runs(PAGE, "1.0.0", "page", &[WIRE]);
+    app.catalogue = Catalogue::new().add(page).add(wire).add(tint).build();
+    let dry = app.ok(&["lib", "update", "--dry-run"]);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["commands"], json!(["more", "tint"]), "{reply}");
+    assert_eq!(dry["commands"], reply["commands"]);
+    assert!(app.ok(&["lib", "update"]).get("commands").is_none());
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_package_that_comes_along_takes_no_name_that_add_refuses() {
+    for name in ["ide", "new", "lib"] {
+        let page = library(PAGE, "1.0.0", OLD, &[WIRE]);
+        let wire = runs(WIRE, "1.0.0", name, &[]);
+        let app = App::new(Catalogue::new().add(page).add(wire));
+        let state = app.state();
+        let error = app.fails(&["lib", "add", PAGE], "KS_MANIFEST");
+        assert_eq!(error[0]["package"], WIRE, "{error}");
+        assert_eq!(app.state(), state);
+    }
+    // And with an update, for the one that moves and the one it brings.
+    for (moved, brought) in [("ide", "tint"), ("wire", "ide")] {
+        let mut app = App::new(before());
+        app.ok(&["lib", "add", WIRE]);
+        let wire = runs(WIRE, "0.2.0", moved, &[TINT]);
+        let tint = runs(TINT, "1.0.0", brought, &[]);
+        app.catalogue = Catalogue::new().add(wire).add(tint).build();
+        let state = app.state();
+        app.fails(&["lib", "update"], "KS_MANIFEST");
+        assert_eq!(app.state(), state);
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_bundle_tells_the_commands_of_what_it_brings() {
+    let wire = runs(WIRE, "1.0.0", "wire", &[]);
+    let listed = Catalogue::new().add(kit("1.0.0", &[WIRE])).add(wire);
+    let mut app = App::new(listed);
+    let reply = app.ok(&["lib", "add", BUNDLE]);
+    assert_eq!(reply["commands"], json!(["wire"]), "{reply}");
+    // One that the bundle lists only now is told by the update.
+    let wire = runs(WIRE, "1.0.0", "wire", &[]);
+    let tint = runs(TINT, "1.0.0", "tint", &[]);
+    let listed = Catalogue::new().add(kit("1.1.0", &[WIRE, TINT]));
+    app.catalogue = listed.add(wire).add(tint).build();
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["commands"], json!(["tint"]), "{reply}");
+}
+
+/// A command of one export is kept beside the project. A release that changes
+/// the form of one stops neither the others nor the next update.
+#[cfg(feature = "host")]
+#[test]
+fn a_project_command_that_changes_its_form_stays_and_the_others_move() {
+    let old = |name: &str| tool(name, "1.0.0", "{said: 1}");
+    let mut app = App::new(Catalogue::new().add(old("greet")).add(old("shout")));
+    app.put("kscript.json", r#"{"schemaVersion":1}"#);
+    app.ok(&["lib", "add", "kscript/greet"]);
+    app.ok(&["lib", "add", "kscript/shout"]);
+    let greet = tool("greet", "1.1.0", "{said: 2}");
+    let shout = runs("kscript/shout", "1.1.0", "shout", &[]);
+    app.catalogue = Catalogue::new().add(greet).add(shout).build();
+    let files = |app: &App| {
+        ["greet+kscript+greet", "shout+kscript+shout"]
+            .map(|name| app.text(&format!(".kscript-tools/{name}.json")))
+    };
+    let before = files(&app);
+    let state = app.state();
+    app.fails(&["lib", "update", "kscript/shout"], "KS_PACKAGE_CONFLICT");
+    app.fails(
+        &["lib", "update", "kscript/greet", "kscript/shout"],
+        "KS_PACKAGE_CONFLICT",
+    );
+    assert_eq!(app.state(), state);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["updated"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reason(&reply, "kscript/shout"), "right");
+    assert_eq!(app.ok(&["greet"])["said"], 2);
+    assert_eq!(files(&app)[1], before[1]);
+}
+
 /// The words of the help menu, the commands that it names to a program, and
 /// the help of `command`.
 #[cfg(feature = "host")]

@@ -3,6 +3,7 @@
 //! locked by their digest. Only the
 //! manifest, the sources that it names and LICENSE are fetched. Nothing of the
 //! package runs, and it gets no right.
+use super::change::Change;
 use super::*;
 use crate::version::Version;
 use std::collections::BTreeMap;
@@ -203,6 +204,9 @@ pub(super) fn add(root: &Path, id: &str, selector: &str, fetch: &Fetch<'_>) -> R
     }
     let license = get("LICENSE", 65536).ok();
 
+    // As every command that changes the libraries of the project.
+    let _change = Change::begin(root)?;
+
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let mut data = install::manifest(root, &app)?;
     let at = root.join(publisher::folder(id));
@@ -371,6 +375,22 @@ mod tests {
         );
         assert!(manifest.contains(&newer) && !manifest.contains("\"host\""));
         assert!(again.is_err() && other.is_err());
+    }
+
+    #[test]
+    fn a_project_that_another_command_changes_is_left_alone() {
+        let root = std::env::temp_dir().join(format!("ks-published-busy-{}", std::process::id()));
+        fs::create_dir_all(root.join("libraries/.change")).unwrap();
+        let manifest = r#"{"schemaVersion":1,"dependencies":{}}"#;
+        fs::write(root.join("kscript.json"), manifest).unwrap();
+        let held = fs::File::create(root.join("libraries/.change/lock")).unwrap();
+        held.lock().unwrap();
+        let added = add(&root, "acme/slugs", &"a".repeat(40), &package("acme/slugs"));
+        let after = fs::read_to_string(root.join("kscript.json")).unwrap();
+        drop(held);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(added.unwrap_err()["code"], "KS_PACKAGE_CONFLICT");
+        assert_eq!(after, manifest);
     }
 
     fn package(id: &str) -> impl Fn(&str, usize) -> Option<Vec<u8>> {
