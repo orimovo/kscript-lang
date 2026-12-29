@@ -42,7 +42,18 @@ def download(package, cache, *, refreshed=False, options=()):
             spec = pkg if arch == "all" else f"{pkg}:{arch}"
             metadata = subprocess.check_output(["apt-cache", *options, "show", f"{spec}={version}"], text=True)
             restore(cache, name, metadata)
-    subprocess.run(["sudo", *args], check=True)
+    try:
+        subprocess.run(["sudo", *args], check=True)
+    except subprocess.CalledProcessError:
+        # A dependency can disappear after APT has fetched the requested
+        # package. The refreshed plan then omits that completed download.
+        # Leave stale dependency versions out of the cache.
+        save(cache, [name for name in names if name.startswith(package + "_")])
+        raise
+    save(cache, names)
+
+
+def save(cache, names):
     cache.mkdir(exist_ok=True)
     for name in names:
         source = ARCHIVES / name

@@ -52,7 +52,8 @@ def recipe(profile, system, arch, *, native_ci=True):
         if arch == "ARM64" or system == "macOS":
             command += ["--bin", "kscript"]
     elif profile == "static" and (system, arch) == ("Linux", "X64"):
-        command += ["--no-default-features", "--bin", "kscript", "--target", MUSL]
+        # Two builds and a training run (tools/pgo.py), as the release does.
+        command = command[:command.index("cargo")] + ["python3", "-B", "tools/pgo.py", "--target", MUSL]
         flags = smaller()
     else:
         raise ValueError("Unexpected CI profile")
@@ -271,6 +272,9 @@ def main(mode, profile):
         pack(path, folder, names(profile, system))
         print("name=" + name)
     elif mode in ("build", "build-full"):
+        if profile == "static":
+            # llvm-profdata of the pinned toolchain, for tools/pgo.py.
+            subprocess.run(["rustup", "component", "add", "llvm-tools"], check=True)
         subprocess.run(command, env=dict(os.environ, **flags), check=True)
     elif mode in ("save", "restore"):
         if mode == "save":

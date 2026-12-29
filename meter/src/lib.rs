@@ -224,6 +224,30 @@ pub fn buffers(socket: i32, bytes: usize) {
 ))]
 pub fn buffers(_: i32, _: usize) {}
 
+/// Waits until a listener has a connection to take, or for one that is no
+/// listener any more. The caller then takes it without waiting.
+#[cfg(target_vendor = "apple")]
+pub fn readable(socket: i32) {
+    #[repr(C)]
+    struct Waited {
+        socket: i32,
+        events: i16,
+        found: i16,
+    }
+    const POLLIN: i16 = 1;
+    unsafe extern "C" {
+        fn poll(all: *mut Waited, count: u32, milliseconds: i32) -> i32;
+    }
+    let mut one = Waited {
+        socket,
+        events: POLLIN,
+        found: 0,
+    };
+    // SAFETY: `one` is a live `pollfd`, and the count is one. An interrupted
+    // wait returns early, which the caller takes as nothing to accept.
+    unsafe { poll(&mut one, 1, -1) };
+}
+
 /// Release builds for Linux abort on a panic and carry no unwind tables
 /// (build.rs), so no stack can be walked. The standard library still links a
 /// reader of debug information to print one, and for musl an unwinder too: 200
