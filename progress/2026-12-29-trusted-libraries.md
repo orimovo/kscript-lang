@@ -16,6 +16,12 @@ signed index names one. Production carries none: it has no host support, and
 index on Linux. Windows and macOS are not checked, and `install.ps1` has no test
 with a list.
 
-Not done: the minimum catalogue tag; a message that names `kscript lib update` for a package of another version;
+The minimum catalogue tag is `catalog/1356.1`, which `catalogue.json` now pins.
+Run against that release on Linux, with a build holding the publisher's key:
+`lib add` of client, console, queue and routes asked for no right, `lib why`
+showed the listed ones, `--locked` passed, `--service` was still needed,
+`"service": false` was refused by name and a changed byte was `KS_LOCK_DRIFT`.
+
+Not done: a message that names `kscript lib update` for a package of another version;
 the reason in `lib add --allow` over `false`; tests of the editor, `build` and
 `serve`; the size of the minimal build.

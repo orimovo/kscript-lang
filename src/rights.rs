@@ -11,8 +11,8 @@ const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
 
 /// The oldest catalogue whose list is taken, so that an older signed list is
-/// no way back. Set before the first release that reads one.
-const MINIMUM: Option<&str> = None;
+/// no way back: the first release of the libraries with a signed list.
+const MINIMUM: Option<&str> = Some("catalog/1356.1");
 
 pub(crate) const RIGHTS: [&str; 5] = ["edit", "handlers", "listen", "service", "write"];
 

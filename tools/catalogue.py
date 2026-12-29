@@ -171,6 +171,12 @@ def check_signature(index, signature, key):
         raise ValueError("The publisher did not sign this release index")
 
 
+def add_rights(tag, files, opener=urllib.request.urlopen):
+    """Downloads the list of rights too, when the index of `files` names one."""
+    if INDEX in files and RIGHTS in json.loads(files[INDEX]).get("sha256", {}):
+        files[RIGHTS] = download(tag, RIGHTS, opener)
+
+
 def select(tags, current, key, opener=urllib.request.urlopen):
     """The pin of the newest signed release that is not older than `current`.
 
@@ -187,8 +193,7 @@ def select(tags, current, key, opener=urllib.request.urlopen):
         files = {"SHA256SUMS": sums}
         for name in (CATALOG, EDITOR, INDEX, SIGNATURE):
             files[name] = download(tag, name, opener)
-        if RIGHTS in json.loads(files[INDEX]).get("sha256", {}):
-            files[RIGHTS] = download(tag, RIGHTS, opener)
+        add_rights(tag, files, opener)
         pin = {"tag": tag, "sha256": sha256(files[CATALOG]).hexdigest()}
         check_not_older(pin, current)
         verify(pin, files)
@@ -232,8 +237,7 @@ def fetch(pin, output, opener=urllib.request.urlopen, with_services=False, *, ca
             files[name] = asset(cache, name, LIMITS[name], lambda: download(pin["tag"], name, opener))
         else:
             files[name] = download(pin["tag"], name, opener)
-    if INDEX in files and RIGHTS in json.loads(files[INDEX]).get("sha256", {}):
-        files[RIGHTS] = download(pin["tag"], RIGHTS, opener)
+    add_rights(pin["tag"], files, opener)
     keep = verify(pin, files)
     program = services(pin, keep, opener) if with_services else None
     if program:
@@ -274,6 +278,7 @@ def main(argv=None):
         if INDEX in checksums(files["SHA256SUMS"]):
             for name in (INDEX, SIGNATURE):
                 files[name] = download(args.tag, name)
+        add_rights(args.tag, files)
         verify(candidate, files)
         write_pin(candidate["tag"], candidate["sha256"])
         print(f"{candidate['tag']} {candidate['sha256']}")
