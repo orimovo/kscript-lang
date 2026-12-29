@@ -156,6 +156,22 @@ pub fn work(bytes: usize) -> Result<(), &'static str> {
     count((bytes - MAX_BYTES) / 16)
 }
 
+/// As `work`, for the host, which holds its state and looks at its own
+/// deadline.
+#[allow(dead_code)] // Only a host reads files.
+pub fn owe(bytes: usize) -> Result<(), &'static str> {
+    let Some(more) = bytes.checked_sub(MAX_BYTES) else {
+        return Ok(());
+    };
+    let mut work = WORK.get();
+    work.spent = work.spent.saturating_add(more / 16);
+    WORK.set(work);
+    match work.spent > work.left {
+        true => Err("KS_STEP_LIMIT"),
+        false => Ok(()),
+    }
+}
+
 /// Looks at the deadline of the run and counts `steps` that it has not.
 #[cold]
 #[inline(never)]

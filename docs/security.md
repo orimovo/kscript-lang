@@ -165,7 +165,7 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Flag | Permits below the folder | Host operations |
 | --- | --- | --- |
-| `--read DIR` | Text files up to 1 MiB, the [lines of a longer one](#lines-of-a-file), other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostCreated`, `hostList`, `hostSendRange` |
+| `--read DIR` | Whole files up to 64 MiB, the [lines of a file](#lines-of-a-file), parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostCreated`, `hostList`, `hostSendRange` |
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
@@ -651,7 +651,8 @@ A process has one memory budget and stays inside it.
 | A value the program makes | Before an operation builds a list, a map or a text it asks the budget for the memory. Without room: `KS_MEMORY`, before anything is taken | `tests/large_values.rs` |
 | One value over 2 GB | `KS_VALUE_LIMIT`, whatever the budget | `tests/large_values.rs` |
 | Long work | An operation on more than 1 MiB counts one step for each 16 bytes above it, sorting that many times the depth of the sort, and comparing every item with every other their product. It looks at the deadline before it begins. A list or map can hold another one many times, so it is small and reads as a huge value: every walk through one looks at the deadline again after 1,024 lists and maps. A request has 50,000,000 steps, so no single operation of it can work on more than about 800 MB | `src/room/tests.rs` |
-| Unchanged | A request body, one read or write of a file, a frame, a reply of a provider, the answer of a host call (1 MiB), nesting (64), arguments of a [slot](#memory-budget), what `kscript test` and the debugger keep of the output | their own tests |
+| Whole files | `hostRead`, `hostReadBytes` without a length, `hostWrite` and `hostReplace` take up to 64 MiB, as `hostCopy` does (decided 29 December 2026 by the owner). The budget is asked first (`KS_MEMORY`) and each 16 bytes above the first MiB count a step. A request with `--read` or `--write` can so hold 64 MiB where it held 1 | `system::tests::a_whole_file_is_read_and_written_past_a_mebibyte` |
+| Unchanged | A request body, a part of a file, what `appendText` adds, `readTextOrNull`, a line, a frame, a reply of a provider, the answer of a host call (1 MiB), nesting (64), arguments of a [slot](#memory-budget), what `kscript test` and the debugger keep of the output | their own tests |
 | JSON | In a request 10,000 items in a list or map, 100,000 values and 1 MiB, as before. A script has the room of the budget | `src/room/tests.rs` |
 | Outside a run | What the compiler or the editor works out keeps to a few MiB | `src/room/tests.rs` |
 

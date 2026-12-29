@@ -437,7 +437,8 @@ fn help(
     std::mem::forget(claim);
     let mut state = block.state();
     state.held -= MAX_BYTES;
-    if stopped() {
+    // What a helper does not do is no answer: the caller reads it itself.
+    if stopped() || matches!(reply, Err(STOPPED)) {
         state.reads.remove(&at);
     } else {
         let bytes = size(&asked, &reply);

@@ -5,8 +5,8 @@ use crate::{
     gc::Shared,
     system::{
         Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, claim, clear,
-        contents, entered, kept, look, open, opened, patient, place, plain, resolve, retry, send,
-        settled, since, single, take, temporary, unfinished, whole,
+        contents, entered, file_contents, kept, look, open, opened, patient, place, plain, resolve,
+        retry, send, settled, since, single, take, temporary, unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -57,7 +57,7 @@ pub fn call(name: &str, args: &[Val], folders: &Folders, deadline: Instant) -> C
         ("hostCreateFolder", [Val::Str(name)]) => create_folder(write, name, deadline),
         ("hostCopy", [Val::Str(from), Val::Str(to)]) => copy(read, from, write, to, deadline),
         ("hostReplace", [Val::Str(name), data]) => {
-            replace(edit()?, name, contents(data)?, deadline)
+            replace(edit()?, name, file_contents(data)?, deadline)
         }
         ("hostAppend", [Val::Str(name), data]) => append(edit()?, name, contents(data)?, deadline),
         ("hostMove", [Val::Str(from), Val::Str(to)]) => {

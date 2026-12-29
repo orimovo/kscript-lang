@@ -230,7 +230,7 @@ impl Drop for Temp {
 }
 
 #[test]
-fn create_once_and_read_bounded_utf8() {
+fn create_once_and_read_utf8() {
     let dir = Temp::new();
     let full = "é".repeat(MAX_BYTES / 2);
     assert_eq!(
@@ -242,11 +242,6 @@ fn create_once_and_read_bounded_utf8() {
         Err("KS_EXISTS".into())
     );
     assert_eq!(invoke("hostRead", &["sub/file"]), Ok(text(&full)));
-    let large = format!("{full}x");
-    assert_eq!(invoke("hostWrite", &["large", &large]), Err(LIMIT.into()));
-    assert!(!dir.0.join("large").exists());
-    fs::write(dir.0.join("large"), large).unwrap();
-    assert_eq!(invoke("hostRead", &["large"]), Err(LIMIT.into()));
     fs::write(dir.0.join("invalid"), [255]).unwrap();
     assert_eq!(invoke("hostRead", &["invalid"]), Err("KS_UTF8".into()));
     assert_eq!(invoke("hostRead", &["sub"]), Err(DENIED.into()));
@@ -1035,4 +1030,38 @@ fn a_folder_of_a_network_share_loses_its_long_prefix() {
     ] {
         assert_eq!(without_long_prefix(long), short);
     }
+}
+
+/// Reading a whole file, writing one and replacing one take 64 MiB. A part of a
+/// file and what is added to one stay at 1 MiB.
+#[test]
+fn a_whole_file_is_read_and_written_past_a_mebibyte() {
+    let dir = Temp::new();
+    let root = dir.0.to_str().unwrap();
+    flags(&["--read", root, "--edit", root, "--write", root]).unwrap();
+    let ask = |name: &str, args: &[Val]| call(name, &mut args.to_vec());
+    let long = "x".repeat(3 << 20);
+    let bytes = Val::Bytes(long.as_bytes().into());
+    let null = [text("a"), Val::Int(0), Val::Null];
+    assert!(ask("hostWrite", &[text("a"), text(&long)]).is_ok());
+    assert_eq!(ask("hostRead", &[text("a")]), Ok(text(&long)));
+    assert_eq!(ask("hostReadBytes", &null), Ok(bytes.clone()));
+    assert!(ask("hostReplace", &[text("a"), bytes.clone()]).is_ok());
+    let part = [text("a"), Val::Int(0), Val::Int(2 << 20)];
+    assert_eq!(ask("hostReadBytes", &part), Err("KS_VALUE_LIMIT".into()));
+    let or_null = [text("a"), Val::Bool(false)];
+    assert_eq!(
+        ask("hostReadOrNull", &or_null),
+        Err("KS_VALUE_LIMIT".into())
+    );
+    assert_eq!(
+        ask("hostAppend", &[text("a"), bytes]),
+        Err("KS_VALUE_LIMIT".into())
+    );
+    fs::File::create(dir.0.join("huge"))
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    let huge = ask("hostRead", &[text("huge")]);
+    assert_eq!(huge, Err("KS_VALUE_LIMIT".into()));
 }

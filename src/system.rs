@@ -1750,8 +1750,8 @@ impl Host {
         };
         match (name, args) {
             ("hostRead", [Val::Str(file)]) => {
-                let file = open_text(root, file, deadline)?;
-                read_string(file, None, deadline).map(|(text, _)| Val::Str(text.into()))
+                let bytes = read_whole(root, file, deadline)?;
+                text_of(bytes).map(|text| Val::Str(text.into()))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
                 part(root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
@@ -1774,9 +1774,7 @@ impl Host {
                 if self.read.is_none() && carried_file(file).is_some() =>
             {
                 let bytes = carried_file(file).ok_or(DENIED)?;
-                if bytes.len() > MAX_BYTES {
-                    return Err(LIMIT);
-                }
+                large(bytes.len())?;
                 let text = std::str::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
                 Ok(Reply::Text(text.to_owned()))
             }
@@ -1792,16 +1790,18 @@ impl Host {
                     _ => return Err("KS_TYPE"),
                 };
                 let part = &rest[..length.min(rest.len())];
-                if part.len() > MAX_BYTES {
-                    return Err(LIMIT);
+                match args.last() {
+                    Some(Val::Null) => large(part.len())?,
+                    _ if part.len() > MAX_BYTES => return Err(LIMIT),
+                    _ => {}
                 }
                 Ok(Reply::Bytes(part.to_vec()))
             }
             ("hostRead", [Val::Str(file)]) => {
                 let (root, file) = self.to_read(file)?;
                 let (root, file) = scratch_or(&self.scratch, root, file)?;
-                let file = open_text(&root, file, deadline)?;
-                read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
+                let bytes = read_whole(&root, file, deadline)?;
+                text_of(bytes).map(Reply::Text)
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
                 let (root, file) = self.to_read(file)?;
@@ -2636,7 +2636,7 @@ fn ask(question: &str, call: &str) -> Checked<Val> {
 }
 
 fn create(root: &Option<PathBuf>, file: &str, data: &Val, deadline: Instant) -> Checked<Val> {
-    let bytes = contents(data)?;
+    let bytes = file_contents(data)?;
     whole(root, file, deadline, false, |file| {
         send(file, bytes, deadline)
     })?;
@@ -3037,7 +3037,7 @@ fn part(
         Val::Int(length) => Some(*length),
         _ => return Err("KS_TYPE"),
     };
-    read_part(root, name, from, length, deadline)
+    read_part(root, name, from, length, true, deadline)
 }
 
 /// All of a file as text or bytes, or null when nothing has the name. One look:
@@ -3049,7 +3049,7 @@ fn read_or_null(
     deadline: Instant,
 ) -> Checked<Val> {
     let found = if bytes {
-        read_part(root, name, 0, None, deadline).map(|bytes| Val::Bytes(bytes.into()))
+        read_part(root, name, 0, None, false, deadline).map(|bytes| Val::Bytes(bytes.into()))
     } else {
         open_text(root, name, deadline)
             .and_then(|file| read_string(file, None, deadline))
@@ -3172,19 +3172,26 @@ fn read_part(
     name: &str,
     from: i64,
     length: Option<i64>,
+    whole: bool,
     deadline: Instant,
 ) -> Checked<Vec<u8>> {
     let from = u64::try_from(from).map_err(|_| LIMIT)?;
     let length = length.map(u64::try_from).transpose().map_err(|_| LIMIT)?;
     let (mut file, found) = opened(root, name, deadline)?;
     let left = found.len().saturating_sub(from);
-    if length.unwrap_or(left) > MAX_BYTES as u64 {
+    // Only a read with no length takes a large file.
+    let most = match (length, whole) {
+        (None, true) => FILE_BYTES,
+        _ => MAX_BYTES,
+    };
+    if length.unwrap_or(left) > most as u64 {
         return Err(LIMIT);
     }
     let size = length.map_or(left, |length| length.min(left)) as usize;
     if size == 0 {
         return Ok(Vec::new());
     }
+    large(size)?;
     file.seek(SeekFrom::Start(from)).map_err(|_| "KS_IO")?;
     fill(file, size, deadline)
 }
@@ -4873,6 +4880,60 @@ fn hang_up(mut stream: &TcpStream) -> Checked<()> {
 fn status(head: &[u8]) -> Option<u16> {
     let digits = head.strip_prefix(b"HTTP/1.1 ")?.get(..3)?;
     std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// The largest file that is read or written as one value.
+pub(crate) const FILE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Before a value of a whole file is made or leaves: the budget has to have its
+/// room, and each 16 bytes above the first MiB count as a step.
+fn large(size: usize) -> Checked<()> {
+    if size > FILE_BYTES {
+        return Err(LIMIT);
+    }
+    // A helper of a `parallel` block leaves a large file to the program.
+    if size > MAX_BYTES && crate::ahead::helping() {
+        return Err(STOPPED);
+    }
+    crate::room::room(size)?;
+    crate::room::owe(size)
+}
+
+/// All of a file of at most `FILE_BYTES`.
+fn read_whole(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<Vec<u8>> {
+    let (mut file, found) = opened(root, name, deadline)?;
+    let size = usize::try_from(found.len()).map_err(|_| LIMIT)?;
+    large(size)?;
+    // A file that grows meanwhile has what a small one may have.
+    let most = size.max(MAX_BYTES);
+    let mut bytes = Vec::with_capacity(size + 1);
+    loop {
+        let end = bytes.len();
+        bytes.resize(end + FRAME.min(most + 1 - end), 0);
+        let count = retry(deadline, || file.read(&mut bytes[end..]))?;
+        bytes.truncate(end + count);
+        if count == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len() > most {
+            return Err(LIMIT);
+        }
+    }
+}
+
+fn text_of(bytes: Vec<u8>) -> Checked<String> {
+    String::from_utf8(bytes).map_err(|_| "KS_UTF8")
+}
+
+/// As `contents`, for what becomes the content of a file.
+pub(crate) fn file_contents(data: &Val) -> Checked<&[u8]> {
+    let bytes = match data {
+        Val::Str(text) => text.as_bytes(),
+        Val::Bytes(bytes) => bytes,
+        _ => return Err("KS_TYPE"),
+    };
+    large(bytes.len())?;
+    Ok(bytes)
 }
 
 fn payload(text: &str) -> Checked<&[u8]> {

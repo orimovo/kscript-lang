@@ -277,7 +277,7 @@ fn a_refused_change_leaves_everything_as_it_was() {
         (r#"files.replace("full", "x")"#, "KS_GRANT"),
         (r#"files.append("full", "x")"#, "KS_GRANT"),
         (
-            r#"files.replace("a.txt", "x"->repeat(1048576) + "x")"#,
+            r#"files.append("a.txt", "x"->repeat(1048576) + "x")"#,
             "KS_VALUE_LIMIT",
         ),
     ] {
