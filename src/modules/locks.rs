@@ -352,10 +352,10 @@ impl Lock {
         own
     }
 
-    /// The `http` values of the application manifest in the lock, if it holds
-    /// one. A lock written for the tests alone does not.
-    fn policy(&self) -> Option<&Value> {
-        Some(&self.files.get(&self.entry)?["manifest"]["httpPolicy"])
+    /// What the lock holds of [`reviewed`], if it holds the application
+    /// manifest. A lock written for the tests alone does not.
+    fn policy(&self) -> Option<Value> {
+        Some(reviewed(&self.files.get(&self.entry)?["manifest"]))
     }
 
     /// The records a program with this list may rely on.
@@ -465,6 +465,12 @@ fn drift(dev: bool, list: List, blocked: Option<(&str, &str)>, gained: &str) -> 
     }
     e["help"] = json!(format!("{gained}{help} {}", command(list, dev)));
     e
+}
+
+/// The values of the application manifest that widen what every program of the
+/// project may do, so each of them holds to what the lock records.
+fn reviewed(manifest: &Value) -> Value {
+    json!([manifest["httpPolicy"], manifest["allowPlainHttp"]])
 }
 
 /// The rights each package holds in a lock, as `{name: {right: true}}`. A
@@ -593,7 +599,12 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         #[cfg(feature = "host")]
         let rights = modules.iter().any(|m| {
             m.grants.any() || m.listen_access || m.may_write() || m.may_edit() || m.handlers
-        });
+        })
+        // These are asked of kscript.lock only. A delegated service or database
+        // is not asked for yet: the libraries run without a lock that way.
+        || !dev && !test && (modules[0].plain_http().is_some()
+            || (modules[0].manifest.as_deref())
+                .is_some_and(|m| !m["httpPolicy"]["redirectOrigins"].is_null()));
         #[cfg(not(feature = "host"))]
         let rights = false;
         if demand == Demand::Always || demand == Demand::Rights && rights {
@@ -640,11 +651,8 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     let edited = recorded
         && (leads && lock.own(&found) != found.own || *lock.declares(&program) != found.settings);
     let data = found.data(&program, dev);
-    let policy = {
-        let manifest = modules[0].manifest.as_deref();
-        manifest.map_or(Value::Null, |m| m["httpPolicy"].clone())
-    };
-    let policy = leads || lock.policy().is_none_or(|held| *held == policy);
+    let policy = reviewed(modules[0].manifest.as_deref().unwrap_or(&Value::Null));
+    let policy = leads || lock.policy().is_none_or(|held| held == policy);
     let listed = recorded || mode != Mode::Locked || test;
     if listed
         && policy
@@ -853,8 +861,7 @@ pub(super) fn verify_open(all: &[Module], plain: &[Module]) -> Result<()> {
             imports.retain(|alias, _| !open::member_alias(alias));
         }
     }
-    let manifest = plain[0].manifest.as_deref();
-    let policy = manifest.map_or(&Value::Null, |m| &m["httpPolicy"]);
+    let policy = reviewed(plain[0].manifest.as_deref().unwrap_or(&Value::Null));
     let fits = if lock.entry == program {
         own == found.own
     } else {

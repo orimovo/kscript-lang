@@ -346,6 +346,22 @@ fn a_package_that_may_save_through_an_adapter_gets_no_raw_write() {
     }
 }
 
+// `host: ["service"]` opens the raw calls. Those that write a file still need
+// the right to write or edit, also in the body that makes the call.
+#[test]
+fn a_package_with_the_service_alone_saves_and_replaces_no_file() {
+    let a = App::new();
+    a.grant(json!(["service"]));
+    for call in [
+        "hostServiceSave(['x'], 'a', 1s)",
+        "hostServiceReplace(['x'], 'a', 1s)",
+    ] {
+        let source = format!("export fn load(): any => {call}");
+        a.put("reader/index.kscript", &source);
+        a.cli(&["lock", "main.kscript"], "KS_GRANT");
+    }
+}
+
 // Another version of an adapter, or a changed copy, has no host interface. The
 // refusal names the package, since its reader did not write that file.
 #[test]
