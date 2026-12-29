@@ -26,13 +26,62 @@ env:
   KSCRIPT_TEST_DENY_WARNINGS: '1'
 
 jobs:
-  # Each profile must be packaged before the next build replaces its CLI.
-  package-linux-arm64:
-    permissions:
+  # Start both Linux profiles together. Only the Debian install needs both.
+  package-linux-arm64-minimal:
+    permissions: &read-build
       contents: read
       actions: read
       pull-requests: read
-    if: contains(fromJSON(inputs.os), 'windows-2022')
+    if: &linux-arm contains(fromJSON(inputs.os), 'windows-2022')
+    runs-on: ubuntu-24.04-arm
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ''
+      KSCRIPT_TEST_NO_OPT: '1'
+      BUILD: bash tools/debian12.sh
+      PROFILE: minimal
+    timeout-minutes: 25
+    steps: &native-steps
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: profile
+        if: inputs.restore
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: restore
+          profile: ${{ env.PROFILE }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.profile.outputs.hit != 'true'
+        with:
+          cache-bin: 'false'
+          key: ${{ runner.os == 'Windows' && env.PROFILE == 'minimal' && 'package-debian-12-minimal' || 'package-debian-12' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # After rust-cache: a partial cache restore empties target/.
+      - &catalogue
+        name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
+      - if: steps.profile.outputs.hit != 'true'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ env.PROFILE }}
+      - name: Package the selected profile
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist ${{ env.PROFILE == 'minimal' && '--production' || '' }}
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-linux-arm64-production
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+  package-linux-arm64:
+    permissions: *read-build
+    if: *linux-arm
     runs-on: ubuntu-24.04-arm
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
@@ -40,31 +89,8 @@ jobs:
       KSCRIPT_TEST_NO_OPT: '1'
       BUILD: bash tools/debian12.sh
     timeout-minutes: 25
-    steps: &native-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.candidate || github.sha }}
-          fetch-depth: 2
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-bin: 'false'
-          key: package-debian-12
-          save-if: false
-      # After rust-cache: a partial cache restore empties target/.
-      - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
-      - id: minimal
-        if: inputs.restore
-        continue-on-error: true
-        uses: ./.github/actions/ci-profile
-        with:
-          mode: restore
-          profile: minimal
-      - if: steps.minimal.outputs.hit != 'true'
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build minimal
-      - name: Package production
-        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+    steps:
+      - *checkout
       - id: dev
         if: inputs.restore
         continue-on-error: true
@@ -72,15 +98,33 @@ jobs:
         with:
           mode: restore
           profile: dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.dev.outputs.hit != 'true'
+        with:
+          cache-bin: 'false'
+          key: package-debian-12
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - *catalogue
       - if: steps.dev.outputs.hit != 'true'
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py ${{ steps.dev.outcome == 'skipped' && 'build-full' || 'build' }} dev
+        run: python3 -I tools/ci_profile.py ${{ steps.dev.outcome == 'skipped' && 'build-full' || 'build' }} dev
       - name: Package developer tools
-        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+        run: ${{ env.BUILD }} python3 -B tools/dist.py --bin-dir target/release --output dist
+      - uses: orimovo/scurry/wait-artifacts@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+        with:
+          names: package-linux-arm64-production
+          producers: package-linux-arm64-minimal
+          timeout: 1200
+          interval: '15'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-linux-arm64-production
+          path: dist
       - name: Install and run both archives on Debian 12
-        if: runner.os == 'Linux'
-        run: bash tests/installer/debian12.sh dist
+        run: |
+          chmod +x dist/kscript-setup-*-prod
+          bash tests/installer/debian12.sh dist
       - id: seed
-        if: runner.os == 'Linux' && inputs.restore && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: inputs.restore && github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         run: python3 -I tools/ci_profile.py seed dev >> "$GITHUB_OUTPUT"
       - id: upload
@@ -101,19 +145,18 @@ jobs:
 
   package-native:
     if: inputs.restore
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
+    permissions: *read-build
     strategy:
       fail-fast: false
       matrix:
         os: [windows-11-arm]
+        profile: [minimal, dev]
     runs-on: ${{ matrix.os }}
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ''
       KSCRIPT_TEST_NO_OPT: '1'
       BUILD: ''
+      PROFILE: ${{ matrix.profile }}
     timeout-minutes: 25
     steps: *native-steps

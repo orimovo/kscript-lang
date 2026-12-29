@@ -196,7 +196,7 @@ jobs:
               | {key: $name, value: $checks[$name]};
             .platforms.outputs as $chosen
             | (if ($chosen.os | fromjson | contains(["windows-2022", "macos-15"])) then []
-               else ["package-windows-attacks", "package-linux-arm64", "package-apple-silicon"] end) as $platforms
+               else ["package-windows-attacks", "package-linux-arm64-minimal", "package-linux-arm64", "package-apple-silicon"] end) as $platforms
             | (if $event == "push" or $chosen.catalogue == "false" then ["site"] else [] end) as $site
             | (if $chosen.libraries == "false" then ["library-service", "libraries"] else [] end) as $libraries
             | (if $chosen.docs == "true"
@@ -208,7 +208,7 @@ jobs:
                children("package-x64"; ["package", "package-linux-minimal", "package-linux-dev",
                                         "library-service", "libraries", "package-install", "package-growth",
                                         "package-attacks", "package-windows-attacks"]),
-               children("package-arm64"; ["package-linux-arm64", "package-native"]),
+               children("package-arm64"; ["package-linux-arm64-minimal", "package-linux-arm64", "package-native"]),
                children("package-apple-silicon"; ["macos-binaries", "package-macos"]),
                children("benchmarks"; ["performance", "soak-build", "soak", "profile"]))
             | select(.value.result != "success" or .key == "libraries" and (.value.outputs.passed // "" | test("^[1-9][0-9]*$") | not))
