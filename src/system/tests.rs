@@ -1065,3 +1065,18 @@ fn a_whole_file_is_read_and_written_past_a_mebibyte() {
     let huge = ask("hostRead", &[text("huge")]);
     assert_eq!(huge, Err("KS_VALUE_LIMIT".into()));
 }
+
+/// A process that was stopped in the middle looks again, however late it is.
+#[test]
+fn a_call_that_was_stopped_for_long_looks_again() {
+    let mut looks = 0;
+    let found = settled(|| {
+        looks += 1;
+        if looks == 2 {
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        if looks < 3 { Err(MOVED) } else { Ok(looks) }
+    });
+    assert_eq!(found, Ok(3));
+    assert_eq!(settled(|| Err::<(), _>(MOVED)), Err(MOVED));
+}

@@ -3219,9 +3219,11 @@ const BUSY: &str = "busy";
 /// The system refused, and no reason is known that belongs to this moment.
 /// macOS has some for a folder that is being deleted. Only `settled` sees this.
 const UNSURE: &str = "unsure";
-/// How long a call looks again while others change the same name. A computer
-/// with much to do can stop one of them in the middle for a while.
+/// How long a call looks again while others change the same name.
 const PATIENCE: Duration = Duration::from_secs(1);
+/// The looks that a call has at the least. A computer with much to do can stop
+/// one of them for longer than `PATIENCE`, with next to none behind it.
+const LOOKS: usize = 100;
 
 /// Checks and acts again while another program changes what has the name, as
 /// each replacement in one step does. One that never ends is told.
@@ -3244,11 +3246,11 @@ pub(crate) fn patient<T>(until: &Patience, mut act: impl FnMut() -> Checked<T>) 
         until.set(Some(end));
         unsure += usize::from(code == UNSURE);
         // Such as a full disk. The next look says it when something is gone.
-        if Instant::now() >= end || unsure > 3 {
+        if tries >= LOOKS && Instant::now() >= end || unsure > 3 {
             return Err(if code == MOVED { code } else { "KS_IO" });
         }
         tries += 1;
-        if tries < 100 {
+        if tries < LOOKS {
             std::thread::yield_now();
         } else {
             std::thread::sleep(Duration::from_millis(1));
