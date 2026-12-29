@@ -7,6 +7,6 @@
 | Check | Result |
 | --- | --- |
 | `process::tests::a_program_started_as_a_connection_is_taken_does_not_hold_it` on a macOS 15 runner, plain `accept` | Fails: a connection is held |
-| The same with the turn | MACRESULT |
+| The same with the turn | Passes, 6 runs of 6. `provider_messages::` and `sockets::` pass 8 times |
 
 Not covered: the listeners of `kscript mcp --http`, `kscript docs` and the test runner take connections as before.
