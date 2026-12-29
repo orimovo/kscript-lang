@@ -425,6 +425,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "The level and format of the log of kscript run and serve. An environment can set its own.",
     ),
     (
+        "repositories",
+        "The git repositories whose packages `lib add` finds by name. `kscript lib repo` writes it.",
+    ),
+    (
         "agents",
         "Markdown files whose text kscript agents puts in the assistants' guide.",
     ),
