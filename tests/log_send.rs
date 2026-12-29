@@ -560,7 +560,10 @@ fn main() {
     let folder = program.0.to_str().unwrap().replace('\\', "/");
     let main = fs::read_to_string(program.0.join("main.kscript")).unwrap();
     let program = program.file("main.kscript", &main.replace("DIR", &folder));
-    let helper = program.0.join("waits.exe");
+    // Outside the project: a program in a folder that a run may change is
+    // refused.
+    let outside = Program::new("");
+    let helper = outside.0.join("waits.exe");
     let made = Command::new("rustc")
         .arg(program.0.join("waits.rs"))
         .arg("-o")
