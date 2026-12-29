@@ -34,9 +34,10 @@ def default_durations(platform=sys.platform, *, unbatched=False):
                     if int(row[platform]) > 0}
 
     times = read("default_times.tsv")
-    if unbatched and platform in ("darwin", "win32"):
+    if unbatched and platform in ("linux", "darwin", "win32"):
         # See progress/2026-12-29-native-default-workers.md for the measured
-        # push overrides. A zero leaves that platform's base estimate intact.
+        # Windows and Mac overrides and 2026-12-29-linux-default-workers.md
+        # for Linux. A zero leaves that platform's base estimate intact.
         times.update(read("default_push_times.tsv"))
     return times
 
