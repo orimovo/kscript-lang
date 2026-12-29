@@ -6,7 +6,13 @@ dependency hit while Preflight fell back to an older lock digest. Share the
 existing minimal hosted installation and Linux musl target selection. Leave
 the compiler version, test flags, archive checks and shared runner setup intact.
 
-The regression failed before the change. All 13 tests passed with
+[Windows host Preflight](https://github.com/orimovo/kscript-lang/actions/runs/52496812076/job/162408420917)
+now restores the full CI key for the same archive, but still took 4m32s.
+Linux and macOS default keys also matched CI. Neither had a current cache
+because their only writer was the host producer that skips the cache for
+Scurry. Let their default producers write on local builds on main. Verify
+the first successful save and subsequent PR restore after merge.
+
+Both regressions failed before the respective changes. All 13 tests passed with
 `python3 -B -m unittest discover -s tools -p test_archives.py`. Actionlint and
-`bash -n tools/archive_toolchain.sh` passed. Compare the Windows host cache
-keys on the next Preflight to verify the hosted effect.
+`bash -n tools/archive_toolchain.sh` passed.

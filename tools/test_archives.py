@@ -255,6 +255,12 @@ class TestArchives(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", prebuild)
         self.assertIn("cancel-in-progress: true", caller)
         self.assertIn("save-if: false", prebuild)
+        producers = WORKFLOW.split("steps: &archive-steps", 1)[1].split("  frontend:", 1)[0]
+        writers = [line.strip() for line in producers.splitlines() if "save-if:" in line]
+        self.assertEqual(writers, [
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+            "matrix.suite == (runner.os == 'Windows' && 'host' || 'default') }}"
+        ])
         self.assertIn("run-name: Scurry PR ${{ github.event.pull_request.number }} at ${{ github.sha }}", caller)
         self.assertEqual(WORKFLOW.count("preflight-merged: ${{ runner.environment == 'github-hosted' }}"), 3)
         self.assertNotIn("save-if: ${{", prebuild)

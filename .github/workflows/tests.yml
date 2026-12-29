@@ -147,7 +147,8 @@ jobs:
         with:
           cache-bin: 'false'
           shared-key: frontend-frontend
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'host' }}
+          # One writer per platform. Linux and macOS host normally skip this step.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == (runner.os == 'Windows' && 'host' || 'default') }}
       - if: matrix.suite == 'default' && steps.preflight.outputs.preflight-hit != 'true'
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst
       - if: matrix.suite == 'host'
