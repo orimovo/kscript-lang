@@ -14,3 +14,13 @@ The scheduling regression failed before enabling the option. Check with
 `python3 -B -m unittest discover -s tools -p test_archives.py` and
 `python3 -B tools/check.py`. Compare the macOS host worker wait times
 and matching named test counts on the next main push.
+
+[Warm run 52509823249](https://github.com/orimovo/kscript-lang/actions/runs/52509823249/job/162452593732)
+exposed a Linux memory measurement bug. The service can give memory back,
+so subtracting two unsigned RSS samples panicked. Count a drop as zero
+growth. The six MiB limit and the real requests remain unchanged. The new
+regression reproduced the overflow with 2048 then 1024 KiB and passed with
+the fix, including equal samples and the exact limit.
+
+Check with `cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --test it memory::service::resident_growth_counts_only_added_pages`.
+Full Linux measurement still runs on CI.

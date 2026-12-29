@@ -731,9 +731,21 @@ mod service {
                 ask(&server, "endless/1");
             }
             works(&server, program, "small/1");
-            let grown = resident(&server) - before;
+            let grown = resident_growth(before, resident(&server));
             assert!(grown < 6 << 10, "{program:?} {grown} KiB");
         }
+    }
+
+    // RSS can fall when the server returns pages during a request.
+    fn resident_growth(before: usize, after: usize) -> usize {
+        after.saturating_sub(before)
+    }
+
+    #[test]
+    fn resident_growth_counts_only_added_pages() {
+        assert_eq!(resident_growth(2048, 1024), 0);
+        assert_eq!(resident_growth(2048, 2048), 0);
+        assert_eq!(resident_growth(2048, 2048 + (6 << 10)), 6 << 10);
     }
 
     /// In KiB.
