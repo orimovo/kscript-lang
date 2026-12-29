@@ -94,6 +94,7 @@ with tempfile.TemporaryDirectory() as work:
     (work / "wgetrc").write_text(f"ca_certificate = {work / 'certificate'}\n")
     env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
     env.update(https_proxy=proxy, http_proxy=proxy, CURL_CA_BUNDLE=str(work / "certificate"),
-               WGETRC=str(work / "wgetrc"), **plan["env"])
+               WGETRC=str(work / "wgetrc"), WGET2RC=str(work / "wgetrc"))
+    env.update(plan["env"])
     done = subprocess.run(plan["command"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
 print(json.dumps({"code": done.returncode, "output": (done.stdout + done.stderr).decode(errors="replace"), **asked}))

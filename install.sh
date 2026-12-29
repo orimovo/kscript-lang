@@ -89,9 +89,19 @@ install_kscript() (
         if command -v curl >/dev/null 2>&1; then
             curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1"
         elif command -v wget >/dev/null 2>&1; then
-            # --https-only does not cover redirects. Plain HTTP gets a proxy that is not there.
-            wget --https-only -e use_proxy=on -e http_proxy=http://127.0.0.1:1 -e no_proxy= \
-                --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1"
+            case $(wget --version 2>/dev/null) in
+                "GNU Wget2 "*)
+                    # --https-only covers redirects here. No proxy: with one, Wget2
+                    # does not always keep a download on HTTPS.
+                    wget --https-only --no-proxy --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1" &&
+                        [ -s "$temp/$1" ] ||
+                        fail "Could not download $1. With Wget2 no proxy is used: install curl if you need one" ;;
+                "GNU Wget "*)
+                    # --https-only does not cover redirects. Plain HTTP gets a proxy that is not there.
+                    wget --https-only -e use_proxy=on -e http_proxy=http://127.0.0.1:1 -e no_proxy= \
+                        --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1" ;;
+                *) fail "This wget cannot keep a download on HTTPS. Install curl or GNU Wget, or use the standalone $asset from $base" ;;
+            esac
         else
             fail "Use the standalone $asset from $base if curl and wget are unavailable"
         fi
