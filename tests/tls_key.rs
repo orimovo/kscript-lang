@@ -3,13 +3,13 @@
 #![cfg(all(feature = "ide", unix))]
 use std::{fs, path::Path, process::Command};
 
-/// Runs `openssl`. A password of its words is `env:PASSWORD`, so no word and no
-/// failure here holds it.
-fn openssl(folder: &Path, words: &str, password: &str) -> Vec<u8> {
+/// Runs `openssl`. A password of its words is `env:PASSWORD`, given among the
+/// variables, so no word and no failure here holds it.
+fn openssl(folder: &Path, words: &str, variables: &[(&str, &str)]) -> Vec<u8> {
     let out = Command::new("openssl")
         .current_dir(folder)
         .args(words.split(' '))
-        .env("PASSWORD", password)
+        .envs(variables.iter().copied())
         .output()
         .expect("openssl");
     // Only which command: never what it printed.
@@ -25,8 +25,9 @@ fn value(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     [&[tag, 0x82], &length[..], &body].concat()
 }
 
-/// A key file of this form with nothing real in it.
-fn crafted(rounds: &[u8], iv: usize, data: usize) -> Vec<u8> {
+/// A key file of this form with nothing real in it: `start` bytes where the
+/// cipher starts from, and `data` bytes to decrypt.
+fn crafted(rounds: &[u8], start: usize, data: usize) -> Vec<u8> {
     const SEQUENCE: u8 = 0x30;
     const OCTETS: u8 = 0x04;
     const NAME: u8 = 0x06;
@@ -35,7 +36,7 @@ fn crafted(rounds: &[u8], iv: usize, data: usize) -> Vec<u8> {
     let with = value(SEQUENCE, &[&salt, &value(0x02, &[rounds])]);
     let derive = value(SEQUENCE, &[&pbkdf2, &with]);
     let aes = value(NAME, &[b"\x60\x86\x48\x01\x65\x03\x04\x01\x2a"]);
-    let cipher = value(SEQUENCE, &[&aes, &value(OCTETS, &[&vec![2; iv]])]);
+    let cipher = value(SEQUENCE, &[&aes, &value(OCTETS, &[&vec![2; start]])]);
     let pbes2 = value(NAME, &[b"\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0d"]);
     let both = value(SEQUENCE, &[&derive, &cipher]);
     let how = value(SEQUENCE, &[&pbes2, &both]);
@@ -45,7 +46,7 @@ fn crafted(rounds: &[u8], iv: usize, data: usize) -> Vec<u8> {
 /// Writes these bytes as `crafted.pem`.
 fn pem(folder: &Path, der: &[u8]) {
     fs::write(folder.join("crafted.der"), der).unwrap();
-    let text = String::from_utf8(openssl(folder, "base64 -in crafted.der", "")).unwrap();
+    let text = String::from_utf8(openssl(folder, "base64 -in crafted.der", &[])).unwrap();
     let file = format!(
         "-----BEGIN ENCRYPTED PRIVATE KEY-----\n{text}-----END ENCRYPTED PRIVATE KEY-----\n"
     );
@@ -75,14 +76,14 @@ fn a_key_with_a_password_serves() {
     let folder = std::env::temp_dir().join(format!("ks-tls-key-{}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir(&folder).unwrap();
-    let random = openssl(&folder, "rand -hex 16", "");
+    let random = openssl(&folder, "rand -hex 16", &[]);
     let password = String::from_utf8(random).unwrap().trim().to_owned();
     let secret = password.as_str();
     fs::write(folder.join("main.kscript"), "echo 1").unwrap();
     openssl(
         &folder,
         "req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout plain.pem -out cert.pem",
-        "",
+        &[],
     );
     let serving = |said: String| assert!(said.contains("Serving https://"), "{said}");
     let refused = |said: String, why: &str| {
@@ -98,7 +99,7 @@ fn a_key_with_a_password_serves() {
         let words = format!(
             "pkcs8 -topk8 -in plain.pem -v2 {cipher} -passout env:PASSWORD -out sealed.pem"
         );
-        openssl(&folder, &words, secret);
+        openssl(&folder, &words, &[("PASSWORD", secret)]);
         serving(serve(&folder, "sealed.pem", Some(secret), secret));
     }
     refused(serve(&folder, "sealed.pem", None, secret), "has a password");
@@ -144,7 +145,7 @@ fn a_key_with_a_password_serves() {
     openssl(
         &folder,
         "rsa -in plain.pem -aes256 -traditional -passout env:PASSWORD -out old.pem",
-        secret,
+        &[("PASSWORD", secret)],
     );
     refused(
         serve(&folder, "old.pem", Some(secret), secret),
@@ -168,7 +169,7 @@ fn a_key_with_a_password_serves() {
 
     // What a file asks for, held to the limits before a password is read.
     // 10000000 rounds pass, one more does not.
-    for (rounds, iv, data, why) in [
+    for (rounds, start, data, why) in [
         (&[8, 0][..], 16, 32, "has a password"),
         (&[0, 0x98, 0x96, 0x80], 16, 32, "has a password"),
         (&[0, 0x98, 0x96, 0x81], 16, 32, "more than 10000000 rounds"),
@@ -179,7 +180,7 @@ fn a_key_with_a_password_serves() {
         (&[8, 0], 16, 0, "not a PEM private key"),
         (&[8, 0], 16, 31, "not a PEM private key"),
     ] {
-        pem(&folder, &crafted(rounds, iv, data));
+        pem(&folder, &crafted(rounds, start, data));
         refused(serve(&folder, "crafted.pem", None, secret), why);
     }
     // Cut short anywhere in its structure.
