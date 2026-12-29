@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 191 of 198 work.
+[All areas](README.md). 192 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -120,7 +120,7 @@
 | 15-114 | Tests in parallel, a JUnit report and short output for CI | ✅ Works | medium | `--parallel`, `--junit FILE`, and JSON when piped. Test: `tests/test_runner.rs` |  |  |
 | 15-115 | Speed limits in tests, scaled to the machine (budget blocks) | ✅ Works, written differently | low | `test.within(.., steps:, memory:)` in `kscript/test`. Counted, so the same on every machine. Test: `tests/test_calls.rs` | | |
 | 15-116 | Tests of your project only, not of the libraries it installed | ✅ Works |  | kscript test leaves out the folders of the dependencies in kscript.json. kscript test libraries/NAME runs those of one Test: tests/project_root.rs |  |  |
-| 15-117 | Queue settings: connections, order, worker, failed jobs, per environment | 🔨 Partly | medium | The provider settings name the queue store, the worker takes its options, and `--jobs now` runs jobs at once in a test. Test: tests/worker.rs | No queue settings for each environment in the project | Open: only the queue name is set per environment, not connections, order or failed jobs. |
+| 15-117 | Queue settings: connections, order, worker, failed jobs, per environment | ✅ Works, written differently | medium | Each environment has its own provider folder for `--service`, whose `kscript-services.json` names the connections (`jobs`, `jobsNamed`); failed jobs stay in the store of their queue, and `worker --queue` sets the order. Test: tests/queue_connections.py in kscript-libraries, and tests/worker.rs | The settings are in the provider folder of the environment, not in kscript.json |  |
 | 15-118 | kscript worker: run queued jobs until stopped | ✅ Works | high | `kscript worker`. Test: tests/worker.rs, tests/worker_command.py in kscript-libraries |  |  |
 | 15-119 | kscript queue: see, retry and delete jobs | ✅ Works | high | `kscript queue` with `list`, `failed`, `show`, `retry`, `delete` and `clear`. Test: tests/worker_command.py in kscript-libraries |  |  |
 | 15-120 | kscript schedule: run, list and try the scheduled tasks | ✅ Works | high | `kscript schedule run`, `once` and `list`. Test: tests/schedule.rs::words_options_and_the_exit_code_are_those_of_a_run, tests/schedule.py in kscript-libraries |  |  |
