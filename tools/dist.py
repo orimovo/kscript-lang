@@ -30,6 +30,11 @@ INDEX = ROOT / "target" / "kscript-registry-v1.json"
 SIGNATURE = ROOT / "target" / "kscript-registry-v1.sig"
 # The rights of the first-party libraries, when the index names them.
 RIGHTS = ROOT / "target" / "kscript-rights-v1.json"
+# The lists of the library versions, with the variable that setup reads each by.
+# A release has all of them or none.
+LISTS = {name: ROOT / "target" / name for name in (
+    "kscript-packages-v1.json", "kscript-withdrawn-v1.json", "kscript-rights-v2.json")}
+LIST_VARIABLES = ("KSCRIPT_RELEASE_PACKAGES", "KSCRIPT_RELEASE_WITHDRAWN", "KSCRIPT_RELEASE_RIGHTS_V2")
 # Programs of one catalogue release, so fetched beside it and not built here.
 PROGRAM = ROOT / "target" / SERVICES
 MAX_BYTES = 64 * 1024 * 1024
@@ -53,7 +58,7 @@ def binaries(production):
     # Only a signed index says which program belongs to the catalogue.
     signed = (SERVICES, INDEX.name, SIGNATURE.name) if signed_catalogue() else ()
     rights = (RIGHTS.name,) if signed_rights() else ()
-    return (CLI, FORMATTER, STYLES, VSIX, CATALOG.name, *signed, *rights)
+    return (CLI, FORMATTER, STYLES, VSIX, CATALOG.name, *signed, *rights, *signed_lists())
 
 
 def signed_rights():
@@ -66,6 +71,19 @@ def signed_rights():
     if RIGHTS.is_symlink() or not RIGHTS.is_file() or sha256(RIGHTS.read_bytes()).hexdigest() != listed:
         raise ValueError(f"{RIGHTS.name} is not the file that the signed index names")
     return True
+
+
+def signed_lists():
+    """The names of the lists of versions that the signed index names, all here."""
+    if not signed_catalogue():
+        return ()
+    listed = json.loads(INDEX.read_bytes())["sha256"]
+    if not any(name in listed for name in LISTS):
+        return ()
+    for name, path in LISTS.items():
+        if path.is_symlink() or not path.is_file() or sha256(path.read_bytes()).hexdigest() != listed.get(name):
+            raise ValueError(f"{name} is not the file that the signed index names")
+    return tuple(LISTS)
 
 
 def check_release_catalogue():
@@ -97,7 +115,7 @@ def signed_catalogue():
 
 PROGRAMS = {SERVICES: PROGRAM}
 DATA = {VSIX: EXTENSION, CATALOG.name: CATALOG, INDEX.name: INDEX, SIGNATURE.name: SIGNATURE,
-        RIGHTS.name: RIGHTS}
+        RIGHTS.name: RIGHTS, **LISTS}
 
 
 def unpack(data, stage, production):
@@ -208,6 +226,9 @@ def setup(bin_dir, dest, production, target=None):
     if not production and signed_rights():
         flags.extend(["--cfg", "signed_rights"])
         env.update(KSCRIPT_RELEASE_RIGHTS=str(RIGHTS))
+    if not production and signed_lists():
+        flags.extend(["--cfg", "signed_lists"])
+        env.update(zip(LIST_VARIABLES, map(str, LISTS.values())))
     if not production and signed_catalogue():
         flags.extend(["--cfg", "signed_catalogue"])
         env.update(KSCRIPT_RELEASE_INDEX=str(INDEX), KSCRIPT_RELEASE_SIGNATURE=str(SIGNATURE))
