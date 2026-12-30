@@ -114,6 +114,10 @@ mod open_browser;
 #[cfg(feature = "host")]
 mod own;
 mod pack_codec;
+// Not used yet: the loader takes it in the next change.
+#[cfg(feature = "ide")]
+#[cfg_attr(not(test), allow(dead_code))]
+mod package_file;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
 mod problems;
@@ -151,6 +155,9 @@ mod sockets;
 mod starters;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 mod stdio;
+#[cfg(feature = "ide")]
+#[cfg_attr(not(test), allow(dead_code))]
+mod store;
 mod syntax;
 #[cfg(feature = "host")]
 mod system;

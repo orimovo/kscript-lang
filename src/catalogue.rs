@@ -70,9 +70,11 @@ pub(crate) fn verify_signed(
     data["tag"].as_str().map(str::to_owned).ok_or_else(unsigned)
 }
 
-/// The release index, once the publisher's signature over its bytes holds.
-pub(crate) fn signed_index(index: &[u8], signature: &[u8], key: &str) -> Result<Value> {
+/// Holds when `signature` is the strict Ed25519 signature of `message` under
+/// the publisher's key. Without a key nothing holds.
+pub(crate) fn verified(message: &[u8], signature: &[u8], key: Option<&str>) -> Result<()> {
     use ed25519_dalek::{Signature, VerifyingKey};
+    let key = key.ok_or_else(unsigned)?;
     let mut bytes = [0u8; 32];
     if key.len() != 64 || !key.is_ascii() {
         return Err(unsigned());
@@ -86,8 +88,13 @@ pub(crate) fn signed_index(index: &[u8], signature: &[u8], key: &str) -> Result<
         .ok_or_else(unsigned)?;
     let signature = Signature::from_slice(signature).map_err(|_| unsigned())?;
     publisher
-        .verify_strict(index, &signature)
-        .map_err(|_| unsigned())?;
+        .verify_strict(message, &signature)
+        .map_err(|_| unsigned())
+}
+
+/// The release index, once the publisher's signature over its bytes holds.
+pub(crate) fn signed_index(index: &[u8], signature: &[u8], key: &str) -> Result<Value> {
+    verified(index, signature, Some(key))?;
     let data: Value = serde_json::from_slice(index).map_err(|_| unsigned())?;
     let tag = data["tag"].as_str().filter(|t| tag_number(t).is_some());
     if tag.is_none()
