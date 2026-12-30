@@ -245,11 +245,7 @@ A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", 
 | Copy in the project | `.kscript/libraries/<slug>/<version>/`, filled from the store. A cache: a copy that differs from its pin is replaced, with one line |
 | Every load | The bytes must match the pin, and the publisher must vouch for them. The compiler gets the bytes that were checked. A link on the way is refused, and no line with `path` points into `.kscript/libraries` |
 | Lock | Its files are named `store:NAME/FILE`, with digest and size. Only a lock that holds one has `schemaVersion` 4 |
-<<<<<<< HEAD
 | Missing | Only `run`, `serve`, `check`, `build`, `test`, `deploy`, `lock`, `tree`, `env`, `worker`, `schedule`, `lib get` and `lib vendor` download what the computer lacks, after one line on stderr. The editor, the assistant server, the debugger and a reload never do. `--offline` forbids the network for one command, `lib get` too. A network that says nothing ends a try after 10 seconds without a connection, and after its failure no other library is asked for |
-=======
-| Missing | Only `run`, `serve`, `check`, `build`, `test`, `deploy`, `lock`, `tree`, `env`, `worker`, `schedule` and `lib get` download what the computer lacks, after one line on stderr. The editor, the assistant server, the debugger and a reload never do. `--offline` forbids the network for one command, `lib get` too. A network that says nothing ends a try after 10 seconds without a connection, and after its failure no other library is asked for |
->>>>>>> feat/library-commands
 | Where from | The releases of kscript-libraries over HTTPS, one address for each name and version. No project or setting gives another. A proxy is taken from `https_proxy`, `no_proxy`, `SSL_CERT_FILE` and `CURL_CA_BUNDLE` |
 | `kscript lib get` | Fetches every such line, of the tests too, and the newest signed lists. `--locked` changes no file of the project, and fails as a run would, such as for a withdrawn version |
 | Nothing there | `KS_LIBRARY_MISSING` names every library that could not be had |
