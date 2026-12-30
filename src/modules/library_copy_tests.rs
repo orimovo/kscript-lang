@@ -1009,6 +1009,35 @@ mod vendoring {
     }
 
     #[test]
+    fn an_undo_that_was_stopped_is_taken_back_or_finished() {
+        use crate::modules::commands::stop;
+        for at in [1, 2] {
+            let world = moved();
+            let app = world.0.join("app");
+            let before = json_of(&world, "kscript.json");
+            serve(Some(package(&files("made"))));
+            stop::AT.set(at);
+            undo(&app, &[], false).unwrap_err();
+            stop::AT.set(0);
+            // Stopped with the folder aside, before or after the manifest.
+            assert!(!world.app(COPY).exists());
+            assert_eq!(json_of(&world, "kscript.json") == before, at == 1);
+
+            // The next command ends it one way or the other.
+            let again = vendor(&app, &["kscript/probe".into()]).unwrap();
+            assert!(!world.app("libraries/.change").exists(), "{at}");
+            assert!(world.app(COPY).join("src/index.kscript").exists());
+            let moved_again = if at == 1 {
+                json!([])
+            } else {
+                json!(["kscript/probe"])
+            };
+            assert_eq!(again["vendored"], moved_again, "{at}: {again}");
+            world.load().unwrap();
+        }
+    }
+
+    #[test]
     fn a_folder_of_your_own_is_not_written_over() {
         let world = World::new();
         world.keep(&files("made"));

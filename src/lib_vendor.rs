@@ -4,7 +4,7 @@
 //! is never taken away unasked.
 use super::super::{library_copy, locks::Renewal};
 use super::change::{Change, exact, folder, slug, untouched};
-use super::install::{conflict, declared, manifest, publish};
+use super::install::{conflict, declared, manifest};
 use super::*;
 use crate::package_file;
 use std::collections::BTreeMap;
@@ -76,7 +76,7 @@ pub(crate) fn vendor(root: &Path, names: &[String]) -> Result<Value> {
 /// `lib vendor --undo`. A version is taken back only when the publisher has a
 /// package of exactly these files, which is on this computer afterwards.
 pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value> {
-    let _change = Change::begin(root)?;
+    let mut change = Change::begin(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(true)?.into_iter().collect();
     let mut data = manifest(root, &app)?;
@@ -93,7 +93,6 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
     let chosen = chosen(&app, names, in_project)?;
     newest_lists(&chosen);
     let mut changed = vec![];
-    let mut places = vec![];
     for id in &chosen {
         let dep = &app.dependencies[id];
         let (Some(at), Some(pin)) = (dep.path.as_ref(), dep.pin.as_ref()) else {
@@ -139,7 +138,7 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
             .ok_or_else(manifest_error)?
             .remove("path");
         line["pin"] = json!({"version": version, "digest": digest, "size": size});
-        places.push(place);
+        change.remove(id, at.clone(), pin.clone(), discard);
     }
     if !changed.is_empty() {
         let mut e = error(
@@ -154,10 +153,7 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
     }
     let mut locks = Value::Null;
     if !chosen.is_empty() {
-        publish(root, &data, &omit)?;
-        for place in places {
-            fs::remove_dir_all(&place).map_err(|_| denied())?;
-        }
+        change.commit(&data, &omit)?;
         locks = renewal.renew(&chosen.iter().cloned().collect(), None);
     }
     let left = app.dependencies.iter();

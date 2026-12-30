@@ -50,6 +50,9 @@ mod vendor;
 #[cfg(feature = "host")]
 pub(crate) use vendor::{undo, vendor};
 
+#[cfg(test)]
+pub(crate) use change::stop;
+
 /// Whether a copy in the project holds exactly what its line pins.
 pub(super) fn as_pinned(place: &Path, pin: &Value) -> bool {
     change::exact(place, pin)

@@ -232,7 +232,7 @@ The package gets no right: read the code, then write the rights beside the line 
 
 ## Libraries without a path
 
-**In progress.** Agreed 30 December 2026. Only `lib vendor --undo` writes such a line, and no release publishes packages yet.
+**In progress.** Agreed 30 December 2026. Only `lib vendor --undo` writes such a line. The releases of kscript-libraries publish a package for each version.
 
 A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", "digest": "k1:…", "size": 512}`.
 
@@ -291,6 +291,7 @@ A cached layer of `lib get` keeps the lists of the day it was made, so a build i
 | A folder of your own | Never written over: `KS_PACKAGE_CONFLICT` |
 | A changed copy | `--undo` changes nothing and names the files. The line pins the code as one, so each code file is named where one changed. `--discard-changes` with `--undo` and the names throws them away and keeps the version of the line |
 | `lib list` | `where` is `project` or `downloaded`, and `changed` says whether a copy in the project differs from its pin |
+| Stopped halfway | The next `lib` command ends the change or takes it back, as for `lib add` |
 | The network | `lib vendor` and `--undo` take the newest signed lists first, so both work on a computer that never ran `lib get` |
 
 The reply names what moved, what stays where it was, the locks, and why each other name was skipped.
