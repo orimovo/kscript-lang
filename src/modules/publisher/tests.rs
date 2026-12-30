@@ -200,7 +200,7 @@ fn a_line_must_be_whole_and_exact() {
             json!({"version":"1.2.0","manifestSha256":sha,"sourceSha256":sha}),
         ),
         ("publisher", json!("acme")),
-        ("listen", json!(false)),
+        ("listen", json!("no")),
     ] {
         changed(key, value);
     }

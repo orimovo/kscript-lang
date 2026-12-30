@@ -142,6 +142,16 @@ class CatalogueTest(unittest.TestCase):
                         c.fetch(pin, Path(d), opener, with_services=True)
                     self.assertEqual(list(Path(d).iterdir()), [])
 
+    def test_pin_takes_a_release_that_names_a_list_of_rights(self):
+        pin, files = release(signed=True, listed=((c.RIGHTS, b"rights"),))
+        files[c.RIGHTS] = b"rights"
+        older = {"tag": "catalog/44.1", "sha256": "0" * 64}
+        with mock.patch.object(c, "download", side_effect=lambda tag, name, *_: files[name]), \
+                mock.patch.object(c, "load_pin", return_value=older), \
+                mock.patch.object(c, "write_pin") as written:
+            c.main(["pin", pin["tag"]])
+        written.assert_called_once_with(pin["tag"], pin["sha256"])
+
     def test_cached_catalogue_still_checks_the_publisher_and_pin(self):
         pin, files = release(signed=True)
         requests = []

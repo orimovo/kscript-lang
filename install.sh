@@ -130,6 +130,9 @@ install_kscript() (
             verified kscript-registry-v1.json 16384
             verified kscript-registry-v1.sig 64
         fi
+        if grep -q '  kscript-rights-v1.json$' "$temp/SHA256SUMS"; then
+            verified kscript-rights-v1.json 262144
+        fi
         # The developer profile has the services of its catalogue. Setup takes
         # them by a variable, which the setup of an earlier release ignores.
         unset KSCRIPT_SETUP_SERVICES

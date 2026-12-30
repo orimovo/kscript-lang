@@ -476,6 +476,21 @@ The lock names no programs. The editor reads a program in a folder of the projec
 
 `KSCRIPT_ENV`, `kscript` in `kscript.json`, `settings`, the `port` of `http` and of an environment, and the application's `check`, `fmt` and `agents` are outside the digest of `kscript.json`, so a change of them needs no new lock. A change of `log`, or of the `origin` or `headers` of an environment, changes it, and `--locked` refuses it. Tests: [project_locks.rs](../tests/project_locks.rs).
 
+### Rights of the first-party libraries
+
+Decided 29 December 2026 by the owner. A `kscript/` library that the application names by its own path has the rights that the publisher's signed list gives it, without a line beside `"path"`. The first signed list is that of `catalog/1356.1`, and `kscript` takes no older one. That minimum is raised, to the release that does it, whenever a right is taken from a package in the list; an older signed list could still give it otherwise. The list is in no KScript release yet. A release carries it, with the index and its signature, in the developer profile; `kscript update` and uninstall treat it as part of the program. The production `kscript` is built without host support, so it applies no right and reads no list, and its archive carries none. An application that was built has its rights from the build.
+
+| Rule | Detail |
+| --- | --- |
+| Signed | `kscript-rights-v1.json` is read only when the signed release index names it with its digest and its tag. A build without the publisher's key reads none |
+| The same bytes | The version and the digests of `kscript.json`, the entry and every part are those of the list. A changed, copied under another name or older package gets nothing |
+| A ceiling | `kscript` holds for each name the most that any list can give it. A right above it is dropped |
+| Only your own line | A package that a library brings gets nothing by this |
+| `false` | `"write": false` beside `"path"` takes the right away, whatever the list says |
+| The lock | The record of the package holds `listed`, the SHA-256 of the rights the list added. `--locked` answers `KS_LOCK_DRIFT` with `fix: rights-changed` when they differ, and a plain run says what the list now gives |
+| Flags | Nothing on the command line is replaced: `--service`, `--read`, `--write` and `--edit` stay needed |
+| Explain | `kscript tree FILE --why NAME` shows them as `listedRights` |
+
 ### Install and select tools
 
 Use the [prebuilt installer](install.md) to install `kscript`. The developer profile includes the formatter, the two protocol packages and host support. The production CLI excludes these features.

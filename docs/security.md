@@ -64,6 +64,10 @@ Libraries may declare data-only [type refinements](native-types.md#declare-a-nat
 
 **A lockfile has to come from a trusted review.** A run without `--locked` writes the lock with what it loads ([rules](packages.md#one-lock-for-a-project)). It holds no right. Grants live in `kscript.json`, each package is held to its own grants when the program is compiled, a package cannot grant itself anything, and rights are off until the application gives them. Run flags such as `--read` still decide what a process can touch. An installed package keeps its `pin`, which is checked on every load. Review the diffs of `kscript.json` and `kscript.lock` in version control and use `--locked` in automation: there a change in a loaded package or in `kscript.json` stops the run. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
 
+#### Rights that no line of kscript.json gives
+
+The signed list of the [first-party libraries](packages.md#rights-of-the-first-party-libraries) gives a `kscript/` package rights that nobody typed. ⚠️ No longer guaranteed: that a package has only what `kscript.json` says beside it. The publisher's key, the compiled ceiling for each name and the digests of the bytes bound it, and `false` takes a right away.
+
 #### What the lock and the file host no longer guarantee
 
 Decided 29 December 2026 by the owner, for simplicity, while KScript has no users. Each row is a guarantee that was given up.

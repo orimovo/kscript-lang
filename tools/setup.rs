@@ -45,14 +45,17 @@ const EXTENSION: &str = "kscript-ide.vsix";
 // A signed catalogue release adds its index and signature beside it.
 const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
+// The rights of the first-party libraries, which a signed index names. Only the
+// developer profile reads it: production has no host support.
+const RIGHTS: &str = "kscript-rights-v1.json";
 const MARKER: &str = ".kscript-install";
 // Only a staged service replacement makes the installed service ours to remove.
 const OURS: &[&str] = &[
-    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE,
+    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, RIGHTS,
 ];
 #[cfg(not(production))]
 const WITH_SERVICES: &[&str] = &[
-    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, SERVICES,
+    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, RIGHTS, SERVICES,
 ];
 const PRODUCTION: bool = cfg!(production);
 
@@ -541,6 +544,8 @@ fn write_catalogue(stage: &Path) -> Result<()> {
         stage.join(EXTENSION),
         include_bytes!(env!("KSCRIPT_IDE_VSIX")),
     )?;
+    #[cfg(signed_rights)]
+    fs::write(stage.join(RIGHTS), include_bytes!(env!("KSCRIPT_RELEASE_RIGHTS")))?;
     Ok(())
 }
 
@@ -689,6 +694,11 @@ fn install_over(
                 if a.kind() == io::ErrorKind::NotFound && b.kind() == io::ErrorKind::NotFound => {}
             _ => return Err("Catalogue index and signature must be provided together".into()),
         }
+        // A list that the index does not name is read by nobody.
+        let rights = catalog.with_file_name(RIGHTS);
+        if rights.symlink_metadata().is_ok() {
+            copy_asset(&rights, &stage.join(RIGHTS), 262_144)?;
+        }
     } else {
         write_catalogue(&stage)?;
     }
@@ -721,7 +731,7 @@ fn install_over(
     // Keep an index only when the staged CLI verified it. An unverified one
     // must never become the next install's rollback baseline.
     if tag.is_none() {
-        for name in [INDEX, SIGNATURE] {
+        for name in [INDEX, SIGNATURE, RIGHTS] {
             match fs::remove_file(stage.join(name)) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
@@ -929,7 +939,8 @@ mod tests {
         );
         let files = if PRODUCTION { 2 } else { 6 };
         let signed = if checks_signatures(&bin) { 2 } else { 0 };
-        assert_eq!(fs::read_dir(&bin)?.count(), files + signed);
+        let listed = usize::from(cfg!(signed_rights) && signed > 0);
+        assert_eq!(fs::read_dir(&bin)?.count(), files + signed + listed);
         assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
         assert_eq!(bin.join(STYLES).exists(), !PRODUCTION);
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
