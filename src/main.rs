@@ -74,7 +74,7 @@ mod image;
 mod image_codec;
 #[cfg(feature = "docs")]
 mod project_docs;
-#[cfg(feature = "host")]
+#[cfg(any(feature = "host", feature = "lsp"))]
 mod rights;
 mod room;
 #[cfg(any(feature = "fast-build", test))]
