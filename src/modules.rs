@@ -1811,20 +1811,29 @@ fn no_line_without_path(manifest: &serde_json::Map<String, Value>) -> Result<()>
         let pin = line.get("pin");
         pin.is_some_and(|pin| pin.get("digest").is_some())
     });
-    let mut named: Vec<&str> = without.map(|(id, _)| id.as_str()).collect();
-    named.sort_unstable();
-    named.dedup();
-    let Some(first) = named.first() else {
+    let mut all: Vec<&str> = without.map(|(id, _)| id.as_str()).collect();
+    all.sort_unstable();
+    all.dedup();
+    if all.is_empty() {
         return Ok(());
-    };
+    }
+    // Only a name of the usual form is shown. Any other is counted.
+    let named: Vec<&str> = (all.iter().copied())
+        .filter(|id| id.len() <= 256 && identity(id))
+        .collect();
+    let mut shown = named.join(", ");
+    let others = all.len() - named.len();
+    if others > 0 {
+        let and = if shown.is_empty() { "" } else { " and " };
+        shown = format!("{shown}{and}{others} with a malformed name");
+    }
     let mut e = error(
         "KS_MANIFEST",
-        &format!(
-            "This command takes no library without a path: {}",
-            named.join(", ")
-        ),
+        &format!("This command takes no library without a path: {shown}"),
     );
-    e["package"] = json!(first);
+    if let Some(first) = named.first() {
+        e["package"] = json!(first);
+    }
     e["packages"] = json!(named);
     // With a reason it is not explained again as a wrong value.
     e["reason"] = json!("noPublisher");
