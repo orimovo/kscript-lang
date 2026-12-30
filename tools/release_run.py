@@ -127,10 +127,6 @@ def clean_computer(first, work, setup, services):
     hold("downloading" in done.stderr, "lib get downloads them again into an empty store", done.stderr)
     ran(first, project)
 
-    if WINDOWS:
-        print("note: .gitattributes is written by hand, because a CRLF kscript.json reports lock drift "
-              "until that is fixed in KScript", flush=True)
-        (project / ".gitattributes").write_text("* -text\n", encoding="utf-8", newline="\n")
     git(first, "init", "-q", cwd=project)
     git(first, "config", "user.name", "run", cwd=project)
     git(first, "config", "user.email", "run@example.invalid", cwd=project)
@@ -145,6 +141,8 @@ def clean_computer(first, work, setup, services):
     options = ["-c", "core.autocrlf=true"] if WINDOWS else []
     git(second, *options, "clone", "-q", project, clone, cwd=second.home)
     before = contents(clone)
+    if WINDOWS:
+        hold(b"\r\n" in (clone / "kscript.json").read_bytes(), "the clone has kscript.json with CRLF line ends")
     done = second.kscript("lib", "get", "--locked", cwd=clone)
     hold("downloading" in done.stderr, "a clean computer downloads them with lib get --locked", done.stderr)
     ran(second, clone)
