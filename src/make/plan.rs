@@ -5,8 +5,8 @@ use super::*;
 use std::{
     process::Stdio,
     sync::{
-        OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicUsize, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -98,8 +98,13 @@ pub(super) struct Plan {
     pub together: bool,
 }
 
-/// While files are written, Ctrl-C waits for all of them.
-static WRITING: AtomicBool = AtomicBool::new(false);
+/// While files are written, Ctrl-C waits for all of them. Held by Ctrl-C until
+/// the process ends, so that no writing begins after it looked.
+static WRITING: Mutex<bool> = Mutex::new(false);
+
+fn writing() -> MutexGuard<'static, bool> {
+    WRITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A copy of the project that is gone when the command ends.
 pub(super) struct Stage(PathBuf, Option<fs::File>);
@@ -130,7 +135,8 @@ fn stopped(dir: PathBuf) {
     /// What a shell tells of a command that Ctrl-C ended.
     const INTERRUPTED: i32 = 130;
     let _ = ctrlc::set_handler(move || {
-        if !WRITING.load(Ordering::SeqCst) {
+        let writing = writing();
+        if !*writing {
             remove(&dir);
             std::process::exit(INTERRUPTED);
         }
@@ -658,7 +664,7 @@ impl Plan {
             self.locks(root, &stage)?;
         }
         if !words.dry {
-            WRITING.store(true, Ordering::SeqCst);
+            *writing() = true;
             self.write(root)?;
         }
         drop(stage);
