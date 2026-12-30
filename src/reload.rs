@@ -263,11 +263,13 @@ pub fn watch(site: Site) -> Result<()> {
     };
     watch.look_at(site.modules);
     let (reload, stopped, known) = (site.reload, site.stopped, environment::share());
+    // Before anybody can see the site, so every later save differs from these.
+    let seen = watch.look(reload);
     let look = move || {
         environment::adopt(known);
         settings::aside();
         system::only_env(env);
-        watch.run(reload, stopped);
+        watch.run(seen, reload, stopped);
     };
     let thread = std::thread::Builder::new().name("kscript-reload".into());
     thread
@@ -326,7 +328,21 @@ impl Watch {
         found
     }
 
-    fn run(&mut self, reload: bool, stopped: Option<fn() -> bool>) {
+    /// The stamps of the sources and of the public folder.
+    fn look(&self, reload: bool) -> (Stamps, Stamps) {
+        match reload {
+            true => (self.sources(), self.public()),
+            false => Default::default(),
+        }
+    }
+
+    fn run(&mut self, seen: (Stamps, Stamps), reload: bool, stopped: Option<fn() -> bool>) {
+        self.follow(seen, reload, stopped);
+        self.swap(LAST, None);
+    }
+
+    /// Takes over each save until the site stops.
+    fn follow(&mut self, mut seen: (Stamps, Stamps), reload: bool, stopped: Option<fn() -> bool>) {
         // Whether it is time to look. The site stops otherwise.
         let wait = |time: Duration| {
             let until = Instant::now() + time;
@@ -341,22 +357,20 @@ impl Watch {
                 std::thread::sleep(left.min(Duration::from_millis(50)));
             }
         };
-        let look = |watch: &Self| match reload {
-            true => (watch.sources(), watch.public()),
-            false => Default::default(),
-        };
-        let mut seen = look(self);
+        // The program was read before the first stamps, so a save may be in
+        // them already. The first look reads the text whatever they say.
+        let mut unread = reload;
         let mut looks = 0;
         while wait(LOOK) {
             self.go_back();
             looks += 1;
-            let again = self.retry && looks % RETRY == 0;
-            let mut now = look(self);
+            let again = std::mem::take(&mut unread) || self.retry && looks % RETRY == 0;
+            let mut now = self.look(reload);
             if now == seen && !again {
                 continue;
             }
             while wait(STILL) {
-                let next = look(self);
+                let next = self.look(reload);
                 if std::mem::replace(&mut now, next) == now {
                     break;
                 }
@@ -381,7 +395,6 @@ impl Watch {
             }
             seen = now;
         }
-        self.swap(LAST, None);
     }
 
     fn shown(&self, file: &Path) -> String {
@@ -548,6 +561,43 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_before_the_first_stamps_is_not_lost() {
+        let root = std::env::temp_dir().join(format!("kscript-catch-up-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("main.kscript");
+        std::fs::write(&path, "echo 1\n").unwrap();
+        let graph = modules::load(&path, true).unwrap();
+        let mut watch = Watch {
+            path: path.clone(),
+            dev: true,
+            locked: false,
+            files: BTreeSet::new(),
+            lock: graph[0].root().join(modules::lock_name(true)),
+            public: None,
+            source: source(&graph),
+            fixed: Module::fixed(&graph),
+            sockets: Default::default(),
+            told: String::new(),
+            retry: false,
+        };
+        watch.look_at(&graph);
+        // Saved after the program was read and before the first stamps. What
+        // does not compile shows that it was read, and starts no other program.
+        std::fs::write(&path, "echo (\n").unwrap();
+        *state() = Some(State::default());
+        let seen = watch.look(true);
+        static END: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        END.get_or_init(|| Instant::now() + Duration::from_secs(20));
+        let stopped = || {
+            let said = state().as_ref().is_some_and(|s| s.problem.is_some());
+            said || END.get().is_some_and(|end| Instant::now() > *end)
+        };
+        watch.follow(seen, true, Some(stopped));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(watch.told.contains("KS_"), "{}", watch.told);
+    }
 
     #[test]
     fn two_workers_can_reject_the_same_change_only_once() {
