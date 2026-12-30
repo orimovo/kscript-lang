@@ -129,6 +129,45 @@ fn newest_in(data: &Value, name: &str) -> Option<String> {
     newest.map(|version| version.text)
 }
 
+/// Whether the signed packages list names exactly this: the second proof of a
+/// package, which holds after the publisher's key has changed.
+pub(crate) fn names(claim: &crate::package_file::Claim) -> bool {
+    let Ok(Some(published)) = published() else {
+        return false;
+    };
+    let pin = claim.pin;
+    let entry = &published.packages["packages"][pin.name][pin.version];
+    entry["digest"] == pin.digest && entry["size"] == pin.size && entry["file"] == claim.bytes
+}
+
+/// Asks for the newest signed lists and keeps them, before anything reads the
+/// lists of this computer. Without network the ones it has stay.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn refresh(
+    key: &str,
+    home: &std::path::Path,
+    get: &dyn Fn(&str, u64) -> Result<Vec<u8>>,
+) {
+    let installed = crate::catalogue::Catalogue::path().ok();
+    let installed = installed.as_deref().and_then(std::path::Path::parent);
+    let minimum = crate::rights::MINIMUM;
+    let fetched = crate::newest::fetch(home, installed, Some(key), minimum, get);
+    if let Err(e) = fetched {
+        let why = e["message"].as_str().unwrap_or_default();
+        eprintln!("kscript: the newest library lists were not fetched: {why}");
+    }
+}
+
+/// Nothing of the store runs while nobody can say what was withdrawn.
+pub(crate) fn no_list() -> Value {
+    let mut e = crate::diagnostic(
+        "KS_CATALOG",
+        "This computer has no list of withdrawn versions, so it loads no library without a path",
+    );
+    e["help"] = json!("Run, with a network: kscript lib get");
+    e
+}
+
 /// The lists that count, read once. None without a publisher's key or release.
 pub(crate) fn published() -> Result<Option<&'static Published>> {
     static LISTS: std::sync::OnceLock<Result<Option<Published>>> = std::sync::OnceLock::new();

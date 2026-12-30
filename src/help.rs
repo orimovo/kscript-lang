@@ -241,7 +241,7 @@ Examples
   kscript lib why PACKAGE
   kscript lib repo add|remove URL [--global]
   kscript lib repo list [--global]
-  kscript lib get [--global] [--omit=LABEL,...]
+  kscript lib get [--global] [--omit=LABEL,...] [--locked] [--offline]
 
   A package from git is URL[@VERSION], URL#NAME[@VERSION] for one of several
   in a repository, or owner/name[@VERSION] once its repository is listed with
@@ -262,7 +262,10 @@ Examples
             moves your user-wide tools and leaves the project alone
   remove    Take packages out of the project with their permissions
   why       Show which libraries need a package and which offer it as a member
-  get       Save the selection for the current manifest
+  get       Save the selection for the current manifest. Downloads every
+            library of a line without "path" that this computer lacks, of
+            the tests too. --locked changes no file, --offline forbids the
+            network, as on run, check, build and test
 
 Examples
   kscript lib add kscript/html
