@@ -109,3 +109,39 @@ fn a_library_of_your_own_comes_back_from_git() {
         "{help}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_on_the_way_is_still_refused_as_a_link() {
+    let project = Project::new();
+    let libraries = project.0.join("libraries");
+    fs::rename(&libraries, project.0.join("elsewhere")).unwrap();
+    fs::create_dir(project.0.join("empty")).unwrap();
+    std::os::unix::fs::symlink(project.0.join("empty"), &libraries).unwrap();
+    let failed = project.reply(&["run", "main.kscript"])["diagnostics"][0].clone();
+    assert_eq!(failed["code"], "KS_IMPORT_PATH", "{failed}");
+}
+
+#[test]
+fn the_help_quotes_your_paths_and_names_a_few() {
+    let project = Project::new();
+    let mut manifest = json!({"schemaVersion":1,"dependencies":{}});
+    let odd = "own/a \u{202e}; rm -rf";
+    manifest["dependencies"]["acme/odd"] = json!({"path":odd});
+    let mut main = "import \"acme/odd\" as odd\n".to_owned();
+    for at in 0..8 {
+        manifest["dependencies"][format!("acme/gone{at}")] = json!({"path":format!("own/{at}")});
+        main.push_str(&format!("import \"acme/gone{at}\" as gone{at}\n"));
+    }
+    fs::remove_file(project.0.join("kscript.libs.lock")).unwrap();
+    fs::write(project.0.join("kscript.json"), manifest.to_string()).unwrap();
+    fs::write(project.0.join("main.kscript"), main).unwrap();
+    let failed = project.reply(&["run", "main.kscript"])["diagnostics"][0].clone();
+    assert_eq!(failed["packages"].as_array().unwrap().len(), 9, "{failed}");
+    let help = failed["help"].as_str().unwrap();
+    assert!(!help.contains('\u{202e}'), "{help}");
+    assert!(
+        help.contains("\"own/0\"") && help.contains("and 6 more"),
+        "{help}"
+    );
+}
