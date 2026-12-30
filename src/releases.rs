@@ -81,19 +81,8 @@ fn request(url: &str, size: usize, seconds: u32) -> Option<Command> {
     if std::env::var_os(NO_DOWNLOADS).is_some() {
         return None;
     }
-    #[cfg(unix)]
-    let mut curl = Command::new("/usr/bin/curl");
-    #[cfg(windows)]
-    let mut curl = {
-        let root = std::env::var_os("SystemRoot")
-            .map(std::path::PathBuf::from)
-            .filter(|dir| dir.is_absolute())?;
-        let mut curl = Command::new(root.join(r"System32\curl.exe"));
-        curl.current_dir(&root);
-        curl
-    };
-    curl.env_clear()
-        .args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https"])
+    let mut curl = crate::curl::system()?;
+    curl.args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https"])
         .args(["--max-redirs", "5", "--max-time", &seconds.to_string()])
         .args(["--max-filesize", &size.to_string()])
         .arg(url)
