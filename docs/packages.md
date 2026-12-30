@@ -287,7 +287,7 @@ A cached layer of `lib get` keeps the lists of the day it was made, so a build i
 | Command | Does |
 | --- | --- |
 | `lib vendor` | Writes the checked files, gives the line its `path` and pin, keeps the rest of the line, and renews the locks. Adds `libraries/** -text` to `.gitattributes`, so that git changes no line end |
-| `lib vendor --undo [PACKAGE...]` | Takes a library out of `libraries/` again. Only a first-party version whose files the publisher has a package of, which is on the computer afterwards |
+| `lib vendor --undo [PACKAGE...]` | Takes a library out of `libraries/` again, and the folder too when nothing is left in it. Only a first-party version whose files the publisher has a package of, which is on the computer afterwards |
 | A folder of your own | Never written over: `KS_PACKAGE_CONFLICT` |
 | A changed copy | `--undo` changes nothing and names the files. The line pins the code as one, so each code file is named where one changed. `--discard-changes` with `--undo` and the names throws them away and keeps the version of the line |
 | `lib list` | `where` is `project` or `downloaded`, and `changed` says whether a copy in the project differs from its pin |
