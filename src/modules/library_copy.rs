@@ -51,6 +51,35 @@ pub(super) fn folder(id: &str, version: &str) -> String {
 
 type Texts = std::collections::BTreeMap<String, String>;
 
+/// Where a package of one version is published. One constant: no project and
+/// no setting gives another.
+const BASE: &str = "https://github.com/orimovo/kscript-libraries/releases/download/pkg";
+
+/// Downloads a file of at most so many bytes.
+type Get = dyn Fn(&str, u64) -> Result<Vec<u8>>;
+
+/// Whether this command may download a library that is not on the computer.
+/// The editor, the assistant server, the debugger and a reload never do.
+static FETCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn allow(fetch: bool) {
+    FETCH.store(fetch, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn downloader() -> Option<&'static Get> {
+    #[cfg(test)]
+    if let Some(get) = test_trust::GET.get() {
+        return Some(get);
+    }
+    if !FETCH.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    return Some(&crate::newest::get);
+    #[cfg(not(all(feature = "host", feature = "ide")))]
+    None
+}
+
 /// The publisher's key and the store, which a test replaces with its own.
 struct Trust {
     key: String,
@@ -61,6 +90,9 @@ struct Trust {
 pub(super) mod test_trust {
     use std::{cell::RefCell, path::PathBuf};
     thread_local! {
+        /// What a test serves in the place of the network.
+        pub static GET: std::cell::Cell<Option<&'static super::Get>> =
+            const { std::cell::Cell::new(None) };
         pub static TRUST: RefCell<Option<(String, PathBuf)>> = const { RefCell::new(None) };
     }
 }
@@ -212,73 +244,141 @@ fn replaced(id: &str, changed: &str) -> String {
     )
 }
 
-/// The checked files of one library, or nothing when neither the copy nor the
-/// store holds what the line records.
-fn one(root: &Path, id: &str, pin: &Stored, trust: &Trust) -> Result<Option<Texts>> {
-    let at = folder(id, &pin.version);
-    no_link(root, &at)?;
-    let base = root.join(&at);
-    let base = base.parent().ok_or_else(denied)?;
-    let wanted = Pin {
-        name: id,
-        version: &pin.version,
-        digest: &pin.digest,
-        size: pin.size,
-    };
-    let vouched = |claim: &Claim, signature: &[u8; 64]| {
-        package_file::signed_by(Some(&trust.key), claim, signature)
-    };
-    let held = rebuilt(base, id, pin);
-    if let Some((file, _)) = &held
-        && let Ok(files) = package_file::open(file, wanted, &vouched)
-    {
-        return Ok(Some(files.0));
+/// One library of a line without `path`, as it is looked for.
+struct Line<'a> {
+    root: &'a Path,
+    id: &'a str,
+    pin: &'a Stored,
+    trust: &'a Trust,
+}
+
+impl Line<'_> {
+    fn base(&self) -> Result<PathBuf> {
+        let at = folder(self.id, &self.pin.version);
+        no_link(self.root, &at)?;
+        let files = self.root.join(&at);
+        files.parent().map(Path::to_owned).ok_or_else(denied)
     }
-    let entry = Entry {
-        name: id,
-        version: &pin.version,
-        digest: &pin.digest,
-    };
-    let Some(file) = trust.store.read(entry) else {
-        return Ok(None);
-    };
-    let good = package_file::open(&file, wanted, &vouched)
-        .map_err(|mut e| {
-            e["package"] = json!(id);
-            e["file"] = json!(trust.store.path(entry).to_string_lossy());
+
+    fn entry(&self) -> Entry<'_> {
+        Entry {
+            name: self.id,
+            version: &self.pin.version,
+            digest: &self.pin.digest,
+        }
+    }
+
+    /// The files of a package file, when it is what the line records and the
+    /// publisher vouches for it: by its first line, or by the signed list.
+    fn opened(&self, file: &[u8]) -> Result<Texts> {
+        let wanted = Pin {
+            name: self.id,
+            version: &self.pin.version,
+            digest: &self.pin.digest,
+            size: self.pin.size,
+        };
+        let vouched = |claim: &Claim, signature: &[u8; 64]| {
+            package_file::signed_by(Some(&self.trust.key), claim, signature)
+                || crate::listed::names(claim)
+        };
+        Ok(package_file::open(file, wanted, &vouched)?.0)
+    }
+
+    /// The files of the project's copy, or else of the store, which fills the
+    /// copy. None when neither holds what the line records.
+    fn here(&self) -> Result<Option<Texts>> {
+        let base = self.base()?;
+        let held = rebuilt(&base, self.id, self.pin);
+        if let Some((file, _)) = &held
+            && let Ok(files) = self.opened(file)
+        {
+            return Ok(Some(files));
+        }
+        let Some(file) = self.trust.store.read(self.entry()) else {
+            return Ok(None);
+        };
+        let good = self.opened(&file).map_err(|mut e| {
+            e["package"] = json!(self.id);
+            e["file"] = json!(self.trust.store.path(self.entry()).to_string_lossy());
             e
-        })?
-        .0;
-    let there = base.symlink_metadata().is_ok();
-    // A checkout that cannot be written still runs, from the checked bytes.
-    if place(root, base, &file[..HEAD], &good).is_ok() && there {
-        let changed = held
-            .as_ref()
-            .and_then(|(_, held)| differs(held, &good))
-            .unwrap_or(SIGNATURE);
-        eprintln!("{}", replaced(id, changed));
+        })?;
+        self.copy(&base, held.as_ref().map(|(_, files)| files), &file, &good);
+        Ok(Some(good))
     }
-    Ok(Some(good))
+
+    fn copy(&self, base: &Path, held: Option<&Texts>, file: &[u8], good: &Texts) {
+        let there = base.symlink_metadata().is_ok();
+        // A checkout that cannot be written still runs, from the checked bytes.
+        if place(self.root, base, &file[..HEAD], good).is_ok() && there {
+            let changed = held
+                .and_then(|held| differs(held, good))
+                .unwrap_or(SIGNATURE);
+            eprintln!("{}", replaced(self.id, changed));
+        }
+    }
+
+    /// The published file, checked, then kept in the store and the project.
+    /// None when it did not arrive; other bytes are an error.
+    fn fetched(&self, get: &Get) -> Result<Option<Texts>> {
+        let url = format!(
+            "{BASE}/{}/{}/package.kspkg",
+            self.id.replace('/', "-"),
+            self.pin.version
+        );
+        let Ok(file) = get(&url, package_file::FILE_LIMIT as u64) else {
+            return Ok(None);
+        };
+        let good = self.opened(&file).map_err(|mut e| {
+            e["package"] = json!(self.id);
+            e["address"] = json!(url);
+            e
+        })?;
+        if let Err(why) = self.trust.store.put(self.entry(), &file) {
+            eprintln!("kscript: the library store is not used: {why}");
+        }
+        let base = self.base()?;
+        let held = rebuilt(&base, self.id, self.pin);
+        self.copy(&base, held.as_ref().map(|(_, files)| files), &file, &good);
+        Ok(Some(good))
+    }
 }
 
 /// Every file of every library of a line without `path`, by the place that it
-/// has in the project. One error names all that are not there.
+/// has in the project. What is not on the computer is downloaded, where the
+/// command may. One error names all that are not there.
 pub(super) fn open(root: &Path, lines: &[(&str, &Stored)]) -> Result<BTreeMap<PathBuf, String>> {
     let trust = trust()?;
-    let mut texts = BTreeMap::new();
-    let mut gone = vec![];
-    for (id, pin) in lines {
-        match one(root, id, pin, &trust)? {
-            Some(files) => {
-                let base = root.join(folder(id, &pin.version));
-                texts.extend(
-                    files
-                        .into_iter()
-                        .map(|(path, text)| (base.join(path), text)),
-                );
-            }
-            None => gone.push(*id),
+    let lines = lines.iter().map(|&(id, pin)| Line {
+        root,
+        id,
+        pin,
+        trust: &trust,
+    });
+    let mut found = vec![];
+    let mut away = vec![];
+    for line in lines {
+        match line.here()? {
+            Some(files) => found.push((line, files)),
+            None => away.push(line),
         }
+    }
+    let mut gone = vec![];
+    let get = downloader().filter(|_| !away.is_empty());
+    if let Some(get) = get {
+        let what = if away.len() == 1 {
+            "library"
+        } else {
+            "libraries"
+        };
+        eprintln!("kscript: downloading {} {what}", away.len());
+        for line in away {
+            match line.fetched(get)? {
+                Some(files) => found.push((line, files)),
+                None => gone.push(line.id),
+            }
+        }
+    } else {
+        gone.extend(away.iter().map(|line| line.id));
     }
     if !gone.is_empty() {
         let mut e = error(
@@ -288,6 +388,15 @@ pub(super) fn open(root: &Path, lines: &[(&str, &Stored)]) -> Result<BTreeMap<Pa
         e["packages"] = json!(gone);
         e["help"] = json!("Run, with a network: kscript lib get");
         return Err(e);
+    }
+    let mut texts = BTreeMap::new();
+    for (line, files) in found {
+        let base = root.join(folder(line.id, &line.pin.version));
+        texts.extend(
+            files
+                .into_iter()
+                .map(|(path, text)| (base.join(path), text)),
+        );
     }
     Ok(texts)
 }

@@ -2671,6 +2671,35 @@ impl Package {
     }
 }
 
+/// Whether this command may download a library that is not on the computer.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn allow_download(fetch: bool) {
+    library_copy::allow(fetch);
+}
+
+/// `lib get`: every library of a line without `path`, of the tests too and
+/// whether a program loads it or not, then the check of the whole selection.
+/// The newest signed lists come first, where the network gives them.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn fetch_libraries(root: &Path, omit: &[String], locked: bool) -> Result<Value> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let lines: Vec<_> = app
+        .dependencies
+        .iter()
+        .filter(|(_, dep)| !omit.iter().any(|label| dep.labels.contains(label)))
+        .filter_map(|(id, dep)| Some((id.as_str(), dep.stored.as_ref()?)))
+        .collect();
+    let ids: Vec<&str> = lines.iter().map(|(id, _)| *id).collect();
+    if !lines.is_empty() {
+        crate::listed::refresh();
+        library_copy::open(&app.root, &lines)?;
+    }
+    match locked {
+        true => Ok(json!({"libraries": ids})),
+        false => lib_get(root, omit),
+    }
+}
+
 /// Whether the manifest names the assistant server, whatever this computer selects.
 #[cfg(feature = "host")]
 pub(crate) fn declares_mcp(root: &Path) -> Result<bool> {

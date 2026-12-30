@@ -145,3 +145,20 @@ fn the_help_quotes_your_paths_and_names_a_few() {
         "{help}"
     );
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn offline_is_a_word_of_the_command_and_lib_get_takes_locked() {
+    let project = Project::new();
+    for args in [
+        &["run", "main.kscript", "--offline"][..],
+        &["--offline", "check", "main.kscript"],
+        &["lib", "get", "--offline", "--locked"],
+    ] {
+        project.ok(args);
+    }
+    let lock = project.0.join("kscript.libs.lock");
+    fs::remove_file(&lock).unwrap();
+    project.ok(&["lib", "get", "--locked"]);
+    assert!(!lock.exists());
+}

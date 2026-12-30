@@ -781,3 +781,106 @@ fn a_line_without_a_path_wants_the_list_of_withdrawn_versions() {
     in_a_folder(&world, &files("made"));
     world.load().unwrap();
 }
+
+thread_local! {
+    /// What the test's network has at an address, and how often it was asked.
+    static SERVED: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(vec![]) };
+    static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+const ADDRESS: &str = "https://github.com/orimovo/kscript-libraries/releases/download/pkg/kscript-probe/1.0.0/package.kspkg";
+
+fn network(url: &str, limit: u64) -> Result<Vec<u8>> {
+    ASKED.set(ASKED.get() + 1);
+    assert_eq!(limit, 8 * 1024 * 1024);
+    SERVED.with_borrow(|served| {
+        let found = served.iter().find(|(at, _)| at == url);
+        let found = found.map(|(_, bytes)| bytes.clone());
+        found.ok_or_else(|| error("KS_DOWNLOAD", "no network"))
+    })
+}
+
+fn serve(file: Option<Vec<u8>>) {
+    SERVED.set(
+        file.map(|file| vec![(ADDRESS.to_owned(), file)])
+            .unwrap_or_default(),
+    );
+    ASKED.set(0);
+    test_trust::GET.set(Some(&network));
+}
+
+#[test]
+fn what_is_not_on_the_computer_is_downloaded_once() {
+    let world = World::new();
+    serve(Some(package(&files("made"))));
+    assert!(world.load().unwrap().contains("\"made\""));
+    world.load().unwrap();
+    assert_eq!(ASKED.get(), 1);
+    // Another project of the computer has it from the store.
+    fs::remove_dir_all(world.app(".kscript")).unwrap();
+    serve(None);
+    world.load().unwrap();
+    assert_eq!(ASKED.get(), 0);
+}
+
+#[test]
+fn a_download_that_fails_or_differs_places_nothing() {
+    let world = World::new();
+    serve(None);
+    let failed = world.load().unwrap_err();
+    assert_eq!(failed["code"], "KS_LIBRARY_MISSING", "{failed}");
+    assert_eq!(failed["packages"], json!(["kscript/probe"]));
+    for served in [package(&files("altered")), b"<html>".to_vec()] {
+        serve(Some(served));
+        let failed = world.load().unwrap_err();
+        assert_eq!(failed["code"], "KS_PACKAGE_FILE", "{failed}");
+        assert_eq!(failed["address"], ADDRESS);
+    }
+    assert!(!world.app(".kscript").exists());
+    assert!(!world.0.join("home/store").exists());
+}
+
+/// The proof that holds after the publisher's key has changed.
+#[test]
+fn the_signed_list_vouches_for_a_package_that_another_key_signed() {
+    use crate::listed::{Lists, Published, TESTED};
+    let world = World::new();
+    let file = package(&files("made"));
+    let body = &file[HEAD..];
+    let hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(body));
+    let now = SigningKey::from_bytes(&[1; 32]);
+    test_trust::TRUST.set(Some((
+        hex(now.verifying_key().as_bytes()),
+        world.0.join("home"),
+    )));
+    serve(Some(file.clone()));
+    assert_eq!(world.load().unwrap_err()["reason"], "publisher");
+    let entry = json!({"digest":digest(&files("made")),"size":size(&files("made")),"file":hash});
+    let list = json!({"packages":{"kscript/probe":{"1.0.0":entry}}});
+    TESTED.set(Some(Box::leak(Box::new(Published {
+        lists: Lists::default(),
+        by_version: false,
+        withdrawals: true,
+        packages: Some(list.to_string().into_bytes()),
+    }))));
+    world.load().unwrap();
+}
+
+#[test]
+fn lib_get_fetches_every_line_and_locked_changes_no_file() {
+    let world = World::new();
+    serve(Some(package(&files("made"))));
+    let app = world.0.join("app");
+    let manifest = fs::read_to_string(world.app("kscript.json")).unwrap();
+    let reply = fetch_libraries(&app, &[], true).unwrap();
+    assert_eq!(reply["libraries"], json!(["kscript/probe"]));
+    assert!(world.entry_of_the_copy().exists());
+    assert!(!world.app("kscript.libs.lock").exists());
+    fetch_libraries(&app, &[], false).unwrap();
+    assert!(world.app("kscript.libs.lock").exists());
+    assert_eq!(
+        fs::read_to_string(world.app("kscript.json")).unwrap(),
+        manifest
+    );
+    assert_eq!(ASKED.get(), 1);
+}

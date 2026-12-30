@@ -113,6 +113,40 @@ fn newest_in(data: &Value, name: &str) -> Option<String> {
     newest.map(|version| version.text)
 }
 
+/// Whether the signed packages list names exactly this: the second proof of a
+/// package, which holds after the publisher's key has changed.
+pub(crate) fn names(claim: &crate::package_file::Claim) -> bool {
+    let Ok(Some(published)) = published() else {
+        return false;
+    };
+    let list = published.packages.as_deref().unwrap_or_default();
+    let data: Value = serde_json::from_slice(list).unwrap_or_default();
+    let pin = claim.pin;
+    let entry = &data["packages"][pin.name][pin.version];
+    entry["digest"] == pin.digest && entry["size"] == pin.size && entry["file"] == claim.bytes
+}
+
+/// Asks for the newest signed lists and keeps them, before anything reads the
+/// lists of this computer. Without network the ones it has stay.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn refresh() {
+    let installed = crate::catalogue::Catalogue::path().ok();
+    let installed = installed.as_deref().and_then(std::path::Path::parent);
+    let key = crate::catalogue::PUBLISHER;
+    let Ok(home) = crate::global_root() else {
+        return;
+    };
+    if key.is_none() {
+        return;
+    }
+    let minimum = crate::rights::MINIMUM;
+    let fetched = crate::newest::fetch(&home, installed, key, minimum, &crate::newest::get);
+    if let Err(e) = fetched {
+        let why = e["message"].as_str().unwrap_or_default();
+        eprintln!("kscript: the newest library lists were not fetched: {why}");
+    }
+}
+
 /// The lists that count, read once. None without a publisher's key or release.
 pub(crate) fn published() -> Result<Option<&'static Published>> {
     static LISTS: std::sync::OnceLock<Result<Option<Published>>> = std::sync::OnceLock::new();
