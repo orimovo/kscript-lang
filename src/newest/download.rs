@@ -68,11 +68,6 @@ fn once(
     seconds: u64,
 ) -> std::result::Result<Answer, Failure> {
     curl.env_clear();
-    // Windows resolves no name without it.
-    #[cfg(windows)]
-    if let Some(root) = env::var_os("SystemRoot") {
-        curl.env("SystemRoot", root);
-    }
     for name in PASSED {
         if let Some(value) = env::var_os(name) {
             curl.env(name, value);
