@@ -17,8 +17,10 @@ Linux x64, signed release build, median of 30 runs, peak RAM of the process.
 
 `cargo test --all-features --test it catalogue::` reads a catalogue of 16 MiB and refuses one byte more.
 
+`python3 -B -m unittest discover -s tools -p test_publish_release.py` publishes a setup of 32 MiB and refuses one byte more.
+
 ## Gaps
 
 * ⚠️ Released KScript up to 0.22.1 takes 4 MiB, so no release of the libraries can pass that yet. The signer of kscript-libraries takes the same until its pin moves.
-* ⚠️ The developer setup holds the catalogue and is 26.4 MB in 0.22.1 (Linux x64). Installed `kscript update` commands refuse a setup above 32 MiB, so a catalogue above about 10 MB would not ship inside setup.
+* ⚠️ The developer setup holds the catalogue and is 26.4 MB in 0.22.1 (Linux x64). Installed `kscript update` commands refuse a setup above 32 MiB, so a catalogue above about 10 MB would not ship inside setup. A release now stops before it publishes a setup above 32 MiB ([publish_release.sh](../tools/publish_release.sh)).
 * Not run: Windows, macOS, the installer test with a catalogue above 4 MiB.

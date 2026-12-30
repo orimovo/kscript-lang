@@ -40,6 +40,10 @@ for file in kscript-*-dev.zip; do unzip -p "$file" "$vsix" | cmp - "$vsix"; done
 files+=("$vsix")
 for file in "${files[@]}"; do [[ -s $file && ! -L $file ]]; done
 for file in "${archives[@]}"; do unzip -tq "$file"; done
+# Installed KScripts refuse a larger setup, so no update could take this release.
+for file in "${installers[@]}"; do
+    [[ $(stat -c %s "$file") -le 33554432 ]] || { echo "$file is above 32 MiB" >&2; exit 1; }
+done
 sha256sum "${files[@]}" > SHA256SUMS
 sha256sum --check SHA256SUMS
 
