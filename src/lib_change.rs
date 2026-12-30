@@ -264,6 +264,58 @@ impl Change {
         Ok(())
     }
 
+    /// Adds to `.gitattributes` the lines that keep Git from changing the bytes
+    /// of the copies that wait: without one, Git changes line ends on Windows
+    /// and the pin no longer holds. In Git the last line that matches wins, so
+    /// each one goes after every line that names all files.
+    pub(super) fn keep_line_ends(&self, root: &Path) -> Result<()> {
+        let folders: BTreeSet<String> = self
+            .ready
+            .iter()
+            .map(|ready| match ready.at.split_once('/') {
+                Some(("libraries", _)) => "libraries/** -text".to_owned(),
+                _ => format!("{}/** -text", ready.at),
+            })
+            .collect();
+        if folders.is_empty() {
+            return Ok(());
+        }
+        let path = root.join(".gitattributes");
+        let unfit = || {
+            let mut e = error(
+                "KS_PACKAGE_CONFLICT",
+                "KScript cannot add its lines to .gitattributes",
+            );
+            e["help"] = json!(
+                "Nothing was changed. Make it a plain UTF-8 file of at most 64 KiB that can be written, then run this again."
+            );
+            e["file"] = json!(".gitattributes");
+            e
+        };
+        let old = match missing(&path) {
+            true => String::new(),
+            false => read(&path, &mut (64 * 1024)).map_err(|_| unfit())?,
+        };
+        let mut text = old.clone();
+        for line in folders {
+            let lines: Vec<&str> = text.lines().map(str::trim).collect();
+            let at = lines.iter().rposition(|held| *held == line);
+            let all = |held: &&str| matches!(held.split_whitespace().next(), Some("*" | "**"));
+            if at.is_some_and(|at| !lines[at..].iter().any(all)) {
+                continue;
+            }
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&line);
+            text.push('\n');
+        }
+        if text == old {
+            return Ok(());
+        }
+        fs::write(&path, text).map_err(|_| unfit())
+    }
+
     /// Lets `app` find the packages that wait, in memory only.
     pub(super) fn show(&self, app: &mut Package) {
         for Ready { id, at, .. } in &self.ready {
