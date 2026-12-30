@@ -14,6 +14,12 @@ on:
         type: boolean
         default: false
 
+  workflow_call:
+    inputs:
+      published:
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
