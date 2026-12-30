@@ -22,6 +22,8 @@ from growth import LIMIT, ROOT, counter, execute, instructions, order
 
 BASELINE = ROOT / "benchmarks/growth/baseline.json"
 PERCENT = 10
+# From here on a figure is named in a warning, while there is still room to act.
+WARN_PERCENT = 5
 HOST = "127.0.0.1"
 WARM, TIMED, STARTS = 200, 1000, 7
 # Requests of each kind in the two counted runs. Their difference leaves startup out.
@@ -231,7 +233,8 @@ def compare(results, baseline):
         for name, value in gated(result).items():
             change = (value / limits[name] - 1) * 100
             over = value * 100 > limits[name] * (100 + PERCENT)
-            rows.append((key, name, limits[name], value, change, "FAIL" if over else "pass"))
+            near = value * 100 >= limits[name] * (100 + WARN_PERCENT)
+            rows.append((key, name, limits[name], value, change, "FAIL" if over else "warn" if near else "pass"))
             if over:
                 failed.append(f"{key} {name}")
         if result["keptKiB"] > KEPT_KIB:
@@ -239,6 +242,12 @@ def compare(results, baseline):
         if result.get("bodyOrder", 0) > LIMIT:
             failed.append(f"{key} body order {result['bodyOrder']}")
     return rows, failed
+
+
+def warnings(rows):
+    """A line for each figure that is close to its limit and does not fail yet."""
+    return [f"Warning: {key} {name} is {change:+.1f}% from its baseline; over +{PERCENT}% fails."
+            for key, name, _, _, change, result in rows if result == "warn"]
 
 
 def table(results, rows):
@@ -284,6 +293,8 @@ def main():
         rows, failed = compare(results, json.loads(BASELINE.read_text(encoding="utf-8")))
     text = table(results, rows)
     print(text)
+    for line in warnings(rows):
+        print(line)
     print(json.dumps({key: gated(result) for key, result in results.items()}, indent=1))
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
