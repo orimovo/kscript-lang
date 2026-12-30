@@ -16,10 +16,13 @@ macro_rules! template {
     };
 }
 
+/// The line of `.gitattributes` that keeps Git for Windows from writing CRLF.
+pub(crate) const LINE_ENDS: &str = "* text=auto eol=lf";
+
 /// What every new project has beside its code: the values of one machine stay
-/// out of the repository, an editor is told its extension, and `make` knows the
-/// commands.
-pub(crate) fn around(targets: &[(&str, &str)]) -> [(String, Cow<'static, str>); 3] {
+/// out of the repository, Git keeps the line ends, an editor is told its
+/// extension, and `make` knows the commands.
+pub(crate) fn around(targets: &[(&str, &str)]) -> [(String, Cow<'static, str>); 4] {
     let names: Vec<_> = targets.iter().map(|(name, _)| *name).collect();
     let mut make = format!(
         "# The commands of this project. `make` alone runs the first one.\n.PHONY: {}\n",
@@ -32,6 +35,7 @@ pub(crate) fn around(targets: &[(&str, &str)]) -> [(String, Cow<'static, str>); 
     }
     [
         template!(".gitignore", "gitignore"),
+        template!(".gitattributes", "gitattributes"),
         template!(".vscode/extensions.json", "extensions.json"),
         ("Makefile".into(), make.into()),
     ]

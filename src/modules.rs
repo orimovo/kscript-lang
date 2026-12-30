@@ -248,6 +248,7 @@ impl Module {
     fn pinned_manifest(&self) -> Option<Value> {
         let mut manifest = self.manifest.as_deref()?.clone();
         if let Some(fields) = manifest.as_object_mut() {
+            fields.remove("lineEnds");
             for (read, exact) in [("lockSha256", "sha256"), ("lockParts", "parts")] {
                 if let Some(value) = fields.remove(read) {
                     fields.insert(exact.into(), value);
@@ -728,12 +729,40 @@ pub(crate) fn explained(modules: &[Module], mut e: Value) -> Value {
     #[cfg(feature = "lsp")]
     let e = open::suggested(modules, e);
     #[cfg(feature = "host")]
+    if let Some(e) = line_ends(modules, &e) {
+        return e;
+    }
+    #[cfg(feature = "host")]
     return grant_place(modules, &e).unwrap_or(e);
     #[cfg(not(feature = "host"))]
     {
         let _ = modules;
         e
     }
+}
+
+/// The refusal of a copy that is what was reviewed or signed, but for the line
+/// ends that Git gave it.
+#[cfg(feature = "host")]
+fn line_ends(modules: &[Module], e: &Value) -> Option<Value> {
+    let package = e["package"].as_str()?;
+    let folder = modules.iter().find_map(|module| {
+        let info = module.manifest.as_deref()?;
+        let folder = info.get("lineEnds")?.as_str()?;
+        (info["name"] == package).then_some(folder)
+    })?;
+    let mut e = e.clone();
+    e["message"] = json!(format!(
+        "Git changed the line ends of {package} from LF to CRLF, so it is no longer the copy \
+         that was signed"
+    ));
+    e["help"] = json!(format!(
+        "Add the line {} to .gitattributes of the project and commit it. Then get the files \
+         again, which discards changes in that folder that are not committed: \
+         git rm -r -q --cached \"{folder}\" and git checkout HEAD -- \"{folder}\"",
+        crate::starters::LINE_ENDS
+    ));
+    Some(e)
 }
 
 #[cfg(feature = "host")]
@@ -3493,6 +3522,42 @@ impl<'a> Graph<'a> {
         });
         #[cfg(not(feature = "host"))]
         let listed: Vec<&str> = Vec::new();
+        // Nothing here grants anything: it only lets a refusal say why.
+        #[cfg(feature = "host")]
+        if path == package.entry
+            && let Some(info) = manifest.as_ref()
+            && let Some(name) = info["name"].as_str()
+            && (matches!(lock_text(&source), Cow::Owned(_)) || info.get("lockParts").is_some())
+        {
+            let entry = Source::from(lock_text(&source).into_owned());
+            let lf_parts = info.get("lockParts").or_else(|| info.get("parts"));
+            let adapter = !reviewed(name, &Source::from(source.as_str()), info.get("parts"))
+                && reviewed(name, &entry, lf_parts);
+            let parts = lf_parts.and_then(Value::as_object).into_iter().flatten();
+            let parts = parts
+                .filter_map(|(name, held)| Some((name.clone(), held.as_str()?.into())))
+                .collect();
+            let signed = direct.is_some()
+                && listed.is_empty()
+                && info["version"]
+                    .as_str()
+                    .zip(locked_sha256(info).as_str())
+                    .is_some_and(|(version, manifest)| {
+                        !crate::rights::of(&crate::rights::Loaded {
+                            name,
+                            version,
+                            manifest,
+                            entry: entry.digest(),
+                            parts,
+                        })
+                        .is_empty()
+                    });
+            if adapter || signed {
+                let folder = package.root.strip_prefix(&self.app.root).ok();
+                let folder = folder.map(|f| f.to_string_lossy().replace('\\', "/"));
+                Rc::make_mut(manifest.as_mut().unwrap())["lineEnds"] = json!(folder);
+            }
+        }
         let has = |right: &str| listed.contains(&right);
         let service_access = direct.is_some_and(|d| d.service) || has("service");
         let listen_access = direct.is_some_and(|d| d.listen) || has("listen");

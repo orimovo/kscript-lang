@@ -389,6 +389,17 @@ fn copy_of(from: &Path, root: &Path, dry: bool) -> Result<Value> {
     let mut files = BTreeMap::new();
     let mut room = 16 << 20;
     read_all(&from, &from, &fill, &mut files, &mut room)?;
+    let attributes = files.entry(".gitattributes".to_owned()).or_default();
+    if !attributes
+        .lines()
+        .any(|line| line.trim() == crate::starters::LINE_ENDS)
+    {
+        if !attributes.is_empty() && !attributes.ends_with('\n') {
+            attributes.push('\n');
+        }
+        attributes.push_str(crate::starters::LINE_ENDS);
+        attributes.push('\n');
+    }
     let shown: Vec<_> = files.keys().cloned().collect();
     if !dry {
         let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
@@ -401,8 +412,8 @@ fn copy_of(from: &Path, root: &Path, dry: bool) -> Result<Value> {
     }))
 }
 
-/// The text files of a template. Hidden files other than `.gitignore` and
-/// `.env.example`, links and build output are left out, so no secret moves.
+/// The text files of a template. Hidden files other than `.gitignore`,
+/// `.gitattributes` and `.env.example`, links and build output are left out, so no secret moves.
 fn read_all(
     from: &Path,
     dir: &Path,
@@ -417,7 +428,7 @@ fn read_all(
         };
         let kept = matches!(
             name,
-            ".gitignore" | ".dockerignore" | ".env.example" | ".vscode"
+            ".gitattributes" | ".gitignore" | ".dockerignore" | ".env.example" | ".vscode"
         );
         if name.starts_with('.') && !kept || matches!(name, "target" | "node_modules") {
             continue;

@@ -860,7 +860,12 @@ fn a_project_is_copied_from_a_template_folder_with_its_name_filled_in() {
     let made = work.make(&["app", "my-shop", "--template", "skeleton"]);
     assert_eq!(
         made["files"],
-        serde_json::json!([".gitignore", "kscript.json", "my-shop.kscript"])
+        serde_json::json!([
+            ".gitattributes",
+            ".gitignore",
+            "kscript.json",
+            "my-shop.kscript"
+        ])
     );
     assert_eq!(work.read("my-shop/my-shop.kscript"), "echo \"MyShop\"\n");
     assert!(!work.0.join("my-shop/.env").exists());

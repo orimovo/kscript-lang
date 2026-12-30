@@ -518,6 +518,15 @@ fn a_checkout_with_crlf_line_ends_keeps_its_locks() {
 }
 
 #[test]
+fn a_file_with_both_line_ends_matches_when_nothing_else_differs() {
+    let p = checked_in();
+    for file in ["kscript.json", "libs/typed/src/types.kscript", LOCK] {
+        p.write(file, &p.text(file).replacen('\n', "\r\n", 1));
+    }
+    p.run(&["run", "main.kscript", "--locked"]).ok();
+}
+
+#[test]
 fn only_crlf_counts_as_lf_in_what_a_lock_holds() {
     let files = [
         "kscript.json",

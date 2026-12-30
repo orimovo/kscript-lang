@@ -15,10 +15,14 @@ Git for Windows checks text out with CRLF line ends (`core.autocrlf=true`). Ever
 | `.env` and `.env.example` | Not pinned by any lock |
 | What `kscript make` would write, compared with the file | Exact: it shows what would change |
 
-⚠️ Not solved: a library copied into the project that takes its rights from the signed list, such as `kscript/io` of `kscript make app --web`, gets none from CRLF bytes and the program fails with `KS_CALL`. A `.gitattributes` with `* text=auto eol=lf` avoids it.
+Each CRLF counts as LF, so a file with mixed line ends matches when nothing else differs. A CR alone never counts as a line end.
+
+A library copy in the project that is signed, or a reviewed adapter, stays exact: CRLF bytes are not the signed bytes. So new projects get `.gitattributes` with `* text=auto eol=lf`, and a copy that differs only in its line ends now says so, with the line to add and the git commands to get the files back, in place of a bare `KS_CALL`. Nothing is granted.
+
+Follow-up: `lib add` and `lib update` should write `libraries/** -text` as `lib vendor` of PR 904 does, once that is in.
 
 ```sh
-cargo test --locked --features host,ide,fast-build --test it -- project_locks::
+cargo test --locked --features host,ide,fast-build --test it -- project_locks:: cli::a_web_project
 ```
 
-Run on Linux: the command, and a clone with `core.autocrlf=true` of a project with path libraries, before and after. The CRLF case fails without the change. Not run: Windows outside CI. No test makes a command lock from CRLF files. `kscript fmt --check` on CRLF files was not tried.
+Run on Linux: the command, and a clone with `core.autocrlf=true` of a project with path libraries, before and after. The CRLF case fails without the change. The test clones a new and an old web project with `core.autocrlf=true` and follows the message. Not run: Windows outside CI. No test makes a command lock from CRLF files. `kscript fmt --check` on CRLF files was not tried.
