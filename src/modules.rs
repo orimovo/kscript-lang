@@ -3141,6 +3141,76 @@ impl<'a> Graph<'a> {
         Ok(loaded)
     }
 
+    /// The lists of the publisher and the digest of a first-party library as
+    /// it was loaded: its manifest, entry and parts, and no file beside them.
+    /// Refuses what the publisher withdrew, in a folder or from the store.
+    #[cfg(any(feature = "host", feature = "lsp"))]
+    fn said(
+        &self,
+        package: &Package,
+        entry: &str,
+        parts: &[String],
+    ) -> Result<Option<(&'static crate::listed::Published, String)>> {
+        let name = package.name.as_deref();
+        let Some(name) = name.filter(|name| name.starts_with("kscript/")) else {
+            return Ok(None);
+        };
+        if std::ptr::eq(package, self.app) {
+            return Ok(None);
+        }
+        let published = crate::listed::published()?;
+        // Nothing of the store runs while nobody can say what was withdrawn.
+        if package.held && !published.is_some_and(|published| published.withdrawals) {
+            let mut e = error(
+                "KS_CATALOG",
+                "This computer has no list of withdrawn versions, so it loads no library without a path",
+            );
+            e["package"] = json!(name);
+            e["help"] = json!("Run: kscript update");
+            return Err(e);
+        }
+        let Some(published) = published else {
+            return Ok(None);
+        };
+        // The manifest as it lies there, not as it is read without comments.
+        let manifest = package.root.join(MANIFEST);
+        let manifest = match self.held.get(&manifest) {
+            Some(text) => text.clone(),
+            None => {
+                let bytes = crate::store::bytes(&manifest, 65536).ok_or_else(manifest_error)?;
+                String::from_utf8(bytes).map_err(|_| manifest_error())?
+            }
+        };
+        let mut files = std::collections::BTreeMap::from([
+            (MANIFEST.to_owned(), manifest),
+            ("src/index.kscript".to_owned(), entry.to_owned()),
+        ]);
+        for (file, text) in package.parts.iter().zip(parts) {
+            let at = file.strip_prefix(&package.root).map_err(|_| denied())?;
+            files.insert(at.to_string_lossy().replace('\\', "/"), text.clone());
+        }
+        let digest = crate::package_file::digest(&files);
+        let version = package
+            .manifest
+            .as_ref()
+            .and_then(|m| m["version"].as_str());
+        let loaded = crate::listed::Loaded {
+            name,
+            version: version.unwrap_or_default(),
+            digest: &digest,
+        };
+        if let Some(refused) = published.lists.refusal(loaded) {
+            return Err(refused);
+        }
+        if !package.held
+            && let Some(warning) = published.lists.warning(loaded)
+        {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "{warning}");
+        }
+        Ok(Some((published, digest)))
+    }
+
     /// Every library of the application that is not in its folder, and what
     /// brings them back: KScript its own, git those of the project.
     fn not_there(&self) -> Value {
@@ -3314,6 +3384,14 @@ impl<'a> Graph<'a> {
             }
             Rc::make_mut(manifest.as_mut().unwrap())["parts"] = json!(hashes);
         }
+        // What the publisher says of these bytes, by their version and digest.
+        // Refused here in every build that has the lists; the rights are the host's.
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        #[cfg_attr(not(feature = "host"), allow(unused_variables))]
+        let said = match path == package.entry {
+            true => self.said(package, &source, &parts)?,
+            false => None,
+        };
         let library = !std::ptr::eq(package, self.app) && path == package.entry;
         let shared = |id: &str| package.dependencies.get(id).is_some_and(Dependency::shared);
         let entry = part_starts.first().map_or(stmts.len(), |p| p.0);
@@ -3325,7 +3403,24 @@ impl<'a> Graph<'a> {
         // What the signed list adds to the line of the application, never to a
         // package that a library brings.
         #[cfg(feature = "host")]
+        let by_version = said.as_ref().filter(|(lists, _)| lists.by_version);
+        #[cfg(feature = "host")]
         let listed = direct.map_or_else(Vec::new, |d| {
+            if let Some((published, held)) = by_version {
+                let name = package.name.as_deref().unwrap_or_default();
+                let version = manifest
+                    .as_deref()
+                    .and_then(|info| info["version"].as_str());
+                let loaded = crate::listed::Loaded {
+                    name,
+                    version: version.unwrap_or_default(),
+                    digest: held,
+                };
+                return d.adds(&crate::rights::held_to_ceiling(
+                    name,
+                    published.lists.rights(loaded),
+                ));
+            }
             let entry_digest = digest(&source);
             let loaded = manifest.as_deref().and_then(|info| {
                 let parts = info["parts"].as_object().into_iter().flatten();
@@ -3363,6 +3458,7 @@ impl<'a> Graph<'a> {
         }
         #[cfg(feature = "host")]
         if direct.is_some()
+            && by_version.is_none()
             && let Some(info) = manifest.as_mut()
             && let (Some(name), Some(version)) = (info["name"].as_str(), info["version"].as_str())
             && crate::rights::other_version(name, version)
