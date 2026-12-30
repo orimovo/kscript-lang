@@ -996,6 +996,9 @@ mod vendoring {
 
         serve(Some(package(&files("made"))));
         let reply = undo(&app, &[], false).unwrap();
+        // The signed lists, which this computer may never have had, and the
+        // package.
+        assert_eq!(ASKED.get(), 2);
         assert_eq!(reply["downloaded"], json!(["kscript/probe"]));
         assert_eq!(json_of(&world, "kscript.json"), before);
         assert!(!world.app(COPY).exists());

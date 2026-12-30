@@ -20,6 +20,11 @@ pub(crate) fn vendor(root: &Path, names: &[String]) -> Result<Value> {
     let mut data = manifest(root, &app)?;
     let renewal = renewal(root)?;
     let chosen = chosen(&app, names, |_, dep| dep.stored.is_some())?;
+    newest_lists(&chosen);
+    // All at once: one line says it, and what cannot be had is named together.
+    let lines = chosen.iter();
+    let lines = lines.filter_map(|id| Some((id.as_str(), app.dependencies[id].stored.as_ref()?)));
+    library_copy::open(&app.root, &lines.collect::<Vec<_>>())?;
     for id in &chosen {
         let stored = app.dependencies[id].stored.as_ref().ok_or_else(denied)?;
         let files = fetched(&app.root, id, stored)?;
@@ -86,6 +91,7 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
         return Err(e);
     }
     let chosen = chosen(&app, names, in_project)?;
+    newest_lists(&chosen);
     let mut changed = vec![];
     let mut places = vec![];
     for id in &chosen {
@@ -160,6 +166,16 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
     let there = |_: &str, dep: &Dependency| dep.stored.is_some();
     let skipped = skipped(&app, names, &chosen, there, "is not in the project");
     Ok(json!({"downloaded": chosen, "vendored": left, "skipped": skipped, "locks": locks}))
+}
+
+/// What a library of the store is checked against. A computer that never ran
+/// `lib get` has none, and `lib get` fetches none for a project that has every
+/// library in it.
+fn newest_lists(chosen: &[String]) {
+    #[cfg(feature = "ide")]
+    if !chosen.is_empty() {
+        library_copy::refresh_lists();
+    }
 }
 
 /// Whether the line is one that `lib vendor` or `lib add` wrote into the project.

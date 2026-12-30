@@ -291,8 +291,11 @@ A cached layer of `lib get` keeps the lists of the day it was made, so a build i
 | A folder of your own | Never written over: `KS_PACKAGE_CONFLICT` |
 | A changed copy | `--undo` changes nothing and names the files. The line pins the code as one, so each code file is named where one changed. `--discard-changes` with `--undo` and the names throws them away and keeps the version of the line |
 | `lib list` | `where` is `project` or `downloaded`, and `changed` says whether a copy in the project differs from its pin |
+| The network | `lib vendor` and `--undo` take the newest signed lists first, so both work on a computer that never ran `lib get` |
 
 The reply names what moved, what stays where it was, the locks, and why each other name was skipped.
+
+The line in `.gitattributes` covers the libraries only. A checkout that changes the line ends of `kscript.json` reports `KS_LOCK_DRIFT`, with or without libraries, because a lock pins its bytes.
 
 ## Settings of a desktop app
 
