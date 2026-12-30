@@ -28,6 +28,8 @@ mod sheets;
 mod sql;
 mod workspace;
 pub(crate) use analysis::doc_comment;
+#[cfg(test)]
+pub(crate) use workspace::file_uri;
 pub(crate) use workspace::{FOLDERS, Workspace};
 
 const HEADER_BYTES: u64 = 8192;

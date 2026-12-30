@@ -2691,11 +2691,12 @@ pub(crate) fn fetch_libraries(root: &Path, omit: &[String], locked: bool) -> Res
         .collect();
     let ids: Vec<&str> = lines.iter().map(|(id, _)| *id).collect();
     if !lines.is_empty() {
-        crate::listed::refresh();
+        library_copy::refresh_lists();
         library_copy::open(&app.root, &lines)?;
     }
     match locked {
-        true => Ok(json!({"libraries": ids})),
+        // It refuses what a run refuses, such as a withdrawn version.
+        true => selection(root, omit, false).map(|_| json!({"libraries": ids})),
         false => lib_get(root, omit),
     }
 }
@@ -2781,6 +2782,11 @@ pub fn check_fmt(root: &Path) -> Result<()> {
 /// No application entry point, network, package scripts or executable tools
 /// are needed to check the manifests and exported sources.
 pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
+    selection(root, omit, true)
+}
+
+/// `lib_get`, which `write` alone lets change the selection.
+fn selection(root: &Path, omit: &[String], write: bool) -> Result<Value> {
     if omit.iter().any(|label| !identifier_part(label)) {
         return Err(error(
             "KS_LABEL",
@@ -2834,7 +2840,9 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
             "Conflicting library selections for the same package identity",
         ));
     }
-    commit_lock(&root.join(SELECTION), &text)?;
+    if write {
+        commit_lock(&root.join(SELECTION), &text)?;
+    }
     lock["selected"] = json!(selected);
     lock["omitted"] = json!(omitted);
     Ok(lock)
@@ -3188,14 +3196,9 @@ impl<'a> Graph<'a> {
             return Ok(None);
         }
         let published = crate::listed::published()?;
-        // Nothing of the store runs while nobody can say what was withdrawn.
         if package.held && !published.is_some_and(|published| published.withdrawals) {
-            let mut e = error(
-                "KS_CATALOG",
-                "This computer has no list of withdrawn versions, so it loads no library without a path",
-            );
+            let mut e = crate::listed::no_list();
             e["package"] = json!(name);
-            e["help"] = json!("Run: kscript update");
             return Err(e);
         }
         let Some(published) = published else {

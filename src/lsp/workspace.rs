@@ -220,7 +220,7 @@ fn decoded(uri: &str) -> Option<String> {
     Some(name)
 }
 
-pub(super) fn file_uri(path: &Path) -> Option<String> {
+pub(crate) fn file_uri(path: &Path) -> Option<String> {
     let name = path.to_str()?;
     #[cfg(windows)]
     let name = {
