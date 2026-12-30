@@ -291,6 +291,28 @@ mod fetched {
     }
 
     #[test]
+    fn asking_what_is_offered_writes_nothing() {
+        let (home, installed) = (Folder::new(), Folder::new());
+        place(&installed.0, "catalog/10.1", &[]);
+        let ask = |tag| {
+            let source = offered(tag, 7, LIST);
+            super::super::offered(
+                &home.0,
+                Some(&installed.0),
+                &key(),
+                Some("catalog/5.1"),
+                &source,
+            )
+            .unwrap()
+        };
+        assert_eq!(ask("catalog/11.1").as_deref(), Some("catalog/11.1"));
+        for not_newer in ["catalog/10.1", "catalog/9.1", "catalog/4.1"] {
+            assert_eq!(ask(not_newer), None);
+        }
+        assert!(names(&home).is_empty());
+    }
+
+    #[test]
     fn two_updates_at_once_leave_one_whole_release() {
         let (home, installed) = (Folder::new(), Folder::new());
         place(&installed.0, "catalog/10.1", &[]);

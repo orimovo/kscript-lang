@@ -17,9 +17,13 @@ mod download;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod fetch;
 #[cfg(all(feature = "host", feature = "ide"))]
+mod take;
+#[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use download::get;
 #[cfg(all(feature = "host", feature = "ide"))]
-pub(crate) use fetch::fetch;
+pub(crate) use fetch::{fetch, offered};
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use take::{Taken, take};
 
 const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
