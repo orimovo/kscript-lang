@@ -67,6 +67,8 @@ fn about_files(mistake: &Value) -> bool {
     let code = mistake["code"].as_str().unwrap_or_default();
     [
         "KS_IMPORT",
+        // A library that is not there can arrive, as after `kscript lib get`.
+        "KS_LIBRARY_MISSING",
         "KS_LOCK",
         "KS_INPUT",
         "KS_MANIFEST",

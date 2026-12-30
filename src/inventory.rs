@@ -9,7 +9,13 @@ pub fn lib_list(root: &Path, global: bool) -> Result<Value> {
     let mut items = vec![];
     for (id, dep) in &app.dependencies {
         let omitted = graph.omitted(id, dep);
-        let version = if dep.path.is_none() {
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        let stored = dep.stored.as_ref().map(|stored| stored.version.clone());
+        #[cfg(not(any(feature = "host", feature = "lsp")))]
+        let stored: Option<String> = None;
+        let version = if let Some(version) = stored {
+            json!(version)
+        } else if dep.path.is_none() {
             json!(dep.tool_version)
         } else if omitted {
             dep.pin
