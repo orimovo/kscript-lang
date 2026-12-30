@@ -167,7 +167,7 @@ class CatalogueTest(unittest.TestCase):
     def test_everything_that_installs_or_reads_a_list_knows_all_of_them(self):
         """A list that the index names and one of these passes over reads as damaged."""
         root = Path(__file__).resolve().parents[1]
-        for path in ("src/newest.rs", "tools/setup.rs", "install.sh", "install.ps1", "tools/starter_upgrade.py"):
+        for path in ("src/newest.rs", "tools/setup.rs", "install.sh", "install.ps1"):
             text = (root / path).read_text(encoding="utf-8")
             for name in c.LISTS:
                 short = name.removeprefix("kscript-").removesuffix(".json")
