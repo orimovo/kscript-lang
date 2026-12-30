@@ -35,7 +35,7 @@ EDITOR = "kscript-ide.vsix"
 INDEX = "kscript-registry-v1.json"
 SIGNATURE = "kscript-registry-v1.sig"
 RIGHTS = "kscript-rights-v1.json"
-LIMITS = {"SHA256SUMS": 65536, CATALOG: 4 * 1024 * 1024, EDITOR: 131072, INDEX: 16384, SIGNATURE: 64,
+LIMITS = {"SHA256SUMS": 65536, CATALOG: 16 * 1024 * 1024, EDITOR: 131072, INDEX: 16384, SIGNATURE: 64,
           RIGHTS: 262144}
 SERVICES_LIMIT = 32 * 1024 * 1024
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
