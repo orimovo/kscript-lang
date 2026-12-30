@@ -1,12 +1,16 @@
 name: Release run
-# Started by hand only. It builds kscript with the publisher's key and runs it
-# end to end against the published libraries (tools/release_run.py). It has no
-# secret and publishes nothing.
+# Started by hand only. It runs kscript end to end against the published
+# libraries (tools/release_run.py): one built here with the publisher's key, or
+# the published release. It has no secret and publishes nothing.
 on:
   workflow_dispatch:
     inputs:
       installer-is-newest:
         description: catalogue.json pins the newest catalogue, so leave out kscript update
+        type: boolean
+        default: false
+      published:
+        description: Install the published release with install.sh or install.ps1, and build nothing
         type: boolean
         default: false
 
@@ -32,13 +36,21 @@ jobs:
         with:
           persist-credentials: false
       - name: Require the publisher key
+        if: ${{ !inputs.published }}
         shell: bash
         run: '[[ "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]'
       - name: Build the developer tools
+        if: ${{ !inputs.published }}
         run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
       - name: Fetch and verify the catalogue named by catalogue.json
+        if: ${{ !inputs.published }}
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - name: Package the installer
+        if: ${{ !inputs.published }}
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install, download, vendor, update and uninstall
+        if: ${{ !inputs.published }}
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/release_run.py --dist dist --services target/kscript-services${{ runner.os == 'Windows' && '.exe' || '' }} ${{ inputs.installer-is-newest && '--installer-is-newest' || '' }}
+      - name: Install the published release, then download, vendor and uninstall
+        if: ${{ inputs.published }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/release_run.py --published

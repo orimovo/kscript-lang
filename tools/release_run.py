@@ -1,6 +1,7 @@
 """End to end with the real published libraries: install, download, vendor, update, uninstall.
 
     python3 -B tools/release_run.py --dist DIST --services FILE
+    python3 -B tools/release_run.py --published
 
 FILE is the kscript-services of the pinned catalogue, which the installer of a
 release downloads and hands to the setup. DIST holds the developer setup that tools/dist.py made from a kscript built
@@ -10,6 +11,10 @@ checked, and the first thing that does not hold ends the run.
 
 With --installer-is-newest, for an installer that already carries the newest
 catalogue, `kscript update` has nothing to move from and step C is left out.
+
+With --published nothing is built: install.sh, or install.ps1 on Windows, of
+this checkout installs the release that it names, as a person would, and steps
+A, B and H run with that kscript.
 """
 import argparse
 import hashlib
@@ -45,16 +50,14 @@ def hold(condition, what, detail=""):
 class Computer:
     """An installation in its own folders, as on a computer that had none."""
 
-    def __init__(self, work, name, setup, services):
+    def __init__(self, work, name, install):
         self.home = work / name
         self.root = self.home / "kscript"
         self.bin = self.root / "bin"
         self.home.mkdir()
         self.env = {key: value for key, value in os.environ.items() if not key.startswith(("KSCRIPT_", "XDG_"))}
         self.env.update(HOME=str(self.home), USERPROFILE=str(self.home))
-        self.env["KSCRIPT_SETUP_SERVICES"] = str(services)
-        self.run(setup, "--root", self.root)
-        del self.env["KSCRIPT_SETUP_SERVICES"]
+        install(self)
         self.cli = self.bin / dist.CLI
 
     def run(self, program, *arguments, cwd=None, ok=True):
@@ -76,6 +79,24 @@ class Computer:
         """The releases that this installation has fetched, by number."""
         folder = self.root / "registry"
         return sorted(entry.name for entry in folder.iterdir() if entry.name[0].isdigit()) if folder.is_dir() else []
+
+
+def from_build(setup, services):
+    """The installer that dist.py made, handed the services as a release does."""
+    def install(computer):
+        computer.env["KSCRIPT_SETUP_SERVICES"] = str(services)
+        computer.run(setup, "--root", computer.root)
+        del computer.env["KSCRIPT_SETUP_SERVICES"]
+    return install
+
+
+def published(computer):
+    """The script that the install page names, into a folder of its own."""
+    if WINDOWS:
+        computer.run(shutil.which("powershell"), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                     ROOT / "install.ps1", "-Root", computer.root, "-NoModifyPath")
+    else:
+        computer.run("/bin/sh", ROOT / "install.sh", "--root", computer.root, "--no-modify-path")
 
 
 def manifest(project):
@@ -116,7 +137,7 @@ def git(computer, *arguments, cwd):
     computer.run(shutil.which("git"), *arguments, cwd=cwd)
 
 
-def clean_computer(first, work, setup, services):
+def clean_computer(first, work, install):
     print("\n== A: a new project without libraries in git, then a clean computer", flush=True)
     project = new_project(first, "app")
     reply = first.result("lib", "vendor", "--undo", cwd=project)
@@ -139,7 +160,7 @@ def clean_computer(first, work, setup, services):
     hold(not any(path.startswith((".kscript/", "libraries/")) for path in tracked),
          "git holds no library", "\n".join(tracked))
 
-    second = Computer(work, "clean", setup, services)
+    second = Computer(work, "clean", install)
     clone = second.home / "clone"
     options = ["-c", "core.autocrlf=true"] if WINDOWS else []
     git(second, *options, "clone", "-q", project, clone, cwd=second.home)
@@ -250,22 +271,29 @@ def uninstall(computer):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dist", type=Path, required=True)
-    parser.add_argument("--services", type=Path, required=True)
+    parser.add_argument("--dist", type=Path)
+    parser.add_argument("--services", type=Path)
     parser.add_argument("--installer-is-newest", action="store_true")
+    parser.add_argument("--published", action="store_true")
     arguments = parser.parse_args()
-    name = dist.archive_name(False).replace("kscript-", "kscript-setup-").removesuffix(".zip") + dist.EXE
-    setup = arguments.dist.resolve() / name
+    if arguments.published:
+        install, installer = published, "the published release installs with its script into an empty folder"
+    elif arguments.dist and arguments.services:
+        name = dist.archive_name(False).replace("kscript-", "kscript-setup-").removesuffix(".zip") + dist.EXE
+        install = from_build(arguments.dist.resolve() / name, arguments.services.resolve())
+        installer = "the installer of this build installs into an empty folder"
+    else:
+        parser.error("Give --dist and --services, or --published")
     # Git leaves read-only files, which Windows does not delete.
     with tempfile.TemporaryDirectory(prefix="kscript run ", ignore_cleanup_errors=True) as temporary:
         work = Path(temporary).resolve()
-        services = arguments.services.resolve()
-        first = Computer(work, "first", setup, services)
-        hold(first.cli.is_file(), "the installer of this build installs into an empty folder")
+        first = Computer(work, "first", install)
+        hold(first.cli.is_file(), installer)
+        print(first.kscript("--version").stdout.strip(), flush=True)
         hold(first.kscript("--verify-libraries").stdout.strip() != "", "kscript accepts the signed catalogue it came with")
-        clean_computer(first, work, setup, services)
+        clean_computer(first, work, install)
         project = paths(first)
-        if arguments.installer_is_newest:
+        if arguments.published or arguments.installer_is_newest:
             print("\n== C: left out\nnot checked: kscript update, because this installer carries the newest catalogue",
                   flush=True)
         else:
