@@ -28,7 +28,7 @@ pub(crate) use take::{Taken, take};
 #[cfg(feature = "host")]
 mod program;
 #[cfg(feature = "host")]
-pub(crate) use program::fetched_for_this_kscript;
+pub(crate) use program::program_release;
 
 const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";

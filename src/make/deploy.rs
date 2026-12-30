@@ -454,7 +454,8 @@ fn provider() -> Result<(String, Option<String>)> {
     {
         const LINUX: &str = "kscript-services-linux-x64";
         // The release that a run takes its own from, for the system of the image.
-        if let Some(release) = crate::newest::fetched_for_this_kscript()? {
+        let choice = crate::newest::program_release(&crate::local_service::asset())?;
+        if let Some(release) = choice.release {
             let Some(sum) = release.named(LINUX) else {
                 return Err(crate::diagnostic(
                     "KS_LOCAL_SERVICE",

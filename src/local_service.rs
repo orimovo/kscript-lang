@@ -525,20 +525,26 @@ fn program() -> Result<Vec<u8>> {
 }
 
 /// The program that `kscript update` added to a newer release than the
-/// installed one. One that is missing leaves the installed one, and says so;
-/// one that is not what the index names is an error.
+/// installed one. A release that lacks it says so; a program that is not what
+/// its index names is an error.
 fn fetched() -> Result<Option<Vec<u8>>> {
-    let Some(release) = crate::newest::fetched_for_this_kscript()? else {
-        return Ok(None);
-    };
-    let bytes = release.program(&asset())?;
-    if bytes.is_none() && release.named(&asset()).is_some() && beside()?.is_file() {
-        eprintln!(
-            "kscript-services of {} is not here, so the installed one is used: run kscript update",
-            release.tag()
-        );
+    let choice = crate::newest::program_release(&asset())?;
+    let release = choice.release;
+    if let Some(tag) = choice.missing {
+        let used = match &release {
+            Some(release) => Some(release.tag().to_owned()),
+            None => beside()?.is_file().then(|| "the installed one".to_owned()),
+        };
+        if let Some(used) = used {
+            eprintln!(
+                "kscript-services of {tag} is not here, so that of {used} is used: run kscript update"
+            );
+        }
     }
-    Ok(bytes)
+    match release {
+        Some(release) => release.program(&asset()),
+        None => Ok(None),
+    }
 }
 
 fn installed_program() -> Result<Vec<u8>> {

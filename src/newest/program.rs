@@ -21,32 +21,86 @@ fn another(path: &Path) -> Value {
     )
 }
 
-/// The fetched release whose `kscript-services` this computer takes: the
-/// newest one, when it is not the installed one and this `kscript` is in its
-/// range. None else, and the installed one counts: never an older one, as
-/// the installed catalogue is the newest after an update of KScript.
-pub(crate) fn fetched_for_this_kscript() -> Result<Option<Newest>> {
+/// Where `kscript-services` comes from when not from beside `kscript`.
+#[derive(Default)]
+pub(crate) struct Choice {
+    /// The highest fetched release that this `kscript` is in the range of and
+    /// that has its program here. None when the installed one counts.
+    pub(crate) release: Option<Newest>,
+    /// A higher release that fits and lacks its program.
+    pub(crate) missing: Option<String>,
+}
+
+/// Every release that verifies and is not below the minimum, the highest first.
+fn every(home: &Path, installed: Option<&Path>, key: &str, minimum: Option<&str>) -> Vec<Newest> {
+    let least = minimum.and_then(crate::catalogue::tag_number);
+    let kept = super::kept(home)
+        .into_iter()
+        .filter_map(|(number, folder)| {
+            super::held(&folder, key).filter(|release| release.number == number)
+        });
+    let mut all: Vec<_> = installed
+        .and_then(|folder| super::held(folder, key))
+        .into_iter()
+        .chain(kept)
+        .filter(|release| least.is_none_or(|least| release.number >= least))
+        .collect();
+    // Stable, so of two folders of one release the installed one stays first.
+    all.sort_by_key(|release| std::cmp::Reverse(release.number));
+    all
+}
+
+/// Never older than the installed release: that is the newest after an update
+/// of KScript. One release that lacks the program, as a fetch of the lists
+/// alone leaves it, does not send a start back to an older one.
+pub(super) fn choose(
+    home: &Path,
+    installed: Option<&Path>,
+    key: &str,
+    minimum: Option<&str>,
+    compiler: &str,
+    asset: &str,
+) -> Result<Choice> {
+    // A damaged release above all others is an error here too.
+    Newest::accepted(Some(home), installed, Some(key), minimum)?;
+    let mut choice = Choice::default();
+    for release in every(home, installed, key, minimum) {
+        if !release.fetched(installed) {
+            break;
+        }
+        if release.named(asset).is_none() || !release.tested_with(compiler)? {
+            continue;
+        }
+        if release.folder.join(asset).symlink_metadata().is_ok() {
+            choice.release = Some(release);
+            break;
+        }
+        choice
+            .missing
+            .get_or_insert_with(|| release.tag().to_owned());
+    }
+    Ok(choice)
+}
+
+/// What this computer takes for `asset`, the program of its own system.
+pub(crate) fn program_release(asset: &str) -> Result<Choice> {
     let Some(key) = crate::catalogue::PUBLISHER else {
-        return Ok(None);
+        return Ok(Choice::default());
     };
     let installed = crate::catalogue::Catalogue::place()
         .ok()
         .and_then(|path| path.parent().map(std::path::PathBuf::from));
     let Ok(home) = crate::global_root() else {
-        return Ok(None);
+        return Ok(Choice::default());
     };
-    let newest = Newest::accepted(
-        Some(&home),
+    choose(
+        &home,
         installed.as_deref(),
-        Some(key),
+        key,
         crate::rights::MINIMUM,
-    )?;
-    let Some(newest) = newest.filter(|newest| newest.fetched(installed.as_deref())) else {
-        return Ok(None);
-    };
-    Ok(newest
-        .tested_with(env!("CARGO_PKG_VERSION"))?
-        .then_some(newest))
+        env!("CARGO_PKG_VERSION"),
+        asset,
+    )
 }
 
 impl Newest {

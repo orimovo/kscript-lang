@@ -108,7 +108,7 @@ The developer profile of a released `kscript` then takes the newest signed libra
 | Where | The lists under `registry/` of the installation, the newest version of each library in the [shared store](packages.md) |
 | Range | A release that was not tested with this `kscript` moves no library, and `update` says so |
 | Offline or refused | One line says why, the libraries stay as they are, and the status is 1 |
-| `kscript-services` | Where one is installed, the newest release's is added to `registry/` after the lists, checked against the signed index, and run from a private copy. `bin/` is not changed. The newest two releases are kept, about 15 MB each with it |
+| `kscript-services` | Where one is installed, the newest release's is added to `registry/` after the lists, checked against the signed index, and run from a private copy. `bin/` is not changed. A start takes that of the highest release that fits this `kscript` and has it, so a fetch of the lists alone steps nothing back. The newest two releases are kept, and the one whose program runs, about 15 MB each with it |
 
 Projects and their locks are not touched: `kscript lib update` moves a project. ⚠️ The libraries are those of the newest release, which may not have been tested with this exact `kscript`, only with its range.
 
