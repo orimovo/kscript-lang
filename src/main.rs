@@ -113,7 +113,6 @@ mod naming;
 mod native;
 // The commands that use it come next: `lib add`, `lib update` and `update`.
 #[cfg(any(feature = "host", feature = "lsp"))]
-// `fetch` and `get` are for the commands, which come next.
 #[allow(dead_code, unused_imports)]
 mod newest;
 #[cfg(feature = "ide")]

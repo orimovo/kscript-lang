@@ -74,11 +74,12 @@ The signed list of the [first-party libraries](packages.md#rights-of-the-first-p
 | --- | --- |
 | The same bytes | Rights belong to the digest of a package together with its name and version, computed from the bytes that are loaded |
 | A ceiling | The compiled ceiling for each name holds for every version |
-| Withdrawal | A version that the publisher withdrew, or took the rights from with a reason, does not load: `KS_LIBRARY_WITHDRAWN`, with or without `--locked`, in a folder or from the store. It never runs on with fewer rights |
+| Withdrawal | A version that the publisher withdrew, or took the rights from with a reason, does not load: `KS_LIBRARY_WITHDRAWN`, with or without `--locked`, in a folder or from the store. It never runs on with fewer rights. A reason that cannot be shown still withdraws |
+| Other bytes | A copy in a folder with the name and version of a withdrawn one, but other bytes (such as other line ends), is loaded with a warning. ⚠️ Not guaranteed: that such a copy is stopped |
 | No older list | The highest signed release that the computer has accepted counts, and a damaged one above it stops the load |
 | Your line | `false` beside the line takes a right away |
 
-⚠️ A computer learns of a withdrawal only from a newer signed release or a new KScript. The production command reads no list and checks no withdrawal, and a built program keeps what it was built with.
+⚠️ A computer learns of a withdrawal only from a newer signed release or a new KScript. The production `kscript`, which is built without host access, reads no list and checks no withdrawal, and neither does a developer build without the publisher's key. A built program keeps what it was built with.
 
 #### What the lock and the file host no longer guarantee
 

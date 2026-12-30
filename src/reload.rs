@@ -255,7 +255,7 @@ pub fn watch(site: Site) -> Result<()> {
         files: BTreeSet::new(),
         lock: site.modules[0].root().join(modules::lock_name(site.dev)),
         public,
-        source: source(site.modules),
+        source: source(site.modules, environment::stamp_as_read(&site.modules[0])),
         fixed: Module::fixed(site.modules),
         sockets,
         told: String::new(),
@@ -281,9 +281,8 @@ pub fn watch(site: Site) -> Result<()> {
 }
 
 /// Every source in the graph and every file of the settings.
-fn source(graph: &[Module]) -> String {
+fn source(graph: &[Module], settings: String) -> String {
     let sources = graph.iter().map(|m| modules::digest(&m.source));
-    let settings = environment::stamp(&graph[0]);
     let manifest = modules::digest(&graph[0].fingerprint());
     sources.chain([settings, manifest]).collect()
 }
@@ -384,7 +383,7 @@ impl Watch {
                     at.is_some() && seen.0.get(*file) != Some(*at) && !file.is_dir()
                 });
                 let changed = changed.map(|(file, _)| self.shown(file)).next();
-                self.attempt(changed.as_deref());
+                self.attempt(changed.as_deref(), &now.0);
                 // The lock may be its own work, and the program has other files.
                 let own = [Some(self.lock.as_path()), self.lock.parent()];
                 let known = |file: &PathBuf| {
@@ -405,10 +404,29 @@ impl Watch {
         crate::runtime::shown(&short.unwrap_or(file).to_string_lossy(), 200)
     }
 
-    fn attempt(&mut self, changed: Option<&str>) {
+    /// What a reload is named after: the file whose stamp showed it, else the
+    /// first whose stamp is no longer the one in `read`, so a save that came
+    /// between the stamps and the loading of the program has its name too.
+    fn named(&self, changed: Option<&str>, read: &Stamps) -> String {
+        let newer = || {
+            let mut files = self.files.iter().filter(|file| {
+                let before = read.get(*file);
+                // Loading may write the lock.
+                **file != self.lock && !file.is_dir() && before.is_some_and(|at| *at != stamp(file))
+            });
+            files.next().map(|file| self.shown(file))
+        };
+        let changed = changed.map(str::to_owned).or_else(newer);
+        changed.unwrap_or_else(|| "the project".into())
+    }
+
+    /// `read` holds the stamps of the sources from just before this loads them.
+    fn attempt(&mut self, changed: Option<&str>, read: &Stamps) {
         let began = Instant::now();
         match self.compiled() {
             Ok(Some(next)) => {
+                // Now, before a later save can pass for the one that was read.
+                let named = self.named(changed, read);
                 let turn = TURN.load(Ordering::Relaxed) + 1;
                 self.swap(turn, Some(next));
                 // It says so once a worker is there, or what went wrong.
@@ -420,8 +438,7 @@ impl Watch {
                     }
                 }
                 self.settled(format_args!(
-                    "Reloaded {} in {} ms",
-                    changed.unwrap_or("the project"),
+                    "Reloaded {named} in {} ms",
                     began.elapsed().as_millis()
                 ));
             }
@@ -449,7 +466,7 @@ impl Watch {
         modules::allow_download(false);
         let graph = modules::load(&self.path, self.dev)?;
         self.look_at(&graph);
-        let source = source(&graph);
+        let source = source(&graph, environment::stamp(&graph[0]));
         if source == self.source {
             return Ok(None);
         }
@@ -565,41 +582,95 @@ impl Watch {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_save_before_the_first_stamps_is_not_lost() {
-        let root = std::env::temp_dir().join(format!("kscript-catch-up-{}", std::process::id()));
+    /// Loads a program from `files`, then saves `save` and starts to follow:
+    /// a save after the program was read and before the first stamps. What it
+    /// says then is the answer. `echo` does not listen and `echo (` does not
+    /// compile, so no other program ever starts.
+    fn save_at_the_start(name: &str, files: &[(&str, &str)], save: (&str, &str)) -> String {
+        static ONE: Mutex<()> = Mutex::new(());
+        static END: Mutex<Option<Instant>> = Mutex::new(None);
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("kscript-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
+        for (file, text) in files {
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        environment::mode(environment::Mode::Run);
         let path = root.join("main.kscript");
-        std::fs::write(&path, "echo 1\n").unwrap();
         let graph = modules::load(&path, true).unwrap();
+        compiler::compile(&graph).unwrap();
+        // What the compiler reads for a program that has settings.
+        environment::sources(&graph[0]).unwrap();
+        std::fs::write(root.join(save.0), save.1).unwrap();
         let mut watch = Watch {
-            path: path.clone(),
+            path,
             dev: true,
             locked: false,
             files: BTreeSet::new(),
             lock: graph[0].root().join(modules::lock_name(true)),
             public: None,
-            source: source(&graph),
+            source: source(&graph, environment::stamp_as_read(&graph[0])),
             fixed: Module::fixed(&graph),
             sockets: Default::default(),
             told: String::new(),
             retry: false,
         };
         watch.look_at(&graph);
-        // Saved after the program was read and before the first stamps. What
-        // does not compile shows that it was read, and starts no other program.
-        std::fs::write(&path, "echo (\n").unwrap();
         *state() = Some(State::default());
         let seen = watch.look(true);
-        static END: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-        END.get_or_init(|| Instant::now() + Duration::from_secs(20));
+        *END.lock().unwrap() = Some(Instant::now() + Duration::from_secs(20));
         let stopped = || {
             let said = state().as_ref().is_some_and(|s| s.problem.is_some());
-            said || END.get().is_some_and(|end| Instant::now() > *end)
+            said || END.lock().unwrap().is_some_and(|end| Instant::now() > end)
         };
         watch.follow(seen, true, Some(stopped));
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(watch.told.contains("KS_"), "{}", watch.told);
+        watch.told
+    }
+
+    #[test]
+    fn a_save_before_the_first_stamps_is_not_lost() {
+        let files = [("main.kscript", "echo 1\n")];
+        let told = save_at_the_start("catch-up", &files, ("main.kscript", "echo (\n"));
+        assert!(told.contains("KS_SYNTAX"), "{told}");
+    }
+
+    #[test]
+    fn a_save_of_env_before_the_watcher_starts_is_not_lost() {
+        let files = [("main.kscript", "echo 1\n"), (".env", "GREETING=old\n")];
+        let told = save_at_the_start("env", &files, (".env", "GREETING=new\n"));
+        assert!(told.contains("KS_SERVE"), "{told}");
+    }
+
+    #[test]
+    fn a_save_after_the_stamps_is_named_all_the_same() {
+        let root = std::env::temp_dir().join(format!("kscript-named-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let books = root.join("books.kscript");
+        let lock = root.join("kscript.dev.lock");
+        std::fs::write(&books, "old").unwrap();
+        let watch = Watch {
+            path: root.join("main.kscript"),
+            dev: true,
+            locked: false,
+            files: [root.clone(), books.clone(), lock.clone()].into(),
+            lock: lock.clone(),
+            public: None,
+            source: String::new(),
+            fixed: Default::default(),
+            sockets: Default::default(),
+            told: String::new(),
+            retry: false,
+        };
+        let read = watch.sources();
+        assert_eq!(watch.named(None, &read), "the project");
+        // What the loading itself writes is no save of anybody.
+        std::fs::write(&lock, "{}").unwrap();
+        assert_eq!(watch.named(None, &read), "the project");
+        std::fs::write(&books, "newer").unwrap();
+        assert_eq!(watch.named(None, &read), "books.kscript");
+        assert_eq!(watch.named(Some("main.kscript"), &read), "main.kscript");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
