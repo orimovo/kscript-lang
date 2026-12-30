@@ -155,6 +155,9 @@ mod sockets;
 mod starters;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 mod stdio;
+#[cfg(feature = "ide")]
+#[cfg_attr(not(test), allow(dead_code))]
+mod store;
 mod syntax;
 #[cfg(feature = "host")]
 mod system;
