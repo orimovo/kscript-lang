@@ -74,7 +74,9 @@ mod image;
 mod image_codec;
 #[cfg(feature = "docs")]
 mod project_docs;
+// The editor alone reads the publisher's lists to refuse, and gives no rights.
 #[cfg(any(feature = "host", feature = "lsp"))]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 mod rights;
 mod room;
 #[cfg(any(feature = "fast-build", test))]
@@ -92,6 +94,7 @@ mod jsonc;
 mod lines;
 mod lint;
 #[cfg(any(feature = "host", feature = "lsp"))]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 mod listed;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod local_service;
@@ -414,8 +417,14 @@ fn command(
         if file != "get" {
             return Err(usage());
         }
+        // `--locked` changes no file of the project.
+        let locked = extra.iter().filter(|flag| *flag == "--locked").count();
+        if locked > 1 {
+            return Err(usage());
+        }
+        let extra: Vec<&String> = extra.iter().filter(|flag| *flag != "--locked").collect();
         #[cfg(feature = "ide")]
-        if !extra.iter().any(|flag| flag == "--global") {
+        if !extra.iter().any(|flag| *flag == "--global") {
             modules::commands::recover()?;
         }
         let mut omit = Vec::new();
@@ -430,6 +439,10 @@ fn command(
             }
         }
         let root = if global { global_root()? } else { ".".into() };
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if !global {
+            return modules::fetch_libraries(&root, &omit, locked > 0);
+        }
         return modules::lib_get(&root, &omit);
     }
     #[cfg(not(feature = "host"))]
@@ -1644,6 +1657,20 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         Some("serve") => docs_beside(&mut args)?,
         _ => None,
     };
+    // `--offline` forbids the network for this command, wherever it stands
+    // before the words of a script.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    {
+        let mut offline = false;
+        let mut words = false;
+        args.retain(|arg| {
+            words |= arg == "--";
+            let taken = !words && arg == "--offline";
+            offline |= taken;
+            !taken
+        });
+        modules::allow_download(!offline && downloads(&args));
+    }
     // Each command looks for `--locked` at the end, and it counts wherever it stands.
     if let Some("run" | "serve" | "build" | "deploy") = args.first().map(String::as_str)
         && let Some(at) = args
@@ -2270,6 +2297,19 @@ fn misfit(problem: words::Problem) -> Value {
         }
     }
     error
+}
+
+/// Whether the command may download a library that is not on the computer.
+/// Only those named here may: what reads a project for an editor or an
+/// assistant, or only shows it, does not.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn downloads(args: &[String]) -> bool {
+    let first = args.first().map_or("", String::as_str);
+    let may = [
+        "run", "serve", "check", "build", "test", "deploy", "lock", "tree", "env", "worker",
+        "schedule",
+    ];
+    may.contains(&first) || first == "lib" && args.get(1).is_some_and(|verb| verb == "get")
 }
 
 /// `--jobs now` runs jobs in the program that dispatches them, which only a
