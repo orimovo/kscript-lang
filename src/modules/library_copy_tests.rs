@@ -1010,15 +1010,15 @@ mod vendoring {
 
     #[test]
     fn an_undo_that_was_stopped_is_taken_back_or_finished() {
-        use crate::modules::commands::stop;
+        use crate::modules::commands::STOP;
         for at in [1, 2] {
             let world = moved();
             let app = world.0.join("app");
             let before = json_of(&world, "kscript.json");
             serve(Some(package(&files("made"))));
-            stop::AT.set(at);
+            STOP.set(at);
             undo(&app, &[], false).unwrap_err();
-            stop::AT.set(0);
+            STOP.set(0);
             // Stopped with the folder aside, before or after the manifest.
             assert!(!world.app(COPY).exists());
             assert_eq!(json_of(&world, "kscript.json") == before, at == 1);

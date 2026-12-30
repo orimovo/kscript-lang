@@ -81,13 +81,11 @@ struct Gone {
     changed: bool,
 }
 
-/// Where a test makes `commit` stop, as a killed process does: 1 after the
-/// folders moved, 2 after the manifest was written.
+// Where a test makes `commit` stop, as a killed process does: 1 after the
+// folders moved, 2 after the manifest was written.
 #[cfg(test)]
-pub(crate) mod stop {
-    thread_local! {
-        pub static AT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
-    }
+thread_local! {
+    pub(crate) static STOP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) struct Change {
@@ -340,12 +338,12 @@ impl Change {
         self.broken = true;
         let done = self.replace();
         #[cfg(test)]
-        if stop::AT.get() == 1 {
+        if STOP.get() == 1 {
             return Err(denied());
         }
         let done = done.and_then(|()| install::publish(&self.root, data, omit));
         #[cfg(test)]
-        if stop::AT.get() == 2 {
+        if STOP.get() == 2 {
             return Err(denied());
         }
         if done.is_err() {
