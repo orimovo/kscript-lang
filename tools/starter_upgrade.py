@@ -205,12 +205,22 @@ def check_signatures(kscript):
                          f"{(done.stdout + done.stderr)[-2000:]!r}")
 
 
-def relies_on_list(folder):
-    """Whether the project uses kscript/sql without a line that gives it the
-    right it needs, so that only the signed list does."""
-    manifest = json.loads((folder / "kscript.json").read_text(encoding="utf-8"))
-    used = manifest.get("dependencies", {}).get("kscript/sql")
-    return isinstance(used, dict) and not used.get("service")
+def listed_rights(project):
+    """The rights that the signed list gives each library of the project, as
+    `tree --why` says them."""
+    manifest = json.loads((project.folder / "kscript.json").read_text(encoding="utf-8"))
+    found = {}
+    for name in manifest.get("dependencies", {}):
+        rights = (project.run("tree", "main.kscript", "--why", name)[1].get("result") or {}).get("listedRights")
+        if rights:
+            found[name] = sorted(rights)
+    return found
+
+
+def lost_rights(before, after):
+    """Each listed right of before that is not there any more."""
+    return sorted(f"{name} {right}" for name, rights in before.items()
+                  for right in rights if right not in after.get(name, []))
 
 
 def upgrade(new, before, by_hand):
@@ -275,24 +285,31 @@ def main(argv=None):
                 raise ValueError(f"v{version} cannot make the {name} starter: {json.dumps(reply)}")
             folder = work / "projects" / name
             project = Project(new, folder, work / "home", beside)
-            listed += relies_on_list(folder)
             try:
                 # On a copy: a test may leave data behind.
                 first = work / "before" / name
                 shutil.copytree(folder, first, symlinks=True)
-                before = Project(old, first, work / "home", None).outcomes()
+                was = Project(old, first, work / "home", None)
+                before = was.outcomes()
+                held = listed_rights(was) if args.signed else {}
+                listed += bool(held)
                 # A released starter that does not check proves nothing.
                 if before["check"] and name not in by_hand:
                     raise ValueError(f"v{version} does not check its own starter: {before['check']}")
-                print(f"{name} of v{version}: {upgrade(project, before, name in by_hand)}")
+                said = upgrade(project, before, name in by_hand)
+                if held:
+                    if lost := lost_rights(held, listed_rights(project)):
+                        raise ValueError(f"the update lost listed rights: {', '.join(lost)}")
+                    said += f". Kept: {', '.join(f'{lib} {r}' for lib, rs in sorted(held.items()) for r in rs)}"
+                print(f"{name} of v{version}: {said}")
             except ValueError as error:
                 failed += 1
                 print(f"FAIL {name} of v{version}: {error}")
         if args.signed:
             if not listed:
-                print(f"FAIL: no starter of v{version} rests on a listed right, so none was compared")
+                print(f"FAIL: no starter of v{version} has a listed right, so none was compared")
                 return 1
-            print(f"Starters that rest on a listed right: {listed}")
+            print(f"Starters whose listed rights were compared: {listed}")
         return 1 if failed else 0
 
 

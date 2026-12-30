@@ -65,12 +65,24 @@ class StarterUpgradeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ended with 3 and said: .*KS_IDE_INTEGRITY"):
                 starter_upgrade.check_signatures(kscript)
 
-    def test_a_project_rests_on_the_list_when_no_line_gives_the_right(self):
+    def test_every_listed_right_of_before_has_to_be_there_after(self):
         with tempfile.TemporaryDirectory() as folder:
-            manifest = Path(folder) / "kscript.json"
-            for used, rests in (({"version": "1"}, True), ({"version": "1", "service": True}, False), (None, False)):
-                manifest.write_text(json.dumps({"dependencies": {"kscript/sql": used} if used else {}}))
-                self.assertEqual(starter_upgrade.relies_on_list(Path(folder)), rests)
+            (Path(folder) / "kscript.json").write_text(json.dumps(
+                {"dependencies": {"kscript/sql": {}, "kscript/web": {}, "kscript/gone": {}}}))
+            replies = {"kscript/sql": {"result": {"listedRights": ["service"]}}, "kscript/web": {"result": {}},
+                       "kscript/gone": {"diagnostics": [{"code": "KS_IMPORT"}]}}
+
+            class Project:
+                pass
+
+            project = Project()
+            project.folder = Path(folder)
+            project.run = lambda *args: (0, replies[args[3]])
+            held = starter_upgrade.listed_rights(project)
+        self.assertEqual(held, {"kscript/sql": ["service"]})
+        self.assertEqual(starter_upgrade.lost_rights(held, held), [])
+        self.assertEqual(starter_upgrade.lost_rights(held, {}), ["kscript/sql service"])
+        self.assertEqual(starter_upgrade.lost_rights(held, {"kscript/sql": ["write"]}), ["kscript/sql service"])
 
     def test_an_update_owes_only_what_worked_before(self):
         before = {"check": None, "test": None, "a": None, "b": "KS_GRANT"}
