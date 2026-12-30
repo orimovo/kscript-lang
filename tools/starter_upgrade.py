@@ -35,7 +35,8 @@ REPOSITORY = "https://github.com/orimovo/kscript-lang"
 CATALOG = "kscript-libraries-v1.json"
 TAG = re.compile(r"refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 BESIDE = ("kscript", CATALOG, "kscript-ide.vsix", "kscript-registry-v1.json",
-          "kscript-registry-v1.sig")
+          "kscript-registry-v1.sig", "kscript-rights-v1.json", "kscript-rights-v2.json",
+          "kscript-withdrawn-v1.json", "kscript-packages-v1.json")
 STARTERS = {"web": ["--web"], "fullstack": ["--fullstack"], "api": ["--api"], "app": [],
             "issues": ["--issues"], "desktop": ["--desktop"]}
 # A release may come before windows did.

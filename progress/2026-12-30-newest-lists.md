@@ -1,6 +1,6 @@
 # The signed lists of the newest release can be read and fetched
 
-The part that `lib add`, `lib update` and `update` share (`src/newest.rs`). No command uses it yet.
+The part that `lib add`, `lib update` and `update` share (`src/newest.rs`). No command uses it yet. The developer installers and setup now install each list that the signed index names beside the catalogue.
 
 | What | Rule |
 | --- | --- |
@@ -11,13 +11,15 @@ The part that `lib add`, `lib update` and `update` share (`src/newest.rs`). No c
 
 ```sh
 cargo test --features host,ide newest::
+python3 -B -m unittest discover -s tools -p test_catalogue.py
 ```
 
 ## Still to do
 
-* The commands, and setup copying the lists beside the installed catalogue. Setup has to ship with the first release that reads them.
+* The commands.
+* An installation whose index names a list that it lacks keeps it lacking until `kscript update` fetches it. Only a setup from before this change, given such a catalogue by hand, makes one.
 * `newest::get` has its own request code, beside `releases.rs`, until the commands move to it.
 
 ## Not run
 
-Nothing against GitHub. Windows and macOS.
+Nothing against GitHub. Windows and macOS. The installer smoke test with a signed release (CI).

@@ -236,6 +236,16 @@ mod fetched {
     }
 
     #[test]
+    fn an_installed_release_without_its_lists_is_repaired() {
+        let (home, installed) = (Folder::new(), Folder::new());
+        place(&installed.0, "catalog/11.1", &[(WITHDRAWN, LIST)]);
+        fs::remove_file(installed.0.join(WITHDRAWN)).unwrap();
+        assert!(get(&home, &installed, &offered("catalog/11.1", 7, LIST)).unwrap());
+        let newest = accepted(&home, &installed, "catalog/1.1").unwrap().unwrap();
+        assert_eq!(newest.list(WITHDRAWN).unwrap().unwrap(), LIST);
+    }
+
+    #[test]
     fn two_updates_at_once_leave_one_whole_release() {
         let (home, installed) = (Folder::new(), Folder::new());
         place(&installed.0, "catalog/10.1", &[]);

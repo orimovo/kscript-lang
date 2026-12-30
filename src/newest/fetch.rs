@@ -1,5 +1,5 @@
 //! Get the newest release and put it in place: all of it, or nothing.
-use super::{INDEX, INDEX_LIMIT, LISTS, Newest, SIGNATURE, best, held, kept, kept_in};
+use super::{INDEX, INDEX_LIMIT, LISTS, SIGNATURE, best, held, kept, kept_in};
 use crate::{Result, catalogue};
 use sha2::{Digest, Sha256};
 use std::{
@@ -41,11 +41,6 @@ fn parts(file: &[u8]) -> Option<([u8; 64], &[u8])> {
         *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
     }
     Some((signature, index))
-}
-
-/// Whether every list that the index names is there and whole.
-fn whole(newest: &Newest) -> bool {
-    LISTS.iter().all(|(name, _)| newest.list(name).is_ok())
 }
 
 fn write(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
@@ -104,7 +99,7 @@ pub(crate) fn fetch(
         return Ok(false);
     }
     let (current, _) = best(Some(home), installed, key, minimum);
-    if current.is_some_and(|c| c.number > number || c.number == number && whole(&c)) {
+    if current.is_some_and(|c| c.number > number || c.number == number && c.whole()) {
         return Ok(false);
     }
     let registry = kept_in(home);
@@ -137,7 +132,7 @@ pub(crate) fn fetch(
             return Ok(());
         }
         // Another update was first, or what is there is damaged.
-        if held(&target, key).is_some_and(|there| there.number == number && whole(&there)) {
+        if held(&target, key).is_some_and(|there| there.number == number && there.whole()) {
             return Ok(());
         }
         let old = registry.join(format!(".old-{own}"));

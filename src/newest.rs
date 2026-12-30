@@ -107,7 +107,10 @@ fn best(
     for (number, folder) in home.map(kept).unwrap_or_default() {
         match held(&folder, key).filter(|newest| newest.number == number) {
             Some(newest) => {
-                if allowed(&newest) && best.as_ref().is_none_or(|b| newest.number > b.number) {
+                let better = |b: &Newest| {
+                    newest.number > b.number || newest.number == b.number && !b.whole()
+                };
+                if allowed(&newest) && best.as_ref().is_none_or(better) {
                     best = Some(newest);
                 }
             }
@@ -136,6 +139,11 @@ impl Newest {
             (_, Some(_)) => Err(damaged()),
             (newest, None) => Ok(newest),
         }
+    }
+
+    /// Whether every list that the index names is there.
+    fn whole(&self) -> bool {
+        LISTS.iter().all(|(name, _)| self.list(name).is_ok())
     }
 
     pub(crate) fn tag(&self) -> &str {
