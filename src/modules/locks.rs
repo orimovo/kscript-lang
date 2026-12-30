@@ -99,9 +99,10 @@ impl Reached {
         }
         for m in modules.iter().filter(|m| m.package) {
             let manifest = m.manifest.as_deref().ok_or_else(manifest_error)?;
+            let locked = m.pinned_manifest().ok_or_else(manifest_error)?;
             let mut file = json!({"name":manifest["name"],"version":manifest["version"],
-                "manifestSha256":manifest["sha256"],"sha256":digest(&m.source)});
-            if let Some(parts) = manifest.get("parts") {
+                "manifestSha256":locked["sha256"],"sha256":m.source.lock_digest()});
+            if let Some(parts) = locked.get("parts") {
                 file["parts"] = parts.clone();
             }
             if let Some(rights) = manifest["listedRights"].as_array() {
@@ -185,7 +186,7 @@ impl Lock {
             files: data["files"].as_object()?.clone(),
             dev,
         };
-        (lock.text() == text).then_some(lock)
+        (lock.text() == *super::lock_text(text)).then_some(lock)
     }
 
     fn data(&self) -> Value {

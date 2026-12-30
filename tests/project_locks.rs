@@ -452,3 +452,97 @@ fn a_plain_run_says_which_package_record_it_replaced() {
     let again = p.run(&["run", "main.kscript"]).ok();
     assert!(!again.said.contains("other contents"), "{}", again.said);
 }
+
+/// Every text file of the project, as a checkout with `core.autocrlf` has it.
+fn as_crlf(root: &std::path::Path) {
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            as_crlf(&path);
+        } else {
+            let text = fs::read_to_string(&path).unwrap();
+            fs::write(&path, text.replace('\n', "\r\n")).unwrap();
+        }
+    }
+}
+
+/// A project of several lines a file, with a contract file and every lock.
+fn checked_in() -> Project {
+    let p = Project::new();
+    let manifest: Value = serde_json::from_str(&p.text("kscript.json")).unwrap();
+    let mut dependencies = manifest["dependencies"].clone();
+    dependencies["acme/typed"] = json!({"path":"libs/typed"});
+    let manifest = json!({"schemaVersion":1,"dependencies":dependencies});
+    p.write("kscript.json", &pretty(&manifest));
+    let library = json!({"schemaVersion":1,"name":"acme/typed","kind":"library","version":"1.0.0",
+        "exports":{".":"src/index.kscript"},"parts":["src/types.kscript"],"dependencies":{}});
+    p.write("libs/typed/kscript.json", &pretty(&library));
+    p.write(
+        "libs/typed/src/types.kscript",
+        "export enum Kind {\n    one,\n    two\n}\n",
+    );
+    p.write(
+        "libs/typed/src/index.kscript",
+        "export fn five(): int => 5\n",
+    );
+    p.write(
+        "main.kscript",
+        "import \"acme/plain\" as plain\nimport \"acme/typed\" as typed\necho plain.one() + typed.five()\n",
+    );
+    p.run(&["lib", "get"]).ok();
+    p.run(&["lock"]).ok();
+    p.run(&["lock", "--env", "dev"]).ok();
+    p
+}
+
+fn pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap() + "\n"
+}
+
+#[test]
+fn a_checkout_with_crlf_line_ends_keeps_its_locks() {
+    let p = checked_in();
+    let locks = [LOCK, DEV, "kscript.libs.lock"];
+    let made = locks.map(|lock| p.lock(lock));
+    assert!(made[0]["files"]["libs/typed/src/index.kscript"]["parts"].is_object());
+    as_crlf(&p.0);
+    p.run(&["run", "main.kscript", "--locked"]).ok();
+    p.run(&["check", "main.kscript", "--locked"]).ok();
+    p.run(&["check", "main.kscript", "--env", "dev", "--locked"])
+        .ok();
+    // And a lock made from such a checkout is the one the others have.
+    p.run(&["lib", "get"]).ok();
+    p.run(&["lock"]).ok();
+    p.run(&["lock", "--env", "dev"]).ok();
+    assert_eq!(locks.map(|lock| p.lock(lock)), made);
+}
+
+#[test]
+fn only_crlf_counts_as_lf_in_what_a_lock_holds() {
+    let files = [
+        "kscript.json",
+        "libs/typed/kscript.json",
+        "libs/plain/index.kscript",
+        "libs/typed/src/types.kscript",
+    ];
+    // A second CR, a CR alone, a space at the end of a line and a line more.
+    for (from, to) in [
+        ("\n", "\r\r\n"),
+        ("\n", "\r"),
+        ("\n", " \n"),
+        ("\n", "\n\n"),
+    ] {
+        for file in files {
+            let p = checked_in();
+            p.write(file, &p.text(file).replacen(from, to, 1));
+            let refused = p.run(&["run", "main.kscript", "--locked"]);
+            let code = refused.code();
+            // A CR alone does not end a line of code.
+            assert!(
+                code == "KS_LOCK_DRIFT" || to == "\r" && code == "KS_SYNTAX",
+                "{file} with {to:?}: {}",
+                refused.data
+            );
+        }
+    }
+}
