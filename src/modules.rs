@@ -1876,6 +1876,8 @@ impl Dependency {
                     "This command takes no library without a path",
                 );
                 e["package"] = json!(id);
+                // With a reason it is not explained again as a wrong value.
+                e["reason"] = json!("noPublisher");
                 e["help"] =
                     json!("Build the program with the developer CLI, and run what it built");
                 return Err(e);
