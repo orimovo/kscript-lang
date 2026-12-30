@@ -166,7 +166,7 @@ try {
         $base = "$libraries/download/$(if ($LibrariesTag) { $LibrariesTag } else { $pinnedTag })"
         Remove-Item -LiteralPath (Join-Path $temp 'SHA256SUMS')
         Get-KScriptAsset SHA256SUMS 65536
-        Get-VerifiedAsset kscript-libraries-v1.json 4194304
+        Get-VerifiedAsset kscript-libraries-v1.json 16777216
         if (-not $LibrariesTag -and -not (@(Get-Content -LiteralPath (Join-Path $temp 'SHA256SUMS')) -ccontains "$pinnedSha256  kscript-libraries-v1.json")) {
             throw "The library catalogue does not match $pinnedTag"
         }

@@ -7,6 +7,9 @@ use serde_json::Value;
 use std::{env, fs, path::PathBuf};
 
 const FILE: &str = "kscript-libraries-v1.json";
+/// The most that a catalogue can be. The installers, `tools/catalogue.py` and
+/// setup hold the same, and the signer of kscript-libraries refuses more.
+pub(crate) const LIMIT: u64 = 16 << 20;
 fn invalid() -> Value {
     crate::diagnostic(
         "KS_CATALOG",
@@ -142,7 +145,7 @@ impl Catalogue {
     pub(crate) fn place() -> Result<PathBuf> {
         let path = Self::path()?;
         if !path.is_absolute()
-            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4194304)
+            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= LIMIT)
         {
             return Err(invalid());
         }
