@@ -154,6 +154,8 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
     let mut locks = Value::Null;
     if !chosen.is_empty() {
         change.commit(&data, &omit)?;
+        // Only where nothing is left in it: the project's own packages stay.
+        let _ = fs::remove_dir(app.root.join("libraries"));
         locks = renewal.renew(&chosen.iter().cloned().collect(), None);
     }
     let left = app.dependencies.iter();
