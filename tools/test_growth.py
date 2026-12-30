@@ -90,12 +90,28 @@ class Deployed(unittest.TestCase):
                        {"requestInstructions": {"page": 111}}, {"bodyOrder": 2.0}):
             self.assertEqual(len(self.failures(**change)), 1, change)
 
+    def test_the_body_counts_turn_rep_movsb_off_and_no_other_count_does(self):
+        started = []
+
+        def popen(command, **options):
+            started.append(options["env"].get("GLIBC_TUNABLES"))
+            raise OSError("not started")
+
+        with mock.patch.object(deployed.subprocess, "Popen", popen), \
+                mock.patch.dict(deployed.os.environ, clear=False) as env:
+            env.pop("GLIBC_TUNABLES", None)
+            for given in (None, deployed.BODY_ENV):
+                with self.assertRaises(OSError):
+                    deployed.counted(["app"], None, [], [], given)
+        self.assertEqual(started, [None, deployed.BODY_ENV["GLIBC_TUNABLES"]])
+
     def test_one_stray_count_of_a_body_does_not_decide_its_figure(self):
         # One run of the middle size counts far fewer instructions than the other two.
         counts = iter([1000, 1000, 1000, 1500, 2000, 2000, 4000, 4000, 4000])
         sizes = []
 
-        def counted(command, folder, flags, requests):
+        def counted(command, folder, flags, requests, env):
+            self.assertEqual(env, deployed.BODY_ENV)
             sizes.append(len(requests[0][2]))
             return next(counts)
 
