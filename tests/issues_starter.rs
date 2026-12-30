@@ -95,6 +95,7 @@ fn a_dry_run_lists_what_a_real_run_writes_and_writes_nothing() {
     assert_eq!(
         made["files"],
         json!([
+            ".gitattributes",
             ".gitignore",
             ".vscode/extensions.json",
             "Makefile",
