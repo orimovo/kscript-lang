@@ -7,4 +7,4 @@ python3 -B -m unittest discover -s tools -p test_starter_upgrade.py
 python3 -B tools/starter_upgrade.py --new target/debug/kscript
 ```
 
-Run here: both, and `--signed` with a build without the key, which refuses. The signed comparison itself runs only in CI, which has the key.
+Run here with a build that has the public key: the signed comparison passes, two starters rest on a listed right, and without the list beside the new build exactly those two fail. The new build is put in a folder with what an installation has beside it, because `--verify-libraries` also reads the editor extension there.

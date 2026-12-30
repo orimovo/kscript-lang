@@ -1,5 +1,6 @@
 """The parts of starter_upgrade.py that need no release and no build."""
 from io import BytesIO
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -44,6 +45,32 @@ class StarterUpgradeTest(unittest.TestCase):
                 self.assertEqual((Path(folder) / starter_upgrade.RIGHTS).exists(), signed)
         with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "no kscript-rights"):
             starter_upgrade.unpack(archive(*names[:2]), Path(folder), True)
+
+    def test_a_signed_comparison_installs_the_new_build_and_says_why_it_cannot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "built").mkdir()
+            (root / "installed").mkdir()
+            program = root / "built/program"
+            program.write_text("#!/bin/sh\necho '{\"code\":\"KS_IDE_INTEGRITY\"}'\nexit 3\n")
+            program.chmod(0o755)
+            catalogue = root / "built/other.json"
+            catalogue.write_text("x")
+            with self.assertRaisesRegex(ValueError, "is missing"):
+                starter_upgrade.install(program, catalogue, root / "installed")
+            for name in (*starter_upgrade.BESIDE[2:], starter_upgrade.RIGHTS):
+                (root / "built" / name).write_text(name)
+            kscript = starter_upgrade.install(program, catalogue, root / "installed")
+            self.assertEqual((root / "installed" / starter_upgrade.CATALOG).read_text(), "x")
+            with self.assertRaisesRegex(ValueError, "ended with 3 and said: .*KS_IDE_INTEGRITY"):
+                starter_upgrade.check_signatures(kscript)
+
+    def test_a_project_rests_on_the_list_when_no_line_gives_the_right(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "kscript.json"
+            for used, rests in (({"version": "1"}, True), ({"version": "1", "service": True}, False), (None, False)):
+                manifest.write_text(json.dumps({"dependencies": {"kscript/sql": used} if used else {}}))
+                self.assertEqual(starter_upgrade.relies_on_list(Path(folder)), rests)
 
     def test_an_update_owes_only_what_worked_before(self):
         before = {"check": None, "test": None, "a": None, "b": "KS_GRANT"}

@@ -182,12 +182,35 @@ class Project:
         return found
 
 
-def checks_signatures(new, catalogue):
-    """Whether this kscript holds the catalogue to its publisher's signature."""
-    env = {**os.environ, "KSCRIPT_ENV": "dev", "KSCRIPT_CATALOG": str(catalogue)}
-    done = subprocess.run([str(new), "--verify-libraries"], env=env, capture_output=True,
-                          text=True, timeout=120)
-    return done.returncode == 0 and done.stdout.startswith("catalog/")
+def install(new, catalogue, folder):
+    """The new build with what an installation has beside it: the catalogue, its
+    signed index and lists, and the editor extension."""
+    shutil.copy2(new, folder / "kscript")
+    for name in (*BESIDE[1:], RIGHTS):
+        source = catalogue.parent / (catalogue.name if name == CATALOG else name)
+        if not source.is_file():
+            raise ValueError(f"{source} is missing: an installation has it")
+        shutil.copyfile(source, folder / name)
+    return folder / "kscript"
+
+
+def check_signatures(kscript):
+    """Fails unless this kscript holds its catalogue to the publisher's signature."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("KSCRIPT_")}
+    done = subprocess.run([str(kscript), "--verify-libraries"], env={**env, "KSCRIPT_ENV": "dev"},
+                          capture_output=True, text=True, timeout=120)
+    if done.returncode or not done.stdout.startswith("catalog/"):
+        raise ValueError("--signed needs a --new built with KSCRIPT_CATALOGUE_PUBLIC_KEY and a signed "
+                         f"catalogue. --verify-libraries ended with {done.returncode} and said: "
+                         f"{(done.stdout + done.stderr)[-2000:]!r}")
+
+
+def relies_on_list(folder):
+    """Whether the project uses kscript/sql without a line that gives it the
+    right it needs, so that only the signed list does."""
+    manifest = json.loads((folder / "kscript.json").read_text(encoding="utf-8"))
+    used = manifest.get("dependencies", {}).get("kscript/sql")
+    return isinstance(used, dict) and not used.get("service")
 
 
 def upgrade(new, before, by_hand):
@@ -223,19 +246,25 @@ def main(argv=None):
     catalogue = os.environ.get("KSCRIPT_CATALOG")
     if not catalogue:
         parser.error("set KSCRIPT_CATALOG to the catalogue of this build")
-    if args.signed and not checks_signatures(args.new.resolve(), Path(catalogue).resolve()):
-        parser.error("--signed needs a --new built with KSCRIPT_CATALOGUE_PUBLIC_KEY and a signed catalogue")
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary).resolve()
-        for name in ("release", "projects", "home"):
+        for name in ("release", "projects", "home", "new"):
             (work / name).mkdir()
+        new, beside = args.new.resolve(), Path(catalogue).resolve()
+        if args.signed:
+            # Read as an installation reads them, not from KSCRIPT_CATALOG.
+            try:
+                new, beside = install(new, beside, work / "new"), None
+                check_signatures(new)
+            except ValueError as error:
+                parser.error(str(error))
         if args.old:
             old = args.old.resolve()
             version = subprocess.check_output([str(old), "--version"], text=True).split()[-1]
         else:
             old, version = released(work / "release", args.signed)
         by_hand = hand_changes(ROOT, version)
-        failed = 0
+        failed = listed = 0
         for name, flags in STARTERS.items():
             maker = Project(old, work / "projects", work / "home", None)
             code, reply = maker.run("make", "app", name, *flags)
@@ -245,7 +274,8 @@ def main(argv=None):
                     continue
                 raise ValueError(f"v{version} cannot make the {name} starter: {json.dumps(reply)}")
             folder = work / "projects" / name
-            project = Project(args.new.resolve(), folder, work / "home", Path(catalogue).resolve())
+            project = Project(new, folder, work / "home", beside)
+            listed += relies_on_list(folder)
             try:
                 # On a copy: a test may leave data behind.
                 first = work / "before" / name
@@ -254,13 +284,15 @@ def main(argv=None):
                 # A released starter that does not check proves nothing.
                 if before["check"] and name not in by_hand:
                     raise ValueError(f"v{version} does not check its own starter: {before['check']}")
-                # Without its list the released one fails the same, and nothing is compared.
-                if args.signed and "KS_GRANT" in before.values():
-                    raise ValueError(f"v{version} was given no rights to keep")
                 print(f"{name} of v{version}: {upgrade(project, before, name in by_hand)}")
             except ValueError as error:
                 failed += 1
                 print(f"FAIL {name} of v{version}: {error}")
+        if args.signed:
+            if not listed:
+                print(f"FAIL: no starter of v{version} rests on a listed right, so none was compared")
+                return 1
+            print(f"Starters that rest on a listed right: {listed}")
         return 1 if failed else 0
 
 
