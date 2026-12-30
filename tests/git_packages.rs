@@ -411,41 +411,6 @@ fn an_update_moves_a_line_without_rights_and_restores_a_folder() {
 }
 
 #[test]
-fn a_clone_without_libraries_gets_the_locked_commit_from_a_server_it_accepted() {
-    let world = World::new();
-    world.release("slugs", "", "acme/slugs", "1.0.0", json!({}));
-    let url = world.url("slugs");
-    world.ok(&["lib", "add", &url]);
-    let manifest = world.0.join("app/kscript.json");
-    let text = fs::read_to_string(&manifest).unwrap();
-    let text = text.replacen('{', "{\n  \"commitLibraries\": false,", 1);
-    fs::write(&manifest, &text).unwrap();
-    let folder = world.0.join("app/libraries/acme.slugs");
-    // A newer version appears, which a restore does not take.
-    world.release("slugs", "", "acme/slugs", "2.0.0", json!({}));
-    fs::remove_dir_all(&folder).unwrap();
-    world.ok(&["lib", "get"]);
-    let source = fs::read_to_string(folder.join("src/index.kscript")).unwrap();
-    assert!(source.contains("acme/slugs 1.0.0"), "{source}");
-    assert_eq!(fs::read_to_string(&manifest).unwrap(), text);
-    let ignored = fs::read_to_string(world.0.join("app/libraries/.gitignore")).unwrap();
-    assert!(ignored.contains("/acme.slugs/"), "{ignored}");
-
-    // Another computer, which never accepted this server.
-    fs::remove_dir_all(&folder).unwrap();
-    fs::remove_dir_all(world.0.join("home")).unwrap();
-    fs::create_dir_all(world.0.join("home")).unwrap();
-    let log = world.0.join("ssh.log");
-    fs::remove_file(&log).unwrap();
-    let out = world.command(&["lib", "get"]).output().unwrap();
-    assert!(!out.status.success(), "{out:?}");
-    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(reply["diagnostics"][0]["code"], "KS_GRANT", "{reply}");
-    assert!(!log.exists(), "the server was contacted");
-    assert!(!folder.exists());
-}
-
-#[test]
 fn a_tag_that_moved_and_a_link_in_a_package_are_refused() {
     let world = World::new();
     world.release("slugs", "", "acme/slugs", "1.0.0", json!({}));

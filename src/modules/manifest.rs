@@ -12,7 +12,7 @@ use serde_json::Value;
 // a table of texts costs every program that carries it an address per name.
 const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check oalog o*fmt o*test laagents samain oapaths llfolders olexports \
     llparts o*dependencies oadevDependencies l*capabilities olcommands larepositories oahttp oasettings \
-    oaenvironments oaapp oabuild s*kscript olmenu olbundle laallowPlainHttp bacommitLibraries";
+    oaenvironments oaapp oabuild s*kscript olmenu olbundle laallowPlainHttp";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
     b*write b*edit b*handlers l*host blshared sacommit sasha256 s*git s*dir";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
@@ -148,7 +148,7 @@ pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
             .flatten(),
     );
     cut.extend(data.pointer("/http/port").map(|_| port));
-    without_releases(&omit(text, &cut))
+    omit(text, &cut)
 }
 
 /// Without a host there are no such values.
@@ -159,40 +159,7 @@ pub(super) fn pinned(text: &str, _: &Value, application: bool) -> String {
     } else {
         &[]
     };
-    without_releases(&omit(text, cut))
-}
-
-/// The text without the `catalog` of each pin. It only says where the pinned
-/// bytes can be downloaded, so no lock covers it.
-fn without_releases(text: &str) -> String {
-    let release = |p: &Place| {
-        let pointer = &p.pointer;
-        (pointer.starts_with("/dependencies/") || pointer.starts_with("/devDependencies/"))
-            && pointer.ends_with("/pin/catalog")
-    };
-    let mut kept = text.to_owned();
-    while let Some(place) = places(&kept).iter().find(|p| release(p)) {
-        kept = without(&kept, place);
-    }
-    kept
-}
-
-/// The text of a kscript.json in which the pin of `id` names the release
-/// `tag`. Nothing else is rewritten, so that no lock drifts. None where there
-/// is no pin to write into.
-#[cfg(all(feature = "host", feature = "ide"))]
-pub(crate) fn name_release(text: &str, id: &str, tag: &str) -> Option<String> {
-    let all = places(text);
-    let pin = ["dependencies", "devDependencies"]
-        .iter()
-        .find_map(|field| {
-            let pointer = format!("/{field}/{}/pin", escaped(id));
-            all.iter().rev().find(|p| p.pointer == pointer)
-        })?;
-    let inside = text[pin.value.0..pin.value.1].strip_suffix('}')?;
-    let at = pin.value.0 + inside.trim_end().len();
-    let member = format!(", \"catalog\": {}", Value::from(tag));
-    Some([&text[..at], &member, &text[at..]].concat())
+    omit(text, cut)
 }
 
 /// The text without the members at these pointers.

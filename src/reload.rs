@@ -431,9 +431,6 @@ impl Watch {
     }
 
     fn compiled(&mut self) -> Result<Option<Side>> {
-        // A reload never downloads.
-        #[cfg(feature = "ide")]
-        modules::commands::restore::allow(false);
         let graph = modules::load(&self.path, self.dev)?;
         self.look_at(&graph);
         let source = source(&graph);

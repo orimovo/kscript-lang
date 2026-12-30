@@ -1018,49 +1018,6 @@ pub(super) fn update(root: &Path, names: &[String], dry: bool) -> Result<Updated
     Ok(reply)
 }
 
-/// The files of exactly the commit that a line of the project records, by the
-/// rules of `lib add`: a server that this computer has not accepted is not
-/// contacted. Another byte is refused.
-#[cfg(feature = "host")]
-pub(super) fn locked(lines: &[(&str, &Value)]) -> Result<Vec<Vec<(String, String)>>> {
-    let mut sources = Sources::new(None)?;
-    let other = |id: &str| {
-        let mut e = error(
-            "KS_LOCK_DRIFT",
-            "That commit no longer has the bytes of the line",
-        );
-        e["package"] = json!(id);
-        e
-    };
-    // Every server is checked before the first one is contacted.
-    for (id, line) in lines {
-        sources.allowed(&origin(id, line).0, Some(id), &[])?;
-    }
-    lines
-        .iter()
-        .map(|(id, line)| {
-            let commit = line["commit"]
-                .as_str()
-                .ok_or_else(manifest_error)?
-                .to_owned();
-            let at = Candidate {
-                version: None,
-                tag: None,
-                commit,
-            };
-            let found = sources.read(&origin(id, line), &at)?;
-            let found = found.filter(|found| {
-                found.id == *id
-                    && found.line["sha256"] == line["sha256"]
-                    && found.line["version"] == line["version"]
-            });
-            let found = found.ok_or_else(|| other(id))?;
-            let files = found.files()?.into_iter();
-            Ok(files.map(|(a, b)| (a.to_owned(), b.to_owned())).collect())
-        })
-        .collect()
-}
-
 /// The packages of the project that came from git.
 pub(super) fn from_git(root: &Path) -> Result<Vec<String>> {
     if !has_manifest(root)? {
