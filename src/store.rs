@@ -2,7 +2,11 @@
 //! package version, as it was downloaded: `v1/<slug>/<version>/k1-<hex>`.
 //! Nothing in it is trusted: every use checks the pin and the publisher again.
 //! See docs/packages.md.
-use crate::{Result, modules::regular, package_file::FILE_LIMIT};
+use crate::{
+    Result,
+    modules::regular,
+    package_file::{self, FILE_LIMIT, Files, Pin},
+};
 use std::{
     ffi::OsString,
     fs,
@@ -72,6 +76,24 @@ impl Store {
         }
         at.push(&steps[3]);
         bytes(&at, FILE_LIMIT)
+    }
+
+    /// The checked files of the version that `pin` records, or nothing when
+    /// the store has none. `key` is the publisher's, and nothing is taken
+    /// without its signature.
+    pub(crate) fn package(&self, pin: Pin, key: Option<&str>) -> Result<Option<Files>> {
+        let entry = Entry {
+            name: pin.name,
+            version: pin.version,
+            digest: pin.digest,
+        };
+        let Some(file) = self.read(entry) else {
+            return Ok(None);
+        };
+        let vouched = |claim: &package_file::Claim, signature: &[u8; 64]| {
+            package_file::signed_by(key, claim, signature)
+        };
+        package_file::open(&file, pin, &vouched).map(Some)
     }
 
     /// Writes an entry: a new file beside it, then one rename. The error is one

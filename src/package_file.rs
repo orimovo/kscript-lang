@@ -249,6 +249,12 @@ pub(crate) fn split(file: &[u8]) -> Result<([u8; 64], &[u8])> {
     Ok((signature, body))
 }
 
+/// Whether line 1 is the signature of this claim under the publisher's key,
+/// which a release build has as `catalogue::PUBLISHER`. Without one, never.
+pub(crate) fn signed_by(key: Option<&str>, claim: &Claim, signature: &[u8; 64]) -> bool {
+    crate::catalogue::verified(claim.signed_text().as_bytes(), signature, key).is_ok()
+}
+
 /// The files of `file`, which is what `pin` records and what the publisher
 /// vouches for. `vouched` answers for a claim and the signature of line 1; it
 /// is asked before the bytes are parsed.
