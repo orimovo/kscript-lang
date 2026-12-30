@@ -60,7 +60,9 @@ getrandom = { workspace = true, optional = true }
 
 [profile.image]
 inherits = "release"
-lto = false
+# With the flag build.rs gives the templates, the runtime is optimised as one
+# program: 15% smaller on Linux x64, and no more instructions.
+lto = "fat"
 # Said here too: CI sets a faster one for the release profile, and this is the
 # runtime that built programs carry.
 codegen-units = 1

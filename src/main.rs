@@ -2696,7 +2696,8 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             let status = match error["code"].as_str() {
-                Some("KS_INPUT" | "KS_USAGE") => 2,
+                // `update --check` could not check.
+                Some("KS_INPUT" | "KS_USAGE" | "KS_UPDATE_CHECK") => 2,
                 #[cfg(all(feature = "host", feature = "ide"))]
                 Some("KS_STEP_LIMIT") if env::var_os(schedule::ROUND).is_some() => {
                     schedule::RAN_OUT

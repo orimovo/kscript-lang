@@ -1,3 +1,6 @@
+#[cfg(all(feature = "host", feature = "ide"))]
+mod libraries;
+
 // Only the embedded bootstrap is interpreted. The remote version lines are data.
 use crate::json::json;
 use crate::modules::release;
@@ -203,6 +206,11 @@ fn update(
 
 /// What a person reads.
 fn lines(reply: &Value, developer: bool) -> Vec<String> {
+    // The half that a newly installed release was asked for has no version.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if reply["version"].is_null() {
+        return libraries::line(&reply["libraries"]).into_iter().collect();
+    }
     let text = |value: &Value| crate::terminal::clean(value.as_str().unwrap_or_default());
     let named = |value: &Value| {
         let version = text(value);
@@ -265,6 +273,8 @@ fn lines(reply: &Value, developer: bool) -> Vec<String> {
             "Here {by}, so this folder still runs that version."
         ));
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    lines.extend(libraries::line(&reply["libraries"]));
     if let Some(command) = reply["extension"].as_str() {
         let command = crate::terminal::clean(command);
         lines.push(format!(
@@ -368,6 +378,11 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     let check = words.iter().any(|word| word == "--check");
     // Installs the release in use again when there is nothing newer.
     let force = words.iter().any(|word| word == "--force");
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if words == ["--libraries"] {
+        // The release that an update just installed does its own half.
+        return Ok(finish(json!({"libraries": libraries_updated()}), human));
+    }
     let flag = |word: &&String| *word != "--check" && *word != "--force";
     let words: Vec<String> = words.iter().filter(flag).cloned().collect();
     let request = request(&words)?;
@@ -383,6 +398,13 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let computer = Alone;
     let exe = env::current_exe().map_err(|_| failure())?;
+    // A job has to tell "there is one" from "nobody knows".
+    let unknown = |mut e: Value| {
+        if check {
+            e["code"] = json!("KS_UPDATE_CHECK");
+        }
+        e
+    };
     // This also checks that setup installed the command.
     let fetched = bootstrap(&exe, "", false)?
         .stderr(Stdio::inherit())
@@ -390,28 +412,40 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     let fetched = fetched
         .ok()
         .filter(|done| done.status.success() && done.stdout.len() <= 65536)
-        .ok_or_else(failure)?;
-    let pins = pins(&String::from_utf8_lossy(&fetched.stdout)).ok_or_else(|| {
-        diagnostic(
-            "KS_UPDATE",
-            "The release lines on main cannot be read. Nothing changed.",
-        )
-    })?;
+        .ok_or_else(failure)
+        .map_err(unknown)?;
+    let pins = pins(&String::from_utf8_lossy(&fetched.stdout))
+        .ok_or_else(|| {
+            diagnostic(
+                "KS_UPDATE",
+                "The release lines on main cannot be read. Nothing changed.",
+            )
+        })
+        .map_err(unknown)?;
     if check {
         let using = computer.in_use();
         let next = target(request, &using, &pins);
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let offered = libraries::offered().map_err(unknown)?;
+        #[cfg(not(all(feature = "host", feature = "ide")))]
+        let offered: Option<String> = None;
         if human {
             let using = crate::terminal::clean(&using);
             match next {
                 Some(next) => println!("{next} is available. {using} is in use."),
                 None => println!("KScript {using} is current"),
             }
+            if let Some(tag) = &offered {
+                println!("Newer libraries are available: {tag}");
+            }
         } else {
-            let reply = json!({"version":using,"available":next});
+            let reply = json!({"version":using,"available":next,"libraries":offered});
             println!("{}", json!({"schemaVersion":1,"result":reply}));
         }
         // So that a job can tell without reading the text.
-        return Ok(ExitCode::from(u8::from(next.is_some())));
+        return Ok(ExitCode::from(u8::from(
+            next.is_some() || offered.is_some(),
+        )));
     }
     let setup = |version: &str, again: bool| {
         let status =
@@ -426,6 +460,17 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     if reply["version"] != current && crate::modules::commands::editor_present() {
         reply["extension"] = json!("kscript ide install");
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if reply["version"] == current {
+        reply["libraries"] = libraries_updated();
+    } else if reply["version"] == reply["installed"] {
+        // A newer release is installed: it knows its own libraries.
+        reply["libraries"] = handed_over(&exe);
+    }
+    Ok(finish(reply, human))
+}
+
+fn finish(reply: Value, human: bool) -> ExitCode {
     if human {
         for line in lines(&reply, cfg!(feature = "ide")) {
             println!("{line}");
@@ -433,7 +478,32 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     } else {
         println!("{}", json!({"schemaVersion":1,"result":reply}));
     }
-    Ok(ExitCode::SUCCESS)
+    ExitCode::from(u8::from(reply["libraries"]["error"].is_object()))
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+fn libraries_updated() -> Value {
+    match libraries::update() {
+        Ok(done) => done.unwrap_or(Value::Null),
+        Err(error) => json!({"error": error}),
+    }
+}
+
+/// What the newly installed `exe` says of its libraries.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn handed_over(exe: &Path) -> Value {
+    let done = Command::new(exe)
+        .args(["update", "--libraries", "--json"])
+        .stderr(Stdio::inherit())
+        .output();
+    done.ok()
+        .filter(|done| done.stdout.len() <= 65536)
+        .and_then(|done| serde_json::from_slice::<Value>(&done.stdout).ok())
+        .map(|mut said| said["result"]["libraries"].take())
+        .unwrap_or_else(|| {
+            json!({"error": {"code": "KS_UPDATE",
+                "message": "Run kscript update again for the libraries."}})
+        })
 }
 
 #[cfg(test)]
