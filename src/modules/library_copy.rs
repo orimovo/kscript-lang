@@ -203,6 +203,15 @@ fn differs<'a>(held: &'a Texts, good: &'a Texts) -> Option<&'a str> {
         .find(|path| held.get(*path) != good.get(*path))
 }
 
+/// The line that says a copy was replaced. The file name is the project's, so
+/// it is quoted and can neither end the line nor change how it is shown.
+fn replaced(id: &str, changed: &str) -> String {
+    format!(
+        "kscript: replaced {id} in {LIBRARIES}, which differed from its pin at {}",
+        quoted(changed)
+    )
+}
+
 /// The checked files of one library, or nothing when neither the copy nor the
 /// store holds what the line records.
 fn one(root: &Path, id: &str, pin: &Stored, trust: &Trust) -> Result<Option<Texts>> {
@@ -247,9 +256,7 @@ fn one(root: &Path, id: &str, pin: &Stored, trust: &Trust) -> Result<Option<Text
             .as_ref()
             .and_then(|(_, held)| differs(held, &good))
             .unwrap_or(SIGNATURE);
-        eprintln!(
-            "kscript: replaced {id} in {LIBRARIES}, which differed from its pin at {changed}"
-        );
+        eprintln!("{}", replaced(id, changed));
     }
     Ok(Some(good))
 }

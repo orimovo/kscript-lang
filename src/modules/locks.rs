@@ -711,6 +711,16 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
             detail[key] = json!(true);
         }
     }
+    // A version that is not the newest known one is named beside it.
+    #[cfg(any(feature = "host", feature = "lsp"))]
+    if let Some(name) = manifest["name"]
+        .as_str()
+        .filter(|n| n.starts_with("kscript/"))
+        && let Some(newest) = crate::listed::newest_of(name)
+        && manifest["version"] != newest.as_str()
+    {
+        detail["newest"] = json!(newest);
+    }
     // Those that no line of kscript.json gives: the signed list does.
     if let Some(listed) = manifest.get("listedRights") {
         detail["listedRights"] = listed.clone();
