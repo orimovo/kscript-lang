@@ -31,6 +31,9 @@ pub(crate) enum Taken {
     /// The release is from before the lists of library versions.
     Unlisted,
     Added(usize),
+    /// The release does not hold the newest version of each of these, as
+    /// `name version`, so the store lacks them. The number is what was added.
+    Missing(usize, Vec<String>),
     /// They were not tested with this compiler: the range that they were.
     Needs(String),
 }
@@ -186,12 +189,20 @@ pub(crate) fn take(
         .collect::<Option<BTreeSet<_>>>()
         .ok_or_else(|| refused("the list cannot be read"))?;
     let held = |listed: &&Listed| matches!(store.package(pin(listed), Some(key)), Ok(Some(_)));
-    if wanted(&all, &withdrawn).iter().all(held) {
+    let wanted = wanted(&all, &withdrawn);
+    if wanted.iter().all(held) {
         return Ok(Taken::Current);
     }
+    let missing = || -> Vec<String> {
+        wanted
+            .iter()
+            .filter(|listed| !held(listed))
+            .map(|listed| format!("{} {}", listed.name, listed.version))
+            .collect()
+    };
     let named = &newest.index()["sha256"][BUNDLE];
     if named.is_null() {
-        return Ok(Taken::Current);
+        return Ok(Taken::Missing(0, missing()));
     }
     let bytes = source(&format!("{RELEASES}/{}/{BUNDLE}", newest.tag()), PACKED)?;
     if *named != format!("{:x}", Sha256::digest(&bytes)) {
@@ -221,10 +232,11 @@ pub(crate) fn take(
         })?;
         added += 1;
     }
-    Ok(if added == 0 {
-        Taken::Current
-    } else {
-        Taken::Added(added)
+    let missing = missing();
+    Ok(match (added, missing.is_empty()) {
+        (_, false) => Taken::Missing(added, missing),
+        (0, true) => Taken::Current,
+        (_, true) => Taken::Added(added),
     })
 }
 

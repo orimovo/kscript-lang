@@ -68,7 +68,8 @@ uninstall_kscript() (
 
     marker=$bin/.kscript-install
     set -- "$bin/kscript" "$bin/kscript-fmt" "$bin/kscript-css" "$bin/kscript-libraries-v1.json" "$bin/kscript-ide.vsix" \
-        "$bin/kscript-registry-v1.json" "$bin/kscript-registry-v1.sig" "$bin/kscript-rights-v1.json"
+        "$bin/kscript-registry-v1.json" "$bin/kscript-registry-v1.sig" "$bin/kscript-rights-v1.json" \
+        "$bin/kscript-rights-v2.json" "$bin/kscript-withdrawn-v1.json" "$bin/kscript-packages-v1.json"
     # Only a developer setup installs the services.
     [ ! -f "$bin/kscript-libraries-v1.json" ] || set -- "$@" "$bin/kscript-services"
     for file in "$marker" "$@"; do
@@ -152,6 +153,26 @@ uninstall_kscript() (
         rmdir "$versions" 2>/dev/null || :
     fi
     rm -f "$@"
+    # The lists and services that `kscript update` fetched. Only the folders and
+    # files that KScript writes, and never through a link: a custom root can
+    # hold other things.
+    registry=$root/registry
+    if [ -d "$registry" ] && [ ! -L "$registry" ]; then
+        for release in "$registry"/* "$registry"/.new-* "$registry"/.old-*; do
+            printf '%s\n' "${release##*/}" |
+                grep -Eq '^([1-9][0-9]*\.[1-9][0-9]*|\.new-[0-9]+-[0-9]+|\.old-[1-9][0-9]*\.[1-9][0-9]*~[0-9]+-[0-9]+)$' &&
+                [ -d "$release" ] && [ ! -L "$release" ] || continue
+            for file in "$release"/kscript-registry-v1.json "$release"/kscript-registry-v1.sig \
+                "$release"/kscript-rights-v1.json "$release"/kscript-rights-v2.json \
+                "$release"/kscript-withdrawn-v1.json "$release"/kscript-packages-v1.json \
+                "$release"/kscript-services-* "$release"/.new-kscript-services-*; do
+                if regular "$file"; then rm -f "$file"; fi
+            done
+            rmdir "$release" 2>/dev/null || :
+        done
+        rmdir "$registry" 2>/dev/null || :
+    fi
+    if [ -d "$root/store" ]; then printf 'The library store stays in %s.\n' "$root/store"; fi
     rm "$marker"
     rmdir "$bin" 2>/dev/null || :
     printf 'Removed KScript %s from %s. Open a new terminal to refresh PATH.\n' "$version" "$bin"

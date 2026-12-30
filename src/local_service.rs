@@ -83,7 +83,7 @@ fn io(folder: &Path) -> impl Fn(std::io::Error) -> Value {
 }
 
 /// The name of the program for this machine in a library release.
-fn asset() -> String {
+pub(crate) fn asset() -> String {
     let cpu = match env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "x64",
@@ -225,12 +225,22 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
         return Err(production());
     }
     USED.store(true, Ordering::Relaxed);
-    let bytes = program()?;
+    let (bytes, fetched) = program()?;
     let folder = if args[0] == "test" {
         // Each test file gets data of its own, and nothing of the project's.
         args.insert(at, "--temp-data".into());
-        let path = beside()?;
-        args[at + 2] = text(&path)?;
+        // The installed program is the one beside kscript. A fetched one is
+        // never run from where it is kept: a private copy of the checked
+        // bytes, as for a run, in a folder with no settings and no data.
+        args[at + 2] = if fetched {
+            let folder = own_folder(&folder(args)?, "services-test")?;
+            folder.put(".gitignore", b"*\n", 0o600)?;
+            let service = format!("kscript-services{}", env::consts::EXE_SUFFIX);
+            folder.put(&service, &bytes, 0o700)?;
+            text(&folder.path.join(service))?
+        } else {
+            text(&beside()?)?
+        };
         return Ok(None);
     } else {
         folder(args)?
@@ -512,7 +522,38 @@ fn beside() -> Result<PathBuf> {
 
 /// The program that came with this catalogue, and never one from the project,
 /// from `PATH` or from the network.
-fn program() -> Result<Vec<u8>> {
+/// The checked bytes, and whether they are those of a fetched release.
+fn program() -> Result<(Vec<u8>, bool)> {
+    Ok(match fetched()? {
+        Some(bytes) => (bytes, true),
+        None => (installed_program()?, false),
+    })
+}
+
+/// The program that `kscript update` added to a newer release than the
+/// installed one. A release that lacks it says so; a program that is not what
+/// its index names is an error.
+fn fetched() -> Result<Option<Vec<u8>>> {
+    let choice = crate::newest::program_release(&asset())?;
+    let release = choice.release;
+    if let Some(tag) = choice.missing {
+        let used = match &release {
+            Some(release) => Some(release.tag().to_owned()),
+            None => beside()?.is_file().then(|| "the installed one".to_owned()),
+        };
+        if let Some(used) = used {
+            eprintln!(
+                "kscript-services of {tag} is not here, so that of {used} is used: run kscript update"
+            );
+        }
+    }
+    match release {
+        Some(release) => release.program(&asset()),
+        None => Ok(None),
+    }
+}
+
+fn installed_program() -> Result<Vec<u8>> {
     let path = beside()?;
     let get = |tag: Option<&str>| {
         let from = tag.map_or(RELEASES.into(), |tag| format!("{RELEASES}/tag/{tag}"));
@@ -860,7 +901,7 @@ pub(crate) fn connect_hosts(args: &mut Vec<String>) -> Result<()> {
     }
     hosts.sort();
     hosts.dedup();
-    let bytes = program()?;
+    let (bytes, _) = program()?;
     let settings = json!({ "origins": hosts }).to_string();
     let name = format!("connect-{:x}", Sha256::digest(&settings));
     let folder = own_folder(&folder(&kept)?, &name[..20])?;
