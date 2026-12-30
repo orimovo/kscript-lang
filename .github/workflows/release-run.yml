@@ -9,11 +9,6 @@ on:
         description: catalogue.json pins the newest catalogue, so leave out kscript update
         type: boolean
         default: false
-  workflow_call:
-    inputs:
-      installer-is-newest:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
