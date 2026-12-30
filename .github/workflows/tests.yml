@@ -490,8 +490,10 @@ jobs:
           if [[ "$FORK" == true ]]; then
             python3 -B tools/starter_upgrade.py --new target/debug/kscript
           else
-            CARGO_TARGET_DIR=target/signed cargo build --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript
-            python3 -B tools/starter_upgrade.py --new target/signed/debug/kscript --signed
+            # In the job's own target folder, so only kscript itself is built
+            # again. No later step of this shard uses the program.
+            cargo build --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript
+            python3 -B tools/starter_upgrade.py --new target/debug/kscript --signed
           fi
       - if: matrix.suite == 'default' && matrix.shard == env.PARTITIONS
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
