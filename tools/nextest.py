@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install the pinned cargo-nextest release into Cargo's bin directory."""
 import hashlib
+import http.client
 import io
 import os
 import pathlib
@@ -29,22 +30,23 @@ PINS = {
 
 
 def download(url):
-    """Retry transient release CDN errors before checking the pinned digest."""
-    for attempt in range(3):
+    """Retry a server error, a time-out and a cut-off answer, each after a longer
+    pause, before checking the pinned digest. Anything else is raised at once."""
+    for wait in (2, 5, 15, None):
         try:
             with urllib.request.urlopen(url, timeout=15) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
             error.close()
-            if attempt == 2 or error.code not in (502, 503, 504):
+            if wait is None or error.code < 500:
                 raise
-        except (TimeoutError, ConnectionResetError, urllib.error.URLError) as error:
+        except (TimeoutError, ConnectionResetError, http.client.IncompleteRead, urllib.error.URLError) as error:
             # A timeout during read is raised directly. On connect urllib
             # wraps it. Never accept partial bytes or retry a trust failure.
             reason = getattr(error, "reason", error)
-            if attempt == 2 or not isinstance(reason, (TimeoutError, ConnectionResetError)):
+            if wait is None or not isinstance(reason, (TimeoutError, ConnectionResetError, http.client.IncompleteRead)):
                 raise
-        time.sleep(2 ** attempt)
+        time.sleep(wait)
 
 
 def main():
