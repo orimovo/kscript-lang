@@ -48,14 +48,27 @@ const SIGNATURE: &str = "kscript-registry-v1.sig";
 // The rights of the first-party libraries, which a signed index names. Only the
 // developer profile reads it: production has no host support.
 const RIGHTS: &str = "kscript-rights-v1.json";
+// The lists of the library versions, which a later index names too.
+const PACKAGES: &str = "kscript-packages-v1.json";
+const WITHDRAWN: &str = "kscript-withdrawn-v1.json";
+const RIGHTS_BY_VERSION: &str = "kscript-rights-v2.json";
+// Each list with the most that it can be, as src/newest.rs reads them.
+const LISTS: [(&str, u64); 4] = [
+    (PACKAGES, 4 << 20),
+    (WITHDRAWN, 256 << 10),
+    (RIGHTS_BY_VERSION, 256 << 10),
+    (RIGHTS, 256 << 10),
+];
 const MARKER: &str = ".kscript-install";
 // Only a staged service replacement makes the installed service ours to remove.
 const OURS: &[&str] = &[
-    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, RIGHTS,
+    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, RIGHTS, PACKAGES,
+    WITHDRAWN, RIGHTS_BY_VERSION,
 ];
 #[cfg(not(production))]
 const WITH_SERVICES: &[&str] = &[
-    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, RIGHTS, SERVICES,
+    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, RIGHTS, PACKAGES,
+    WITHDRAWN, RIGHTS_BY_VERSION, SERVICES,
 ];
 const PRODUCTION: bool = cfg!(production);
 
@@ -546,6 +559,14 @@ fn write_catalogue(stage: &Path) -> Result<()> {
     )?;
     #[cfg(signed_rights)]
     fs::write(stage.join(RIGHTS), include_bytes!(env!("KSCRIPT_RELEASE_RIGHTS")))?;
+    #[cfg(signed_lists)]
+    for (name, bytes) in [
+        (PACKAGES, &include_bytes!(env!("KSCRIPT_RELEASE_PACKAGES"))[..]),
+        (WITHDRAWN, include_bytes!(env!("KSCRIPT_RELEASE_WITHDRAWN"))),
+        (RIGHTS_BY_VERSION, include_bytes!(env!("KSCRIPT_RELEASE_RIGHTS_V2"))),
+    ] {
+        fs::write(stage.join(name), bytes)?;
+    }
     Ok(())
 }
 
@@ -695,9 +716,11 @@ fn install_over(
             _ => return Err("Catalogue index and signature must be provided together".into()),
         }
         // A list that the index does not name is read by nobody.
-        let rights = catalog.with_file_name(RIGHTS);
-        if rights.symlink_metadata().is_ok() {
-            copy_asset(&rights, &stage.join(RIGHTS), 262_144)?;
+        for (name, limit) in LISTS {
+            let list = catalog.with_file_name(name);
+            if list.symlink_metadata().is_ok() {
+                copy_asset(&list, &stage.join(name), limit)?;
+            }
         }
     } else {
         write_catalogue(&stage)?;
@@ -731,7 +754,7 @@ fn install_over(
     // Keep an index only when the staged CLI verified it. An unverified one
     // must never become the next install's rollback baseline.
     if tag.is_none() {
-        for name in [INDEX, SIGNATURE, RIGHTS] {
+        for name in [INDEX, SIGNATURE].into_iter().chain(LISTS.map(|(name, _)| name)) {
             match fs::remove_file(stage.join(name)) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
@@ -940,7 +963,8 @@ mod tests {
         let files = if PRODUCTION { 2 } else { 6 };
         let signed = if checks_signatures(&bin) { 2 } else { 0 };
         let listed = usize::from(cfg!(signed_rights) && signed > 0);
-        assert_eq!(fs::read_dir(&bin)?.count(), files + signed + listed);
+        let versions = if cfg!(signed_lists) && signed > 0 { 3 } else { 0 };
+        assert_eq!(fs::read_dir(&bin)?.count(), files + signed + listed + versions);
         assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
         assert_eq!(bin.join(STYLES).exists(), !PRODUCTION);
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);

@@ -152,6 +152,28 @@ class CatalogueTest(unittest.TestCase):
             c.main(["pin", pin["tag"]])
         written.assert_called_once_with(pin["tag"], pin["sha256"])
 
+    def test_every_list_of_the_signed_index_is_fetched_and_checked(self):
+        listed = tuple((name, name.encode()) for name in c.LISTS)
+        pin, files = release(signed=True, listed=listed)
+        files.update(listed)
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(c, "download", side_effect=lambda tag, name, *_: files[name]):
+            c.fetch(pin, Path(d))
+            self.assertLessEqual(set(c.LISTS), {path.name for path in Path(d).iterdir()})
+        for name in c.LISTS:
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "does not match"):
+                c.verify(pin, files | {name: b"other"})
+
+    def test_everything_that_installs_or_reads_a_list_knows_all_of_them(self):
+        """A list that the index names and one of these passes over reads as damaged."""
+        root = Path(__file__).resolve().parents[1]
+        for path in ("src/newest.rs", "tools/setup.rs", "install.sh", "install.ps1"):
+            text = (root / path).read_text(encoding="utf-8")
+            for name in c.LISTS:
+                short = name.removeprefix("kscript-").removesuffix(".json")
+                with self.subTest(path=path, name=name):
+                    self.assertTrue(name in text or f"{short}:{c.LIMITS[name]}" in text)
+
     def test_cached_catalogue_still_checks_the_publisher_and_pin(self):
         pin, files = release(signed=True)
         requests = []
