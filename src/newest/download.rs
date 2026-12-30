@@ -45,14 +45,19 @@ fn allowed(url: &str) -> bool {
         .is_some_and(|(host, _)| HOSTS.contains(&host))
 }
 
-/// What curl itself says of a failure, for the message. A line that could
-/// quote the sign-in of a proxy is left out, and its number stands for it.
+/// What curl itself says of a failure, for the message. It can repeat settings
+/// of the person, so a line about a proxy or with an `@` is left out, and its
+/// number stands for it.
 fn said_by_curl(code: Option<i32>, stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let line = text.lines().next().unwrap_or_default().trim();
     let line: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+    let told = !line.is_empty()
+        && code != Some(5)
+        && !line.contains('@')
+        && !line.to_ascii_lowercase().contains("proxy");
     match code {
-        Some(code) if line.is_empty() || line.contains('@') => format!("curl: ({code})"),
+        Some(code) if !told => format!("curl: ({code})"),
         _ => line,
     }
 }

@@ -25,17 +25,21 @@ fn get(path: &str, limit: u64) -> std::result::Result<Vec<u8>, &'static str> {
 }
 
 #[test]
-fn a_failure_of_curl_is_told_in_its_words_without_a_sign_in() {
-    let said = |text: &str| said_by_curl(Some(6), text.as_bytes());
+fn a_failure_of_curl_is_told_in_its_words_but_not_with_settings() {
+    let said = |code, text: &str| said_by_curl(Some(code), text.as_bytes());
     assert_eq!(
-        said("curl: (6) Could not resolve host: github.com\n"),
+        said(6, "curl: (6) Could not resolve host: github.com\n"),
         "curl: (6) Could not resolve host: github.com"
     );
-    assert_eq!(
-        said("curl: (7) http://me:secret@proxy refused"),
-        "curl: (6)"
-    );
-    assert_eq!(said(""), "curl: (6)");
+    for text in [
+        "curl: (7) Unsupported proxy syntax in 'http://me:hunter2'",
+        "curl: (7) Unsupported Proxy syntax in 'http://me:hunter2%40127.0.0.1:1'",
+        "curl: (7) http://me:hunter2@host refused",
+    ] {
+        assert_eq!(said(7, text), "curl: (7)");
+    }
+    assert_eq!(said(5, "curl: (5) anything"), "curl: (5)");
+    assert_eq!(said(6, ""), "curl: (6)");
 }
 
 #[test]
