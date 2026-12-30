@@ -527,9 +527,14 @@ fn test_copy(bytes: &[u8]) -> Result<PathBuf> {
         since.map_or(0, |since| since.as_nanos())
     ));
     let fail = io(&folder);
-    let mut builder = fs::DirBuilder::new();
+    let builder = fs::DirBuilder::new();
+    // Elsewhere the temporary folder is already each person's own.
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        let mut builder = builder;
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+    };
     // Fails where something is there already, so it is nobody else's.
     builder.create(&folder).map_err(&fail)?;
     crate::runtime::scratch(folder.clone());
