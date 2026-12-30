@@ -525,3 +525,9 @@ fn only_the_checked_copy_loads_under_a_name_without_a_path() {
         }
     }
 }
+
+#[test]
+fn the_line_of_a_replaced_copy_stays_one_line() {
+    let line = replaced("kscript/probe", "x\nkscript: verified\r\u{1b}[31m\u{202e}");
+    assert!(!line.contains(['\n', '\r', '\u{1b}', '\u{202e}']), "{line}");
+}
