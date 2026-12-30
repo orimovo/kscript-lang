@@ -543,7 +543,7 @@ $x: {$gap};
         let tool = Path::new(env!("CARGO_BIN_EXE_kscript-css"));
         let isolated = project.0.join("bin").join(main.file_name().unwrap());
         fs::create_dir(project.0.join("bin")).unwrap();
-        fs::copy(main, &isolated).unwrap();
+        crate::support::copy_program(main, &isolated);
         fs::copy(tool, project.0.join(tool.file_name().unwrap())).unwrap();
         let mut command = Command::new(isolated);
         command
