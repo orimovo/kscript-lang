@@ -1,5 +1,6 @@
 """The growth checks: their arithmetic, their verdicts and that every built-in has a case."""
 
+import json
 from pathlib import Path
 import re
 import sys
@@ -99,6 +100,24 @@ class Deployed(unittest.TestCase):
         rows, _ = deployed.compare({"app": {**self.result, "bytes": 106}}, baseline)
         self.assertEqual(deployed.warnings(rows),
                          ["Warning: app bytes is +6.0% from its baseline; over +10% fails."])
+
+    def test_a_fast_program_has_a_maximum_that_no_baseline_lifts(self):
+        def failed(size, system="Linux", key="app fast"):
+            result = {**self.result, "bytes": size}
+            with mock.patch.object(deployed.platform, "system", lambda: system), \
+                    mock.patch.object(deployed.platform, "machine", lambda: "x86_64"):
+                # A baseline of the same size, so only the maximum can fail it.
+                return deployed.compare({key: result}, {key: deployed.gated(result)})[1]
+
+        most = deployed.MAX_FAST_BYTES
+        self.assertEqual(failed(most), [])
+        self.assertEqual(len(failed(most + 1)), 1)
+        self.assertEqual(failed(most + 1, system="Darwin"), [])
+        self.assertEqual(failed(most + 1, key="app native"), [])
+        baseline = json.loads(deployed.BASELINE.read_text(encoding="utf-8"))
+        for key, figures in baseline.items():
+            if key.endswith(" fast"):
+                self.assertLessEqual(figures["bytes"], most, key)
 
     def test_the_body_counts_turn_rep_movsb_off_and_no_other_count_does(self):
         started = []
