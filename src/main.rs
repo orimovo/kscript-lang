@@ -91,6 +91,10 @@ mod jsonc;
 #[cfg(feature = "host")]
 mod lines;
 mod lint;
+#[cfg(any(feature = "host", feature = "lsp"))]
+// Read by the loader once the lists are installed.
+#[cfg_attr(not(test), allow(dead_code))]
+mod listed;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod local_service;
 #[cfg(feature = "host")]
