@@ -73,6 +73,13 @@ impl World {
     fn trust(&self) {
         let key = hex(key().verifying_key().as_bytes());
         test_trust::TRUST.set(Some((key, self.0.join("home"))));
+        // A release that has the lists and withdrew nothing.
+        crate::listed::TESTED.set(Some(Box::leak(Box::new(crate::listed::Published {
+            lists: crate::listed::Lists::default(),
+            by_version: false,
+            withdrawals: true,
+            packages: crate::listed::Packages::new(Box::new(|| Value::Null)),
+        }))));
     }
 
     fn app(&self, file: &str) -> PathBuf {
@@ -524,4 +531,255 @@ fn only_the_checked_copy_loads_under_a_name_without_a_path() {
             }
         }
     }
+}
+
+#[test]
+fn the_line_of_a_replaced_copy_stays_one_line() {
+    let line = replaced("kscript/probe", "x\nkscript: verified\r\u{1b}[31m\u{202e}");
+    assert!(!line.contains(['\n', '\r', '\u{1b}', '\u{202e}']), "{line}");
+}
+
+/// A project may keep one library in a folder and take another from the store,
+/// whichever of the two needs the other.
+#[test]
+fn a_library_in_a_folder_and_one_of_the_store_need_each_other() {
+    let shares = |other: &str| json!({other: {"shared": true}});
+    let manifest = |name: &str, needs: Value| {
+        json!({"schemaVersion":1,"name":name,"kind":"library","version":"1.0.0",
+            "exports":{".":"src/index.kscript"},"dependencies":needs})
+        .to_string()
+    };
+    // In the folder, needing one of the store.
+    let world = World::new();
+    world.keep(&files("made"));
+    world.write(
+        "libraries/kscript-near/kscript.json",
+        &manifest("kscript/near", shares("kscript/probe")),
+    );
+    world.write(
+        "libraries/kscript-near/src/index.kscript",
+        "import \"kscript/probe\" as probe\nexport fn far(): string => probe.made()\n",
+    );
+    let lines = json!({"schemaVersion":1,"dependencies":{
+        "kscript/near":{"path":"libraries/kscript-near"},
+        "kscript/probe": world.line(json!({}))}});
+    world.write("kscript.json", &lines.to_string());
+    world.write(
+        "main.kscript",
+        "import \"kscript/near\" as near\necho near.far()\n",
+    );
+    load(&world.app("main.kscript"), true)
+        .and_then(|m| crate::compiler::compile(&m))
+        .unwrap();
+
+    // Of the store, needing one in the folder.
+    let world = World::new();
+    let mut needs = files("made");
+    needs.insert(
+        "kscript.json".to_owned(),
+        files("made")["kscript.json"].replace(
+            "\"kind\":\"library\"",
+            "\"kind\":\"library\",\"dependencies\":{\"kscript/near\":{\"shared\":true}}",
+        ),
+    );
+    needs.insert(
+        "src/index.kscript".to_owned(),
+        "import \"kscript/near\" as near\nexport fn made(): string => near.far()\n".to_owned(),
+    );
+    world.keep(&needs);
+    world.write(
+        "libraries/kscript-near/kscript.json",
+        &manifest("kscript/near", json!({})),
+    );
+    world.write(
+        "libraries/kscript-near/src/index.kscript",
+        "export fn far(): string => \"near\"\n",
+    );
+    let mut line = world.line(json!({}));
+    line["pin"] = json!({"version":"1.0.0","digest":digest(&needs),"size":size(&needs)});
+    let lines = json!({"schemaVersion":1,"dependencies":{
+        "kscript/near":{"path":"libraries/kscript-near"}, "kscript/probe": line}});
+    world.write("kscript.json", &lines.to_string());
+    load(&world.app("main.kscript"), true)
+        .and_then(|m| crate::compiler::compile(&m))
+        .unwrap();
+}
+
+/// Puts these lists in the place of the installed ones, for this test.
+fn publish(rights: Value, withdrawn: Value) {
+    use crate::listed::{Lists, Published, TESTED};
+    let text = |data: &Value| data.to_string().into_bytes();
+    let rights = json!({"schemaVersion":1,"packages":rights});
+    let withdrawn = json!({"schemaVersion":1,"withdrawn":withdrawn});
+    let lists = Lists::read(Some(&text(&rights)), Some(&text(&withdrawn))).unwrap();
+    TESTED.set(Some(Box::leak(Box::new(Published {
+        lists,
+        by_version: true,
+        withdrawals: true,
+        packages: crate::listed::Packages::new(Box::new(|| Value::Null)),
+    }))));
+}
+
+fn gone(files: &Texts) -> Value {
+    json!([{"name":"kscript/probe","version":"1.0.0","digest":digest(files),"reason":"It leaks."}])
+}
+
+/// The same library in a folder of the project, with a line of today.
+fn in_a_folder(world: &World, files: &Texts) {
+    for (path, text) in files {
+        world.write(&format!("libraries/kscript-probe/{path}"), text);
+    }
+    let manifest = json!({"schemaVersion":1,"dependencies":{
+        "kscript/probe":{"path":"libraries/kscript-probe"}}});
+    world.write("kscript.json", &manifest.to_string());
+}
+
+#[test]
+fn a_withdrawn_version_runs_from_neither_the_store_nor_a_folder() {
+    for locked in [false, true] {
+        let world = World::new();
+        world.keep(&files("made"));
+        let modules = load(&world.app("main.kscript"), false).unwrap();
+        lock_auto(&modules, false).unwrap();
+        publish(json!({}), gone(&files("made")));
+        let failed = match load(&world.app("main.kscript"), false) {
+            Ok(modules) => lock_auto(&modules, locked).unwrap_err(),
+            Err(failed) => failed,
+        };
+        assert_eq!(failed["code"], "KS_LIBRARY_WITHDRAWN", "{locked} {failed}");
+        assert_eq!(failed["reason"], "It leaks.");
+    }
+    let world = World::new();
+    in_a_folder(&world, &files("made"));
+    publish(json!({}), gone(&files("made")));
+    assert_eq!(world.load().unwrap_err()["code"], "KS_LIBRARY_WITHDRAWN");
+}
+
+#[test]
+fn other_bytes_under_a_withdrawn_version_are_not_the_withdrawn_ones() {
+    // One byte of the entry, and the same part under another name. A part
+    // lies directly in `src`, so its name is all that its path can change.
+    let changed = files("mado");
+    let mut moved = files("made");
+    let part = moved.remove("src/more.kscript").unwrap();
+    moved.insert("src/most.kscript".to_owned(), part);
+    let manifest = moved["kscript.json"].replace("src/more.kscript", "src/most.kscript");
+    moved.insert("kscript.json".to_owned(), manifest);
+    for other in [changed, moved] {
+        let world = World::new();
+        in_a_folder(&world, &other);
+        publish(json!({}), gone(&files("made")));
+        world.load().unwrap();
+    }
+    // A file beside them does not count.
+    let world = World::new();
+    in_a_folder(&world, &files("made"));
+    world.write("libraries/kscript-probe/README.md", "mine");
+    publish(json!({}), gone(&files("made")));
+    assert_eq!(world.load().unwrap_err()["code"], "KS_LIBRARY_WITHDRAWN");
+}
+
+#[test]
+fn listed_rights_belong_to_the_bytes_of_a_version() {
+    let manifest = r#"{"schemaVersion":1,"name":"kscript/sql","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"}}"#;
+    let entry = "export fn made(): int => 1\n";
+    let files: Texts = [("kscript.json", manifest), ("src/index.kscript", entry)]
+        .map(|(path, text)| (path.to_owned(), text.to_owned()))
+        .into();
+    for (version, held, rights) in [
+        ("1.0.0", digest(&files), true),
+        ("2.0.0", digest(&files), false),
+        ("1.0.0", format!("k1:{}", "0".repeat(64)), false),
+    ] {
+        let world = World::new();
+        for (path, text) in &files {
+            world.write(&format!("libraries/kscript-sql/{path}"), text);
+        }
+        let lines = json!({"schemaVersion":1,"dependencies":{
+            "kscript/sql":{"path":"libraries/kscript-sql"}}});
+        world.write("kscript.json", &lines.to_string());
+        world.write(
+            "main.kscript",
+            "import \"kscript/sql\" as sql\necho sql.made()\n",
+        );
+        publish(
+            json!({"kscript/sql":{version:{"digest":held,"rights":["service","write"]}}}),
+            json!([]),
+        );
+        let modules = load(&world.app("main.kscript"), true).unwrap();
+        let library = modules.iter().find(|m| m.package).unwrap();
+        let listed = &library.manifest.as_deref().unwrap()["listedRights"];
+        // `write` is above what a list can give this library.
+        let expected = if rights {
+            json!(["service"])
+        } else {
+            Value::Null
+        };
+        assert_eq!(*listed, expected, "{version} {held}");
+    }
+}
+
+#[test]
+fn lib_list_names_a_newer_version_the_listed_rights_and_a_withdrawal() {
+    use crate::listed::{Lists, Published, TESTED};
+    let manifest = r#"{"schemaVersion":1,"name":"kscript/sql","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"}}"#;
+    let files: Texts = [
+        ("kscript.json", manifest),
+        ("src/index.kscript", "export fn made(): int => 1\n"),
+    ]
+    .map(|(path, text)| (path.to_owned(), text.to_owned()))
+    .into();
+    let world = World::new();
+    for (path, text) in &files {
+        world.write(&format!("libraries/kscript-sql/{path}"), text);
+    }
+    let lines = json!({"schemaVersion":1,"dependencies":{
+        "kscript/sql":{"path":"libraries/kscript-sql"}}});
+    world.write("kscript.json", &lines.to_string());
+    let list = |reason: Option<&str>| {
+        let mut entry = json!({"digest":digest(&files),"rights":["service"]});
+        if let Some(reason) = reason {
+            entry["reason"] = json!(reason);
+        }
+        let rights = json!({"schemaVersion":1,"packages":{"kscript/sql":{"1.0.0":entry}}});
+        let lists = Lists::read(Some(rights.to_string().as_bytes()), None).unwrap();
+        let packages = br#"{"packages":{"kscript/sql":{"1.0.0":{},"1.1.0":{}}}}"#;
+        TESTED.set(Some(Box::leak(Box::new(Published {
+            lists,
+            by_version: true,
+            withdrawals: true,
+            packages: crate::listed::Packages::new(Box::new(move || {
+                serde_json::from_slice(packages).unwrap()
+            })),
+        }))));
+        let listed = lib_list(&world.0.join("app"), false).unwrap();
+        listed["libraries"][0].clone()
+    };
+    let item = list(None);
+    assert_eq!(item["newest"], "1.1.0", "{item}");
+    assert_eq!(item["listedRights"], json!(["service"]), "{item}");
+    let item = list(Some("It leaks."));
+    assert_eq!(item["withdrawn"], "It leaks.", "{item}");
+}
+
+#[test]
+fn a_line_without_a_path_wants_the_list_of_withdrawn_versions() {
+    use crate::listed::{Lists, Published, TESTED};
+    let world = World::new();
+    world.keep(&files("made"));
+    for published in [None, Some(false)] {
+        TESTED.set(published.map(|withdrawals| -> &'static Published {
+            Box::leak(Box::new(Published {
+                lists: Lists::default(),
+                by_version: false,
+                withdrawals,
+                packages: crate::listed::Packages::new(Box::new(|| Value::Null)),
+            }))
+        }));
+        let failed = world.load().unwrap_err();
+        assert_eq!(failed["code"], "KS_CATALOG", "{published:?} {failed}");
+    }
+    // A line with a path is as it was before there were lists.
+    in_a_folder(&world, &files("made"));
+    world.load().unwrap();
 }

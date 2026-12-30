@@ -1,11 +1,20 @@
 """The parts of starter_upgrade.py that need no release and no build."""
 from io import BytesIO
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from zipfile import ZipFile
 
 import starter_upgrade
+
+
+def archive(*names):
+    data = BytesIO()
+    with ZipFile(data, "w") as zipped:
+        for name in names:
+            zipped.writestr(name, "x")
+    return data.getvalue()
 
 
 class StarterUpgradeTest(unittest.TestCase):
@@ -20,13 +29,6 @@ class StarterUpgradeTest(unittest.TestCase):
         self.assertEqual(starter_upgrade.archive_name("Darwin", "arm64"), "kscript-macos-arm64-dev.zip")
 
     def test_only_named_files_leave_the_archive_and_a_signature_may_be_missing(self):
-        def archive(*names):
-            data = BytesIO()
-            with ZipFile(data, "w") as zipped:
-                for name in names:
-                    zipped.writestr(name, "x")
-            return data.getvalue()
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             starter_upgrade.unpack(archive("kscript", starter_upgrade.CATALOG, "../other"), folder)
@@ -34,6 +36,53 @@ class StarterUpgradeTest(unittest.TestCase):
                              ["kscript", starter_upgrade.CATALOG])
             with self.assertRaises(ValueError):
                 starter_upgrade.unpack(archive("kscript"), folder)
+
+    def test_the_list_of_rights_comes_only_to_a_comparison_of_signed_builds(self):
+        names = ("kscript", starter_upgrade.CATALOG, starter_upgrade.RIGHTS)
+        for signed in (False, True):
+            with tempfile.TemporaryDirectory() as folder:
+                starter_upgrade.unpack(archive(*names), Path(folder), signed)
+                self.assertEqual((Path(folder) / starter_upgrade.RIGHTS).exists(), signed)
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "no kscript-rights"):
+            starter_upgrade.unpack(archive(*names[:2]), Path(folder), True)
+
+    def test_a_signed_comparison_installs_the_new_build_and_says_why_it_cannot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "built").mkdir()
+            (root / "installed").mkdir()
+            program = root / "built/program"
+            program.write_text("#!/bin/sh\necho '{\"code\":\"KS_IDE_INTEGRITY\"}'\nexit 3\n")
+            program.chmod(0o755)
+            catalogue = root / "built/other.json"
+            catalogue.write_text("x")
+            with self.assertRaisesRegex(ValueError, "is missing"):
+                starter_upgrade.install(program, catalogue, root / "installed")
+            for name in (*starter_upgrade.BESIDE[2:], starter_upgrade.RIGHTS):
+                (root / "built" / name).write_text(name)
+            kscript = starter_upgrade.install(program, catalogue, root / "installed")
+            self.assertEqual((root / "installed" / starter_upgrade.CATALOG).read_text(), "x")
+            with self.assertRaisesRegex(ValueError, "ended with 3 and said: .*KS_IDE_INTEGRITY"):
+                starter_upgrade.check_signatures(kscript)
+
+    def test_every_listed_right_of_before_has_to_be_there_after(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "kscript.json").write_text(json.dumps(
+                {"dependencies": {"kscript/sql": {}, "kscript/web": {}, "kscript/gone": {}}}))
+            replies = {"kscript/sql": {"result": {"listedRights": ["service"]}}, "kscript/web": {"result": {}},
+                       "kscript/gone": {"diagnostics": [{"code": "KS_IMPORT"}]}}
+
+            class Project:
+                pass
+
+            project = Project()
+            project.folder = Path(folder)
+            project.run = lambda *args: (0, replies[args[3]])
+            held = starter_upgrade.listed_rights(project)
+        self.assertEqual(held, {"kscript/sql": ["service"]})
+        self.assertEqual(starter_upgrade.lost_rights(held, held), [])
+        self.assertEqual(starter_upgrade.lost_rights(held, {}), ["kscript/sql service"])
+        self.assertEqual(starter_upgrade.lost_rights(held, {"kscript/sql": ["write"]}), ["kscript/sql service"])
 
     def test_an_update_owes_only_what_worked_before(self):
         before = {"check": None, "test": None, "a": None, "b": "KS_GRANT"}
