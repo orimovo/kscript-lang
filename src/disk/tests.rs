@@ -430,21 +430,30 @@ fn many_names_that_never_settle_do_not_stop_a_listing() {
 }
 
 /// The looks that a call has at the least are for all its names together, as
-/// its second is: each look costs much on a computer with much to do.
+/// its second is: each look costs much on a computer with much to do. Each name
+/// still has three of its own, so that a file that is just being replaced is
+/// not left out.
 #[test]
-fn a_name_after_a_spent_patience_gets_one_look() {
+fn a_name_after_a_spent_patience_gets_three_looks() {
     let until = crate::system::Patience::default();
     let looks = std::cell::Cell::new(0);
-    let never = || {
-        looks.set(looks.get() + 1);
-        Err::<(), _>(crate::system::MOVED)
+    // A name that settles at this look, and none does at zero.
+    let settles = |at: usize| {
+        looks.set(0);
+        crate::system::patient(&until, || {
+            looks.set(looks.get() + 1);
+            match looks.get() == at {
+                true => Ok(()),
+                false => Err(crate::system::MOVED),
+            }
+        })
     };
-    let patient = || crate::system::patient(&until, never);
-    assert_eq!(patient(), Err(crate::system::MOVED));
+    assert_eq!(settles(0), Err(crate::system::MOVED));
     assert!(looks.get() > 100, "{}", looks.get());
-    looks.set(0);
-    assert_eq!(patient(), Err(crate::system::MOVED));
-    assert_eq!(looks.get(), 1);
+    assert_eq!(settles(3), Ok(()));
+    assert_eq!(settles(0), Err(crate::system::MOVED));
+    assert_eq!(looks.get(), 3);
+    assert_eq!(settles(4), Err(crate::system::MOVED));
 }
 
 /// Another program replaces the file in one step between the check and the use,
