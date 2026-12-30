@@ -4,7 +4,6 @@ name: Release run
 # secret and publishes nothing.
 on:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
