@@ -153,15 +153,14 @@ fn walk(folder: &Path, below: &str, found: &mut Texts, left: &mut u64) -> Option
     (entries > 0).then_some(())
 }
 
-/// The package file that the copy stands for: its signature line, and its
-/// files in the one encoding.
-fn rebuilt(base: &Path, id: &str, pin: &Stored) -> Option<(Vec<u8>, Texts)> {
-    let mut file = bytes(&base.join(SIGNATURE), HEAD)?;
+/// The first line and the files of the copy, which together stand for a
+/// package file.
+fn rebuilt(base: &Path, pin: &Stored) -> Option<(Vec<u8>, Texts)> {
+    let head = bytes(&base.join(SIGNATURE), HEAD)?;
     let mut files = Texts::new();
     let mut left = pin.size;
     walk(&base.join("files"), "", &mut files, &mut left)?;
-    file.extend_from_slice(package_file::encode(id, &pin.version, &files).as_bytes());
-    Some((file, files))
+    Some((head, files))
 }
 
 /// Refuses a link, or a file, where a folder of the copy should be.
@@ -271,31 +270,39 @@ impl Line<'_> {
         }
     }
 
-    /// The files of a package file, when it is what the line records and the
-    /// publisher vouches for it: by its first line, or by the signed list.
-    fn opened(&self, file: &[u8]) -> Result<Texts> {
-        let wanted = Pin {
+    fn wanted(&self) -> Pin<'_> {
+        Pin {
             name: self.id,
             version: &self.pin.version,
             digest: &self.pin.digest,
             size: self.pin.size,
-        };
-        let vouched = |claim: &Claim, signature: &[u8; 64]| {
-            package_file::signed_by(Some(&self.trust.key), claim, signature)
-                || crate::listed::names(claim)
-        };
-        Ok(package_file::open(file, wanted, &vouched)?.0)
+        }
+    }
+
+    /// Whether the publisher vouches for a package: by its first line, or by
+    /// the signed list.
+    fn vouched(&self, claim: &Claim, signature: &[u8; 64]) -> bool {
+        package_file::signed_by(Some(&self.trust.key), claim, signature)
+            || crate::listed::names(claim)
+    }
+
+    /// The files of a package file, when it is what the line records.
+    fn opened(&self, file: &[u8]) -> Result<Texts> {
+        let vouched = |claim: &Claim, signature: &[u8; 64]| self.vouched(claim, signature);
+        Ok(package_file::open(file, self.wanted(), &vouched)?.0)
     }
 
     /// The files of the project's copy, or else of the store, which fills the
     /// copy. None when neither holds what the line records.
     fn here(&self) -> Result<Option<Texts>> {
         let base = self.base()?;
-        let held = rebuilt(&base, self.id, self.pin);
-        if let Some((file, _)) = &held
-            && let Ok(files) = self.opened(file)
-        {
-            return Ok(Some(files));
+        let held = rebuilt(&base, self.pin);
+        let vouched = |claim: &Claim, signature: &[u8; 64]| self.vouched(claim, signature);
+        let sound = held.as_ref().is_some_and(|(head, files)| {
+            package_file::open_files(head, files, self.wanted(), &vouched).is_ok()
+        });
+        if sound {
+            return Ok(held.map(|(_, files)| files));
         }
         let Some(file) = self.trust.store.read(self.entry()) else {
             return Ok(None);
@@ -347,7 +354,7 @@ impl Line<'_> {
             eprintln!("kscript: the library store is not used: {why}");
         }
         let base = self.base()?;
-        let held = rebuilt(&base, self.id, self.pin);
+        let held = rebuilt(&base, self.pin);
         self.copy(&base, held.as_ref().map(|(_, files)| files), &file, &good);
         Ok(Ok(good))
     }
