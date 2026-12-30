@@ -229,7 +229,7 @@ routes {
         let main = Path::new(env!("CARGO_BIN_EXE_kscript"));
         let tool = Path::new(env!("CARGO_BIN_EXE_kscript-fmt"));
         let isolated = bin.join(main.file_name().unwrap());
-        fs::copy(main, &isolated).unwrap();
+        crate::support::copy_program(main, &isolated);
         fs::copy(tool, project.0.join(tool.file_name().unwrap())).unwrap();
         fs::write(project.0.join(FILE), "echo 1").unwrap();
         let mut command = Command::new(isolated);

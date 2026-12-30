@@ -34,7 +34,7 @@ impl Place {
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::create_dir_all(root.join("app/deep")).unwrap();
         let place = Self(root);
-        fs::copy(env!("CARGO_BIN_EXE_kscript"), place.at("bin/kscript")).unwrap();
+        crate::support::copy_program(env!("CARGO_BIN_EXE_kscript"), place.at("bin/kscript"));
         place.release(b"provider");
         fs::create_dir(place.at("app/clock")).unwrap();
         place.put(

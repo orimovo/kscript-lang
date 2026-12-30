@@ -9,11 +9,15 @@ from zipfile import ZipFile
 import starter_upgrade
 
 
-def archive(*names):
+def index(*lists):
+    return json.dumps({"sha256": {name: "0" for name in (starter_upgrade.CATALOG, *lists)}})
+
+
+def archive(*names, lists=()):
     data = BytesIO()
     with ZipFile(data, "w") as zipped:
         for name in names:
-            zipped.writestr(name, "x")
+            zipped.writestr(name, index(*lists) if name == starter_upgrade.INDEX else "x")
     return data.getvalue()
 
 
@@ -46,6 +50,43 @@ class StarterUpgradeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "no kscript-rights"):
             starter_upgrade.unpack(archive(*names[:2]), Path(folder), True)
 
+    def test_a_signed_release_gives_each_list_that_its_index_names(self):
+        names = ("kscript", starter_upgrade.CATALOG, starter_upgrade.INDEX)
+        # 0.22.1 came before the lists of the versions.
+        for lists in ((starter_upgrade.RIGHTS,), starter_upgrade.LISTS):
+            with tempfile.TemporaryDirectory() as folder:
+                starter_upgrade.unpack(archive(*names, *lists, lists=lists), Path(folder), True)
+                found = {path.name for path in Path(folder).iterdir()}
+                self.assertEqual(found, {*names, *lists})
+        for gone in starter_upgrade.LISTS:
+            rest = [name for name in starter_upgrade.LISTS if name != gone]
+            with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, f"has no {gone}"):
+                starter_upgrade.unpack(archive(*names, *rest, lists=starter_upgrade.LISTS), Path(folder), True)
+
+    def test_the_new_build_gets_each_list_that_its_index_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "built").mkdir()
+            program = root / "built/program"
+            program.write_text("x")
+            catalogue = root / "built/other.json"
+            catalogue.write_text("x")
+            for name in starter_upgrade.BESIDE[2:]:
+                (root / "built" / name).write_text(name)
+            for number, lists in enumerate(((), starter_upgrade.LISTS)):
+                (root / "built" / starter_upgrade.INDEX).write_text(index(*lists))
+                for name in lists:
+                    (root / "built" / name).write_text(name)
+                installed = root / f"installed{number}"
+                installed.mkdir()
+                starter_upgrade.install(program, catalogue, installed)
+                found = {path.name for path in installed.iterdir()}
+                self.assertEqual(found, {*starter_upgrade.BESIDE, *lists})
+            (root / "built" / starter_upgrade.LISTS[-1]).unlink()
+            (root / "again").mkdir()
+            with self.assertRaisesRegex(ValueError, "is missing"):
+                starter_upgrade.install(program, catalogue, root / "again")
+
     def test_a_signed_comparison_installs_the_new_build_and_says_why_it_cannot(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -60,6 +101,7 @@ class StarterUpgradeTest(unittest.TestCase):
                 starter_upgrade.install(program, catalogue, root / "installed")
             for name in (*starter_upgrade.BESIDE[2:], starter_upgrade.RIGHTS):
                 (root / "built" / name).write_text(name)
+            (root / "built" / starter_upgrade.INDEX).write_text(index(starter_upgrade.RIGHTS))
             kscript = starter_upgrade.install(program, catalogue, root / "installed")
             self.assertEqual((root / "installed" / starter_upgrade.CATALOG).read_text(), "x")
             with self.assertRaisesRegex(ValueError, "ended with 3 and said: .*KS_IDE_INTEGRITY"):
