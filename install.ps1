@@ -176,8 +176,12 @@ try {
             Get-VerifiedAsset kscript-registry-v1.json 16384
             Get-VerifiedAsset kscript-registry-v1.sig 64
         }
-        if (Select-String -LiteralPath (Join-Path $temp 'SHA256SUMS') -Pattern '  kscript-rights-v1\.json$' -Quiet) {
-            Get-VerifiedAsset kscript-rights-v1.json 262144
+        foreach ($list in 'rights-v1:262144', 'rights-v2:262144', 'withdrawn-v1:262144', 'packages-v1:4194304') {
+            $name, $limit = $list.Split(':')
+            $name = "kscript-$name.json"
+            if (Select-String -LiteralPath (Join-Path $temp 'SHA256SUMS') -Pattern "  $([regex]::Escape($name))`$" -Quiet) {
+                Get-VerifiedAsset $name ([int]$limit)
+            }
         }
         # The developer profile has the services of its catalogue. Setup takes
         # them by a variable, which the setup of an earlier release ignores.
