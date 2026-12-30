@@ -8,6 +8,14 @@ from zipfile import ZipFile
 import starter_upgrade
 
 
+def archive(*names):
+    data = BytesIO()
+    with ZipFile(data, "w") as zipped:
+        for name in names:
+            zipped.writestr(name, "x")
+    return data.getvalue()
+
+
 class StarterUpgradeTest(unittest.TestCase):
     def test_the_last_release_is_the_highest_number(self):
         refs = "a\trefs/tags/v0.9.0\nb\trefs/tags/v0.16.0\nc\trefs/tags/v0.2.0\nd\trefs/tags/v1.0.0-rc.1\n"
@@ -20,13 +28,6 @@ class StarterUpgradeTest(unittest.TestCase):
         self.assertEqual(starter_upgrade.archive_name("Darwin", "arm64"), "kscript-macos-arm64-dev.zip")
 
     def test_only_named_files_leave_the_archive_and_a_signature_may_be_missing(self):
-        def archive(*names):
-            data = BytesIO()
-            with ZipFile(data, "w") as zipped:
-                for name in names:
-                    zipped.writestr(name, "x")
-            return data.getvalue()
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             starter_upgrade.unpack(archive("kscript", starter_upgrade.CATALOG, "../other"), folder)
@@ -34,6 +35,15 @@ class StarterUpgradeTest(unittest.TestCase):
                              ["kscript", starter_upgrade.CATALOG])
             with self.assertRaises(ValueError):
                 starter_upgrade.unpack(archive("kscript"), folder)
+
+    def test_the_list_of_rights_comes_only_to_a_comparison_of_signed_builds(self):
+        names = ("kscript", starter_upgrade.CATALOG, starter_upgrade.RIGHTS)
+        for signed in (False, True):
+            with tempfile.TemporaryDirectory() as folder:
+                starter_upgrade.unpack(archive(*names), Path(folder), signed)
+                self.assertEqual((Path(folder) / starter_upgrade.RIGHTS).exists(), signed)
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "no kscript-rights"):
+            starter_upgrade.unpack(archive(*names[:2]), Path(folder), True)
 
     def test_an_update_owes_only_what_worked_before(self):
         before = {"check": None, "test": None, "a": None, "b": "KS_GRANT"}

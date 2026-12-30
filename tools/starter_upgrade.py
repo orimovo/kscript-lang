@@ -1,10 +1,15 @@
 """The starters of the last KScript release, moved to this build with `lib update`.
 
-  starter_upgrade.py --new KSCRIPT [--old KSCRIPT]
+  starter_upgrade.py --new KSCRIPT [--old KSCRIPT] [--signed]
 
 The libraries of this build are those of KSCRIPT_CATALOG. Without --old the
 development archive of the last release is downloaded from GitHub and checked
 against its SHA256SUMS. Its starters are made with the libraries beside it.
+
+With --signed, KSCRIPT was built with the publisher's key, so both it and the
+released kscript read the signed list of rights, as two installations would,
+and a project has to keep its rights. A build without the key reads no list, so
+then neither gets one.
 
 Each starter is checked and tested with the released kscript first. After
 `lib update`, what passed there must pass, and a test that failed there, such
@@ -36,6 +41,8 @@ CATALOG = "kscript-libraries-v1.json"
 TAG = re.compile(r"refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 BESIDE = ("kscript", CATALOG, "kscript-ide.vsix", "kscript-registry-v1.json",
           "kscript-registry-v1.sig")
+# What gives the first-party libraries their rights without a line.
+RIGHTS = "kscript-rights-v1.json"
 STARTERS = {"web": ["--web"], "fullstack": ["--fullstack"], "api": ["--api"], "app": [],
             "issues": ["--issues"], "desktop": ["--desktop"]}
 # A release may come before windows did.
@@ -115,7 +122,7 @@ def fetch(url, limit):
     return data
 
 
-def released(folder):
+def released(folder, signed=False):
     """The `kscript` of the last release and its version."""
     refs = subprocess.check_output(["git", "ls-remote", "--tags", REPOSITORY], text=True, timeout=60)
     version = last_release(refs)
@@ -125,14 +132,17 @@ def released(folder):
     data = fetch(f"{base}/{name}", 64 * 1024 * 1024)
     if sha256(data).hexdigest() != sums.get(name):
         raise ValueError(f"{name} of v{version} does not match SHA256SUMS")
-    return unpack(data, folder), version
+    return unpack(data, folder, signed), version
 
 
-def unpack(data, folder):
+def unpack(data, folder, signed=False):
     """The files that the released kscript reads beside itself, by name."""
     with ZipFile(BytesIO(data)) as archive:
         # A signed release has the signature of its catalogue there too.
-        present = [member for member in BESIDE if member in archive.namelist()]
+        beside = (*BESIDE, RIGHTS) if signed else BESIDE
+        present = [member for member in beside if member in archive.namelist()]
+        if signed and RIGHTS not in present:
+            raise ValueError(f"The release archive has no {RIGHTS}")
         if not {"kscript", CATALOG} <= set(present):
             raise ValueError("The release archive has no kscript with a catalogue")
         for member in present:
@@ -172,6 +182,14 @@ class Project:
         return found
 
 
+def checks_signatures(new, catalogue):
+    """Whether this kscript holds the catalogue to its publisher's signature."""
+    env = {**os.environ, "KSCRIPT_ENV": "dev", "KSCRIPT_CATALOG": str(catalogue)}
+    done = subprocess.run([str(new), "--verify-libraries"], env=env, capture_output=True,
+                          text=True, timeout=120)
+    return done.returncode == 0 and done.stdout.startswith("catalog/")
+
+
 def upgrade(new, before, by_hand):
     """What `lib update` owes a project of the last release."""
     code, reply = new.run("lib", "update")
@@ -200,10 +218,13 @@ def main(argv=None):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--new", type=Path, required=True)
     parser.add_argument("--old", type=Path)
+    parser.add_argument("--signed", action="store_true", help="compare the listed rights too")
     args = parser.parse_args(argv)
     catalogue = os.environ.get("KSCRIPT_CATALOG")
     if not catalogue:
         parser.error("set KSCRIPT_CATALOG to the catalogue of this build")
+    if args.signed and not checks_signatures(args.new.resolve(), Path(catalogue).resolve()):
+        parser.error("--signed needs a --new built with KSCRIPT_CATALOGUE_PUBLIC_KEY and a signed catalogue")
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary).resolve()
         for name in ("release", "projects", "home"):
@@ -212,7 +233,7 @@ def main(argv=None):
             old = args.old.resolve()
             version = subprocess.check_output([str(old), "--version"], text=True).split()[-1]
         else:
-            old, version = released(work / "release")
+            old, version = released(work / "release", args.signed)
         by_hand = hand_changes(ROOT, version)
         failed = 0
         for name, flags in STARTERS.items():
@@ -233,6 +254,9 @@ def main(argv=None):
                 # A released starter that does not check proves nothing.
                 if before["check"] and name not in by_hand:
                     raise ValueError(f"v{version} does not check its own starter: {before['check']}")
+                # Without its list the released one fails the same, and nothing is compared.
+                if args.signed and "KS_GRANT" in before.values():
+                    raise ValueError(f"v{version} was given no rights to keep")
                 print(f"{name} of v{version}: {upgrade(project, before, name in by_hand)}")
             except ValueError as error:
                 failed += 1
