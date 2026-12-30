@@ -34,15 +34,13 @@ import tempfile
 import urllib.request
 from zipfile import ZipFile
 
-from catalogue import checksums
+from catalogue import INDEX, LISTS, RIGHTS, checksums
 
 REPOSITORY = "https://github.com/orimovo/kscript-lang"
 CATALOG = "kscript-libraries-v1.json"
 TAG = re.compile(r"refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
-BESIDE = ("kscript", CATALOG, "kscript-ide.vsix", "kscript-registry-v1.json",
-          "kscript-registry-v1.sig")
-# What gives the first-party libraries their rights without a line.
-RIGHTS = "kscript-rights-v1.json"
+# And, of a signed release, each list that its index names.
+BESIDE = ("kscript", CATALOG, "kscript-ide.vsix", INDEX, "kscript-registry-v1.sig")
 STARTERS = {"web": ["--web"], "fullstack": ["--fullstack"], "api": ["--api"], "app": [],
             "issues": ["--issues"], "desktop": ["--desktop"]}
 # A release may come before windows did.
@@ -135,14 +133,27 @@ def released(folder, signed=False):
     return unpack(data, folder, signed), version
 
 
+def named_lists(index):
+    """The lists that a signed index names. A kscript with the publisher's key
+    reads each of them beside itself."""
+    named = json.loads(index).get("sha256", {})
+    return tuple(name for name in LISTS if name in named)
+
+
 def unpack(data, folder, signed=False):
     """The files that the released kscript reads beside itself, by name."""
     with ZipFile(BytesIO(data)) as archive:
         # A signed release has the signature of its catalogue there too.
-        beside = (*BESIDE, RIGHTS) if signed else BESIDE
-        present = [member for member in beside if member in archive.namelist()]
-        if signed and RIGHTS not in present:
-            raise ValueError(f"The release archive has no {RIGHTS}")
+        members = archive.namelist()
+        present = [member for member in BESIDE if member in members]
+        if signed:
+            # What gives the first-party libraries their rights without a line.
+            if RIGHTS not in members:
+                raise ValueError(f"The release archive has no {RIGHTS}")
+            lists = {RIGHTS, *(named_lists(archive.read(INDEX)) if INDEX in members else ())}
+            if missing := sorted(lists - set(members)):
+                raise ValueError(f"The release archive has no {', '.join(missing)}")
+            present += sorted(lists)
         if not {"kscript", CATALOG} <= set(present):
             raise ValueError("The release archive has no kscript with a catalogue")
         for member in present:
@@ -186,11 +197,17 @@ def install(new, catalogue, folder):
     """The new build with what an installation has beside it: the catalogue, its
     signed index and lists, and the editor extension."""
     shutil.copy2(new, folder / "kscript")
-    for name in (*BESIDE[1:], RIGHTS):
+
+    def copy(name):
         source = catalogue.parent / (catalogue.name if name == CATALOG else name)
         if not source.is_file():
             raise ValueError(f"{source} is missing: an installation has it")
         shutil.copyfile(source, folder / name)
+
+    for name in BESIDE[1:]:
+        copy(name)
+    for name in named_lists((folder / INDEX).read_bytes()):
+        copy(name)
     return folder / "kscript"
 
 
