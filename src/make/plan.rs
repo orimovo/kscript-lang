@@ -96,6 +96,8 @@ pub(super) struct Plan {
     pub alone: bool,
     /// The program reaches every new file, and a controller may name a route.
     pub together: bool,
+    /// Written into a temporary copy, where a stop may come at any time.
+    pub scratch: bool,
 }
 
 /// While files are written, Ctrl-C waits for all of them. Held by Ctrl-C until
@@ -106,14 +108,33 @@ fn writing() -> MutexGuard<'static, bool> {
     WRITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The copies that are there, for Ctrl-C to remove. One can be a copy of another.
+static COPIES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn copies() -> MutexGuard<'static, Vec<PathBuf>> {
+    COPIES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// From here the project is written, and Ctrl-C lets the command end. This is
+/// never taken back: a command that has written its files did not stop.
+pub(super) fn placing() {
+    #[cfg(feature = "ide")]
+    stopped();
+    *writing() = true;
+}
+
 /// A copy of the project that is gone when the command ends.
 pub(super) struct Stage(PathBuf, Option<fs::File>);
 
 impl Drop for Stage {
     fn drop(&mut self) {
+        // A Ctrl-C that is ending the command keeps this, so that its status is
+        // told and not that of a step it also ended.
+        drop(writing());
         // Windows removes no file that is open.
         drop(self.1.take());
         remove(&self.0);
+        copies().retain(|copy| *copy != self.0);
     }
 }
 
@@ -131,13 +152,13 @@ fn remove(dir: &Path) {
 
 /// Ctrl-C and a request to end leave no copy behind either.
 #[cfg(feature = "ide")]
-fn stopped(dir: PathBuf) {
+fn stopped() {
     /// What a shell tells of a command that Ctrl-C ended.
     const INTERRUPTED: i32 = 130;
     let _ = ctrlc::set_handler(move || {
         let writing = writing();
         if !*writing {
-            remove(&dir);
+            copies().iter().for_each(|copy| remove(copy));
             std::process::exit(INTERRUPTED);
         }
     });
@@ -192,14 +213,16 @@ impl Stage {
             let mut dir = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+            let mut listed = copies();
             if dir.create(&path).is_ok() {
+                listed.push(path.clone());
                 made = Some(path);
                 break;
             }
         }
         let path = made.ok_or_else(|| failed("The folder for temporary files does not work"))?;
         #[cfg(feature = "ide")]
-        stopped(path.clone());
+        stopped();
         // Held before it has the name that another command looks for. Without
         // locks on this file system, no later command removes the copy.
         let early = path.join(STAGE);
@@ -664,7 +687,9 @@ impl Plan {
             self.locks(root, &stage)?;
         }
         if !words.dry {
-            *writing() = true;
+            if !self.scratch {
+                placing();
+            }
             self.write(root)?;
         }
         drop(stage);
