@@ -75,6 +75,17 @@ fn kept_in(home: &Path) -> PathBuf {
     home.join("registry")
 }
 
+/// The number of the release that a kept folder says it holds. A folder that a
+/// replacement moved aside and did not remove counts too: it says that there
+/// was a release.
+fn named(name: &str) -> Option<(u64, u64)> {
+    let number = match name.strip_prefix(".old-") {
+        Some(moved) => moved.split_once('~')?.0,
+        None => name,
+    };
+    catalogue::tag_number(&format!("catalog/{number}"))
+}
+
 /// The kept folders, each with the number that its name says.
 fn kept(home: &Path) -> Vec<((u64, u64), PathBuf)> {
     let Ok(entries) = fs::read_dir(kept_in(home)) else {
@@ -83,8 +94,7 @@ fn kept(home: &Path) -> Vec<((u64, u64), PathBuf)> {
     entries
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            let name = entry.file_name();
-            let number = catalogue::tag_number(&format!("catalog/{}", name.to_str()?))?;
+            let number = named(entry.file_name().to_str()?)?;
             Some((number, entry.path()))
         })
         .collect()
@@ -107,7 +117,10 @@ fn best(
     for (number, folder) in home.map(kept).unwrap_or_default() {
         match held(&folder, key).filter(|newest| newest.number == number) {
             Some(newest) => {
-                if allowed(&newest) && best.as_ref().is_none_or(|b| newest.number > b.number) {
+                let better = |b: &Newest| {
+                    newest.number > b.number || newest.number == b.number && !b.whole()
+                };
+                if allowed(&newest) && best.as_ref().is_none_or(better) {
                     best = Some(newest);
                 }
             }
@@ -136,6 +149,11 @@ impl Newest {
             (_, Some(_)) => Err(damaged()),
             (newest, None) => Ok(newest),
         }
+    }
+
+    /// Whether every list that the index names is there.
+    fn whole(&self) -> bool {
+        LISTS.iter().all(|(name, _)| self.list(name).is_ok())
     }
 
     pub(crate) fn tag(&self) -> &str {

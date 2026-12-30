@@ -74,7 +74,8 @@ fn once(
         }
     }
     // No message of curl is shown: one can quote a proxy with its password.
-    curl.args(["-q", "-s", "--proto", "=https", "-i"])
+    // An address is taken as it is: no [] or {} stands for more than one.
+    curl.args(["-q", "-s", "--globoff", "--proto", "=https", "-i"])
         .args(["--suppress-connect-headers", "--max-time"])
         .arg(seconds.to_string())
         .args(["--max-filesize", &limit.to_string()])

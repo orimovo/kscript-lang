@@ -462,7 +462,8 @@ function Get-KScriptAsset($Name, $Limit) {
         services = self.home / dist.services_asset()
         shutil.copyfile(dist.PROGRAM, services)
         rights = (dist.RIGHTS,) if dist.signed_rights() else ()
-        return (dist.CATALOG, dist.EXTENSION, dist.INDEX, dist.SIGNATURE, *rights, services)
+        lists = tuple(dist.LISTS[name] for name in dist.signed_lists())
+        return (dist.CATALOG, dist.EXTENSION, dist.INDEX, dist.SIGNATURE, *rights, *lists, services)
 
     def release(self, directory, *assets):
         folder = self.home / directory
@@ -727,7 +728,12 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
         def expected(channel, signed=False):
             rights = ((dist.RIGHTS.name, 262144),) if dist.signed_rights() else ()
             index = (("kscript-registry-v1.json", 16384), ("kscript-registry-v1.sig", 64),
-                     *rights, (dist.services_asset(), 33554432))
+                     *rights,
+                     # In the order in which the bootstrap asks for them.
+                     *((name, limit) for name, limit in (("kscript-rights-v2.json", 262144),
+                       ("kscript-withdrawn-v1.json", 262144), ("kscript-packages-v1.json", 4194304))
+                       if name in dist.signed_lists()),
+                     (dist.services_asset(), 33554432))
             return [f"{base}/{channel}/{name} {limit}" for name, limit in
                     (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 16777216),
                      ("kscript-ide.vsix", 131072), *(index if signed else ()))]
