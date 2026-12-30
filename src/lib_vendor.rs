@@ -9,10 +9,6 @@ use super::*;
 use crate::package_file;
 use std::collections::BTreeMap;
 
-const ATTRIBUTES: &str = ".gitattributes";
-/// Without it, git changes line ends on Windows, and the pin no longer holds.
-const UNCHANGED: &str = "libraries/** -text";
-
 pub(crate) fn vendor(root: &Path, names: &[String]) -> Result<Value> {
     let mut change = Change::begin(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
@@ -61,7 +57,7 @@ pub(crate) fn vendor(root: &Path, names: &[String]) -> Result<Value> {
     }
     let mut locks = Value::Null;
     if !chosen.is_empty() {
-        keep_line_ends(root)?;
+        change.keep_line_ends(root)?;
         change.commit(&data, &omit)?;
         locks = renewal.renew(&chosen.iter().cloned().collect(), None);
     }
@@ -304,22 +300,4 @@ fn differing(place: &Path, pin: &Value) -> Vec<String> {
     found.extend(extra("src/", &|name| known.iter().any(|file| file == name)));
     found.sort();
     found
-}
-
-/// Adds the one line that keeps git from changing the vendored bytes.
-fn keep_line_ends(root: &Path) -> Result<()> {
-    let path = root.join(ATTRIBUTES);
-    let mut text = match super::change::missing(&path) {
-        true => String::new(),
-        false => read(&path, &mut (64 * 1024))?,
-    };
-    if text.lines().any(|line| line.trim() == UNCHANGED) {
-        return Ok(());
-    }
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(UNCHANGED);
-    text.push('\n');
-    fs::write(&path, text).map_err(|_| denied())
 }
