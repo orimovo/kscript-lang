@@ -135,10 +135,8 @@ pub(crate) fn names(claim: &crate::package_file::Claim) -> bool {
     let Ok(Some(published)) = published() else {
         return false;
     };
-    let list = published.packages.as_deref().unwrap_or_default();
-    let data: Value = serde_json::from_slice(list).unwrap_or_default();
     let pin = claim.pin;
-    let entry = &data["packages"][pin.name][pin.version];
+    let entry = &published.packages["packages"][pin.name][pin.version];
     entry["digest"] == pin.digest && entry["size"] == pin.size && entry["file"] == claim.bytes
 }
 

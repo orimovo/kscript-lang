@@ -62,6 +62,7 @@ type Get = dyn Fn(&str, u64) -> Result<Vec<u8>>;
 /// The editor, the assistant server, the debugger and a reload never do.
 static FETCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) fn allow(fetch: bool) {
     FETCH.store(fetch, std::sync::atomic::Ordering::Relaxed);
 }

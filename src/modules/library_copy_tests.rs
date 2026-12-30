@@ -863,11 +863,12 @@ fn the_signed_list_vouches_for_a_package_that_another_key_signed() {
         lists: Lists::default(),
         by_version: false,
         withdrawals: true,
-        packages: Some(list.to_string().into_bytes()),
+        packages: crate::listed::Packages::new(Box::new(move || list)),
     }))));
     world.load().unwrap();
 }
 
+#[cfg(all(feature = "host", feature = "ide"))]
 #[test]
 fn lib_get_fetches_every_line_and_locked_changes_no_file() {
     let world = World::new();
