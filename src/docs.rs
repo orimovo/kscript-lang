@@ -34,6 +34,10 @@ const MAX_ROUTES: usize = 1024;
 const MAX_ROUTE: usize = 256;
 const MAX_SITE: usize = 64 * 1024 * 1024;
 const MAX_REQUEST: usize = 8192;
+/// What is taken of a request that was answered before it was read to its end,
+/// and for how long, before the connection closes.
+const MAX_REST: usize = 1 << 20;
+const REST_TIME: Duration = Duration::from_secs(1);
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn invalid_page() -> Value {
@@ -978,7 +982,33 @@ impl Site {
         if !head_only {
             stream.write_all(body)?;
         }
-        stream.flush()
+        stream.flush()?;
+        if head.is_none_or(|end| data.len() > end + 4) || status.starts_with("405") {
+            take_rest(stream);
+        }
+        Ok(())
+    }
+}
+
+/// Closing with bytes unread resets the connection, and the client may lose the
+/// answer with it. So this end says that it is done and reads what still comes,
+/// within both limits: a client cannot hold the server with it.
+fn take_rest(mut stream: TcpStream) {
+    let until = Instant::now() + REST_TIME;
+    if stream.shutdown(std::net::Shutdown::Write).is_err() {
+        return;
+    }
+    let mut chunk = [0; 4096];
+    let mut left = MAX_REST;
+    while left > 0 {
+        let time = until.saturating_duration_since(Instant::now());
+        if time.is_zero() || stream.set_read_timeout(Some(time)).is_err() {
+            return;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => left = left.saturating_sub(n),
+        }
     }
 }
 

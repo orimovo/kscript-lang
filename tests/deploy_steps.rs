@@ -484,7 +484,18 @@ fn every_step_marks_the_private_folder_as_in_use() {
             {program: "builder", args: ["used", '${temp:STATE}/..'], input: "", required: []}
         ]}"#,
     );
-    assert_eq!(p.deploy(&["builder"], &[], &[]), "");
+    // A temporary folder of its own. Every deploy removes private folders that
+    // look unused for twenty minutes, and this one is made to look so: in the
+    // shared folder a test beside this one takes it away between the steps.
+    // Named from the system's folder, not from the project's own path: on
+    // Windows that one starts with `\\?\`, where `/..` names nothing.
+    let temp = std::env::temp_dir()
+        .join(p.0.file_name().unwrap())
+        .join("temp");
+    fs::create_dir(&temp).unwrap();
+    let place = temp.to_str().unwrap();
+    let vars = [("TMPDIR", place), ("TMP", place), ("TEMP", place)];
+    assert_eq!(p.deploy(&["builder"], &[], &vars), "");
     assert_eq!(p.log().len(), 2);
 }
 

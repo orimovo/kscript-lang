@@ -14,6 +14,7 @@ KSCRIPT_CATALOGUE_PUBLIC_KEY verifies that signature (dist.py and setup).
 """
 import argparse
 from hashlib import sha256
+import http.client
 import json
 import os
 import platform
@@ -76,14 +77,16 @@ def check_not_older(pin, previous):
 
 
 def download(tag, name, opener=urllib.request.urlopen):
-    """A lost connection gets two more tries. An answer from the server, or a file that is refused, gets none."""
-    for wait in (2, 5, None):
+    """A release file is fixed, so a lost connection, a server fault and a 404 get three more tries, each
+    after a longer pause: GitHub has answered 404 for a file that was there. Any other answer, or a file
+    that is refused, gets none. The last reason is the one raised."""
+    for wait in (2, 5, 15, None):
         try:
             return download_once(tag, name, opener)
         except urllib.error.HTTPError as error:
-            if error.code < 500 or wait is None:
+            if error.code < 500 and error.code != 404 or wait is None:
                 raise
-        except OSError:
+        except (OSError, http.client.HTTPException):
             if wait is None:
                 raise
         time.sleep(wait)
@@ -320,5 +323,5 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, http.client.HTTPException) as error:
         sys.exit(f"catalogue: {error}")
