@@ -74,7 +74,7 @@ class InstallSmoke(unittest.TestCase):
         # Setup keeps a signed index only when the CLI has a publisher key to
         # check it with. A build from source has none.
         if not prod and not self.invoke(self.cli, "--verify-libraries"):
-            expected -= {dist.INDEX.name, dist.SIGNATURE.name, dist.RIGHTS.name}
+            expected -= {dist.INDEX.name, dist.SIGNATURE.name, dist.RIGHTS.name, *dist.LISTS}
         self.assertEqual({p.name for p in self.bin.iterdir()}, {*expected, ".kscript-install"})
         with ZipFile(DIST / dist.archive_name(prod)) as bundle:
             for name in expected:
