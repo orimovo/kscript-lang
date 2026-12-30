@@ -1,5 +1,5 @@
 use super::*;
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey};
 
 /// A throwaway key. Never a release key.
 fn key() -> SigningKey {
@@ -44,11 +44,41 @@ fn signed(body: &[u8], files: &BTreeMap<String, String>) -> (Vec<u8>, String, u6
     (file, digest, size)
 }
 
+fn public(key: &SigningKey) -> String {
+    let bytes = key.verifying_key().to_bytes();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn publisher(claim: &Claim, signature: &[u8; 64]) -> bool {
-    let key: VerifyingKey = key().verifying_key();
-    let signature = Signature::from_bytes(signature);
-    key.verify_strict(claim.signed_text().as_bytes(), &signature)
-        .is_ok()
+    signed_by(Some(&public(&key())), claim, signature)
+}
+
+#[test]
+fn only_the_publishers_signature_of_these_values_vouches() {
+    let (file, digest, size) = signed(body().as_bytes(), &files());
+    let other = public(&SigningKey::from_bytes(&[8; 32]));
+    let mut wrong = file.clone();
+    wrong[19] = if wrong[19] == b'0' { b'1' } else { b'0' };
+    let right = public(&key());
+    let zero = "0".repeat(64);
+    for (file, key, holds) in [
+        (&file, Some(right.as_str()), true),
+        (&wrong, Some(right.as_str()), false),
+        (&file, Some(other.as_str()), false),
+        (&file, Some(zero.as_str()), false),
+        (&file, None, false),
+    ] {
+        let pin = Pin {
+            name: "kscript/probe",
+            version: "1.0.0",
+            digest: &digest,
+            size,
+        };
+        let opened = open(file, pin, &|claim, signature| {
+            signed_by(key, claim, signature)
+        });
+        assert_eq!(opened.is_ok(), holds, "{key:?}");
+    }
 }
 
 fn open_as(file: &[u8], digest: &str, size: u64, version: &str) -> Result<Files> {

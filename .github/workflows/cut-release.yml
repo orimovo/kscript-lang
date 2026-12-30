@@ -39,8 +39,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tags=$(gh release list --repo orimovo/kscript-libraries --exclude-drafts --limit 100 \
-            --json tagName --jq '.[].tagName')
+          # Every page: a release for each package version pushes catalogues far down.
+          tags=$(gh api --paginate "repos/orimovo/kscript-libraries/releases?per_page=100" \
+            --jq '.[] | select(.draft == false) | .tag_name | select(startswith("catalog/"))')
           before=$(cat catalogue.json)
           # shellcheck disable=SC2086
           python3 -B tools/catalogue.py release $tags

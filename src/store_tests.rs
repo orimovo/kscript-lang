@@ -119,3 +119,53 @@ fn a_store_that_others_can_write_to_is_read_and_not_written() {
     assert!(store.put(ENTRY, b"other").is_err());
     fs::set_permissions(&home.0, fs::Permissions::from_mode(0o700)).unwrap();
 }
+
+#[test]
+fn a_package_of_the_store_wants_the_publisher() {
+    use crate::package_file::{Claim, digest, encode, size};
+    use ed25519_dalek::{Signer, SigningKey};
+    use sha2::{Digest, Sha256};
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let public: String = key
+        .verifying_key()
+        .to_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let files = [(
+        "kscript.json".to_owned(),
+        r#"{"name":"kscript/probe","version":"1.0.0"}"#.to_owned(),
+    )]
+    .into();
+    let (digest, size) = (digest(&files), size(&files));
+    let body = encode("kscript/probe", "1.0.0", &files);
+    let pin = Pin {
+        name: "kscript/probe",
+        version: "1.0.0",
+        digest: &digest,
+        size,
+    };
+    let claim = Claim {
+        pin,
+        bytes: &format!("{:x}", Sha256::digest(&body)),
+    };
+    let signature: String = key
+        .sign(claim.signed_text().as_bytes())
+        .to_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let file = format!("kscript-package-v1 {signature}\n{body}");
+    let home = Folder::new();
+    let store = home.store();
+    assert!(store.package(pin, Some(&public)).unwrap().is_none());
+    let entry = Entry {
+        name: pin.name,
+        version: pin.version,
+        digest: pin.digest,
+    };
+    store.put(entry, file.as_bytes()).unwrap();
+    assert_eq!(store.package(pin, Some(&public)).unwrap().unwrap().0, files);
+    let failed = store.package(pin, None).unwrap_err();
+    assert_eq!(failed["reason"], "publisher");
+}
