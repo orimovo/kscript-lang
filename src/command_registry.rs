@@ -570,7 +570,7 @@ impl<'a> Registry<'a> {
                 for (alias, id) in &m.imports {
                     imports.insert(alias, relative(&graph[*id].path)?);
                 }
-                let pin = json!({"sha256":digest(&m.source),"manifest":m.pinned_manifest(),"imports":imports});
+                let pin = json!({"sha256":m.source.lock_digest(),"manifest":m.pinned_manifest(),"imports":imports});
                 if files
                     .insert(name, pin.clone())
                     .is_some_and(|prev| prev != pin)
