@@ -31,6 +31,9 @@ jobs:
       - name: Require the publisher key
         shell: bash
         run: '[[ "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]'
+      - name: TEMPORARY proof of what curl needs
+        if: runner.os == 'Windows'
+        run: python -B tools/temporary_proof.py
       - name: Build the developer tools
         run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
       - name: Fetch and verify the catalogue named by catalogue.json
