@@ -3379,7 +3379,9 @@ impl<'a> Graph<'a> {
             Rc::make_mut(manifest.as_mut().unwrap())["parts"] = json!(hashes);
         }
         // What the publisher says of these bytes, by their version and digest.
+        // Refused here in every build that has the lists; the rights are the host's.
         #[cfg(any(feature = "host", feature = "lsp"))]
+        #[cfg_attr(not(feature = "host"), allow(unused_variables))]
         let said = match path == package.entry {
             true => self.said(package, &source, &parts)?,
             false => None,
