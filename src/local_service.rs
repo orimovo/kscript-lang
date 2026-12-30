@@ -11,6 +11,7 @@ use std::{
     io::{self, ErrorKind, IsTerminal, Read, Write},
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
+    process::Stdio,
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -536,7 +537,37 @@ fn test_copy(bytes: &[u8]) -> Result<PathBuf> {
     let folder = folder.canonicalize().map_err(&fail)?;
     let path = folder.join(format!("kscript-services{}", env::consts::EXE_SUFFIX));
     fresh(&path, bytes, 0o700).map_err(&fail)?;
+    startable(&path)?;
     Ok(path)
+}
+
+/// Says so where the system will not start the copy, as from a folder that is
+/// mounted `noexec`: the tests would only say that a call failed. It is started
+/// without input and stopped at once. Any other failure shows at the first call.
+fn startable(path: &Path) -> Result<()> {
+    let mut command = std::process::Command::new(path);
+    command
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match command.spawn() {
+        Ok(mut child) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Ok(())
+        }
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            let name = if cfg!(windows) { "TEMP" } else { "TMPDIR" };
+            Err(refused(
+                "Cannot start kscript-services from the temporary folder",
+                format!(
+                    "Set {name} to a folder that programs may be started from, and run the tests again."
+                ),
+            ))
+        }
+        Err(_) => Ok(()),
+    }
 }
 
 /// The checked bytes of the program of this catalogue, or of a newer release
@@ -1070,6 +1101,22 @@ mod tests {
         // As the end of a command does, after a failure too.
         crate::runtime::remove_scratch();
         assert!(!folder.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_may_not_start_names_the_variable_to_set() {
+        // A file without the right to run is refused as `noexec` refuses one.
+        let path = env::temp_dir().join(format!("kscript-no-start-{}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        fresh(&path, b"the program", 0o600).unwrap();
+        let error = startable(&path).unwrap_err();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(error["code"], "KS_LOCAL_SERVICE");
+        assert!(
+            error["help"].as_str().unwrap().contains("TMPDIR"),
+            "{error}"
+        );
     }
 
     #[test]
