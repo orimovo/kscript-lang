@@ -63,8 +63,21 @@ fn tidy(home: &Path, key: &str, fetched: (u64, u64)) {
                 .is_some_and(|there| there.number == *number && !hidden(folder) && there.whole())
         });
     releases.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
+    // The one whose program a start takes stays too, however many releases
+    // came after it without one.
+    let runs = releases
+        .iter()
+        .map(|(_, folder)| folder.clone())
+        .find(|folder| {
+            holds_program(folder)
+                && held(folder, key).is_some_and(|release| {
+                    release.tested_with(env!("CARGO_PKG_VERSION")) == Ok(true)
+                })
+        });
     for (_, folder) in releases.into_iter().skip(2) {
-        let _ = fs::remove_dir_all(folder);
+        if runs.as_ref() != Some(&folder) {
+            let _ = fs::remove_dir_all(folder);
+        }
     }
     for (number, folder) in others {
         if number <= fetched {
@@ -83,6 +96,17 @@ fn tidy(home: &Path, key: &str, fetched: (u64, u64)) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
+}
+
+fn holds_program(folder: &Path) -> bool {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("kscript-services-")
+        })
 }
 
 fn hidden(folder: &Path) -> bool {

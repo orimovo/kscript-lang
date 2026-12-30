@@ -9,7 +9,6 @@ cargo test --features host,ide update
 
 ## Still to do
 
-* Replacing `kscript-services` from the newest release.
 * No test drives a released build against a release with the lists: there is none that `update` can be pointed at. The parts are tested with a throwaway key.
 
 ## Not run
