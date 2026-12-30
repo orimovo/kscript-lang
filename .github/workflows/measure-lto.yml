@@ -1,0 +1,33 @@
+# TEMPORARY: measures link-time optimisation of built runtimes. Removed before review.
+name: Measure LTO (temporary)
+on:
+  push:
+    branches: [feat/built-lto]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: linux-x64-gnu, os: ubuntu-24.04, target: ''}
+          - {name: linux-x64-musl, os: ubuntu-24.04, target: x86_64-unknown-linux-musl}
+          - {name: linux-arm64, os: ubuntu-24.04-arm, target: ''}
+          - {name: windows-x64, os: windows-2022, target: ''}
+          - {name: windows-arm64, os: windows-11-arm, target: ''}
+          - {name: macos-arm64, os: macos-15, target: ''}
+          - {name: macos-x64, os: macos-15-intel, target: ''}
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      KSCRIPT_FAST_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: matrix.target != ''
+        run: rustup target add ${{ matrix.target }}
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/measure_lto.py ${{ matrix.name }}

@@ -407,6 +407,11 @@ fn templates(
             // which reads them; an older one refuses it at the start.
             command.arg("-Clink-arg=-Wl,-z,pack-relative-relocs");
         }
+        // The crates of a runtime that Cargo built hold bitcode only, for one
+        // optimisation of the whole program.
+        if cargo {
+            command.arg("-Clto=fat");
+        }
         // A built program aborts on a panic too.
         command.args(discard);
         if matches!(name, "scalar" | "copy") {
