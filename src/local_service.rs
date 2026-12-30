@@ -225,17 +225,22 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
         return Err(production());
     }
     USED.store(true, Ordering::Relaxed);
-    let bytes = program()?;
+    let (bytes, fetched) = program()?;
     let folder = if args[0] == "test" {
         // Each test file gets data of its own, and nothing of the project's.
         args.insert(at, "--temp-data".into());
-        // A private copy of the checked bytes, as for a run, in a folder with
-        // no settings and no data of the project.
-        let folder = own_folder(&folder(args)?, "services-test")?;
-        folder.put(".gitignore", b"*\n", 0o600)?;
-        let service = format!("kscript-services{}", env::consts::EXE_SUFFIX);
-        folder.put(&service, &bytes, 0o700)?;
-        args[at + 2] = text(&folder.path.join(service))?;
+        // The installed program is the one beside kscript. A fetched one is
+        // never run from where it is kept: a private copy of the checked
+        // bytes, as for a run, in a folder with no settings and no data.
+        args[at + 2] = if fetched {
+            let folder = own_folder(&folder(args)?, "services-test")?;
+            folder.put(".gitignore", b"*\n", 0o600)?;
+            let service = format!("kscript-services{}", env::consts::EXE_SUFFIX);
+            folder.put(&service, &bytes, 0o700)?;
+            text(&folder.path.join(service))?
+        } else {
+            text(&beside()?)?
+        };
         return Ok(None);
     } else {
         folder(args)?
@@ -517,11 +522,12 @@ fn beside() -> Result<PathBuf> {
 
 /// The program that came with this catalogue, and never one from the project,
 /// from `PATH` or from the network.
-fn program() -> Result<Vec<u8>> {
-    if let Some(bytes) = fetched()? {
-        return Ok(bytes);
-    }
-    installed_program()
+/// The checked bytes, and whether they are those of a fetched release.
+fn program() -> Result<(Vec<u8>, bool)> {
+    Ok(match fetched()? {
+        Some(bytes) => (bytes, true),
+        None => (installed_program()?, false),
+    })
 }
 
 /// The program that `kscript update` added to a newer release than the
@@ -895,7 +901,7 @@ pub(crate) fn connect_hosts(args: &mut Vec<String>) -> Result<()> {
     }
     hosts.sort();
     hosts.dedup();
-    let bytes = program()?;
+    let (bytes, _) = program()?;
     let settings = json!({ "origins": hosts }).to_string();
     let name = format!("connect-{:x}", Sha256::digest(&settings));
     let folder = own_folder(&folder(&kept)?, &name[..20])?;

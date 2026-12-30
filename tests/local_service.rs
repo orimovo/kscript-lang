@@ -125,6 +125,15 @@ fn mode(path: &Path) -> u32 {
 
 const RUN: [&str; 2] = ["run", "main.kscript"];
 
+/// The tests of a library read every source file of the folder, so a folder
+/// named like one, `.kscript`, must not appear in it.
+#[test]
+fn a_test_run_with_the_installed_program_writes_nothing_into_the_project() {
+    let place = Place::new("test-writes");
+    place.run("app", &["test", "--service", "local"]);
+    assert!(!place.at("app/.kscript").exists());
+}
+
 #[test]
 fn a_project_gets_one_store_that_only_its_owner_can_open() {
     let place = Place::new("made");
