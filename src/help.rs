@@ -108,7 +108,8 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
   kscript update --force    Install the one in use again when none is newer
 
 A release is checked and installed in the same directory and profile. An older
-one is kept beside the installed one. A candidate ends with its final release."#
+one is kept beside the installed one. A candidate ends with its final release.
+The developer command then takes the newest signed libraries it can run."#
         }
         #[cfg(all(feature = "host", feature = "ide"))]
         "version" => {

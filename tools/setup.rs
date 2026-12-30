@@ -49,6 +49,9 @@ const SIGNATURE: &str = "kscript-registry-v1.sig";
 // developer profile reads it: production has no host support.
 const RIGHTS: &str = "kscript-rights-v1.json";
 const MARKER: &str = ".kscript-install";
+// Below the root: what `kscript update` fetched for each release.
+#[cfg(any(not(production), test))]
+const LIBRARIES: &str = "libraries";
 // Only a staged service replacement makes the installed service ours to remove.
 const OURS: &[&str] = &[
     MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, RIGHTS,
@@ -287,9 +290,9 @@ fn check_rollback(bin: &Path, verified: Option<&str>) -> Result<()> {
         Err(e) => return Err(e.into()),
     };
     let staged = match verified {
-        Some(tag) => Some(
-            catalogue_tag(&format!(r#""tag":"{tag}""#)).ok_or("Unexpected catalogue tag")?,
-        ),
+        Some(tag) => {
+            Some(catalogue_tag(&format!(r#""tag":"{tag}""#)).ok_or("Unexpected catalogue tag")?)
+        }
         None => None,
     };
     match (installed, staged) {
@@ -389,7 +392,11 @@ fn replace(bin: &Path, stage: &Path, ours: &[&str]) -> Result<()> {
         // check again what was actually moved.
         if let Err(error) = check_destination(&previous) {
             rename(&previous, bin).map_err(|e| {
-                format!("{error}. Restore {} to {} ({e}).", previous.display(), bin.display())
+                format!(
+                    "{error}. Restore {} to {} ({e}).",
+                    previous.display(),
+                    bin.display()
+                )
             })?;
             // Name the file where the user finds it again.
             check_destination(bin)?;
@@ -533,8 +540,14 @@ fn copy_asset(source: &Path, dest: &Path, limit: u64) -> Result<()> {
 fn write_catalogue(stage: &Path) -> Result<()> {
     #[cfg(signed_catalogue)]
     {
-        fs::write(stage.join(INDEX), include_bytes!(env!("KSCRIPT_RELEASE_INDEX")))?;
-        fs::write(stage.join(SIGNATURE), include_bytes!(env!("KSCRIPT_RELEASE_SIGNATURE")))?;
+        fs::write(
+            stage.join(INDEX),
+            include_bytes!(env!("KSCRIPT_RELEASE_INDEX")),
+        )?;
+        fs::write(
+            stage.join(SIGNATURE),
+            include_bytes!(env!("KSCRIPT_RELEASE_SIGNATURE")),
+        )?;
     }
     fs::write(
         stage.join(CATALOG),
@@ -545,7 +558,10 @@ fn write_catalogue(stage: &Path) -> Result<()> {
         include_bytes!(env!("KSCRIPT_IDE_VSIX")),
     )?;
     #[cfg(signed_rights)]
-    fs::write(stage.join(RIGHTS), include_bytes!(env!("KSCRIPT_RELEASE_RIGHTS")))?;
+    fs::write(
+        stage.join(RIGHTS),
+        include_bytes!(env!("KSCRIPT_RELEASE_RIGHTS")),
+    )?;
     Ok(())
 }
 
@@ -566,6 +582,121 @@ fn in_use(path: &Path) -> bool {
         std::thread::sleep(Duration::from_millis(100));
     }
     false
+}
+
+/// The library sets that `kscript update` fetched for the installed release,
+/// newest first, each newer than the catalogue that is staged: see
+/// `src/catalogue/sets.rs`. The staged CLI still has to accept one.
+#[cfg(not(production))]
+fn fetched_sets(root: &Path, stage: &Path) -> Vec<((u64, u64), PathBuf)> {
+    let text = |path: PathBuf| fs::read_to_string(path).ok();
+    let plain = |path: &Path, dir: bool| {
+        path.symlink_metadata()
+            .is_ok_and(|m| !linked(&m) && if dir { m.is_dir() } else { m.is_file() })
+    };
+    let Some(release) = text(root.join("bin").join(MARKER))
+        .map(|text| text.trim_end().to_owned())
+        .filter(|release| version::Version::parse(release).is_ok())
+    else {
+        return Vec::new();
+    };
+    let libraries = root.join(LIBRARIES);
+    let releases = libraries.join(release);
+    if !plain(&libraries, true) || !plain(&releases, true) {
+        return Vec::new();
+    }
+    let staged = text(stage.join(INDEX)).and_then(|index| catalogue_tag(&index));
+    let mut sets: Vec<_> = fs::read_dir(releases)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let index = dir.join(INDEX);
+            if !plain(&dir, true) || !plain(&index, false) {
+                return None;
+            }
+            let number = catalogue_tag(&text(index)?)?;
+            let named = entry.file_name();
+            (named.to_str()? == format!("{}.{}", number.0, number.1)).then_some((number, dir))
+        })
+        .filter(|(number, _)| staged.is_none_or(|staged| *number > staged))
+        .collect();
+    sets.sort_by_key(|set| std::cmp::Reverse(set.0));
+    sets
+}
+
+/// The catalogue files of a stage, and None for one that is not there.
+#[cfg(not(production))]
+const SET: [&str; 5] = [CATALOG, EXTENSION, INDEX, SIGNATURE, RIGHTS];
+
+#[cfg(not(production))]
+fn write_set(stage: &Path, files: &[(&str, Option<Vec<u8>>)]) -> Result<()> {
+    for (name, bytes) in files {
+        let path = stage.join(name);
+        match bytes {
+            Some(bytes) => fs::write(path, bytes)?,
+            None => match fs::remove_file(path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            },
+        }
+    }
+    Ok(())
+}
+
+/// Stages the newest fetched set that this release can run, so that a newer
+/// release or an installer never takes the catalogue back. Returns its folder.
+#[cfg(not(production))]
+fn carry_set(root: &Path, stage: &Path) -> Result<Option<PathBuf>> {
+    let sets = fetched_sets(root, stage);
+    if sets.is_empty() {
+        return Ok(None);
+    }
+    let read = |dir: &Path| -> Result<Vec<(&str, Option<Vec<u8>>)>> {
+        SET.iter()
+            .map(|name| {
+                let path = dir.join(name);
+                let meta = match path.symlink_metadata() {
+                    Ok(meta) => meta,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((*name, None)),
+                    Err(e) => return Err(e.into()),
+                };
+                if linked(&meta) || !meta.is_file() || meta.len() > 4 * 1024 * 1024 {
+                    return Err("Expected a bounded, regular library asset".into());
+                }
+                Ok((*name, Some(fs::read(path)?)))
+            })
+            .collect()
+    };
+    let own = read(stage)?;
+    for ((run, attempt), dir) in sets {
+        let tried = read(&dir).and_then(|files| {
+            let program = dir.join(SERVICES).symlink_metadata();
+            if !program.is_ok_and(|m| m.is_file() && !linked(&m)) {
+                return Err("it has no kscript-services".into());
+            }
+            write_set(stage, &files)?;
+            match verify(stage)? {
+                // A build from source checks no signature, and takes no set.
+                Some(_) => Ok(()),
+                None => Err("this setup checks no signature".into()),
+            }
+        });
+        match tried {
+            Ok(()) => {
+                println!("Keeping catalog/{run}.{attempt}, which kscript update fetched");
+                return Ok(Some(dir));
+            }
+            Err(error) => {
+                write_set(stage, &own)?;
+                println!(
+                    "Not keeping catalog/{run}.{attempt}, which kscript update fetched: this KScript cannot use it ({error})"
+                );
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// `kscript-services` comes from the bootstrap, which downloaded and verified
@@ -603,7 +734,9 @@ fn place_services(
         return Err("kscript-services is read-only. Make it writable, then run setup again. Nothing was changed.".into());
     }
     if kept() && !same && in_use(installed) {
-        return Err("Stop the running site first: kscript-services is in use. Nothing was changed.".into());
+        return Err(
+            "Stop the running site first: kscript-services is in use. Nothing was changed.".into(),
+        );
     }
     executable(&stage.join(SERVICES), &bytes)?;
     Ok(WITH_SERVICES)
@@ -709,10 +842,13 @@ fn install_over(
         write_catalogue(&stage)?;
         println!("Replaced the library catalogue: this publisher did not sign the installed one");
     }
+    // The services of a set go with its catalogue.
+    #[cfg(not(production))]
+    let fetched = carry_set(root, &stage)?.map(|dir| dir.join(SERVICES));
     #[cfg(not(production))]
     let ours = place_services(
         &stage,
-        env::var_os("KSCRIPT_SETUP_SERVICES").map(PathBuf::from),
+        fetched.or_else(|| env::var_os("KSCRIPT_SETUP_SERVICES").map(PathBuf::from)),
         &bin.join(SERVICES),
     )?;
     #[cfg(production)]
@@ -918,7 +1054,8 @@ mod tests {
     /// A CLI built from source has no publisher key, also beside a signed catalogue.
     fn checks_signatures(bin: &Path) -> bool {
         !PRODUCTION
-            && probe(bin, CLI, &["--verify-libraries"], "dev").is_ok_and(|tag| !tag.trim().is_empty())
+            && probe(bin, CLI, &["--verify-libraries"], "dev")
+                .is_ok_and(|tag| !tag.trim().is_empty())
     }
 
     #[test]
@@ -1305,10 +1442,47 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(not(production))]
+    #[test]
+    fn only_newer_sets_of_the_installed_release_are_carried_newest_first() -> Result<()> {
+        let root = Root::new();
+        let (bin, stage) = (root.0.join("bin"), root.0.join("stage"));
+        fs::create_dir(&bin)?;
+        fs::create_dir(&stage)?;
+        fs::write(bin.join(MARKER), "1.0.0\n")?;
+        let index = |dir: &Path, tag: &str| -> io::Result<()> {
+            fs::create_dir_all(dir)?;
+            fs::write(dir.join(INDEX), format!(r#"{{"tag":"catalog/{tag}"}}"#))
+        };
+        index(&stage, "10.1")?;
+        for (release, folder, tag) in [
+            ("1.0.0", "9.1", "9.1"),
+            ("1.0.0", "11.1", "11.1"),
+            ("1.0.0", "12.1", "12.1"),
+            // Its name says another release than its index does.
+            ("1.0.0", "14.1", "13.1"),
+            ("2.0.0", "30.1", "30.1"),
+        ] {
+            index(&root.0.join(LIBRARIES).join(release).join(folder), tag)?;
+        }
+        let found: Vec<_> = fetched_sets(&root.0, &stage)
+            .into_iter()
+            .map(|set| set.0)
+            .collect();
+        assert_eq!(found, [(12, 1), (11, 1)]);
+        fs::write(bin.join(MARKER), "../2.0.0\n")?;
+        assert!(fetched_sets(&root.0, &stage).is_empty());
+        Ok(())
+    }
+
     #[test]
     fn signed_catalogue_tags_never_move_backwards() -> Result<()> {
         let root = Root::new();
-        let index = |tag: &str| format!(r#"{{"schemaVersion":1,"registry":"r","channel":"stable","tag":"{tag}","sha256":{{}}}}"#);
+        let index = |tag: &str| {
+            format!(
+                r#"{{"schemaVersion":1,"registry":"r","channel":"stable","tag":"{tag}","sha256":{{}}}}"#
+            )
+        };
         assert_eq!(catalogue_tag(&index("catalog/45.1")), Some((45, 1)));
         for bad in ["catalog/045.1", "catalog/0.1", "catalog/4", "catalog/4.1x"] {
             assert_eq!(catalogue_tag(&index(bad)), None, "{bad}");

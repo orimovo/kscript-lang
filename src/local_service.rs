@@ -506,7 +506,8 @@ fn text(path: &Path) -> Result<String> {
 
 fn beside() -> Result<PathBuf> {
     let name = format!("kscript-services{}", env::consts::EXE_SUFFIX);
-    let path = env::current_exe().map(|exe| exe.with_file_name(name));
+    // The one of the same release as the catalogue: see `catalogue::sets`.
+    let path = catalogue::library_dir().map(|dir| dir.join(name));
     path.map_err(|_| diagnostic("KS_LOCAL_SERVICE", "Cannot find the folder of kscript"))
 }
 

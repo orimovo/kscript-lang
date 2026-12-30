@@ -870,6 +870,8 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 
 **Decided (29 December, the owner).** No pull request raises the pin on its own any more. [Cut release](../.github/workflows/cut-release.yml) pins the newest signed `catalog/*` release: it verifies the publisher's signature and the digests, writes the tag and SHA-256 into `catalogue.json` of the release commit, and locks `site/` again. The release run then runs the catalogue tests against that pin, and a failure stops the release. A release without a signature is passed over, one whose signature does not verify stops the cut, and the tag never goes down. A pull request that needs a newer catalogue raises the pin itself. The nightly compatibility run stays as an early warning.
 
+**An installed KScript takes newer libraries too.** [`kscript update`](install.md#update-the-libraries) fetches the newest signed release, of either channel, as Cut release picks it. The rules of the installer hold: the publisher's signature over the index before anything is used, each file by its digest in that index, never an older tag and never one below the rights minimum. It installs nothing that this compiler cannot run: a changed host adapter or a right that it does not know. ⚠️ The signed list names exact library versions, so a project on older copies loses the first-party rights until `kscript lib update`. Limit: nothing else checks that the newer `kscript-services` suits an older compiler. The release index has no date, so whoever controls the network or GitHub can withhold a release, or offer a signed one between yours and the newest, without being noticed.
+
 ### What is kept
 
 | Guarantee | How |

@@ -68,7 +68,7 @@ Run the command again after updating your library catalogue. An identical instal
 
 ## FlowIDE desktop
 
-Use the installer above without `--developer` or `-Developer`. The default developer profile includes the language server and `kscript-services`, the program behind `--service local`, from the same catalogue release as the libraries. ⚠️ `kscript update` and a setup program run by hand add none. On Windows an update or a direct setup without a new service keeps the existing executable and its permissions, even when the service is running. Run the installer again to get a new service. ⚠️ Stop a running site first: the installer refuses to replace a service that is in use, and changes nothing. The extra flag installs the extension in VS Code.
+Use the installer above without `--developer` or `-Developer`. The default developer profile includes the language server and `kscript-services`, the program behind `--service local`, from the same catalogue release as the libraries. ⚠️ [`kscript update`](#update-the-libraries) brings the `kscript-services` of the libraries it fetches. A setup program run by hand adds none. On Windows an update or a direct setup without a new service keeps the existing executable and its permissions, even when the service is running. Run the installer again to get a new service. ⚠️ Stop a running site first: the installer refuses to replace a service that is in use, and changes nothing. The extra flag installs the extension in VS Code.
 
 1. In FlowIDE, open **Extensions**. If the bundled KScript pack is active, disable it so only one extension handles KScript files.
 2. Choose **+ → From a file** and select `kscript-ide.vsix` from [the library releases](https://github.com/orimovo/kscript-libraries/releases). You can also use the copy in `~/.kscript/bin/` from a matching developer installation. On macOS press **Cmd+Shift+G** in the file chooser to enter that directory.
@@ -112,7 +112,33 @@ To install a candidate on a new computer, add `--rc` or `-Rc` to the installer. 
 
 A release without the command needs the online installer rerun once with your original profile and root. Use `kscript --version` to confirm the release: at a terminal it says when it is a candidate. Use `kscript ide install` to refresh the VS Code extension separately.
 
-On Linux the updater uses curl and sha256sum. On macOS it uses curl and shasum. Windows uses Windows PowerShell. The updater reads the releases that the online installer names on `main`, and checks each downloaded native setup against its release's SHA-256 manifest. It keeps the install location and profile and leaves project dependencies and locks alone. Updating a CLI does not update extensions already installed in an editor. To change profiles or select another library catalogue, rerun the installer with the desired options.
+On Linux the updater uses curl and sha256sum. On macOS it uses curl and shasum. Windows uses Windows PowerShell. The updater reads the releases that the online installer names on `main`, and checks each downloaded native setup against its release's SHA-256 manifest. It keeps the install location and profile and leaves project dependencies and locks alone. The developer CLI then [updates its libraries](#update-the-libraries). Updating a CLI does not update extensions already installed in an editor. To change profiles or select another library catalogue, rerun the installer with the desired options.
+
+### Update the libraries
+
+The developer `kscript update` also takes the newest signed `catalog/N.M` release of [kscript-libraries](https://github.com/orimovo/kscript-libraries/releases), of either channel, without a new KScript release. The catalogue, the rights list, the editor extension and `kscript-services` come from that one release.
+
+```text
+KScript 0.22.1 is current
+Libraries moved from catalog/1356.1 to catalog/1360.1.
+A project on older copies of the libraries needs kscript lib update before the library rights work again.
+```
+
+| Command | Libraries |
+| --- | --- |
+| `update`, `--force`, and `--rc` or `--stable` that end on the installed release | Updated. After a new CLI is installed, that CLI does this |
+| `update --check` | Only asked. Status 1 when there is a newer CLI or newer libraries, or the libraries could not be asked about |
+| `update X`, or another version in use by `version use` | Left as they are |
+| Production CLI, or a build from source | None to update: it has no catalogue or no publisher key |
+
+| Case | Result |
+| --- | --- |
+| The newest release needs a newer compiler | `Newer libraries (catalog/B) need a newer KScript.` Yours stay |
+| No network, too many requests to GitHub, or a release that does not verify | `Cannot check for newer libraries` with the reason, status 1. Yours stay |
+| `kscript-services` runs, on Windows | Refused before anything changes. Stop the site first. ⚠️ On Linux and macOS a running one keeps its old program until you start it again |
+| A file of the fetched libraries is damaged | A command names it and uses the set before it, or the installer's. `kscript update` fetches it again |
+
+The fetched files are in `libraries/VERSION/N.M` below the installation, one folder for each release, with the set before it. `bin` stays as the installer left it. ⚠️ A `--service` that names `bin/kscript-services` therefore stays on the installer's program; `--service local` takes the one of the libraries in use. Setup keeps fetched libraries that are newer than the ones it brings and that its `kscript` can run, and says which it keeps or drops. Uninstall removes them.
 
 ## Switching versions
 
@@ -223,6 +249,6 @@ The release bundles the library catalogue named in [catalogue.json](../catalogue
 
 The online bootstrap downloads `kscript-libraries-v1.json` and `kscript-ide.vsix` from the pinned library release and check the catalogue's SHA-256. Use `--libraries-tag catalog/NUMBER.ATTEMPT` or `-LibrariesTag catalog/NUMBER.ATTEMPT` with a tag from [library releases](https://github.com/orimovo/kscript-libraries/releases) to pin that channel separately. A compiler tag alone pins only the CLI. For a fully offline installation use the native setup file directly.
 
-Every download by the installers, `kscript update` and `kscript chrome` stays on HTTPS, through redirects too (checks [of the shell scripts](../tests/downloads.rs) and [on Windows](../tests/installer/powershell.py)). Both downloads must match the library release checksums. Every release after 0.16.0 also carries the publisher's signature of the catalogue, `kscript-registry-v1.json` and `kscript-registry-v1.sig`. The CLI refuses a catalogue without a valid one (`KS_CATALOG_SIGNATURE`). Releases up to 0.16.0 are unsigned and checked by SHA-256 only. Setup refuses a lower signed tag, or an unsigned catalogue over a signed one, so uninstall first to go back to 0.16.0 or earlier. Do the same when an update refuses a damaged index, or a higher tag that another key signed. `kscript update` keeps the installed catalogue when this publisher signed it. An unsigned one, as every release up to 0.16.0 left, is replaced by the catalogue in the new release. The signature covers the libraries and the editor extension, not the KScript program itself: that is checked by SHA-256. A CLI that you build from source has no publisher key and does not check the signature. The staged CLI verifies the editor digest, compiler-specific adapter hashes and protocol entry points. An incompatible release stops the upgrade. The developer installation reads its own files when needed. The production profile skips both downloads. Updating the installer leaves existing applications and their locks unchanged.
+Every download by the installers, `kscript update` and `kscript chrome` stays on HTTPS, through redirects too (checks [of the shell scripts](../tests/downloads.rs) and [on Windows](../tests/installer/powershell.py)). Both downloads must match the library release checksums. Every release after 0.16.0 also carries the publisher's signature of the catalogue, `kscript-registry-v1.json` and `kscript-registry-v1.sig`. The CLI refuses a catalogue without a valid one (`KS_CATALOG_SIGNATURE`). Releases up to 0.16.0 are unsigned and checked by SHA-256 only. Setup refuses a lower signed tag, or an unsigned catalogue over a signed one, so uninstall first to go back to 0.16.0 or earlier. Do the same when an update refuses a damaged index, or a higher tag that another key signed. Setup keeps the installed catalogue on an update when this publisher signed it, and [`kscript update`](#update-the-libraries) then looks for a newer one. An unsigned one, as every release up to 0.16.0 left, is replaced by the catalogue in the new release. The signature covers the libraries and the editor extension, not the KScript program itself: that is checked by SHA-256. A CLI that you build from source has no publisher key and does not check the signature. The staged CLI verifies the editor digest, compiler-specific adapter hashes and protocol entry points. An incompatible release stops the upgrade. The developer installation reads its own files when needed. The production profile skips both downloads. Updating the installer leaves existing applications and their locks unchanged.
 
 On Windows, a virus scanner can briefly hold a just-run executable. Setup retries a refused move for up to 10 seconds. A lock that stays fails the install, naming the directory or file.
