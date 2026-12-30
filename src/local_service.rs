@@ -11,12 +11,13 @@ use std::{
     io::{self, ErrorKind, IsTerminal, Read, Write},
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
+    process::Stdio,
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Takes the ports of the services that this command started.
@@ -231,13 +232,9 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
         args.insert(at, "--temp-data".into());
         // The installed program is the one beside kscript. A fetched one is
         // never run from where it is kept: a private copy of the checked
-        // bytes, as for a run, in a folder with no settings and no data.
+        // bytes, outside the project.
         args[at + 2] = if fetched {
-            let folder = own_folder(&folder(args)?, "services-test")?;
-            folder.put(".gitignore", b"*\n", 0o600)?;
-            let service = format!("kscript-services{}", env::consts::EXE_SUFFIX);
-            folder.put(&service, &bytes, 0o700)?;
-            text(&folder.path.join(service))?
+            text(&test_copy(&bytes)?)?
         } else {
             text(&beside()?)?
         };
@@ -520,9 +517,67 @@ fn beside() -> Result<PathBuf> {
     path.map_err(|_| diagnostic("KS_LOCAL_SERVICE", "Cannot find the folder of kscript"))
 }
 
-/// The program that came with this catalogue, and never one from the project,
-/// from `PATH` or from the network.
-/// The checked bytes, and whether they are those of a fetched release.
+/// A copy of a fetched program for the test files, in a new folder of its
+/// owner alone, with no settings and no data. It goes when the command ends.
+fn test_copy(bytes: &[u8]) -> Result<PathBuf> {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let folder = env::temp_dir().join(format!(
+        "kscript-services-test-{}-{:x}",
+        std::process::id(),
+        since.map_or(0, |since| since.as_nanos())
+    ));
+    let fail = io(&folder);
+    let builder = fs::DirBuilder::new();
+    // Elsewhere the temporary folder is already each person's own.
+    #[cfg(unix)]
+    let builder = {
+        let mut builder = builder;
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+    };
+    // Fails where something is there already, so it is nobody else's.
+    builder.create(&folder).map_err(&fail)?;
+    crate::runtime::scratch(folder.clone());
+    // `--service` takes a full path, and TMPDIR need not be one.
+    let folder = folder.canonicalize().map_err(&fail)?;
+    let path = folder.join(format!("kscript-services{}", env::consts::EXE_SUFFIX));
+    fresh(&path, bytes, 0o700).map_err(&fail)?;
+    startable(&path)?;
+    Ok(path)
+}
+
+/// Says so where the system will not start the copy, as from a folder that is
+/// mounted `noexec`: the tests would only say that a call failed. It is started
+/// without input and stopped at once. Any other failure shows at the first call.
+fn startable(path: &Path) -> Result<()> {
+    let mut command = std::process::Command::new(path);
+    command
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match command.spawn() {
+        Ok(mut child) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Ok(())
+        }
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            let name = if cfg!(windows) { "TEMP" } else { "TMPDIR" };
+            Err(refused(
+                "Cannot start kscript-services from the temporary folder",
+                format!(
+                    "Set {name} to a folder that programs may be started from, and run the tests again."
+                ),
+            ))
+        }
+        Err(_) => Ok(()),
+    }
+}
+
+/// The checked bytes of the program of this catalogue, or of a newer release
+/// that `kscript update` brought, and whether they are the latter. Never one
+/// from the project or from `PATH`, and nothing is downloaded here.
 fn program() -> Result<(Vec<u8>, bool)> {
     Ok(match fetched()? {
         Some(bytes) => (bytes, true),
@@ -1032,6 +1087,42 @@ fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fetched_program_is_tested_from_a_private_folder_that_goes() {
+        let copy = test_copy(b"the program").unwrap();
+        assert!(copy.is_absolute());
+        assert_eq!(fs::read(&copy).unwrap(), b"the program");
+        let folder = copy.parent().unwrap();
+        assert!(folder.starts_with(env::temp_dir().canonicalize().unwrap()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for path in [folder, &copy] {
+                let mode = fs::metadata(path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o700, "{}", path.display());
+            }
+        }
+        // As the end of a command does, after a failure too.
+        crate::runtime::remove_scratch();
+        assert!(!folder.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_may_not_start_names_the_variable_to_set() {
+        // A file without the right to run is refused as `noexec` refuses one.
+        let path = env::temp_dir().join(format!("kscript-no-start-{}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        fresh(&path, b"the program", 0o600).unwrap();
+        let error = startable(&path).unwrap_err();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(error["code"], "KS_LOCAL_SERVICE");
+        assert!(
+            error["help"].as_str().unwrap().contains("TMPDIR"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn serve_is_the_operator_only_of_a_database_it_made_or_started() {

@@ -18,6 +18,14 @@ impl Source {
     pub(crate) fn digest(&self) -> &str {
         self.digest.get_or_init(|| super::digest(&self.text))
     }
+
+    /// The digest a lock holds: see [`super::lock_text`].
+    pub(crate) fn lock_digest(&self) -> String {
+        match super::lock_text(&self.text) {
+            std::borrow::Cow::Borrowed(_) => super::digest(&self.text),
+            std::borrow::Cow::Owned(text) => super::digest(&text),
+        }
+    }
 }
 
 impl From<String> for Source {

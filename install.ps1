@@ -10,7 +10,7 @@ if ($PSBoundParameters.ContainsKey('LibrariesTag')) {
         throw 'Expected -LibrariesTag catalog/NUMBER.NUMBER'
     }
 }
-$version = '0.22.1'
+$version = '0.23.0'
 # The newest release candidate that no final release has ended, or nothing.
 $candidate = ''
 $release = $version
@@ -155,8 +155,8 @@ try {
         $libraries = 'https://github.com/orimovo/kscript-libraries/releases'
         # The catalogue that each release was tested with, the final one and then
         # the newest candidate. cut_release.py copies them from catalogue.json.
-        $pinnedTag = 'catalog/1356.1'
-        $pinnedSha256 = '8579157e0971eaae31e4544dfe2f6d8afb4cb6785cd467391e9fa6e85ad632e6'
+        $pinnedTag = 'catalog/1391.1'
+        $pinnedSha256 = 'ad7ae3e4a19329ad34c7a7e072dfd4a685a8e2a99fa35761bafdd8674e12e468'
         $candidateTag = 'catalog/1356.1'
         $candidateSha256 = '8579157e0971eaae31e4544dfe2f6d8afb4cb6785cd467391e9fa6e85ad632e6'
         if ($Rc -and $candidate) {
