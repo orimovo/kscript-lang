@@ -90,6 +90,16 @@ class Deployed(unittest.TestCase):
                        {"requestInstructions": {"page": 111}}, {"bodyOrder": 2.0}):
             self.assertEqual(len(self.failures(**change)), 1, change)
 
+    def test_a_figure_close_to_its_limit_is_warned_of_and_does_not_fail(self):
+        baseline = {"app": deployed.gated(self.result)}
+        for size, warned in ((104, False), (105, True), (110, True), (111, False)):
+            rows, failed = deployed.compare({"app": {**self.result, "bytes": size}}, baseline)
+            self.assertEqual(len(deployed.warnings(rows)), int(warned), size)
+            self.assertEqual(bool(failed), size > 110, size)
+        rows, _ = deployed.compare({"app": {**self.result, "bytes": 106}}, baseline)
+        self.assertEqual(deployed.warnings(rows),
+                         ["Warning: app bytes is +6.0% from its baseline; over +10% fails."])
+
     def test_the_body_counts_turn_rep_movsb_off_and_no_other_count_does(self):
         started = []
 
