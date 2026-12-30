@@ -6,7 +6,7 @@ These examples use the developer CLI. A project's entry is `main` in `kscript.js
 
 Git for Windows turns LF into CRLF unless a project says otherwise. A new project has `* text=auto eol=lf` in `.gitattributes`. A template keeps its own file and gets that line when it has not got it.
 
-A lock reads CRLF as LF, so a checkout with CRLF keeps its locks. A lone CR and any other difference still count. CRLF inside a string of several lines is therefore no drift either, though such a string then prints other bytes. Signed and pinned libraries stay exact: a copy in the project whose line ends Git changed is refused, and the message says how to get it back. A project made before this adds the line by hand.
+A lock reads CRLF as LF, so a checkout with CRLF keeps its locks. A lone CR and any other difference still count. CRLF inside a string of several lines is therefore no drift either, though such a string then prints other bytes. Signed and pinned libraries stay exact: a copy in the project whose line ends Git changed is refused, and the message says how to get it back. A project made before this adds the line by hand. `lib add`, `lib update` and `lib vendor` also write `-text` for the folders of the library copies they make, such as `libraries/** -text`, after any line that names every file, so Git leaves those bytes alone.
 
 ## Choose a project
 
