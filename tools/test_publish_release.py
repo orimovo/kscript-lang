@@ -282,6 +282,10 @@ class PublishReleaseTests(unittest.TestCase):
         (self.root / "calls").unlink()
         setup.write_bytes(b"x" * ((32 << 20) + 1))
         # Refused before anything reaches GitHub.
+        self.env.update(CANDIDATE="", BRANCH="")
+        # What the run before made in dist.
+        for made in ("SHA256SUMS", "kscript-ide.vsix"):
+            (self.root / "dist" / made).unlink()
         result = subprocess.run(["bash", TOOLS / "publish_release.sh"], env=self.env, cwd=self.root,
                                 text=True, capture_output=True, timeout=15)
         self.assertNotEqual(result.returncode, 0)
