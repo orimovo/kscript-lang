@@ -2320,27 +2320,17 @@ fn misfit(problem: words::Problem) -> Value {
 }
 
 /// Whether the command may download a library that is not on the computer.
-/// What reads a project for an editor or an assistant does not, and `lib get`
-/// says so itself.
+/// Only those named here may: what reads a project for an editor or an
+/// assistant, or only shows it, does not.
 #[cfg(all(feature = "host", feature = "ide"))]
 fn downloads(args: &[String]) -> bool {
     let first = args.first().map_or("", String::as_str);
-    let reads = [
-        "lsp",
-        "mcp",
-        "debug",
-        "complete",
-        "agents",
-        "docs",
-        "fmt",
-        "kscript/fmt",
+    let may = [
+        "run", "serve", "check", "build", "test", "deploy", "lock", "tree", "env", "worker",
+        "schedule",
     ];
-    // Of the other `lib` commands only these fetch a library.
-    let reads_only = first == "lib"
-        && args
-            .get(1)
-            .is_none_or(|verb| verb != "get" && verb != "vendor");
-    !reads.contains(&first) && !reads_only
+    let fetches = |verb: &String| verb == "get" || verb == "vendor";
+    may.contains(&first) || first == "lib" && args.get(1).is_some_and(fetches)
 }
 
 /// `--jobs now` runs jobs in the program that dispatches them, which only a

@@ -70,7 +70,7 @@ pub(crate) fn allow(fetch: bool) {
 fn downloader() -> Option<&'static Get> {
     #[cfg(test)]
     if let Some(get) = test_trust::GET.get() {
-        return Some(get);
+        return (!test_trust::OFFLINE.get()).then_some(get);
     }
     if !FETCH.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
@@ -94,6 +94,8 @@ pub(super) mod test_trust {
         /// What a test serves in the place of the network.
         pub static GET: std::cell::Cell<Option<&'static super::Get>> =
             const { std::cell::Cell::new(None) };
+        /// A test run with `--offline`.
+        pub static OFFLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub static TRUST: RefCell<Option<(String, PathBuf)>> = const { RefCell::new(None) };
     }
 }
@@ -298,11 +300,17 @@ impl Line<'_> {
         let Some(file) = self.trust.store.read(self.entry()) else {
             return Ok(None);
         };
-        let good = self.opened(&file).map_err(|mut e| {
-            e["package"] = json!(self.id);
-            e["file"] = json!(self.trust.store.path(self.entry()).to_string_lossy());
-            e
-        })?;
+        let good = match self.opened(&file) {
+            Ok(good) => good,
+            // A damaged one is fetched again, where the command may, and the
+            // store then moves it aside.
+            Err(_) if downloader().is_some() => return Ok(None),
+            Err(mut e) => {
+                e["package"] = json!(self.id);
+                e["file"] = json!(self.trust.store.path(self.entry()).to_string_lossy());
+                return Err(e);
+            }
+        };
         self.copy(&base, held.as_ref().map(|(_, files)| files), &file, &good);
         Ok(Some(good))
     }
@@ -319,15 +327,16 @@ impl Line<'_> {
     }
 
     /// The published file, checked, then kept in the store and the project.
-    /// None when it did not arrive; other bytes are an error.
-    fn fetched(&self, get: &Get) -> Result<Option<Texts>> {
+    /// Why it did not arrive, when it did not; other bytes are an error.
+    fn fetched(&self, get: &Get) -> Result<std::result::Result<Texts, Value>> {
         let url = format!(
             "{BASE}/{}/{}/package.kspkg",
             self.id.replace('/', "-"),
             self.pin.version
         );
-        let Ok(file) = get(&url, package_file::FILE_LIMIT as u64) else {
-            return Ok(None);
+        let file = match get(&url, package_file::FILE_LIMIT as u64) {
+            Ok(file) => file,
+            Err(why) => return Ok(Err(why)),
         };
         let good = self.opened(&file).map_err(|mut e| {
             e["package"] = json!(self.id);
@@ -340,7 +349,25 @@ impl Line<'_> {
         let base = self.base()?;
         let held = rebuilt(&base, self.id, self.pin);
         self.copy(&base, held.as_ref().map(|(_, files)| files), &file, &good);
-        Ok(Some(good))
+        Ok(Ok(good))
+    }
+}
+
+/// How long the downloads of one command may take before no other starts.
+const ALL_DOWNLOADS: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Asks for the newest signed lists, where this command may use the network.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(super) fn refresh_lists() {
+    let Some(get) = downloader() else {
+        return;
+    };
+    #[cfg(test)]
+    if let Some((key, home)) = test_trust::TRUST.with_borrow(Clone::clone) {
+        return crate::listed::refresh(&key, &home, get);
+    }
+    if let (Some(key), Ok(home)) = (crate::catalogue::PUBLISHER, crate::global_root()) {
+        crate::listed::refresh(key, &home, get);
     }
 }
 
@@ -349,6 +376,10 @@ impl Line<'_> {
 /// command may. One error names all that are not there.
 pub(super) fn open(root: &Path, lines: &[(&str, &Stored)]) -> Result<BTreeMap<PathBuf, String>> {
     let trust = trust()?;
+    // Said before anything is downloaded: without it none of them would load.
+    if !lines.is_empty() && !crate::listed::published()?.is_some_and(|p| p.withdrawals) {
+        return Err(crate::listed::no_list());
+    }
     let lines = lines.iter().map(|&(id, pin)| Line {
         root,
         id,
@@ -364,6 +395,7 @@ pub(super) fn open(root: &Path, lines: &[(&str, &Stored)]) -> Result<BTreeMap<Pa
         }
     }
     let mut gone = vec![];
+    let mut why = None;
     let get = downloader().filter(|_| !away.is_empty());
     if let Some(get) = get {
         let what = if away.len() == 1 {
@@ -372,10 +404,21 @@ pub(super) fn open(root: &Path, lines: &[(&str, &Stored)]) -> Result<BTreeMap<Pa
             "libraries"
         };
         eprintln!("kscript: downloading {} {what}", away.len());
+        let until = std::time::Instant::now() + ALL_DOWNLOADS;
+        let mut stop = false;
         for line in away {
+            if stop || std::time::Instant::now() > until {
+                gone.push(line.id);
+                continue;
+            }
             match line.fetched(get)? {
-                Some(files) => found.push((line, files)),
-                None => gone.push(line.id),
+                Ok(files) => found.push((line, files)),
+                Err(e) => {
+                    // The network would fail for each of the others too.
+                    stop = e["network"] == true;
+                    why = e["message"].as_str().map(str::to_owned);
+                    gone.push(line.id);
+                }
             }
         }
     } else {
@@ -387,7 +430,12 @@ pub(super) fn open(root: &Path, lines: &[(&str, &Stored)]) -> Result<BTreeMap<Pa
             "Libraries of this project are not on this computer",
         );
         e["packages"] = json!(gone);
-        e["help"] = json!("Run, with a network: kscript lib get");
+        let mut help = "Run, with a network: kscript lib get".to_owned();
+        if let Some(why) = why {
+            help = format!("{help}. The download failed: {why}");
+            e["download"] = json!(why);
+        }
+        e["help"] = json!(help);
         return Err(e);
     }
     let mut texts = BTreeMap::new();

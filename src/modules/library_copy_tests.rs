@@ -794,7 +794,10 @@ const ADDRESS: &str = "https://github.com/orimovo/kscript-libraries/releases/dow
 
 fn network(url: &str, limit: u64) -> Result<Vec<u8>> {
     ASKED.set(ASKED.get() + 1);
-    assert_eq!(limit, 8 * 1024 * 1024);
+    // The signed lists are asked for too, and have limits of their own.
+    if url == ADDRESS {
+        assert_eq!(limit, 8 * 1024 * 1024);
+    }
     SERVED.with_borrow(|served| {
         let found = served.iter().find(|(at, _)| at == url);
         let found = found.map(|(_, bytes)| bytes.clone());
@@ -885,7 +888,8 @@ fn lib_get_fetches_every_line_and_locked_changes_no_file() {
         fs::read_to_string(world.app("kscript.json")).unwrap(),
         manifest
     );
-    assert_eq!(ASKED.get(), 1);
+    // The package once, and the signed lists at each `lib get`.
+    assert_eq!(ASKED.get(), 3);
 }
 
 #[cfg(feature = "lsp")]
@@ -894,7 +898,8 @@ fn the_editor_takes_a_library_that_arrives_while_a_file_is_open() {
     let world = World::new();
     let workspace = crate::lsp::Workspace::load(&[world.0.join("app")]).unwrap();
     let mut editor = crate::lsp::driven(workspace);
-    let uri = |path: PathBuf| format!("file://{}", path.display());
+    // As the editor writes it, also for a Windows path.
+    let uri = |path: PathBuf| crate::lsp::file_uri(&path).unwrap();
     let mut send = |method: &str, params: Value| {
         let mut message = json!({"jsonrpc":"2.0","method":method,"params":params});
         if method == "initialize" {
@@ -1065,4 +1070,97 @@ mod vendoring {
         );
         world.load().unwrap();
     }
+}
+
+#[test]
+fn offline_asks_the_network_for_nothing() {
+    let world = World::new();
+    serve(Some(package(&files("made"))));
+    test_trust::OFFLINE.set(true);
+    #[cfg(all(feature = "host", feature = "ide"))]
+    fetch_libraries(&world.0.join("app"), &[], true).unwrap_err();
+    assert_eq!(world.load().unwrap_err()["code"], "KS_LIBRARY_MISSING");
+    assert_eq!(ASKED.get(), 0);
+    test_trust::OFFLINE.set(false);
+}
+
+#[test]
+fn a_silent_network_is_asked_once_and_says_why() {
+    let world = World::new();
+    let pin = json!({"version":"1.0.0","digest":digest(&files("made")),"size":1});
+    let manifest = json!({"schemaVersion":1,"dependencies":{
+        "kscript/other":{"pin":pin},"kscript/probe":{"pin":pin}}});
+    fs::write(world.app("kscript.json"), manifest.to_string()).unwrap();
+    fn silent(_: &str, _: u64) -> Result<Vec<u8>> {
+        ASKED.set(ASKED.get() + 1);
+        let mut e = error("KS_DOWNLOAD", "The download took too long");
+        e["network"] = json!(true);
+        Err(e)
+    }
+    ASKED.set(0);
+    test_trust::GET.set(Some(&silent));
+    let failed = world.load().unwrap_err();
+    assert_eq!(ASKED.get(), 1);
+    assert_eq!(
+        failed["packages"],
+        json!(["kscript/other", "kscript/probe"])
+    );
+    assert_eq!(failed["download"], "The download took too long");
+}
+
+#[test]
+fn a_damaged_file_of_the_store_is_fetched_again() {
+    let world = World::new();
+    world.keep(&files("made"));
+    let store = Store::at(None, &world.0.join("home")).unwrap();
+    let entry = Entry {
+        name: "kscript/probe",
+        version: "1.0.0",
+        digest: &digest(&files("made")),
+    };
+    fs::write(store.path(entry), "damaged").unwrap();
+    serve(Some(package(&files("made"))));
+    world.load().unwrap();
+    assert_eq!(ASKED.get(), 1);
+    fs::remove_dir_all(world.app(".kscript")).unwrap();
+    world.load().unwrap();
+    assert_eq!(ASKED.get(), 1);
+}
+
+#[test]
+fn without_a_list_nothing_is_downloaded_first() {
+    let world = World::new();
+    serve(Some(package(&files("made"))));
+    crate::listed::TESTED.set(Some(Box::leak(Box::new(crate::listed::Published {
+        lists: crate::listed::Lists::default(),
+        by_version: false,
+        withdrawals: false,
+        packages: crate::listed::Packages::new(Box::new(|| Value::Null)),
+    }))));
+    let failed = world.load().unwrap_err();
+    assert_eq!(failed["code"], "KS_CATALOG", "{failed}");
+    assert_eq!(failed["help"], "Run, with a network: kscript lib get");
+    assert_eq!(ASKED.get(), 0);
+}
+
+#[test]
+fn a_library_without_a_path_has_its_version_in_lib_list_and_tree_why() {
+    let world = World::new();
+    world.keep(&files("made"));
+    let modules = load(&world.app("main.kscript"), true).unwrap();
+    lock_auto(&modules, false).unwrap();
+    let why = crate::modules::locks::why(&modules, "kscript/probe").unwrap();
+    assert_eq!(why["version"], "1.0.0", "{why}");
+    let listed = crate::modules::lib_list(&world.0.join("app"), false).unwrap();
+    assert_eq!(listed["libraries"][0]["version"], "1.0.0", "{listed}");
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn lib_get_locked_refuses_a_withdrawn_version() {
+    let world = World::new();
+    world.keep(&files("made"));
+    publish(json!({}), gone(&files("made")));
+    let failed = fetch_libraries(&world.0.join("app"), &[], true).unwrap_err();
+    assert_eq!(failed["code"], "KS_LIBRARY_WITHDRAWN", "{failed}");
 }
