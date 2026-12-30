@@ -1,5 +1,7 @@
+import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -16,10 +18,10 @@ class Watch(unittest.TestCase):
         script = textwrap.dedent((WORKFLOWS / "catalogue-watch.yml").read_text(encoding="utf-8").split("run: |\n")[1])
         stub = f"""gh() {{
           case "$1 $2" in
+            "api --paginate") echo catalog/2.1 ;;
             "api "*) echo "{ended}" ;;
             "run list") printf '%s\\n' {" ".join(f"'Catalogue compatibility results for {run}'" for run in handled)} ;;
             "workflow run") echo "$3 ${{@: -1}}" >> started ;;
-            "release list") echo catalog/2.1 ;;
             "release view") echo 2026-01-01T00:00:00Z ;;
           esac
         }}
@@ -36,6 +38,22 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.step("42", [41, 420]), results)
         self.assertEqual(self.step("42", [42]), [])
         self.assertEqual(self.step("", []), [])
+
+    def test_catalogues_are_found_among_any_number_of_other_releases(self):
+        for name in ("cut-release.yml", "compatibility.yml", "catalogue-watch.yml"):
+            with self.subTest(name):
+                text = (WORKFLOWS / name).read_text(encoding="utf-8")
+                self.assertNotIn("release list --repo orimovo/kscript-libraries", text)
+                lines = text.split('gh api --paginate "repos/orimovo/kscript-libraries/releases?per_page=100"')
+                self.assertEqual(len(lines), 2)
+                query = re.search(r"--jq '([^']+)'", lines[1])[1]
+                releases = [dict(tag_name=f"pkg/kscript-http/0.{n}.0", draft=False) for n in range(150)]
+                releases += [dict(tag_name="catalog/3.1", draft=True), dict(tag_name="catalog/2.1", draft=False),
+                             dict(tag_name="v1.0.0", draft=False)]
+                if shutil.which("jq"):
+                    found = subprocess.run(["jq", "-r", query], input=json.dumps(releases), capture_output=True,
+                                           text=True, check=True, timeout=30).stdout.split()
+                    self.assertEqual(found, ["catalog/2.1"])
 
     def test_only_a_finished_run_of_compatibility_on_main_is_taken(self):
         published = (WORKFLOWS / "compatibility-publish.yml").read_text(encoding="utf-8")
