@@ -261,8 +261,11 @@ class CatalogueTest(unittest.TestCase):
             c.write_pin(TAG, "a" * 64, path)
             self.assertEqual(c.load_pin(path)["tag"], TAG)
 
-    def test_only_a_lost_connection_or_a_server_fault_is_tried_again(self):
+    def test_only_a_lost_connection_a_server_fault_or_a_404_is_tried_again(self):
+        waits = []
+
         def tries(*answers):
+            waits.clear()
             left = list(answers)
 
             def opener(*_a, **_k):
@@ -270,10 +273,10 @@ class CatalogueTest(unittest.TestCase):
                 if isinstance(answer, Exception):
                     raise answer
                 return answer
-            with mock.patch.object(c.time, "sleep"):
+            with mock.patch.object(c.time, "sleep", waits.append):
                 try:
                     got = c.download(TAG, c.CATALOG, opener)
-                except (OSError, ValueError) as error:
+                except (OSError, ValueError, c.http.client.HTTPException) as error:
                     got = type(error)
             return got, len(answers) - len(left)
 
@@ -281,8 +284,11 @@ class CatalogueTest(unittest.TestCase):
             return c.urllib.error.HTTPError("https://github.com/x", code, "", {}, None)
         lost, good = ConnectionResetError(), Response(b"x")
         self.assertEqual(tries(lost, status(502), good), (b"x", 3))
-        self.assertEqual(tries(lost, lost, lost, good), (ConnectionResetError, 3))
-        self.assertEqual(tries(status(404), good), (c.urllib.error.HTTPError, 1))
+        self.assertEqual(tries(lost, c.http.client.IncompleteRead(b""), status(404), good), (b"x", 4))
+        self.assertEqual(waits, [2, 5, 15])
+        self.assertEqual(tries(lost, lost, lost, lost, good), (ConnectionResetError, 4))
+        self.assertEqual(tries(*[status(404)] * 4, good), (c.urllib.error.HTTPError, 4))
+        self.assertEqual(tries(status(403), good), (c.urllib.error.HTTPError, 1))
         self.assertEqual(tries(Response(b"x", "http://evil"), good), (ValueError, 1))
 
     def test_fetch_refuses_redirects_off_https_and_oversized_files(self):
