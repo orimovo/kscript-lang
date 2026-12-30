@@ -181,13 +181,20 @@ def with_service(computer, project):
          f"{project.name}: its {reply['passed']} tests pass with the local service", json.dumps(reply)[:2000])
 
 
+def started(computer, project):
+    """Which service program a start with the local service runs. It is kept in the
+    project for that, unlike the one of `kscript test`."""
+    computer.kscript("db", "migrate", "--service", "local", cwd=project)
+    return sha256(project / ".kscript/services" / dist.SERVICES)
+
+
 def update(computer, project):
     print("\n== C: kscript update from the catalogue of the installer", flush=True)
     computer.kscript("make", "app", "shop", "--api")
     shop = computer.home / "shop"
-    copy = shop / ".kscript/services-test" / dist.SERVICES
     with_service(computer, shop)
-    hold(not copy.exists(), "before the update the service is the one beside kscript")
+    beside = sha256(computer.bin / dist.SERVICES)
+    hold(started(computer, shop) == beside, "before the update a start runs the service beside kscript")
 
     installed = json.loads((computer.bin / dist.INDEX.name).read_bytes())["tag"]
     binaries = digests(computer.bin)
@@ -216,7 +223,8 @@ def update(computer, project):
     ran(computer, project)
 
     with_service(computer, shop)
-    hold(copy.is_file() and sha256(copy) == listed, "that start ran a private copy of the fetched service program")
+    hold(listed != beside and started(computer, shop) == listed,
+         "after the update a start runs a private copy of the fetched service program")
 
 
 def uninstall(computer):
