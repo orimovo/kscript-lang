@@ -238,6 +238,8 @@ Examples
   kscript lib repo add|remove URL [--global]
   kscript lib repo list [--global]
   kscript lib get [--global] [--omit=LABEL,...] [--locked] [--offline]
+  kscript lib vendor [PACKAGE...]
+  kscript lib vendor --undo [PACKAGE...] [--discard-changes]
 
   A package from git is URL[@VERSION], URL#NAME[@VERSION] for one of several
   in a repository, or owner/name[@VERSION] once its repository is listed with
@@ -262,6 +264,9 @@ Examples
             library of a line without "path" that this computer lacks, of
             the tests too. --locked changes no file, --offline forbids the
             network, as on run, check, build and test
+  vendor    Keep libraries of lines without "path" in libraries/, to commit
+            them. --undo moves one back when the publisher has exactly its
+            files, and leaves a changed copy unless --discard-changes
 
 Examples
   kscript lib add kscript/html

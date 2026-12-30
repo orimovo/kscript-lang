@@ -44,6 +44,16 @@ mod global;
 mod install;
 #[path = "lib_update.rs"]
 mod update;
+#[cfg(feature = "host")]
+#[path = "lib_vendor.rs"]
+mod vendor;
+#[cfg(feature = "host")]
+pub(crate) use vendor::{undo, vendor};
+
+/// Whether a copy in the project holds exactly what its line pins.
+pub(super) fn as_pinned(place: &Path, pin: &Value) -> bool {
+    change::exact(place, pin)
+}
 pub(crate) use global::update_global;
 pub(crate) use install::{remove, why};
 pub(crate) use update::update;

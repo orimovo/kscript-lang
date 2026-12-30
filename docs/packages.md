@@ -232,7 +232,7 @@ The package gets no right: read the code, then write the rights beside the line 
 
 ## Libraries without a path
 
-**In progress.** Agreed 30 December 2026. No command writes such a line yet, and no release publishes packages yet.
+**In progress.** Agreed 30 December 2026. Only `lib vendor --undo` writes such a line, and no release publishes packages yet.
 
 A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", "digest": "k1:…", "size": 512}`.
 
@@ -276,6 +276,20 @@ RUN kscript lib get --locked
 COPY . .
 RUN kscript build main.kscript --out app --locked
 ```
+
+### Keep a library in the project
+
+`kscript lib vendor [PACKAGE...]` writes libraries of lines without `path` into `libraries/`, as `lib add` writes one, to commit with the project. Without names it moves every one. One project may have both kinds. A production build needs every library in the project.
+
+| Command | Does |
+| --- | --- |
+| `lib vendor` | Writes the checked files, gives the line its `path` and pin, keeps the rest of the line, and renews the locks. Adds `libraries/** -text` to `.gitattributes`, so that git changes no line end |
+| `lib vendor --undo [PACKAGE...]` | Takes a library out of `libraries/` again. Only a first-party version whose files the publisher has a package of, which is on the computer afterwards |
+| A folder of your own | Never written over: `KS_PACKAGE_CONFLICT` |
+| A changed copy | `--undo` changes nothing and names the files. The line pins the code as one, so each code file is named where one changed. `--discard-changes` with `--undo` throws them away and keeps the version of the line |
+| `lib list` | `where` is `project` or `downloaded`, and `changed` says whether a copy in the project differs from its pin |
+
+The reply names what moved, what stays where it was, and the locks.
 
 ## Settings of a desktop app
 

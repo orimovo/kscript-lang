@@ -934,3 +934,135 @@ fn the_editor_takes_a_library_that_arrives_while_a_file_is_open() {
         "{arrived:?}"
     );
 }
+
+#[cfg(all(feature = "host", feature = "ide"))]
+mod vendoring {
+    use super::*;
+    use crate::modules::commands::{undo, vendor};
+
+    const COPY: &str = "libraries/kscript-probe";
+
+    fn json_of(world: &World, file: &str) -> Value {
+        serde_json::from_str(&fs::read_to_string(world.app(file)).unwrap()).unwrap()
+    }
+
+    /// A project whose one library was moved into it.
+    fn moved() -> World {
+        let world = World::new();
+        world.keep(&files("made"));
+        let reply = vendor(&world.0.join("app"), &[]).unwrap();
+        assert_eq!(reply["vendored"], json!(["kscript/probe"]));
+        assert_eq!(reply["downloaded"], json!([]));
+        world
+    }
+
+    #[test]
+    fn a_library_moves_into_the_project_and_back() {
+        let world = World::new();
+        world.keep(&files("made"));
+        let app = world.0.join("app");
+        let before = json_of(&world, "kscript.json");
+        world.load().unwrap();
+        fs::write(world.app(".gitattributes"), "*.png binary").unwrap();
+
+        vendor(&app, &["kscript/probe".into()]).unwrap();
+        let line = &json_of(&world, "kscript.json")["dependencies"]["kscript/probe"];
+        assert_eq!(line["path"], COPY);
+        assert!(line["pin"]["sourceSha256"].is_string(), "{line}");
+        assert_eq!(
+            fs::read_to_string(world.app(".gitattributes")).unwrap(),
+            "*.png binary\nlibraries/** -text\n"
+        );
+        // It needs neither the store nor the network.
+        fs::remove_dir_all(world.0.join("home")).unwrap();
+        fs::remove_dir_all(world.app(".kscript")).unwrap();
+        world.load().unwrap();
+        let listed = lib_list(&app, false).unwrap();
+        assert_eq!(listed["libraries"][0]["where"], "project", "{listed}");
+        assert_eq!(listed["libraries"][0]["changed"], false);
+        // Once more changes nothing.
+        assert_eq!(vendor(&app, &[]).unwrap()["vendored"], json!([]));
+
+        serve(Some(package(&files("made"))));
+        let reply = undo(&app, &[], false).unwrap();
+        assert_eq!(reply["downloaded"], json!(["kscript/probe"]));
+        assert_eq!(json_of(&world, "kscript.json"), before);
+        assert!(!world.app(COPY).exists());
+        world.load().unwrap();
+        let listed = lib_list(&app, false).unwrap();
+        assert_eq!(listed["libraries"][0]["where"], "downloaded", "{listed}");
+        assert_eq!(listed["libraries"][0]["version"], "1.0.0");
+    }
+
+    #[test]
+    fn a_folder_of_your_own_is_not_written_over() {
+        let world = World::new();
+        world.keep(&files("made"));
+        let manifest = fs::read_to_string(world.app("kscript.json")).unwrap();
+        let own = world.app(COPY).join("notes.txt");
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, "mine").unwrap();
+        let failed = vendor(&world.0.join("app"), &[]).unwrap_err();
+        assert_eq!(failed["code"], "KS_PACKAGE_CONFLICT", "{failed}");
+        assert_eq!(fs::read_to_string(own).unwrap(), "mine");
+        assert_eq!(
+            fs::read_to_string(world.app("kscript.json")).unwrap(),
+            manifest
+        );
+        assert!(!world.app(".gitattributes").exists());
+    }
+
+    #[test]
+    fn a_changed_copy_stays_until_it_is_thrown_away_by_name() {
+        let world = moved();
+        let app = world.0.join("app");
+        let entry = world.app(COPY).join("src/index.kscript");
+        fs::write(&entry, "export fn made(): string => \"mine\"\n").unwrap();
+        fs::write(world.app(COPY).join("notes.txt"), "mine").unwrap();
+        let manifest = fs::read_to_string(world.app("kscript.json")).unwrap();
+        let failed = undo(&app, &[], false).unwrap_err();
+        assert_eq!(failed["code"], "KS_PACKAGE_CONFLICT", "{failed}");
+        assert_eq!(
+            failed["changed"][0]["files"],
+            // One hash pins all the code together, so each file of it is named.
+            json!(["notes.txt", "src/index.kscript", "src/more.kscript"]),
+        );
+        assert!(entry.exists());
+        assert_eq!(
+            fs::read_to_string(world.app("kscript.json")).unwrap(),
+            manifest
+        );
+
+        // The signed list says which bytes the version has.
+        let made = files("made");
+        let listed = json!({"packages":{"kscript/probe":{"1.0.0":
+            {"digest":digest(&made),"size":size(&made),"file":"x"}}}});
+        crate::listed::TESTED.set(Some(Box::leak(Box::new(crate::listed::Published {
+            lists: crate::listed::Lists::default(),
+            by_version: false,
+            withdrawals: true,
+            packages: crate::listed::Packages::new(Box::new(move || listed)),
+        }))));
+        undo(&app, &["kscript/probe".into()], true).unwrap();
+        assert!(!world.app(COPY).exists());
+        world.load().unwrap();
+    }
+
+    #[test]
+    fn a_version_that_was_never_published_stays_in_the_project() {
+        let world = moved();
+        // No store, no copy and nothing to download: nobody has these bytes.
+        fs::remove_dir_all(world.0.join("home")).unwrap();
+        fs::remove_dir_all(world.app(".kscript")).unwrap();
+        serve(None);
+        let manifest = fs::read_to_string(world.app("kscript.json")).unwrap();
+        let failed = undo(&world.0.join("app"), &[], false).unwrap_err();
+        assert_eq!(failed["code"], "KS_PACKAGE_CONFLICT", "{failed}");
+        assert!(world.app(COPY).join("src/index.kscript").exists());
+        assert_eq!(
+            fs::read_to_string(world.app("kscript.json")).unwrap(),
+            manifest
+        );
+        world.load().unwrap();
+    }
+}

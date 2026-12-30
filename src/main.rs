@@ -2086,7 +2086,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         // `list` and `get` work in every build. These change packages.
         let library = first == "lib"
             && rest.first().is_some_and(|s| {
-                matches!(s.as_str(), "add" | "remove" | "why" | "update" | "repo")
+                matches!(
+                    s.as_str(),
+                    "add" | "remove" | "why" | "update" | "repo" | "vendor"
+                )
             });
         if library || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
@@ -2099,6 +2102,23 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                     }
                     [verb, name] if verb == "why" => modules::commands::why(name)?,
                     [verb, more @ ..] if verb == "repo" => modules::commands::repo(more)?,
+                    #[cfg(feature = "host")]
+                    [verb, more @ ..] if verb == "vendor" => {
+                        let has = |flag: &str| more.iter().any(|arg| arg == flag);
+                        let (back, discard) = (has("--undo"), has("--discard-changes"));
+                        let names: Vec<String> = more
+                            .iter()
+                            .filter(|arg| !matches!(arg.as_str(), "--undo" | "--discard-changes"))
+                            .cloned()
+                            .collect();
+                        if names.iter().any(|name| name.starts_with('-')) || discard && !back {
+                            return Err(usage());
+                        }
+                        match back {
+                            true => modules::commands::undo(Path::new("."), &names, discard)?,
+                            false => modules::commands::vendor(Path::new("."), &names)?,
+                        }
+                    }
                     [verb, more @ ..] if verb == "add" => {
                         let (name, global, allow) = added(more)?;
                         modules::commands::add(name, global, &allow)?
@@ -2315,8 +2335,12 @@ fn downloads(args: &[String]) -> bool {
         "fmt",
         "kscript/fmt",
     ];
-    let get = first == "lib" && args.get(1).is_none_or(|verb| verb != "get");
-    !reads.contains(&first) && !get
+    // Of the other `lib` commands only these fetch a library.
+    let reads_only = first == "lib"
+        && args
+            .get(1)
+            .is_none_or(|verb| verb != "get" && verb != "vendor");
+    !reads.contains(&first) && !reads_only
 }
 
 /// `--jobs now` runs jobs in the program that dispatches them, which only a
