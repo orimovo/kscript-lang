@@ -120,7 +120,7 @@ install_kscript() (
     else
         base="$libraries/download/${tag:-$pinned_tag}"
         download SHA256SUMS 65536
-        verified kscript-libraries-v1.json 4194304
+        verified kscript-libraries-v1.json 16777216
         # verified leaves the digest it checked the file against in $expected.
         [ -n "$tag" ] || [ "$expected" = "$pinned_sha256" ] ||
             fail "The library catalogue does not match $pinned_tag"

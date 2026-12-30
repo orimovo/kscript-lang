@@ -159,7 +159,7 @@ fn installed() -> Option<&'static List> {
         let path = crate::catalogue::Catalogue::path().ok()?;
         let (beside, catalogue) = match path.symlink_metadata() {
             Ok(_) => {
-                let bytes = read(&path, 4_194_304)?;
+                let bytes = read(&path, crate::catalogue::LIMIT)?;
                 (path, Some(bytes))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
