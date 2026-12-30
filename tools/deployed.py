@@ -24,6 +24,10 @@ BASELINE = ROOT / "benchmarks/growth/baseline.json"
 PERCENT = 10
 # From here on a figure is named in a warning, while there is still room to act.
 WARN_PERCENT = 5
+# The most a `--fast` program may take on Linux x64, whatever the baseline says. The
+# baseline moves in an ordinary change with a progress file, never past this. Only the
+# owner, in person, raises it.
+MAX_FAST_BYTES = 2_000_000
 HOST = "127.0.0.1"
 WARM, TIMED, STARTS = 200, 1000, 7
 # Requests of each kind in the two counted runs. Their difference leaves startup out.
@@ -223,6 +227,12 @@ def gated(result):
             **{f"request {name}": n for name, n in result["requestInstructions"].items()}}
 
 
+def bounded(key):
+    """Whether `MAX_FAST_BYTES` holds for this row here. Other platforms only print sizes."""
+    return (key.endswith(" fast") and platform.system() == "Linux"
+            and platform.machine() in ("x86_64", "AMD64"))
+
+
 def compare(results, baseline):
     """Rows for the report and the names of figures over their limit."""
     rows, failed = [], []
@@ -237,6 +247,8 @@ def compare(results, baseline):
             rows.append((key, name, limits[name], value, change, "FAIL" if over else "warn" if near else "pass"))
             if over:
                 failed.append(f"{key} {name}")
+        if bounded(key) and result.get("bytes", 0) > MAX_FAST_BYTES:
+            failed.append(f"{key} bytes {result['bytes']:,} over the maximum of {MAX_FAST_BYTES:,}")
         if result["keptKiB"] > KEPT_KIB:
             failed.append(f"{key} kept {result['keptKiB']} KiB")
         if result.get("bodyOrder", 0) > LIMIT:

@@ -2,7 +2,7 @@
   "starter fast": {
     "startup": 924940,
     "ownKiB": 448,
-    "bytes": 2198440,
+    "bytes": 1859328,
     "request health": 225861,
     "request page": 439837
   },
@@ -16,7 +16,7 @@
   "issues fast": {
     "startup": 951958,
     "ownKiB": 488,
-    "bytes": 2198440,
+    "bytes": 1859328,
     "request html": 339959,
     "request template": 1013297,
     "request json": 275565
