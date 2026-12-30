@@ -82,7 +82,7 @@ The extension uses the executable under `~/.kscript/bin` by default. For a custo
 kscript update            # the newest release above the one in use
 kscript update --rc       # join the newest release candidate
 kscript update --stable   # the newest final release, up or down
-kscript update --check    # only ask: status 1 when there is one, 0 when not
+kscript update --check    # only ask: status 1 when there is one, 0 when not, 2 when it could not ask
 kscript update 0.18.0     # exactly this release, up or down
 kscript update --force    # install the one in use again when none is newer
 ```
@@ -96,6 +96,20 @@ A release candidate, such as `0.19.0-rc.1`, is something you join. The next fina
 | A final release | The newest final release. Never a candidate |
 | A candidate of X, and no final release of X or later | The newest candidate of the same X |
 | A candidate of X, and a final release of X or later | The newest final release, and final releases from then on |
+
+### The libraries
+
+The developer profile of a released `kscript` then takes the newest signed libraries. It needs no new `kscript` for that.
+
+| What | Rule |
+| --- | --- |
+| Signature | Nothing is used before the publisher's signature over the release index holds, and each file matches the digest that it names |
+| Which release | Never an older one than the computer has, nor one below the list of rights minimum |
+| Where | The lists under `registry/` of the installation, the newest version of each library in the [shared store](packages.md) |
+| Range | A release that was not tested with this `kscript` moves no library, and `update` says so |
+| Offline or refused | One line says why, the libraries stay as they are, and the status is 1 |
+
+Projects and their locks are not touched: `kscript lib update` moves a project. ⚠️ The libraries are those of the newest release, which may not have been tested with this exact `kscript`, only with its range.
 
 "In use" is what `kscript version use` chose, else the installed release. A move up ends that choice and says so. Nothing newer keeps it. A project's pin or `KSCRIPT_USE` stays, and `update` says that the folder still runs that release. A project's files never decide what `update` does.
 

@@ -270,6 +270,7 @@ KS_UNTYPED_CALL	Give the variable its type	The value's own method of that name n
 KS_UNUSED	Declared and never used	An import, a binding, a function or a parameter that nothing reads is often a slip or a leftover.	Remove it, use it, or start the name of a binding or parameter with _.
 KS_UNUSED_RESULT	Result is dropped	This call changes nothing by itself. It gives back a new value, and nothing keeps it.	Assign the result, or call the method on a var in a statement of its own.
 KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
+KS_UPDATE_CHECK	Cannot check for updates	kscript update --check could not learn whether there is a newer release. It ends with status 2.	Check the network and the proxy settings, then retry.
 KS_UPDATE_WRITE	Cannot write the library lists	A newer release is written into the KScript home before it is used.	Free disk space or fix the permissions of the KScript home, then retry.
 KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.
 KS_UTF8	Data is not valid UTF-8	Text reads and process output must be valid UTF-8.	Read binary data as bytes, or fix the source to emit UTF-8.

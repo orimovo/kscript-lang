@@ -121,6 +121,57 @@ pub(super) fn replace(aside: &Path, target: &Path, old: &Path) -> std::io::Resul
     })
 }
 
+/// The index that is offered as the newest, once its signature holds, with its
+/// number.
+struct Offer {
+    data: serde_json::Value,
+    number: (u64, u64),
+    signature: [u8; 64],
+    index: Vec<u8>,
+}
+
+fn offer(key: &str, source: &dyn Fn(&str, u64) -> Result<Vec<u8>>) -> Result<Offer> {
+    let file = source(NEWEST, 129 + INDEX_LIMIT)?;
+    let (signature, index) = parts(&file).ok_or_else(foreign)?;
+    if index.len() as u64 > INDEX_LIMIT {
+        return Err(foreign());
+    }
+    let data = catalogue::signed_index(index, &signature, key).map_err(|_| foreign())?;
+    let number = data["tag"]
+        .as_str()
+        .and_then(catalogue::tag_number)
+        .ok_or_else(foreign)?;
+    Ok(Offer {
+        data,
+        number,
+        signature,
+        index: index.to_vec(),
+    })
+}
+
+fn below(number: (u64, u64), minimum: Option<&str>) -> bool {
+    minimum
+        .and_then(catalogue::tag_number)
+        .is_some_and(|least| number < least)
+}
+
+/// The tag that `fetch` would move to, or None. Nothing is written.
+pub(crate) fn offered(
+    home: &Path,
+    installed: Option<&Path>,
+    key: &str,
+    minimum: Option<&str>,
+    source: &dyn Fn(&str, u64) -> Result<Vec<u8>>,
+) -> Result<Option<String>> {
+    let offer = offer(key, source)?;
+    let (current, _) = best(Some(home), installed, key, minimum);
+    let newer =
+        !below(offer.number, minimum) && current.is_none_or(|held| offer.number > held.number);
+    Ok(newer
+        .then(|| offer.data["tag"].as_str().map(str::to_owned))
+        .flatten())
+}
+
 /// Holds when it moved. False leaves this computer as it was: what is offered
 /// is not newer than what it has. `source` gets at most that many bytes of a
 /// URL.
@@ -132,18 +183,14 @@ pub(crate) fn fetch(
     source: &dyn Fn(&str, u64) -> Result<Vec<u8>>,
 ) -> Result<bool> {
     let key = key.ok_or_else(foreign)?;
-    let file = source(NEWEST, 129 + INDEX_LIMIT)?;
-    let (signature, index) = parts(&file).ok_or_else(foreign)?;
-    if index.len() as u64 > INDEX_LIMIT {
-        return Err(foreign());
-    }
-    let data = catalogue::signed_index(index, &signature, key).map_err(|_| foreign())?;
+    let Offer {
+        data,
+        number,
+        signature,
+        index,
+    } = offer(key, source)?;
     let tag = data["tag"].as_str().ok_or_else(foreign)?;
-    let number = catalogue::tag_number(tag).ok_or_else(foreign)?;
-    if minimum
-        .and_then(catalogue::tag_number)
-        .is_some_and(|least| number < least)
-    {
+    if below(number, minimum) {
         return Ok(false);
     }
     let (current, _) = best(Some(home), installed, key, minimum);
@@ -175,7 +222,7 @@ pub(crate) fn fetch(
             write(&aside, name, &bytes).map_err(|e| unwritten(&aside, &e))?;
         }
         write(&aside, SIGNATURE, &signature)
-            .and_then(|()| write(&aside, INDEX, index))
+            .and_then(|()| write(&aside, INDEX, &index))
             .map_err(|e| unwritten(&aside, &e))?;
         if fs::rename(&aside, &target).is_ok() {
             return Ok(());
