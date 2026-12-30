@@ -897,6 +897,7 @@ fn lib_get_fetches_every_line_and_locked_changes_no_file() {
 fn the_editor_takes_a_library_that_arrives_while_a_file_is_open() {
     let world = World::new();
     let workspace = crate::lsp::Workspace::load(&[world.0.join("app")]).unwrap();
+    // The editor is a library of the catalogue: KSCRIPT_CATALOG names one.
     let mut editor = crate::lsp::driven(workspace);
     // As the editor writes it, also for a Windows path.
     let uri = |path: PathBuf| crate::lsp::file_uri(&path).unwrap();
