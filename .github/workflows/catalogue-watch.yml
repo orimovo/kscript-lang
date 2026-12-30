@@ -44,7 +44,9 @@ jobs:
               exit 0
             fi
           fi
-          tags=$(gh release list --repo orimovo/kscript-libraries --limit 100 --json tagName --jq '.[].tagName')
+          # Every page: a release for each package version pushes catalogues far down.
+          tags=$(gh api --paginate "repos/orimovo/kscript-libraries/releases?per_page=100" \
+            --jq '.[] | select(.draft == false) | .tag_name | select(startswith("catalog/"))')
           # shellcheck disable=SC2086
           newest=$(python3 -B tools/catalogue.py newest $tags)
           current=$(python3 -B tools/catalogue.py check | cut -d' ' -f1)
