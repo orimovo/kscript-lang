@@ -72,12 +72,29 @@ fn home(id: &str, dep: Option<&Dependency>) -> String {
     }
 }
 
+/// A folder that goes, moved aside before the manifest is written.
+struct Gone {
+    id: String,
+    at: String,
+    pin: Value,
+    /// It may hold other than what its pin names: the person asked for that.
+    changed: bool,
+}
+
+// Where a test makes `commit` stop, as a killed process does: 1 after the
+// folders moved, 2 after the manifest was written.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static STOP: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) struct Change {
     root: PathBuf,
     work: PathBuf,
     /// Held as long as this process works.
     lock: Option<fs::File>,
     ready: Vec<Ready>,
+    gone: Vec<Gone>,
     /// Folders are in neither state, so the next command has to repair them.
     broken: bool,
     /// This command made `libraries/`.
@@ -164,6 +181,7 @@ impl Change {
             lock: Some(hold(&work)?),
             work,
             ready: vec![],
+            gone: vec![],
             broken: true,
             made,
         };
@@ -292,6 +310,19 @@ impl Change {
         e
     }
 
+    /// The folder of a package goes when the change is committed. Unless
+    /// `changed`, it has to be exactly what `pin` records.
+    #[cfg(feature = "host")]
+    pub(super) fn remove(&mut self, id: &str, at: String, pin: Value, changed: bool) {
+        let id = id.to_owned();
+        self.gone.push(Gone {
+            id,
+            at,
+            pin,
+            changed,
+        });
+    }
+
     /// Puts the packages in place and writes the manifest, or neither.
     pub(super) fn commit(mut self, data: &Value, omit: &[String]) -> Result<()> {
         // Every folder again, before the first one moves.
@@ -300,12 +331,21 @@ impl Change {
         }
         let plan = self.ready.iter();
         let plan = plan.map(|r| json!({"id": r.id, "at": r.at, "pin": r.pin, "loose": r.loose}));
-        let plan = json!(plan.collect::<Vec<_>>());
+        let gone = self.gone.iter();
+        let gone = gone.map(|g| json!({"id": g.id, "at": g.at, "pin": g.pin, "gone": true}));
+        let plan = json!(plan.chain(gone).collect::<Vec<_>>());
         store(&self.work.join(PLAN), plan.to_string().as_bytes())?;
         self.broken = true;
-        let done = self
-            .replace()
-            .and_then(|()| install::publish(&self.root, data, omit));
+        let done = self.replace();
+        #[cfg(test)]
+        if STOP.get() == 1 {
+            return Err(denied());
+        }
+        let done = done.and_then(|()| install::publish(&self.root, data, omit));
+        #[cfg(test)]
+        if STOP.get() == 2 {
+            return Err(denied());
+        }
         if done.is_err() {
             self.undo()?;
         }
@@ -324,10 +364,30 @@ impl Change {
             }
             fs::rename(self.waits(at), &place).map_err(|_| denied())?;
         }
+        for Gone {
+            id,
+            at,
+            pin,
+            changed,
+        } in &self.gone
+        {
+            let place = self.root.join(at);
+            no_link(&place)?;
+            if !changed && !exact(&place, pin) {
+                return Err(occupied(id, at));
+            }
+            dir(&self.work, "old")?;
+            fs::rename(&place, self.old(at)).map_err(|_| denied())?;
+        }
         Ok(())
     }
 
     fn undo(&self) -> Result<()> {
+        for Gone { at, .. } in &self.gone {
+            if !missing(&self.old(at)) {
+                fs::rename(self.old(at), self.root.join(at)).map_err(|_| denied())?;
+            }
+        }
         for Ready { stays, at, .. } in &self.ready {
             let (place, old) = (self.root.join(at), self.old(at));
             if *stays {
@@ -386,7 +446,12 @@ impl Change {
                         .all(|key| line[*key] == item["pin"][*key]),
                     (None, None) => item["loose"] != true,
                 };
-                if dep.is_some_and(written) {
+                // A folder that goes is gone once its line has no path.
+                let done = match item["gone"] == true {
+                    true => dep.is_some_and(|dep| dep.stored.is_some()),
+                    false => dep.is_some_and(written),
+                };
+                if done {
                     continue;
                 }
                 if !missing(&place) && (!missing(&old) || dep.is_none()) {

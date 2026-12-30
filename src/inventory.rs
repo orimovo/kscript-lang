@@ -13,7 +13,7 @@ pub fn lib_list(root: &Path, global: bool) -> Result<Value> {
         let stored = dep.stored.as_ref().map(|stored| stored.version.clone());
         #[cfg(not(any(feature = "host", feature = "lsp")))]
         let stored: Option<String> = None;
-        let version = if let Some(version) = stored {
+        let version = if let Some(version) = &stored {
             json!(version)
         } else if dep.path.is_none() {
             json!(dep.tool_version)
@@ -31,6 +31,16 @@ pub fn lib_list(root: &Path, global: bool) -> Result<Value> {
         #[cfg_attr(not(any(feature = "host", feature = "lsp")), allow(unused_mut))]
         let mut item = json!({"package":id,"version":version,"labels":dep.labels,"path":dep.path,
             "status":if omitted {"omitted"} else {"selected"}});
+        // Where the code of a first-party library is.
+        if stored.is_some() {
+            item["where"] = json!("downloaded");
+        } else if id.starts_with("kscript/") && dep.path.is_some() {
+            item["where"] = json!("project");
+            #[cfg(feature = "ide")]
+            if let (Some(path), Some(pin)) = (&dep.path, &dep.pin) {
+                item["changed"] = json!(!commands::as_pinned(&app.root.join(path), pin));
+            }
+        }
         #[cfg(any(feature = "host", feature = "lsp"))]
         if id.starts_with("kscript/")
             && let Some(version) = item["version"].as_str().map(str::to_owned)

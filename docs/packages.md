@@ -232,7 +232,7 @@ The package gets no right: read the code, then write the rights beside the line 
 
 ## Libraries without a path
 
-**In progress.** Agreed 30 December 2026. No command writes such a line yet, and no release publishes packages yet.
+**In progress.** Agreed 30 December 2026. Only `lib vendor --undo` writes such a line. The releases of kscript-libraries publish a package for each version.
 
 A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", "digest": "k1:…", "size": 512}`.
 
@@ -245,7 +245,7 @@ A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", 
 | Copy in the project | `.kscript/libraries/<slug>/<version>/`, filled from the store. A cache: a copy that differs from its pin is replaced, with one line |
 | Every load | The bytes must match the pin, and the publisher must vouch for them. The compiler gets the bytes that were checked. A link on the way is refused, and no line with `path` points into `.kscript/libraries` |
 | Lock | Its files are named `store:NAME/FILE`, with digest and size. Only a lock that holds one has `schemaVersion` 4 |
-| Missing | Only `run`, `serve`, `check`, `build`, `test`, `deploy`, `lock`, `tree`, `env`, `worker`, `schedule` and `lib get` download what the computer lacks, after one line on stderr. The editor, the assistant server, the debugger and a reload never do. `--offline` forbids the network for one command, `lib get` too. A network that says nothing ends a try after 10 seconds without a connection, and after its failure no other library is asked for |
+| Missing | Only `run`, `serve`, `check`, `build`, `test`, `deploy`, `lock`, `tree`, `env`, `worker`, `schedule`, `lib get` and `lib vendor` download what the computer lacks, after one line on stderr. The editor, the assistant server, the debugger and a reload never do. `--offline` forbids the network for one command, `lib get` too. A network that says nothing ends a try after 10 seconds without a connection, and after its failure no other library is asked for |
 | Where from | The releases of kscript-libraries over HTTPS, one address for each name and version. No project or setting gives another. A proxy is taken from `https_proxy`, `no_proxy`, `SSL_CERT_FILE` and `CURL_CA_BUNDLE` |
 | `kscript lib get` | Fetches every such line, of the tests too, and the newest signed lists. `--locked` changes no file of the project, and fails as a run would, such as for a withdrawn version |
 | Nothing there | `KS_LIBRARY_MISSING` names every library that could not be had |
@@ -279,6 +279,24 @@ RUN kscript build main.kscript --out app --locked
 ```
 
 A cached layer of `lib get` keeps the lists of the day it was made, so a build in it does not learn of a later withdrawal. Build without the cache to take the newest ones.
+
+### Keep a library in the project
+
+`kscript lib vendor [PACKAGE...]` writes libraries of lines without `path` into `libraries/`, as `lib add` writes one, to commit with the project. Without names it moves every one. One project may have both kinds. A production build needs every library in the project.
+
+| Command | Does |
+| --- | --- |
+| `lib vendor` | Writes the checked files, gives the line its `path` and pin, keeps the rest of the line, and renews the locks. Adds `libraries/** -text` to `.gitattributes`, so that git changes no line end |
+| `lib vendor --undo [PACKAGE...]` | Takes a library out of `libraries/` again. Only a first-party version whose files the publisher has a package of, which is on the computer afterwards |
+| A folder of your own | Never written over: `KS_PACKAGE_CONFLICT` |
+| A changed copy | `--undo` changes nothing and names the files. The line pins the code as one, so each code file is named where one changed. `--discard-changes` with `--undo` and the names throws them away and keeps the version of the line |
+| `lib list` | `where` is `project` or `downloaded`, and `changed` says whether a copy in the project differs from its pin |
+| Stopped halfway | The next `lib` command ends the change or takes it back, as for `lib add` |
+| The network | `lib vendor` and `--undo` take the newest signed lists first, so both work on a computer that never ran `lib get` |
+
+The reply names what moved, what stays where it was, the locks, and why each other name was skipped.
+
+The line in `.gitattributes` covers the libraries only. A checkout that changes the line ends of `kscript.json` reports `KS_LOCK_DRIFT`, with or without libraries, because a lock pins its bytes.
 
 ## Settings of a desktop app
 
