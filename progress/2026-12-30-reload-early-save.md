@@ -4,6 +4,8 @@ The reload thread took its first file stamps after the site could already answer
 
 The stamps are now taken before the site can be seen, and the first look reads the program's text whatever they say.
 
+Cost: the first stamps are now taken before the site listens. Median time to `LISTENING` over 21 starts on Linux, before and after: 5.2 and 5.9 ms with no public files, 5.0 and 6.9 ms with 1,000, 5.8 and 51.5 ms with 10,000 (the most that are looked at). Without reload there is no change. A save made during the start is taken over at the first look, about half a second after the site listens.
+
 ```sh
 cargo test --locked --features host,ide,fast-build --bin kscript -- reload::
 python3 -B ../kscript-libraries/tests/reload.py target/release/kscript
