@@ -21,7 +21,21 @@ fn get(path: &str, limit: u64) -> std::result::Result<Vec<u8>, &'static str> {
         Some(shell)
     };
     let url = format!("https://github.com/{path}");
-    download(&curl, &url, limit, Duration::from_secs(30))
+    download(&curl, &url, limit, Duration::from_secs(30)).map_err(|(why, _)| why)
+}
+
+#[test]
+fn a_failure_of_curl_is_told_in_its_words_without_a_sign_in() {
+    let said = |text: &str| said_by_curl(Some(6), text.as_bytes());
+    assert_eq!(
+        said("curl: (6) Could not resolve host: github.com\n"),
+        "curl: (6) Could not resolve host: github.com"
+    );
+    assert_eq!(
+        said("curl: (7) http://me:secret@proxy refused"),
+        "curl: (6)"
+    );
+    assert_eq!(said(""), "curl: (6)");
 }
 
 #[test]

@@ -45,37 +45,35 @@ fn allowed(url: &str) -> bool {
         .is_some_and(|(host, _)| HOSTS.contains(&host))
 }
 
-/// The system's own curl.
-fn curl() -> Option<Command> {
-    #[cfg(unix)]
-    return Some(Command::new("/usr/bin/curl"));
-    #[cfg(windows)]
-    {
-        let root = env::var_os("SystemRoot")
-            .map(std::path::PathBuf::from)
-            .filter(|dir| dir.is_absolute())?;
-        let mut curl = Command::new(root.join(r"System32\curl.exe"));
-        curl.current_dir(&root);
-        Some(curl)
+/// What curl itself says of a failure, for the message. A line that could
+/// quote the sign-in of a proxy is left out, and its number stands for it.
+fn said_by_curl(code: Option<i32>, stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text.lines().next().unwrap_or_default().trim();
+    let line: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+    match code {
+        Some(code) if line.is_empty() || line.contains('@') => format!("curl: ({code})"),
+        _ => line,
     }
 }
 
-/// One request, without following anywhere.
+/// One request, without following anywhere. `detail` gets curl's own words
+/// when it is curl that fails.
 fn once(
     mut curl: Command,
     url: &str,
     limit: u64,
     seconds: u64,
+    detail: &mut String,
 ) -> std::result::Result<Answer, Failure> {
-    curl.env_clear();
+    detail.clear();
     for name in PASSED {
         if let Some(value) = env::var_os(name) {
             curl.env(name, value);
         }
     }
-    // No message of curl is shown: one can quote a proxy with its password.
     // An address is taken as it is: no [] or {} stands for more than one.
-    curl.args(["-q", "-s", "--globoff", "--proto", "=https", "-i"])
+    curl.args(["-q", "-sS", "--globoff", "--proto", "=https", "-i"])
         .args(["--suppress-connect-headers", "--max-time"])
         .arg(seconds.to_string())
         // A network that says nothing ends a try long before the whole time.
@@ -91,7 +89,7 @@ fn once(
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = curl.spawn().map_err(|_| Final("curl cannot be started"))?;
     let mut said = Vec::new();
     let read = child
@@ -105,9 +103,17 @@ fn once(
         let _ = child.wait();
         return Err(Final(TOO_LARGE));
     }
+    // One short line, which waits in the pipe until all else is read.
+    let mut stderr = Vec::new();
+    if let Some(pipe) = child.stderr.take() {
+        let _ = pipe.take(4096).read_to_end(&mut stderr);
+    }
     let status = child
         .wait()
         .map_err(|_| Passing("The download broke off"))?;
+    if status.code() != Some(0) {
+        *detail = said_by_curl(status.code(), &stderr);
+    }
     match status.code() {
         Some(0) => answer(said, limit),
         Some(5) => Err(Final("The proxy cannot be found")),
@@ -158,33 +164,34 @@ fn download(
     url: &str,
     limit: u64,
     allowance: Duration,
-) -> std::result::Result<Vec<u8>, &'static str> {
+) -> std::result::Result<Vec<u8>, (&'static str, String)> {
+    let mut detail = String::new();
     let until = Instant::now() + allowance;
     let mut failed = "The download took too long";
     'tries: for _ in 0..3 {
         let mut at = url.to_owned();
         for _ in 0..=5 {
             if !allowed(&at) {
-                return Err("The download was sent to another host");
+                return Err(("The download was sent to another host", String::new()));
             }
             let left = until.saturating_duration_since(Instant::now()).as_secs();
             if left == 0 {
                 break 'tries;
             }
-            let program = curl().ok_or("curl is not there")?;
-            match once(program, &at, limit, left) {
+            let program = curl().ok_or(("curl is not there", String::new()))?;
+            match once(program, &at, limit, left, &mut detail) {
                 Ok(Answer::Body(body)) => return Ok(body),
                 Ok(Answer::Sent(to)) => at = to,
-                Err(Final(why)) => return Err(why),
+                Err(Final(why)) => return Err((why, detail)),
                 Err(Passing(why)) => {
                     failed = why;
                     continue 'tries;
                 }
             }
         }
-        return Err("The download was sent on too many times");
+        return Err(("The download was sent on too many times", String::new()));
     }
-    Err(failed)
+    Err((failed, detail))
 }
 
 const NOT_PUBLISHED: &str = "The file is not published";
@@ -208,7 +215,13 @@ pub(crate) fn get(url: &str, limit: u64) -> Result<Vec<u8>> {
         return Err(failure("KSCRIPT_NO_DOWNLOADS is set"));
     }
     let allowance = Duration::from_secs(60 + limit / (64 << 10));
-    download(&curl, url, limit, allowance).map_err(failure)
+    download(&crate::curl::system, url, limit, allowance).map_err(|(why, detail)| {
+        let mut e = failure(why);
+        if !detail.is_empty() {
+            e["message"] = crate::json::json!(format!("{why} ({detail})"));
+        }
+        e
+    })
 }
 
 #[cfg(all(test, unix))]
