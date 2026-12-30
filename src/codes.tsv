@@ -83,6 +83,7 @@ KS_DOCS_IO	Documentation server could not start or write	Serving or exporting do
 KS_DOCS_PAGE	Docs library returned an invalid page	Every route and page produced by the docs library must have a valid path and content.	Update the docs library with kscript lib add, or fix the route it generates.
 KS_DOCS_PORT	Docs port unavailable	The docs server must be able to listen on the requested local port.	Pick a free port with kscript docs --port N, or stop the process using it.
 KS_DOC_LINK	Doc link names nothing in scope	Doc comment links must resolve to a declaration visible from that comment.	Correct the link name, or import or declare the target so it is in scope.
+KS_DOWNLOAD	Download failed	A signed file of the libraries could not be downloaded from GitHub.	Check the network and the proxy settings, then retry.
 KS_DROPPED	Comparison whose answer is dropped	A comparison alone on a line is worked out and thrown away. An assignment or a return was meant.	Keep the answer, return it, or remove the line.
 KS_DUPLICATE	Duplicate argument or method	Each argument may be given once, and composed interfaces cannot supply the same method twice.	Remove the repeated argument, or rename or remove the conflicting method.
 KS_DUPLICATE_IMPORT	Duplicate import or module alias	Each module may be imported by one statement, and each alias, listed name or listed file may be used only once.	Remove the repeated import or name. To list names and keep an alias, write import "x" as y { a }.
@@ -269,6 +270,7 @@ KS_UNTYPED_CALL	Give the variable its type	The value's own method of that name n
 KS_UNUSED	Declared and never used	An import, a binding, a function or a parameter that nothing reads is often a slip or a leftover.	Remove it, use it, or start the name of a binding or parameter with _.
 KS_UNUSED_RESULT	Result is dropped	This call changes nothing by itself. It gives back a new value, and nothing keeps it.	Assign the result, or call the method on a var in a statement of its own.
 KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
+KS_UPDATE_WRITE	Cannot write the library lists	A newer release is written into the KScript home before it is used.	Free disk space or fix the permissions of the KScript home, then retry.
 KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.
 KS_UTF8	Data is not valid UTF-8	Text reads and process output must be valid UTF-8.	Read binary data as bytes, or fix the source to emit UTF-8.
 KS_UUID	Invalid UUID	A UUID must be 32 hex digits, or the 36-character 8-4-4-4-12 form with dashes.	Pass a valid UUID such as 123e4567-e89b-12d3-a456-426614174000.
