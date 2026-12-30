@@ -1,0 +1,2 @@
+# Line ends stay LF on every system: locks and signed libraries name these bytes.
+* text=auto eol=lf

@@ -2,6 +2,12 @@
 
 These examples use the developer CLI. A project's entry is `main` in `kscript.json`, else `main.kscript`.
 
+## Line ends
+
+Git for Windows turns LF into CRLF unless a project says otherwise. A new project has `* text=auto eol=lf` in `.gitattributes`. A template keeps its own file and gets that line when it has not got it.
+
+A lock reads CRLF as LF, so a checkout with CRLF keeps its locks. A lone CR and any other difference still count. CRLF inside a string of several lines is therefore no drift either, though such a string then prints other bytes. Signed and pinned libraries stay exact: a copy in the project whose line ends Git changed is refused, and the message says how to get it back. A project made before this adds the line by hand.
+
 ## Choose a project
 
 Choose a new directory. The CLI uses the local library catalogue and needs no network connection.
@@ -16,7 +22,7 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 | `kscript make app tracker --issues` | An issue tracker with sign-in, SQL, a job and a component that also updates in place |
 | `kscript make lib acme/pricing pricing` | A library with its own manifest and exported function |
 
-Each application also gets a `.gitignore`, a `Makefile` with its check, test and start commands, the editor extension in `.vscode/extensions.json`, and `AGENTS.md` with `CLAUDE.md` for assistants. `kscript make app .` makes it in the current folder, which may hold `.git` and nothing else.
+Each application also gets a `.gitignore`, a `.gitattributes` that keeps [line ends LF](#line-ends), a `Makefile` with its check, test and start commands, the editor extension in `.vscode/extensions.json`, and `AGENTS.md` with `CLAUDE.md` for assistants. `kscript make app .` makes it in the current folder, which may hold `.git` and nothing else.
 
 ### A site that saves
 
@@ -427,7 +433,7 @@ Without `kscript/settings` in the project the file holds a plain interface with 
 kscript make app my-shop --template ../skeleton
 ```
 
-The new folder gets the files of yours, and the command lists each one. `--dry-run` lists them and writes nothing. `{{Name}}`, `{{name}}` and `{{file}}` in a file or its name become `MyShop`, `myShop` and `my-shop`. Hidden files other than `.gitignore`, `.dockerignore`, `.env.example` and `.vscode` stay behind, so no `.env` is copied, and links and build output do too. A template is a folder on your machine: nothing is downloaded and nothing runs. It holds text files, 2,000 and 16 MiB at most.
+The new folder gets the files of yours, and the command lists each one. `--dry-run` lists them and writes nothing. `{{Name}}`, `{{name}}` and `{{file}}` in a file or its name become `MyShop`, `myShop` and `my-shop`. Hidden files other than `.gitattributes`, `.gitignore`, `.dockerignore`, `.env.example` and `.vscode` stay behind, so no `.env` is copied, and links and build output do too. A template is a folder on your machine: nothing is downloaded and nothing runs. It holds text files, 2,000 and 16 MiB at most.
 
 ## Your own kinds of file
 
