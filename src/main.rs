@@ -74,7 +74,9 @@ mod image;
 mod image_codec;
 #[cfg(feature = "docs")]
 mod project_docs;
+// The editor alone reads the publisher's lists to refuse, and gives no rights.
 #[cfg(any(feature = "host", feature = "lsp"))]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 mod rights;
 mod room;
 #[cfg(any(feature = "fast-build", test))]
@@ -92,6 +94,7 @@ mod jsonc;
 mod lines;
 mod lint;
 #[cfg(any(feature = "host", feature = "lsp"))]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 mod listed;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod local_service;
