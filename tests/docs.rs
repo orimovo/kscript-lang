@@ -506,14 +506,24 @@ export fn page(site: map, path: string, text: string): string => site.libraries-
     #[test]
     fn server_listens_on_loopback_and_checks_host_and_path() {
         let (dir, catalogue) = stub("serve", GOOD);
-        let mut child = cli()
-            .args(["docs", "--port", "0", "--env", "dev"])
-            .env("KSCRIPT_CATALOG", &catalogue)
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        /// Stops the server, also when an assertion ends the test.
+        struct Server(std::process::Child);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut child = Server(
+            cli()
+                .args(["docs", "--port", "0", "--env", "dev"])
+                .env("KSCRIPT_CATALOG", &catalogue)
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
         let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
+        BufReader::new(child.0.stdout.take().unwrap())
             .read_line(&mut line)
             .unwrap();
         let port = line
@@ -565,8 +575,12 @@ export fn page(site: map, path: string, text: string): string => site.libraries-
             stream.read_to_string(&mut text).unwrap();
             assert!(text.starts_with(&format!("HTTP/1.1 {status}")), "{text}");
         }
-        child.kill().unwrap();
-        child.wait().unwrap();
+        // A client that keeps its end open does not keep the server.
+        let mut open = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        open.write_all(format!("POST / HTTP/1.1\r\nHost: {host}\r\n\r\nrest").as_bytes())
+            .unwrap();
+        assert!(get(&port, "/", &host).starts_with("HTTP/1.1 200"));
+        drop(child);
         fs::remove_dir_all(dir).unwrap();
     }
 
