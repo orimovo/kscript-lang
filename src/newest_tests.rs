@@ -125,6 +125,57 @@ fn a_list_is_the_one_that_the_index_names_or_an_error() {
 }
 
 #[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn a_program_is_added_after_the_lists_and_is_the_one_that_the_index_names() {
+    const ASSET: &str = "kscript-services-linux-x64";
+    let (home, installed) = (Folder::new(), Folder::new());
+    place(&installed.0, "catalog/10.1", &[]);
+    let packages: &[u8] = br#"{"schemaVersion":1,"kscript":">=0.22.1","packages":{}}"#;
+    let folder = home.0.join("registry/11.1");
+    place(
+        &folder,
+        "catalog/11.1",
+        &[("kscript-packages-v1.json", packages), (ASSET, b"program")],
+    );
+    fs::remove_file(folder.join(ASSET)).unwrap();
+    let newest = accepted(&home, &installed, "catalog/1.1").unwrap().unwrap();
+    assert!(newest.fetched(Some(&installed.0)));
+    assert!(newest.tested_with("0.22.1").unwrap());
+    assert!(!newest.tested_with("0.22.0").unwrap());
+    // Without it the release is whole for its lists.
+    assert_eq!(newest.program(ASSET).unwrap(), None);
+    assert!(newest.list("kscript-packages-v1.json").unwrap().is_some());
+
+    let offline = |_: &str, _: u64| Err(crate::diagnostic("KS_DOWNLOAD", "offline"));
+    assert!(newest.add_program(ASSET, &offline).is_err());
+    let other = |_: &str, _: u64| Ok(b"another".to_vec());
+    assert!(newest.add_program(ASSET, &other).is_err());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+
+    let publisher = |url: &str, _: u64| {
+        assert!(
+            url.ends_with("/catalog/11.1/kscript-services-linux-x64"),
+            "{url}"
+        );
+        Ok(b"program".to_vec())
+    };
+    assert!(newest.add_program(ASSET, &publisher).unwrap());
+    assert!(!newest.add_program(ASSET, &publisher).unwrap());
+    assert_eq!(newest.program(ASSET).unwrap().unwrap(), b"program");
+    // Something else in its place is an error, and is fetched again.
+    fs::write(folder.join(ASSET), "changed").unwrap();
+    assert!(newest.program(ASSET).is_err());
+    assert!(newest.add_program(ASSET, &publisher).unwrap());
+    // A release whose index names none has none.
+    assert_eq!(newest.program("kscript-services-none").unwrap(), None);
+    assert!(
+        !newest
+            .add_program("kscript-services-none", &offline)
+            .unwrap()
+    );
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
 mod fetched {
     use super::*;
     use std::cell::Cell;

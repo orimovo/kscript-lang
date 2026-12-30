@@ -68,7 +68,8 @@ uninstall_kscript() (
 
     marker=$bin/.kscript-install
     set -- "$bin/kscript" "$bin/kscript-fmt" "$bin/kscript-css" "$bin/kscript-libraries-v1.json" "$bin/kscript-ide.vsix" \
-        "$bin/kscript-registry-v1.json" "$bin/kscript-registry-v1.sig" "$bin/kscript-rights-v1.json"
+        "$bin/kscript-registry-v1.json" "$bin/kscript-registry-v1.sig" "$bin/kscript-rights-v1.json" \
+        "$bin/kscript-rights-v2.json" "$bin/kscript-withdrawn-v1.json" "$bin/kscript-packages-v1.json"
     # Only a developer setup installs the services.
     [ ! -f "$bin/kscript-libraries-v1.json" ] || set -- "$@" "$bin/kscript-services"
     for file in "$marker" "$@"; do
@@ -152,6 +153,10 @@ uninstall_kscript() (
         rmdir "$versions" 2>/dev/null || :
     fi
     rm -f "$@"
+    # The lists and services that `kscript update` fetched. Never through a link.
+    registry=$root/registry
+    if [ -d "$registry" ] && [ ! -L "$registry" ]; then rm -rf "$registry"; fi
+    if [ -d "$root/store" ]; then printf 'The library store stays in %s.\n' "$root/store"; fi
     rm "$marker"
     rmdir "$bin" 2>/dev/null || :
     printf 'Removed KScript %s from %s. Open a new terminal to refresh PATH.\n' "$version" "$bin"

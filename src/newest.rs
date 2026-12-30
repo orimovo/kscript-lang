@@ -25,6 +25,11 @@ pub(crate) use fetch::{fetch, offered};
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use take::{Taken, take};
 
+#[cfg(feature = "host")]
+mod program;
+#[cfg(feature = "host")]
+pub(crate) use program::fetched_for_this_kscript;
+
 const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
 const INDEX_LIMIT: u64 = 16 << 10;

@@ -83,7 +83,7 @@ fn io(folder: &Path) -> impl Fn(std::io::Error) -> Value {
 }
 
 /// The name of the program for this machine in a library release.
-fn asset() -> String {
+pub(crate) fn asset() -> String {
     let cpu = match env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "x64",
@@ -229,8 +229,13 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
     let folder = if args[0] == "test" {
         // Each test file gets data of its own, and nothing of the project's.
         args.insert(at, "--temp-data".into());
-        let path = beside()?;
-        args[at + 2] = text(&path)?;
+        // A private copy of the checked bytes, as for a run, in a folder with
+        // no settings and no data of the project.
+        let folder = own_folder(&folder(args)?, "services-test")?;
+        folder.put(".gitignore", b"*\n", 0o600)?;
+        let service = format!("kscript-services{}", env::consts::EXE_SUFFIX);
+        folder.put(&service, &bytes, 0o700)?;
+        args[at + 2] = text(&folder.path.join(service))?;
         return Ok(None);
     } else {
         folder(args)?
@@ -513,6 +518,30 @@ fn beside() -> Result<PathBuf> {
 /// The program that came with this catalogue, and never one from the project,
 /// from `PATH` or from the network.
 fn program() -> Result<Vec<u8>> {
+    if let Some(bytes) = fetched()? {
+        return Ok(bytes);
+    }
+    installed_program()
+}
+
+/// The program that `kscript update` added to a newer release than the
+/// installed one. One that is missing leaves the installed one, and says so;
+/// one that is not what the index names is an error.
+fn fetched() -> Result<Option<Vec<u8>>> {
+    let Some(release) = crate::newest::fetched_for_this_kscript()? else {
+        return Ok(None);
+    };
+    let bytes = release.program(&asset())?;
+    if bytes.is_none() && release.named(&asset()).is_some() && beside()?.is_file() {
+        eprintln!(
+            "kscript-services of {} is not here, so the installed one is used: run kscript update",
+            release.tag()
+        );
+    }
+    Ok(bytes)
+}
+
+fn installed_program() -> Result<Vec<u8>> {
     let path = beside()?;
     let get = |tag: Option<&str>| {
         let from = tag.map_or(RELEASES.into(), |tag| format!("{RELEASES}/tag/{tag}"));

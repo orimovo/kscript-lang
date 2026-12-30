@@ -78,7 +78,8 @@ try {
     if (!(Test-KScriptDirectory $bin)) { Write-Output 'KScript is already absent.'; return }
     $marker = [IO.Path]::Combine($bin, '.kscript-install')
     $names = 'kscript.exe', 'kscript-fmt.exe', 'kscript-css.exe', 'kscript-libraries-v1.json', 'kscript-ide.vsix',
-             'kscript-registry-v1.json', 'kscript-registry-v1.sig', 'kscript-rights-v1.json'
+             'kscript-registry-v1.json', 'kscript-registry-v1.sig', 'kscript-rights-v1.json',
+             'kscript-rights-v2.json', 'kscript-withdrawn-v1.json', 'kscript-packages-v1.json'
     # Only a developer setup installs the services.
     if ([IO.File]::Exists([IO.Path]::Combine($bin, 'kscript-libraries-v1.json'))) { $names += 'kscript-services.exe' }
     $files = foreach ($name in $names) {
@@ -127,6 +128,19 @@ try {
     }
     # Leave the marker available for a retry if Windows has a busy executable.
     foreach ($file in $files) { [IO.File]::Delete($file) }
+    # The lists and services that `kscript update` fetched: one folder for each
+    # release, with files alone. A link and what it points at are left.
+    $registry = [IO.Path]::Combine($Root, 'registry')
+    if (Test-KScriptDirectory $registry) {
+        foreach ($release in [IO.Directory]::GetDirectories($registry)) {
+            if ([IO.File]::GetAttributes($release) -band [IO.FileAttributes]::ReparsePoint) { continue }
+            foreach ($file in [IO.Directory]::GetFiles($release)) { [IO.File]::Delete($file) }
+            if (![IO.Directory]::GetFileSystemEntries($release).Length) { [IO.Directory]::Delete($release) }
+        }
+        if (![IO.Directory]::GetFileSystemEntries($registry).Length) { [IO.Directory]::Delete($registry) }
+    }
+    $store = [IO.Path]::Combine($Root, 'store')
+    if ([IO.Directory]::Exists($store)) { Write-Output "The library store stays in $store." }
     if (!$custom -and !$NoModifyPath -and !$bin.Contains(';')) {
         $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
         if ($key) {

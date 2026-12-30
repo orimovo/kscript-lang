@@ -411,6 +411,9 @@ impl Facts {
                 words.push_str(&format!(",\n            database: \"{address}\""));
             }
             services = format!(",\n        services: server.Services({words})");
+            plan.notes.push(format!(
+                "kscript-services is that of {release}, the newest release on this computer. The lock does not record it, so check it after kscript update"
+            ));
             if !known {
                 plan.notes.push(format!(
                     "Fill in the sum of kscript-services-linux-x64 in SHA256SUMS of {release}"
@@ -449,6 +452,17 @@ fn keeps_accounts() -> bool {
 fn provider() -> Result<(String, Option<String>)> {
     #[cfg(feature = "ide")]
     {
+        const LINUX: &str = "kscript-services-linux-x64";
+        // The release that a run takes its own from, for the system of the image.
+        if let Some(release) = crate::newest::fetched_for_this_kscript()? {
+            let Some(sum) = release.named(LINUX) else {
+                return Err(crate::diagnostic(
+                    "KS_LOCAL_SERVICE",
+                    &format!("{} has no {LINUX}: run kscript update", release.tag()),
+                ));
+            };
+            return Ok((release.tag().to_owned(), Some(sum.to_owned())));
+        }
         let (tag, sum) = crate::catalogue::listed("kscript-services-linux-x64")?;
         if let Some(tag) = tag {
             return Ok((tag, sum));
