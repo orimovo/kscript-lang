@@ -3282,9 +3282,14 @@ const BUSY: &str = "busy";
 const UNSURE: &str = "unsure";
 /// How long a call looks again while others change the same name.
 const PATIENCE: Duration = Duration::from_secs(1);
-/// The looks that a call has at the least. A computer with much to do can stop
-/// one of them for longer than `PATIENCE`, with next to none behind it.
+/// The looks that a call has at the least, for all its names together. A
+/// computer with much to do can stop one of them for longer than `PATIENCE`,
+/// with next to none behind it.
 const LOOKS: usize = 100;
+/// The looks that each name has whatever those before it used up, so that a
+/// file that is just being replaced is not left out. No wait is longer than
+/// letting another thread run.
+const OWN: usize = 3;
 
 /// Checks and acts again while another program changes what has the name, as
 /// each replacement in one step does. One that never ends is told.
@@ -3292,26 +3297,29 @@ pub(crate) fn settled<T>(act: impl FnMut() -> Checked<T>) -> Checked<T> {
     patient(&Patience::default(), act)
 }
 
-/// Until when to look again. It begins at the first look that needs another one.
-pub(crate) type Patience = std::cell::Cell<Option<Instant>>;
+/// Until when to look again, and how often that was done. The time begins at
+/// the first look that needs another one.
+pub(crate) type Patience = std::cell::Cell<(Option<Instant>, usize)>;
 
 /// As `settled`, for looks that have one second between them.
 pub(crate) fn patient<T>(until: &Patience, mut act: impl FnMut() -> Checked<T>) -> Checked<T> {
-    let (mut tries, mut unsure) = (0, 0);
+    let (mut own, mut unsure) = (0, 0);
     loop {
         let code = match act() {
             Err(code) if [MOVED, BUSY, UNSURE].contains(&code) => code,
             done => return done,
         };
-        let end = until.get().unwrap_or_else(|| Instant::now() + PATIENCE);
-        until.set(Some(end));
+        let (end, tries) = until.get();
+        let end = end.unwrap_or_else(|| Instant::now() + PATIENCE);
+        until.set((Some(end), tries + 1));
+        own += 1;
         unsure += usize::from(code == UNSURE);
+        let spent = tries >= LOOKS && Instant::now() >= end;
         // Such as a full disk. The next look says it when something is gone.
-        if tries >= LOOKS && Instant::now() >= end || unsure > 3 {
+        if spent && own >= OWN || unsure > 3 {
             return Err(if code == MOVED { code } else { "KS_IO" });
         }
-        tries += 1;
-        if tries < LOOKS {
+        if spent || tries + 1 < LOOKS {
             std::thread::yield_now();
         } else {
             std::thread::sleep(Duration::from_millis(1));
