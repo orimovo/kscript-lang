@@ -531,3 +531,69 @@ fn the_line_of_a_replaced_copy_stays_one_line() {
     let line = replaced("kscript/probe", "x\nkscript: verified\r\u{1b}[31m\u{202e}");
     assert!(!line.contains(['\n', '\r', '\u{1b}', '\u{202e}']), "{line}");
 }
+
+/// A project may keep one library in a folder and take another from the store,
+/// whichever of the two needs the other.
+#[test]
+fn a_library_in_a_folder_and_one_of_the_store_need_each_other() {
+    let shares = |other: &str| json!({other: {"shared": true}});
+    let manifest = |name: &str, needs: Value| {
+        json!({"schemaVersion":1,"name":name,"kind":"library","version":"1.0.0",
+            "exports":{".":"src/index.kscript"},"dependencies":needs})
+        .to_string()
+    };
+    // In the folder, needing one of the store.
+    let world = World::new();
+    world.keep(&files("made"));
+    world.write(
+        "libraries/kscript-near/kscript.json",
+        &manifest("kscript/near", shares("kscript/probe")),
+    );
+    world.write(
+        "libraries/kscript-near/src/index.kscript",
+        "import \"kscript/probe\" as probe\nexport fn far(): string => probe.made()\n",
+    );
+    let lines = json!({"schemaVersion":1,"dependencies":{
+        "kscript/near":{"path":"libraries/kscript-near"},
+        "kscript/probe": world.line(json!({}))}});
+    world.write("kscript.json", &lines.to_string());
+    world.write(
+        "main.kscript",
+        "import \"kscript/near\" as near\necho near.far()\n",
+    );
+    load(&world.app("main.kscript"), true)
+        .and_then(|m| crate::compiler::compile(&m))
+        .unwrap();
+
+    // Of the store, needing one in the folder.
+    let world = World::new();
+    let mut needs = files("made");
+    needs.insert(
+        "kscript.json".to_owned(),
+        files("made")["kscript.json"].replace(
+            "\"kind\":\"library\"",
+            "\"kind\":\"library\",\"dependencies\":{\"kscript/near\":{\"shared\":true}}",
+        ),
+    );
+    needs.insert(
+        "src/index.kscript".to_owned(),
+        "import \"kscript/near\" as near\nexport fn made(): string => near.far()\n".to_owned(),
+    );
+    world.keep(&needs);
+    world.write(
+        "libraries/kscript-near/kscript.json",
+        &manifest("kscript/near", json!({})),
+    );
+    world.write(
+        "libraries/kscript-near/src/index.kscript",
+        "export fn far(): string => \"near\"\n",
+    );
+    let mut line = world.line(json!({}));
+    line["pin"] = json!({"version":"1.0.0","digest":digest(&needs),"size":size(&needs)});
+    let lines = json!({"schemaVersion":1,"dependencies":{
+        "kscript/near":{"path":"libraries/kscript-near"}, "kscript/probe": line}});
+    world.write("kscript.json", &lines.to_string());
+    load(&world.app("main.kscript"), true)
+        .and_then(|m| crate::compiler::compile(&m))
+        .unwrap();
+}
