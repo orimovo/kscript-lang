@@ -232,7 +232,7 @@ The package gets no right: read the code, then write the rights beside the line 
 
 ## Libraries without a path
 
-**In progress.** Agreed 30 December 2026. No command writes such a line yet, and nothing downloads.
+**In progress.** Agreed 30 December 2026. No command writes such a line yet, and no release publishes packages yet.
 
 A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", "digest": "k1:…", "size": 512}`.
 
@@ -240,16 +240,45 @@ A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", 
 | --- | --- |
 | Package file | `package.kspkg`: line 1 is the publisher's Ed25519 signature over the name, version, digest, size and the SHA-256 of the bytes. The rest is the package in one encoding, see [package_file.rs](../src/package_file.rs) |
 | Digest | `k1:` and the SHA-256 of one line for each file: its SHA-256, size and path |
+| Damaged in the store | Fetched again where the command may, and moved aside |
 | Store | `KSCRIPT_STORE`, an absolute folder, or `~/.kscript/store`. One file for each version. Nothing in it is trusted. Written only where each folder above belongs to root or to you, which some sandboxes do not give for `/`, and where the temporary folder can be written. Otherwise the checked bytes come from memory |
 | Copy in the project | `.kscript/libraries/<slug>/<version>/`, filled from the store. A cache: a copy that differs from its pin is replaced, with one line |
 | Every load | The bytes must match the pin, and the publisher must vouch for them. The compiler gets the bytes that were checked. A link on the way is refused, and no line with `path` points into `.kscript/libraries` |
 | Lock | Its files are named `store:NAME/FILE`, with digest and size. Only a lock that holds one has `schemaVersion` 4 |
-| Missing | `KS_LIBRARY_MISSING` names every library that is not on the computer |
+| Missing | Only `run`, `serve`, `check`, `build`, `test`, `deploy`, `lock`, `tree`, `env`, `worker`, `schedule` and `lib get` download what the computer lacks, after one line on stderr. The editor, the assistant server, the debugger and a reload never do. `--offline` forbids the network for one command, `lib get` too. A network that says nothing ends a try after 10 seconds without a connection, and after its failure no other library is asked for |
+| Where from | The releases of kscript-libraries over HTTPS, one address for each name and version. No project or setting gives another. A proxy is taken from `https_proxy`, `no_proxy`, `SSL_CERT_FILE` and `CURL_CA_BUNDLE` |
+| `kscript lib get` | Fetches every such line, of the tests too, and the newest signed lists. `--locked` changes no file of the project, and fails as a run would, such as for a withdrawn version |
+| Nothing there | `KS_LIBRARY_MISSING` names every library that could not be had |
 | Withdrawals | Loaded only while the newest accepted release names the withdrawn versions, also when it names none. Otherwise `KS_CATALOG` |
 
 A KScript that was built without the publisher's key takes no such line. 
 
 ⚠️ **Production runs built programs and vendored sources, and never fetches.** The production command has no code that checks a publisher, so it refuses a line without `path`. On a server or in a Docker image, run a program that `kscript build` made, which carries its code, or give the project its libraries in folders with `kscript lib vendor` of the developer CLI (planned). `lib vendor` needs no network where the store has the libraries.
+
+### In CI and in a container
+
+The store is one folder, so a cache keeps it. No step asks `api.github.com`.
+
+```yaml
+env:
+  KSCRIPT_STORE: /tmp/kscript-store
+steps:
+  - uses: actions/cache@v4
+    with:
+      path: /tmp/kscript-store
+      key: kscript-${{ hashFiles('kscript.json', 'kscript.lock') }}
+  - run: kscript lib get --locked
+```
+
+```dockerfile
+ENV KSCRIPT_STORE=/opt/kscript-store
+COPY kscript.json kscript.lock ./
+RUN kscript lib get --locked
+COPY . .
+RUN kscript build main.kscript --out app --locked
+```
+
+A cached layer of `lib get` keeps the lists of the day it was made, so a build in it does not learn of a later withdrawal. Build without the cache to take the newest ones.
 
 ## Settings of a desktop app
 

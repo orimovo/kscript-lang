@@ -78,6 +78,15 @@ fn once(
     curl.args(["-q", "-s", "--globoff", "--proto", "=https", "-i"])
         .args(["--suppress-connect-headers", "--max-time"])
         .arg(seconds.to_string())
+        // A network that says nothing ends a try long before the whole time.
+        .args([
+            "--connect-timeout",
+            "10",
+            "--speed-limit",
+            "1",
+            "--speed-time",
+            "30",
+        ])
         .args(["--max-filesize", &limit.to_string()])
         .arg(url)
         .stdin(Stdio::null())
@@ -94,7 +103,7 @@ fn once(
     if read.is_err() || said.len() as u64 > HEADERS + limit {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(Final("The file is larger than it can be"));
+        return Err(Final(TOO_LARGE));
     }
     let status = child
         .wait()
@@ -109,7 +118,7 @@ fn once(
         Some(60) => Err(Final(
             "The certificate is not trusted. SSL_CERT_FILE names another set",
         )),
-        Some(63) => Err(Final("The file is larger than it can be")),
+        Some(63) => Err(Final(TOO_LARGE)),
         _ => Err(Passing("The download broke off")),
     }
 }
@@ -127,17 +136,17 @@ fn answer(mut said: Vec<u8>, limit: u64) -> std::result::Result<Answer, Failure>
             // Another answer follows.
             "100" | "103" => continue,
             "200" if said.len() as u64 <= limit => Ok(Answer::Body(said)),
-            "200" => Err(Final("The file is larger than it can be")),
+            "200" => Err(Final(TOO_LARGE)),
             "301" | "302" | "303" | "307" | "308" => head
                 .lines()
                 .filter_map(|line| line.split_once(':'))
                 .find(|(name, _)| name.eq_ignore_ascii_case("location"))
                 .map(|(_, to)| Answer::Sent(to.trim().to_owned()))
                 .ok_or(Final("GitHub sent the download on to nowhere")),
-            "404" => Err(Final("The file is not published")),
+            "404" => Err(Final(NOT_PUBLISHED)),
             "407" => Err(Final("The proxy asks for a password")),
             "429" | "500" | "502" | "503" | "504" => Err(Passing("GitHub does not answer now")),
-            _ => Err(Final("GitHub refused the download")),
+            _ => Err(Final(REFUSED)),
         };
     }
 }
@@ -178,10 +187,23 @@ fn download(
     Err(failed)
 }
 
+const NOT_PUBLISHED: &str = "The file is not published";
+const TOO_LARGE: &str = "The file is larger than it can be";
+const REFUSED: &str = "GitHub refused the download";
+
+/// Whether the failure is of this one file, so that another may still come.
+fn of_the_file(why: &str) -> bool {
+    [NOT_PUBLISHED, TOO_LARGE, REFUSED].contains(&why)
+}
+
 /// At most `limit` bytes of one URL over HTTPS. The time allowed grows with the
 /// limit, for a slow line.
 pub(crate) fn get(url: &str, limit: u64) -> Result<Vec<u8>> {
-    let failure = |why: &str| crate::diagnostic("KS_DOWNLOAD", why);
+    let failure = |why: &str| {
+        let mut e = crate::diagnostic("KS_DOWNLOAD", why);
+        e["network"] = crate::json::json!(!of_the_file(why));
+        e
+    };
     if env::var_os(crate::releases::NO_DOWNLOADS).is_some() {
         return Err(failure("KSCRIPT_NO_DOWNLOADS is set"));
     }

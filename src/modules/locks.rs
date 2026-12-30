@@ -60,6 +60,19 @@ pub(super) fn lock_path(root: &Path, p: &Path) -> Result<String> {
         .ok_or_else(denied)
 }
 
+/// The name of a module's file in a lock. A library of the store is named, not
+/// placed: its folder may move.
+fn lock_key(root: &Path, module: &Module) -> Result<String> {
+    let at = lock_path(root, &module.path)?;
+    let manifest = module.manifest.as_deref();
+    let Some(manifest) = manifest.filter(|m| module.package && m.get("stored").is_some()) else {
+        return Ok(at);
+    };
+    let inside = at.split_once("/files/").ok_or_else(denied)?.1;
+    let name = manifest["name"].as_str().unwrap_or_default();
+    Ok(format!("{STORE}{name}/{inside}"))
+}
+
 /// The text of a file of the project. `{:#}` is `to_string_pretty` of serde_json
 /// without a second writer.
 pub(super) fn canonical(data: &Value) -> String {
@@ -114,16 +127,11 @@ impl Reached {
             found
                 .names
                 .extend(manifest["name"].as_str().map(str::to_owned));
-            let mut key = lock_path(&project.root, &m.path)?;
-            // A library of the store is named, not placed: its folder may move.
             if let Some(stored) = manifest.get("stored") {
                 file["digest"] = stored["digest"].clone();
                 file["size"] = stored["size"].clone();
-                let inside = key.split_once("/files/").ok_or_else(denied)?.1;
-                let name = manifest["name"].as_str().unwrap_or_default();
-                key = format!("{STORE}{name}/{inside}");
             }
-            found.files.insert(key, file);
+            found.files.insert(lock_key(&project.root, m)?, file);
         }
         Ok(found)
     }
@@ -664,7 +672,7 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
         }
     };
     let root = &modules[0].project.root;
-    let entry = lock_path(root, &modules[found].path)?;
+    let entry = lock_key(root, &modules[found])?;
     if !files.contains_key(&entry) {
         return Err(missing());
     }
@@ -672,8 +680,8 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     let mut to = found;
     while let Some(&(from, alias)) = parents.get(&to) {
         let mut edge = json!({
-            "from":lock_path(root, &modules[from].path)?, "alias":alias,
-            "to":lock_path(root, &modules[to].path)?, "package":name(&modules[to])
+            "from":lock_key(root, &modules[from])?, "alias":alias,
+            "to":lock_key(root, &modules[to])?, "package":name(&modules[to])
         });
         // The bundle that offers a member. It is no importer of it.
         let bundle = alias

@@ -28,6 +28,8 @@ mod sheets;
 mod sql;
 mod workspace;
 pub(crate) use analysis::doc_comment;
+#[cfg(test)]
+pub(crate) use workspace::file_uri;
 pub(crate) use workspace::{FOLDERS, Workspace};
 
 const HEADER_BYTES: u64 = 8192;
@@ -106,6 +108,13 @@ fn typed(request: &Value) -> Option<&str> {
     request["params"]["textDocument"]["uri"]
         .as_str()
         .filter(|_| change)
+}
+
+/// A server that a test hands one message at a time, on its own thread.
+#[cfg(test)]
+pub(crate) fn driven(workspace: Workspace) -> impl FnMut(Value) -> Vec<Value> {
+    let mut server = Server::new(workspace).unwrap();
+    move |message| server.handle(&message).unwrap()
 }
 
 pub(crate) fn serve(
