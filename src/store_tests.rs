@@ -37,7 +37,7 @@ fn an_entry_is_one_file_that_is_read_back() {
     assert_eq!(store.read(ENTRY), None);
     store.put(ENTRY, b"first").unwrap();
     store.put(ENTRY, b"first").unwrap();
-    let path = home.0.join(&format!(
+    let path = home.0.join(format!(
         "store/v1/kscript-probe/1.0.0/{}",
         ENTRY.digest.replace(':', "-")
     ));
