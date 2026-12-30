@@ -89,3 +89,13 @@ fn a_list_that_cannot_be_read_is_no_empty_list() {
     let none = Lists::read(None, None).unwrap();
     assert!(none.rights(GOOD).is_empty() && none.refusal(BAD).is_none());
 }
+
+#[test]
+fn the_newest_version_is_the_highest_and_not_the_last_as_text() {
+    let data: Value = serde_json::from_str(
+        r#"{"packages":{"kscript/probe":{"0.10.0":{},"0.9.0":{},"0.10.0-rc.2":{}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(newest_in(&data, "kscript/probe").unwrap(), "0.10.0");
+    assert!(newest_in(&data, "kscript/other").is_none());
+}

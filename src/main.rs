@@ -92,8 +92,6 @@ mod jsonc;
 mod lines;
 mod lint;
 #[cfg(any(feature = "host", feature = "lsp"))]
-// Read by the loader once the lists are installed.
-#[cfg_attr(not(test), allow(dead_code))]
 mod listed;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod local_service;
@@ -115,6 +113,7 @@ mod naming;
 mod native;
 // The commands that use it come next: `lib add`, `lib update` and `update`.
 #[cfg(any(feature = "host", feature = "lsp"))]
+// `fetch` and `get` are for the commands, which come next.
 #[allow(dead_code, unused_imports)]
 mod newest;
 #[cfg(feature = "ide")]

@@ -50,6 +50,78 @@ fn line(text: &str) -> Option<String> {
     plain.then(|| text.to_owned())
 }
 
+/// The lists of the newest release that this computer has accepted.
+pub(crate) struct Published {
+    pub lists: Lists,
+    /// The release names rights by version. An older one has them for one
+    /// version of each library only: see `rights`.
+    pub by_version: bool,
+    /// The packages list, as its bytes: read only to show versions.
+    pub packages: Option<Vec<u8>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The lists that a test puts in the place of the installed ones.
+    pub(crate) static TESTED: std::cell::Cell<Option<&'static Published>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn accepted() -> Result<Option<Published>> {
+    let key = crate::catalogue::PUBLISHER;
+    if key.is_none() {
+        return Ok(None);
+    }
+    let installed = crate::catalogue::Catalogue::path().ok();
+    let installed = installed.as_deref().and_then(std::path::Path::parent);
+    let home = crate::global_root().ok();
+    let minimum = crate::rights::MINIMUM;
+    let newest = crate::newest::Newest::accepted(home.as_deref(), installed, key, minimum)?;
+    let Some(newest) = newest else {
+        return Ok(None);
+    };
+    let rights = newest.list("kscript-rights-v2.json")?;
+    let withdrawn = newest.list("kscript-withdrawn-v1.json")?;
+    Ok(Some(Published {
+        lists: Lists::read(rights.as_deref(), withdrawn.as_deref())?,
+        by_version: rights.is_some(),
+        packages: newest.list("kscript-packages-v1.json")?,
+    }))
+}
+
+/// The newest version of a library in the packages list, which only what
+/// shows versions reads: no run does.
+pub(crate) fn newest_of(name: &str) -> Option<String> {
+    let published = published().ok()??;
+    let data = serde_json::from_slice(published.packages.as_ref()?).ok()?;
+    newest_in(&data, name)
+}
+
+/// The highest version that the list has of `name`.
+fn newest_in(data: &Value, name: &str) -> Option<String> {
+    use crate::version::Version;
+    let versions = data["packages"][name].as_object()?.keys();
+    let read = versions.filter_map(|text| Version::parse(text).ok());
+    let newest = read.reduce(|best, next| match next.compare(&best).is_gt() {
+        true => next,
+        false => best,
+    });
+    newest.map(|version| version.text)
+}
+
+/// The lists that count, read once. None without a publisher's key or release.
+pub(crate) fn published() -> Result<Option<&'static Published>> {
+    static LISTS: std::sync::OnceLock<Result<Option<Published>>> = std::sync::OnceLock::new();
+    #[cfg(test)]
+    if let Some(tested) = TESTED.get() {
+        return Ok(Some(tested));
+    }
+    match LISTS.get_or_init(accepted) {
+        Ok(lists) => Ok(lists.as_ref()),
+        Err(e) => Err(e.clone()),
+    }
+}
+
 impl Lists {
     /// `rights` is kscript-rights-v2.json and `withdrawn`
     /// kscript-withdrawn-v1.json, each where the index names it. A list that

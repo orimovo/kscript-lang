@@ -509,7 +509,8 @@ Decided 29 December 2026 by the owner. A `kscript/` library that the application
 | `false` | `"write": false` beside `"path"` takes the right away, whatever the list says |
 | The lock | The record of the package holds `listed`, the SHA-256 of the rights the list added. `--locked` answers `KS_LOCK_DRIFT` with `fix: rights-changed` when they differ, and a plain run says what the list now gives |
 | Flags | Nothing on the command line is replaced: `--service`, `--read`, `--write` and `--edit` stay needed |
-| Explain | `kscript tree FILE --why NAME` shows them as `listedRights` |
+| Explain | `kscript tree FILE --why NAME` shows them as `listedRights`, and `newest` when the publisher has a newer version. So does `kscript lib list` |
+| Rights by version | Where the release has `kscript-rights-v2.json`, it counts in place of the list of one version: an older version keeps the rights of its own bytes, and a withdrawn one does not load ([what that no longer guarantees](security.md#rights-that-no-line-of-kscriptjson-gives)) |
 
 ### Install and select tools
 

@@ -22,10 +22,22 @@ pub fn lib_list(root: &Path, global: bool) -> Result<Value> {
                 .as_ref()
                 .map_or(Value::Null, |m| m["version"].clone())
         };
-        items.push(
-            json!({"package":id,"version":version,"labels":dep.labels,"path":dep.path,
-            "status":if omitted {"omitted"} else {"selected"}}),
-        );
+        #[cfg_attr(not(any(feature = "host", feature = "lsp")), allow(unused_mut))]
+        let mut item = json!({"package":id,"version":version,"labels":dep.labels,"path":dep.path,
+            "status":if omitted {"omitted"} else {"selected"}});
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        if id.starts_with("kscript/")
+            && let Some(version) = item["version"].as_str().map(str::to_owned)
+            && let Some(newest) = crate::listed::newest_of(id)
+            && newest != version
+        {
+            item["newest"] = json!(newest);
+        }
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        if id.starts_with("kscript/") && !omitted && crate::listed::published()?.is_some() {
+            said_of(&app, id, &mut item)?;
+        }
+        items.push(item);
     }
     #[cfg(feature = "ide")]
     for info in commands::registrations(root, global, None)? {
@@ -38,4 +50,29 @@ pub fn lib_list(root: &Path, global: bool) -> Result<Value> {
             .then(a["command"].as_str().cmp(&b["command"].as_str()))
     });
     Ok(json!({"scope":if global {"Global"} else {"Project"},"libraries":items}))
+}
+
+/// What the publisher's lists say of one library of the project: the rights
+/// that they give its line, or why it must not run. A library that does not
+/// load for another reason is listed without either.
+#[cfg(any(feature = "host", feature = "lsp"))]
+fn said_of(app: &Rc<Package>, id: &str, item: &mut Value) -> Result<()> {
+    let mut graph = Graph::new(app, app.selection(false)?, true, None);
+    let library = graph.library(app, id);
+    let entry = library.and_then(|library| {
+        let at = graph.visit(&library, library.entry.clone(), 1)?;
+        Ok(graph.modules[at].manifest.clone())
+    });
+    match entry {
+        Ok(manifest) => {
+            if let Some(listed) = manifest.as_deref().and_then(|m| m.get("listedRights")) {
+                item["listedRights"] = listed.clone();
+            }
+        }
+        Err(e) if e["code"] == "KS_LIBRARY_WITHDRAWN" => {
+            item["withdrawn"] = e["reason"].clone();
+        }
+        Err(_) => {}
+    }
+    Ok(())
 }

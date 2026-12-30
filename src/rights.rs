@@ -13,7 +13,7 @@ const SIGNATURE: &str = "kscript-registry-v1.sig";
 /// The oldest catalogue whose list is taken, so that an older signed list is
 /// no way back: the first release of the libraries with a signed list. Raise it
 /// whenever a release of the list takes a right from a package.
-const MINIMUM: Option<&str> = Some("catalog/1356.1");
+pub(crate) const MINIMUM: Option<&str> = Some("catalog/1356.1");
 
 pub(crate) const RIGHTS: [&str; 5] = ["edit", "handlers", "listen", "service", "write"];
 
@@ -83,6 +83,15 @@ pub(crate) fn given<'a>(list: &'a List, loaded: &Loaded) -> &'a [&'static str] {
                 || loaded.parts.get(name) == Some(digest)
         });
     if same { &entry.rights } else { &[] }
+}
+
+/// Those of `rights` that a list can give this package at all.
+pub(crate) fn held_to_ceiling(name: &str, rights: &[&'static str]) -> Vec<&'static str> {
+    let slug = name.strip_prefix("kscript/").unwrap_or_default();
+    let ceiling = CEILING.iter().find(|(held, _)| *held == slug);
+    let ceiling = ceiling.map_or(&[][..], |(_, rights)| *rights);
+    let given = rights.iter().filter(|right| ceiling.contains(*right));
+    given.copied().collect()
 }
 
 /// The list, when the index that names it is signed with `key`. With a

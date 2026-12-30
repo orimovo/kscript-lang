@@ -68,6 +68,18 @@ Libraries may declare data-only [type refinements](native-types.md#declare-a-nat
 
 The signed list of the [first-party libraries](packages.md#rights-of-the-first-party-libraries) gives a `kscript/` package rights that nobody typed. ⚠️ No longer guaranteed: that a package has only what `kscript.json` says beside it. The publisher's key, the compiled ceiling for each name and the digests of the bytes bound it, and `false` takes a right away.
 
+**Decided 30 December 2026, for the owner by Fable.** An older version of a first-party library keeps its listed rights until the publisher withdraws it. ⚠️ No longer guaranteed: that only the newest version of a library has listed rights.
+
+| What bounds it | Rule |
+| --- | --- |
+| The same bytes | Rights belong to the digest of a package together with its name and version, computed from the bytes that are loaded |
+| A ceiling | The compiled ceiling for each name holds for every version |
+| Withdrawal | A version that the publisher withdrew, or took the rights from with a reason, does not load: `KS_LIBRARY_WITHDRAWN`, with or without `--locked`, in a folder or from the store. It never runs on with fewer rights |
+| No older list | The highest signed release that the computer has accepted counts, and a damaged one above it stops the load |
+| Your line | `false` beside the line takes a right away |
+
+⚠️ A computer learns of a withdrawal only from a newer signed release or a new KScript. The production command reads no list and checks no withdrawal, and a built program keeps what it was built with.
+
 #### What the lock and the file host no longer guarantee
 
 Decided 29 December 2026 by the owner, for simplicity, while KScript has no users. Each row is a guarantee that was given up.
