@@ -97,7 +97,7 @@ pub(crate) fn version_fits(version: &str) -> bool {
     let core: Vec<&str> = core.split('.').collect();
     version.len() <= 64
         && core.len() == 3
-        && core.iter().all(|n| number(n) && n.parse::<u64>().is_ok())
+        && core.iter().all(|n| number(n) && n.parse::<i64>().is_ok())
         && pre.is_none_or(|pre| pre.split('.').all(id))
 }
 
@@ -114,7 +114,7 @@ fn device(segment: &str) -> bool {
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || (stem.len() == 4
             && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.ends_with(|c: char| c.is_ascii_digit()))
+            && stem.ends_with(|c: char| matches!(c, '1'..='9')))
 }
 
 fn path_fits(path: &str) -> bool {

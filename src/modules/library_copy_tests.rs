@@ -272,7 +272,8 @@ impl World {
     /// The line of the genuine package, with more beside its pin.
     fn line(&self, more: Value) -> Value {
         let files = files("made");
-        let mut line = json!({"pin":{"version":"1.0.0","digest":digest(&files),"size":size(&files)}});
+        let mut line =
+            json!({"pin":{"version":"1.0.0","digest":digest(&files),"size":size(&files)}});
         for (key, value) in more.as_object().into_iter().flatten() {
             line[key] = value.clone();
         }
@@ -312,7 +313,11 @@ fn another_copy_under_the_name_is_a_conflict_in_either_order() {
                 "own/x/probe/index.kscript",
                 "export fn made(): string => \"altered\"\n",
             );
-            let second = if first == "acme/x" { "kscript/probe" } else { "acme/x" };
+            let second = if first == "acme/x" {
+                "kscript/probe"
+            } else {
+                "acme/x"
+            };
             world.write(
                 "main.kscript",
                 &format!("import \"{first}\" as one\nimport \"{second}\" as two\necho 1\n"),
@@ -359,7 +364,11 @@ fn a_copy_is_not_read_beyond_what_its_pin_records() {
     world.load().unwrap();
     let big = "a".repeat(1024 * 1024);
     for at in 0..40 {
-        fs::write(world.entry_of_the_copy().with_file_name(format!("{at}")), &big).unwrap();
+        fs::write(
+            world.entry_of_the_copy().with_file_name(format!("{at}")),
+            &big,
+        )
+        .unwrap();
     }
     let mut left = 100;
     let mut found = Texts::new();
@@ -419,7 +428,8 @@ fn a_relative_import_inside_such_a_package_is_refused() {
 fn an_entry_of_the_lock_without_a_digest_goes() {
     let world = World::new();
     world.keep(&files("made"));
-    let manifest = json!({"schemaVersion":1,"dependencies":{"kscript/probe": world.line(json!({}))}});
+    let manifest =
+        json!({"schemaVersion":1,"dependencies":{"kscript/probe": world.line(json!({}))}});
     world.write("kscript.json", &format!("// mine\n{manifest}"));
     let modules = load(&world.app("main.kscript"), false).unwrap();
     lock_program(&modules).unwrap();

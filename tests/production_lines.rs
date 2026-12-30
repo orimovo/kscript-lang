@@ -11,9 +11,8 @@ fn a_line_without_a_path_is_refused_with_both_ways_out() {
         r#"{{"version":"1.0.0","digest":"k1:{}","size":1}}"#,
         "0".repeat(64)
     );
-    let manifest = format!(
-        r#"{{"schemaVersion":1,"dependencies":{{"kscript/probe":{{"pin":{line}}}}}}}"#
-    );
+    let manifest =
+        format!(r#"{{"schemaVersion":1,"dependencies":{{"kscript/probe":{{"pin":{line}}}}}}}"#);
     fs::write(root.join("kscript.json"), manifest).unwrap();
     fs::write(root.join("main.kscript"), "echo 1\n").unwrap();
     for command in ["run", "check"] {

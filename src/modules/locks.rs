@@ -215,12 +215,10 @@ impl Lock {
             .unwrap_or_default();
         let named = |record: &Value| {
             let name = record["name"].as_str().unwrap_or_default();
-            ["dependencies", "devDependencies"]
-                .iter()
-                .any(|field| {
-                    let pinned = &declared[*field][name]["pin"]["digest"];
-                    record["digest"].is_string() && *pinned == record["digest"]
-                })
+            ["dependencies", "devDependencies"].iter().any(|field| {
+                let pinned = &declared[*field][name]["pin"]["digest"];
+                record["digest"].is_string() && *pinned == record["digest"]
+            })
         };
         self.files
             .retain(|path, record| match path.starts_with(STORE) {

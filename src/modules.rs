@@ -1829,7 +1829,9 @@ impl Dependency {
             return Err(manifest_error());
         }
         // The application has its files in a folder of the project.
-        let without = fields.get("pin").is_some_and(|pin| pin.get("digest").is_some());
+        let without = fields
+            .get("pin")
+            .is_some_and(|pin| pin.get("digest").is_some());
         let local = published || without || fields.contains_key("path");
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
@@ -1889,8 +1891,9 @@ impl Dependency {
                 e["package"] = json!(id);
                 // With a reason it is not explained again as a wrong value.
                 e["reason"] = json!("noPublisher");
-                e["help"] =
-                    json!("Run a program made with kscript build, or run kscript lib vendor in the project with the developer CLI");
+                e["help"] = json!(
+                    "Run a program made with kscript build, or run kscript lib vendor in the project with the developer CLI"
+                );
                 return Err(e);
             }
             _ => None,

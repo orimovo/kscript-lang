@@ -758,7 +758,10 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
                 let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
                     continue;
                 };
-                read(&resolve_path(app, root, path, true)?.join(MANIFEST), &mut budget)?
+                read(
+                    &resolve_path(app, root, path, true)?.join(MANIFEST),
+                    &mut budget,
+                )?
             }
         };
         let changed = |pin: &Value| digest(&manifest) != pin["manifestSha256"];

@@ -12,7 +12,6 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
 };
 
 /// An absolute folder, only from the environment of the process, for a
@@ -30,6 +29,13 @@ pub(crate) struct Entry<'a> {
 }
 
 impl Entry<'_> {
+    /// Whether the three name an entry and nothing else.
+    fn fits(self) -> bool {
+        package_file::name_fits(self.name)
+            && package_file::version_fits(self.version)
+            && package_file::digest_fits(self.digest)
+    }
+
     /// `k1-` and not `k1:`, which Windows does not take in a name.
     fn steps(self) -> [String; 4] {
         [
@@ -66,11 +72,18 @@ impl Store {
     /// The bytes of an entry, or nothing when there is none that can be read:
     /// no link, only a regular file, and never more than a package may have.
     pub(crate) fn read(&self, entry: Entry) -> Option<Vec<u8>> {
+        if !entry.fits() {
+            return None;
+        }
+        let real = |folder: &Path| regular(folder).is_ok_and(|meta| meta.is_dir());
         let mut at = self.0.clone();
         let steps = entry.steps();
+        if !real(&at) {
+            return None;
+        }
         for step in &steps[..3] {
             at.push(step);
-            if !regular(&at).is_ok_and(|meta| meta.is_dir()) {
+            if !real(&at) {
                 return None;
             }
         }
@@ -99,36 +112,34 @@ impl Store {
     /// Writes an entry: a new file beside it, then one rename. The error is one
     /// line that says why the store is not used.
     pub(crate) fn put(&self, entry: Entry, data: &[u8]) -> std::result::Result<(), &'static str> {
+        if !entry.fits() {
+            return Err("this is no entry of it");
+        }
         let steps = entry.steps();
+        let user = user()?;
         let mut at = self.0.clone();
-        parents(&at)?;
+        // Nothing is made before the folder it goes into is known to be ours.
+        parents(&at, user)?;
         made(&at)?;
+        owned(&at, user)?;
         for step in &steps[..3] {
             at.push(step);
             made(&at)?;
+            owned(&at, user)?;
         }
         let target = at.join(&steps[3]);
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |time| time.subsec_nanos());
-        let next = NEXT.fetch_add(1, Ordering::Relaxed);
-        let waiting = self
-            .0
-            .join(format!(".tmp-{}-{nanos}-{next}", std::process::id()));
+        let waiting = unused(&self.0);
         let failed = "cannot write to it";
         let mut file = fs::OpenOptions::new();
         file.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o644);
         let written = file.open(&waiting).and_then(|mut file| {
-            own(&self.0, &file)?;
+            readable(&file)?;
             file.write_all(data)?;
             file.sync_all()
         });
         let placed = written.map_err(|_| failed).and_then(|()| {
-            owned(&self.0, &waiting)?;
-            owned(&at, &waiting)?;
             if bytes(&target, FILE_LIMIT).is_some_and(|held| held == data) {
                 return Ok(());
             }
@@ -142,6 +153,15 @@ impl Store {
         let _ = fs::remove_file(&waiting);
         placed
     }
+}
+
+/// A name in `folder` that nobody can have made in advance.
+fn unused(folder: &Path) -> PathBuf {
+    use std::hash::{BuildHasher, Hasher};
+    let random = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    folder.join(format!(".tmp-{random:016x}"))
 }
 
 /// The links of the system above the store, such as `/tmp` of macOS, are
@@ -198,50 +218,67 @@ fn made(folder: &Path) -> std::result::Result<(), &'static str> {
         .ok_or("a folder on its way is a link or a file")
 }
 
-/// Nobody else can swap a folder above the store: one that others can write to
-/// has the sticky bit, as `/tmp` has.
-fn parents(root: &Path) -> std::result::Result<(), &'static str> {
+/// Nobody else can swap a folder above the store: each belongs to root or to
+/// this user, and one that others can write to has the sticky bit, as `/tmp`
+/// has.
+fn parents(root: &Path, user: u32) -> std::result::Result<(), &'static str> {
     #[cfg(unix)]
     for above in root.ancestors().skip(1) {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::MetadataExt;
         let Ok(meta) = fs::metadata(above) else {
             continue;
         };
-        let mode = meta.permissions().mode();
-        if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+        if meta.uid() != 0 && meta.uid() != user {
+            return Err("a folder above it belongs to another user");
+        }
+        if meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0 {
             return Err("a folder above it can be written by others");
         }
     }
-    let _ = root;
+    let _ = (root, user);
     Ok(())
 }
 
-/// The new file is ours and nobody else's to change.
-fn own(_root: &Path, file: &fs::File) -> std::io::Result<()> {
+/// Whatever the umask of the shell is: others may read the entry, not write it.
+fn readable(file: &fs::File) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // Whatever the umask of the shell is: others may read, not write.
         file.set_permissions(fs::Permissions::from_mode(0o644))?;
     }
     let _ = file;
     Ok(())
 }
 
-/// Writing wants a folder of this user that others cannot write to. Who this
-/// user is, the file that was just made says. Windows: the folder of the user.
-fn owned(folder: &Path, ours: &Path) -> std::result::Result<(), &'static str> {
+/// Who this process is, as the owner of a file that it makes says. Windows has
+/// the folder of the user, and no number is compared there.
+fn user() -> std::result::Result<u32, &'static str> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let probe = unused(&std::env::temp_dir());
+        let no = "it cannot be told who runs this";
+        let file = fs::File::create_new(&probe).map_err(|_| no)?;
+        let user = file.metadata().map(|meta| meta.uid());
+        let _ = fs::remove_file(probe);
+        user.map_err(|_| no)
+    }
+    #[cfg(not(unix))]
+    Ok(0)
+}
+
+/// Writing wants a folder of this user that others cannot write to.
+fn owned(folder: &Path, user: u32) -> std::result::Result<(), &'static str> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         let no = "it belongs to another user or others can write to it";
         let folder = fs::symlink_metadata(folder).map_err(|_| no)?;
-        let ours = fs::symlink_metadata(ours).map_err(|_| no)?;
-        if folder.uid() != ours.uid() || folder.mode() & 0o022 != 0 {
+        if folder.uid() != user || folder.mode() & 0o022 != 0 {
             return Err(no);
         }
     }
-    let _ = (folder, ours);
+    let _ = (folder, user);
     Ok(())
 }
 
