@@ -54,7 +54,7 @@ def failures(app, folder):
                 pass
         time.sleep(1)
         server.kill()
-        return re.sub(r"\d+ ms", "N ms", server.stderr.read())
+        return re.sub(r'"time":"[^"]*",|"ms":\d+', "", server.stderr.read())
 
 
 def main():
