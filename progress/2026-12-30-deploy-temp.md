@@ -7,5 +7,3 @@ cargo test --locked --features host,debug,ide,mcp,fast-build --test it -- deploy
 ```
 
 Run on Linux. With the mark of the folder delayed by 1.5 s for the check, the old test failed 10 of 10 runs beside the other deploy tests, and the new one none of 10.
-
-⚠️ Seen in passing, not changed: the folder is marked between steps only. A single step that runs longer than 20 minutes can lose its private files to another run's removal.
