@@ -125,6 +125,106 @@ fn a_list_is_the_one_that_the_index_names_or_an_error() {
 }
 
 #[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn a_program_is_added_after_the_lists_and_is_the_one_that_the_index_names() {
+    const ASSET: &str = "kscript-services-linux-x64";
+    let (home, installed) = (Folder::new(), Folder::new());
+    place(&installed.0, "catalog/10.1", &[]);
+    let packages: &[u8] = br#"{"schemaVersion":1,"kscript":">=0.22.1","packages":{}}"#;
+    let folder = home.0.join("registry/11.1");
+    place(
+        &folder,
+        "catalog/11.1",
+        &[("kscript-packages-v1.json", packages), (ASSET, b"program")],
+    );
+    fs::remove_file(folder.join(ASSET)).unwrap();
+    let newest = accepted(&home, &installed, "catalog/1.1").unwrap().unwrap();
+    assert!(newest.fetched(Some(&installed.0)));
+    assert!(newest.tested_with("0.22.1").unwrap());
+    assert!(!newest.tested_with("0.22.0").unwrap());
+    // Without it the release is whole for its lists.
+    assert_eq!(newest.program(ASSET).unwrap(), None);
+    assert!(newest.list("kscript-packages-v1.json").unwrap().is_some());
+
+    let offline = |_: &str, _: u64| Err(crate::diagnostic("KS_DOWNLOAD", "offline"));
+    assert!(newest.add_program(ASSET, &offline).is_err());
+    let other = |_: &str, _: u64| Ok(b"another".to_vec());
+    assert!(newest.add_program(ASSET, &other).is_err());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+
+    let publisher = |url: &str, _: u64| {
+        assert!(
+            url.ends_with("/catalog/11.1/kscript-services-linux-x64"),
+            "{url}"
+        );
+        Ok(b"program".to_vec())
+    };
+    assert!(newest.add_program(ASSET, &publisher).unwrap());
+    assert!(!newest.add_program(ASSET, &publisher).unwrap());
+    assert_eq!(newest.program(ASSET).unwrap().unwrap(), b"program");
+    // Something else in its place is an error, and is fetched again.
+    fs::write(folder.join(ASSET), "changed").unwrap();
+    assert!(newest.program(ASSET).is_err());
+    assert!(newest.add_program(ASSET, &publisher).unwrap());
+    // A release whose index names none has none.
+    assert_eq!(newest.program("kscript-services-none").unwrap(), None);
+    assert!(
+        !newest
+            .add_program("kscript-services-none", &offline)
+            .unwrap()
+    );
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn a_start_takes_the_highest_release_that_fits_and_has_its_program() {
+    const ASSET: &str = "kscript-services-linux-x64";
+    let (home, installed) = (Folder::new(), Folder::new());
+    place(&installed.0, "catalog/10.1", &[]);
+    let fits: &[u8] = br#"{"kscript":">=0.22.1","packages":{}}"#;
+    let other: &[u8] = br#"{"kscript":">=9.0.0","packages":{}}"#;
+    let add = |number: &str, range: &[u8], program: bool| {
+        let folder = home.0.join("registry").join(number);
+        let tag = format!("catalog/{number}");
+        place(
+            &folder,
+            &tag,
+            &[("kscript-packages-v1.json", range), (ASSET, b"program")],
+        );
+        if !program {
+            fs::remove_file(folder.join(ASSET)).unwrap();
+        }
+    };
+    let chosen = |installed: &Folder| {
+        let choice = super::program::choose(
+            &home.0,
+            Some(&installed.0),
+            &key(),
+            Some("catalog/1.1"),
+            "0.22.1",
+            ASSET,
+        )
+        .unwrap();
+        let release = choice.release.map(|release| release.tag().to_owned());
+        (release, choice.missing)
+    };
+    let tag = |number: &str| Some(format!("catalog/{number}"));
+    assert_eq!(chosen(&installed), (None, None));
+    add("11.1", fits, true);
+    add("12.1", other, false);
+    assert_eq!(chosen(&installed), (tag("11.1"), None));
+    // A fetch of the lists alone leaves a release without the program.
+    add("13.1", fits, false);
+    assert_eq!(chosen(&installed), (tag("11.1"), tag("13.1")));
+    add("14.1", fits, true);
+    assert_eq!(chosen(&installed), (tag("14.1"), None));
+    // An update of KScript brings a newer installed one, which counts.
+    let newer = Folder::new();
+    place(&newer.0, "catalog/15.1", &[]);
+    assert_eq!(chosen(&newer), (None, None));
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
 mod fetched {
     use super::*;
     use std::cell::Cell;
@@ -288,6 +388,23 @@ mod fetched {
         fs::create_dir(&target).unwrap();
         assert!(super::super::fetch::replace(&home.0.join("gone"), &target, &old).is_err());
         assert!(target.is_dir() && !old.exists());
+    }
+
+    #[test]
+    fn the_release_whose_program_runs_is_not_removed() {
+        let (home, installed) = (Folder::new(), Folder::new());
+        place(&installed.0, "catalog/10.1", &[]);
+        let range: &[u8] = br#"{"kscript":">=0.0.1","packages":{}}"#;
+        place(
+            &home.0.join("registry/11.1"),
+            "catalog/11.1",
+            &[("kscript-packages-v1.json", range)],
+        );
+        fs::write(home.0.join("registry/11.1/kscript-services-any"), "x").unwrap();
+        for later in ["catalog/12.1", "catalog/13.1", "catalog/14.1"] {
+            assert!(get(&home, &installed, &offered(later, 7, LIST)).unwrap());
+        }
+        assert_eq!(names(&home), ["11.1", "13.1", "14.1"]);
     }
 
     #[test]

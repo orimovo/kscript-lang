@@ -172,6 +172,22 @@ fn a_withdrawn_version_is_not_waited_for() {
 }
 
 #[test]
+fn a_bundle_that_lacks_a_wanted_version_names_it() {
+    let (folder, home, asked) = (Folder::new(), Folder::new(), Cell::new(0));
+    let release = release(&folder, json!([]), &[2]);
+    let demo = vec!["kscript/demo 1.10.0".to_owned()];
+    assert_eq!(
+        run(&release, &home, "0.22.1", &asked).unwrap(),
+        Taken::Missing(1, demo.clone())
+    );
+    // Said again, and never as current.
+    assert_eq!(
+        run(&release, &home, "0.22.1", &asked).unwrap(),
+        Taken::Missing(0, demo)
+    );
+}
+
+#[test]
 fn a_release_from_before_the_lists_takes_nothing() {
     let (folder, home, asked) = (Folder::new(), Folder::new(), Cell::new(0));
     let mut release = release(&folder, json!([]), &[1, 2]);
