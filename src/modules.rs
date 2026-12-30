@@ -756,13 +756,36 @@ fn line_ends(modules: &[Module], e: &Value) -> Option<Value> {
         "Git changed the line ends of {package} from LF to CRLF, so it is no longer the copy \
          that was signed"
     ));
-    e["help"] = json!(format!(
-        "Add the line {} to .gitattributes of the project and commit it. Then get the files \
-         again, which discards changes in that folder that are not committed: \
-         git rm -r -q --cached \"{folder}\" and git checkout HEAD -- \"{folder}\"",
-        crate::starters::LINE_ENDS
-    ));
+    e["help"] = json!(line_ends_help(folder));
     Some(e)
+}
+
+/// How to get the signed bytes back. A foreign project chooses the name of a
+/// folder, so it goes into a command to paste only when it is a plain one.
+#[cfg(feature = "host")]
+fn line_ends_help(folder: &str) -> String {
+    let plain = folder.split('/').all(|part| {
+        !matches!(part, "" | "." | "..")
+            && !part.starts_with('-')
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    });
+    let start = format!(
+        "Add the line {} to .gitattributes of the project and commit it. Then",
+        crate::starters::LINE_ENDS
+    );
+    match plain {
+        true => format!(
+            "{start} get the files again, which discards changes in that folder that are not \
+             committed: git rm -r -q --cached \"{folder}\" and git checkout HEAD -- \"{folder}\""
+        ),
+        false => format!(
+            "{start} remove the files of that library's folder from the index of Git and check \
+             them out again from the last commit, which discards changes there that are not \
+             committed."
+        ),
+    }
 }
 
 #[cfg(feature = "host")]
@@ -3218,6 +3241,34 @@ impl<'a> Graph<'a> {
         Ok(loaded)
     }
 
+    /// The files of a package as the signed lists name them.
+    #[cfg(any(feature = "host", feature = "lsp"))]
+    fn listed_files(
+        &self,
+        package: &Package,
+        entry: &str,
+        parts: &[String],
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        // The manifest as it lies there, not as it is read without comments.
+        let manifest = package.root.join(MANIFEST);
+        let manifest = match self.held.get(&manifest) {
+            Some(text) => text.clone(),
+            None => {
+                let bytes = crate::store::bytes(&manifest, 65536).ok_or_else(manifest_error)?;
+                String::from_utf8(bytes).map_err(|_| manifest_error())?
+            }
+        };
+        let mut files = std::collections::BTreeMap::from([
+            (MANIFEST.to_owned(), manifest),
+            ("src/index.kscript".to_owned(), entry.to_owned()),
+        ]);
+        for (file, text) in package.parts.iter().zip(parts) {
+            let at = file.strip_prefix(&package.root).map_err(|_| denied())?;
+            files.insert(at.to_string_lossy().replace('\\', "/"), text.clone());
+        }
+        Ok(files)
+    }
+
     /// The lists of the publisher and the digest of a first-party library as
     /// it was loaded: its manifest, entry and parts, and no file beside them.
     /// Refuses what the publisher withdrew, in a folder or from the store.
@@ -3244,23 +3295,7 @@ impl<'a> Graph<'a> {
         let Some(published) = published else {
             return Ok(None);
         };
-        // The manifest as it lies there, not as it is read without comments.
-        let manifest = package.root.join(MANIFEST);
-        let manifest = match self.held.get(&manifest) {
-            Some(text) => text.clone(),
-            None => {
-                let bytes = crate::store::bytes(&manifest, 65536).ok_or_else(manifest_error)?;
-                String::from_utf8(bytes).map_err(|_| manifest_error())?
-            }
-        };
-        let mut files = std::collections::BTreeMap::from([
-            (MANIFEST.to_owned(), manifest),
-            ("src/index.kscript".to_owned(), entry.to_owned()),
-        ]);
-        for (file, text) in package.parts.iter().zip(parts) {
-            let at = file.strip_prefix(&package.root).map_err(|_| denied())?;
-            files.insert(at.to_string_lossy().replace('\\', "/"), text.clone());
-        }
+        let files = self.listed_files(package, entry, parts)?;
         let digest = crate::package_file::digest(&files);
         let version = package
             .manifest
@@ -3480,6 +3515,8 @@ impl<'a> Graph<'a> {
         let shared = |id: &str| package.dependencies.get(id).is_some_and(Dependency::shared);
         let entry = part_starts.first().map_or(stmts.len(), |p| p.0);
         let members = members::offered(library, shared, &path, &source, &stmts, entry)?;
+        #[cfg(feature = "host")]
+        let entry_parts = parts.clone();
         let contracts: Vec<_> = package.parts.iter().cloned().zip(parts).collect();
         // Only the precise package entry at the application's chosen local path
         // can hold a delegation. Never inherit it in a relative source file.
@@ -3537,21 +3574,38 @@ impl<'a> Graph<'a> {
             let parts = parts
                 .filter_map(|(name, held)| Some((name.clone(), held.as_str()?.into())))
                 .collect();
-            let signed = direct.is_some()
-                && listed.is_empty()
-                && info["version"]
-                    .as_str()
-                    .zip(locked_sha256(info).as_str())
-                    .is_some_and(|(version, manifest)| {
-                        !crate::rights::of(&crate::rights::Loaded {
+            // What the signed list would give these files with LF line ends.
+            let signed = match direct.filter(|_| listed.is_empty()) {
+                None => false,
+                Some(d) => match (by_version, info["version"].as_str()) {
+                    (Some((published, _)), version) => {
+                        let mut files = self.listed_files(package, &source, &entry_parts)?;
+                        for text in files.values_mut() {
+                            *text = lock_text(text).into_owned();
+                        }
+                        let loaded = crate::listed::Loaded {
                             name,
-                            version,
-                            manifest,
-                            entry: entry.digest(),
-                            parts,
-                        })
-                        .is_empty()
-                    });
+                            version: version.unwrap_or_default(),
+                            digest: &crate::package_file::digest(&files),
+                        };
+                        let rights = published.lists.rights(loaded);
+                        !d.adds(&crate::rights::held_to_ceiling(name, rights))
+                            .is_empty()
+                    }
+                    (None, version) => version.zip(locked_sha256(info).as_str()).is_some_and(
+                        |(version, manifest)| {
+                            !d.adds(crate::rights::of(&crate::rights::Loaded {
+                                name,
+                                version,
+                                manifest,
+                                entry: entry.digest(),
+                                parts,
+                            }))
+                            .is_empty()
+                        },
+                    ),
+                },
+            };
             if adapter || signed {
                 let folder = package.root.strip_prefix(&self.app.root).ok();
                 let folder = folder.map(|f| f.to_string_lossy().replace('\\', "/"));
@@ -7530,6 +7584,82 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn only_a_plain_folder_name_goes_into_a_command() {
+        for plain in ["kscript-io", "libraries/kscript_io.v2"] {
+            let help = line_ends_help(plain);
+            assert!(
+                help.contains(&format!("git checkout HEAD -- \"{plain}\"")),
+                "{help}"
+            );
+        }
+        for other in [
+            "",
+            "a$(b)",
+            "a`b`",
+            "a\"b",
+            "a\u{202e}b",
+            "a b",
+            "a;b",
+            "-a",
+            "x/-a",
+            "../a",
+            "a//b",
+            "a\nb",
+        ] {
+            let help = line_ends_help(other);
+            assert!(
+                !help.contains("git rm") && !help.contains("git checkout"),
+                "{help}"
+            );
+            assert!(other.is_empty() || !help.contains(other), "{help}");
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_copy_with_crlf_is_noted_when_the_list_by_version_names_the_lf_one() {
+        use crate::listed::{Lists, Packages, Published, TESTED};
+        const CLIENT: &str = "{\"schemaVersion\":1,\"name\":\"kscript/client\",\n\"kind\":\"library\",\"version\":\"1.0.0\",\"exports\":{\".\":\"src/index.kscript\"},\"dependencies\":{},\"capabilities\":[]}\n";
+        const CODE: &str = "export fn code(): int => 1\n";
+        let files = [("kscript.json", CLIENT), ("src/index.kscript", CODE)];
+        let files = files.map(|(name, text)| (name.to_owned(), text.to_owned()));
+        let digest = crate::package_file::digest(&files.into_iter().collect());
+        let entry = json!({"digest": digest, "rights": ["service"]});
+        let rights = json!({"schemaVersion":1,"packages":{"kscript/client":{"1.0.0": entry}}});
+        let lists = Lists::read(Some(rights.to_string().as_bytes()), None).unwrap();
+        TESTED.set(Some(Box::leak(Box::new(Published {
+            lists,
+            by_version: true,
+            withdrawals: true,
+            packages: Packages::new(Box::new(|| Value::Null)),
+        }))));
+        let project = Project::new();
+        project.write(
+            MANIFEST,
+            r#"{"schemaVersion":1,"dependencies":{"kscript/client":{"path":"client"}}}"#,
+        );
+        let noted = |manifest: &str, code: &str| {
+            project.write("client/kscript.json", manifest);
+            project.write("client/src/index.kscript", code);
+            let graph = project
+                .parse("import \"kscript/client\" as client\necho client.code()")
+                .unwrap();
+            let client = graph.iter().find(|module| module.package).unwrap();
+            let held = client.manifest.as_ref().unwrap();
+            (held["listedRights"].clone(), held["lineEnds"].clone())
+        };
+        assert_eq!(noted(CLIENT, CODE), (json!(["service"]), Value::Null));
+        let crlf = |text: &str| text.replace('\n', "\r\n");
+        // Nothing is given, and the reason is noted.
+        assert_eq!(
+            noted(&crlf(CLIENT), &crlf(CODE)),
+            (Value::Null, json!("client"))
+        );
+        TESTED.set(None);
     }
 
     /// The rights of the signed list are those of the line that the

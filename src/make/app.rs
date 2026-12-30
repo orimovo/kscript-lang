@@ -394,11 +394,10 @@ fn copy_of(from: &Path, root: &Path, dry: bool) -> Result<Value> {
         .lines()
         .any(|line| line.trim() == crate::starters::LINE_ENDS)
     {
-        if !attributes.is_empty() && !attributes.ends_with('\n') {
-            attributes.push('\n');
-        }
-        attributes.push_str(crate::starters::LINE_ENDS);
-        attributes.push('\n');
+        // First: in Git the last line that matches wins, so those of the
+        // template stay in force.
+        let first = format!("{}\n", crate::starters::LINE_ENDS);
+        attributes.insert_str(0, &first);
     }
     let shown: Vec<_> = files.keys().cloned().collect();
     if !dry {

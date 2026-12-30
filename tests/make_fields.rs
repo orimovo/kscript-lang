@@ -851,6 +851,46 @@ fn a_path_alone_says_who_answers_it() {
 }
 
 #[test]
+fn a_template_keeps_what_its_gitattributes_say() {
+    let work = Work::new();
+    work.put("skeleton/kscript.json", r#"{"schemaVersion":1}"#);
+    work.put(
+        "skeleton/.gitattributes",
+        "libraries/** -text\n*.txt eol=crlf\n",
+    );
+    work.make(&["app", "my-shop", "--template", "skeleton"]);
+    let project = work.0.join("my-shop");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&project)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &project)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    let said = git(&[
+        "check-attr",
+        "text",
+        "eol",
+        "--",
+        "libraries/a.kscript",
+        "a.txt",
+        "main.kscript",
+    ]);
+    for line in [
+        "libraries/a.kscript: text: unset",
+        "a.txt: eol: crlf",
+        "main.kscript: eol: lf",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+}
+
+#[test]
 fn a_project_is_copied_from_a_template_folder_with_its_name_filled_in() {
     let work = Work::new();
     work.put("skeleton/kscript.json", r#"{"schemaVersion":1}"#);
