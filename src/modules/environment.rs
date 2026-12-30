@@ -65,6 +65,9 @@ pub(crate) struct State {
     setups: Value,
     // Lines that cannot be read, by name, with their file and line number.
     broken: BTreeMap<String, (String, usize)>,
+    // The digest of each `.env` file as this process first read it.
+    #[cfg(feature = "ide")]
+    first: BTreeMap<PathBuf, String>,
 }
 
 thread_local! {
@@ -764,16 +767,38 @@ pub(crate) fn files(entry: &Module) -> Vec<PathBuf> {
 /// A digest of those files, so that a site notices a change. Never written
 /// anywhere.
 pub(crate) fn stamp(entry: &Module) -> String {
-    let mut text = String::new();
-    for file in files(entry) {
-        if let Ok(true) = lock_exists(&file)
-            && let Ok(found) = read(&file, &mut { MAX_FILE })
-        {
-            text += &found;
-        }
-        text.push('\0');
-    }
-    super::digest(&text)
+    let digests = files(entry)
+        .iter()
+        .map(|file| on_disk(file))
+        .collect::<String>();
+    super::digest(&digests)
+}
+
+/// `stamp` of the files as the program was made from them: a `.env` file that
+/// was saved since it was first read counts as it was then.
+#[cfg(feature = "ide")]
+pub(crate) fn stamp_as_read(entry: &Module) -> String {
+    let digest = |file: &PathBuf| {
+        let first = STATE.with_borrow(|s| s.first.get(file).cloned());
+        first.unwrap_or_else(|| on_disk(file))
+    };
+    let digests = files(entry).iter().map(digest).collect::<String>();
+    super::digest(&digests)
+}
+
+/// The digest of one file. One that is not there or cannot be read is empty.
+#[cfg(feature = "ide")]
+fn on_disk(file: &Path) -> String {
+    let found = matches!(lock_exists(file), Ok(true)).then(|| read(file, &mut { MAX_FILE }));
+    super::digest(&found.and_then(Result::ok).unwrap_or_default())
+}
+
+/// Keeps what was in a file when it was first read.
+#[cfg(feature = "ide")]
+fn keep(file: PathBuf, text: &str) {
+    STATE.with_borrow_mut(|s| {
+        s.first.entry(file).or_insert_with(|| super::digest(text));
+    });
 }
 
 pub(crate) type Broken = Vec<(String, usize)>;
@@ -783,9 +808,13 @@ pub(crate) type Broken = Vec<(String, usize)>;
 pub(crate) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Broken)> {
     let path = root.join(file);
     if !lock_exists(&path).map_err(|_| unusable(file))? {
+        #[cfg(feature = "ide")]
+        keep(path, "");
         return Ok(Default::default());
     }
     let text = read(&path, &mut { MAX_FILE }).map_err(|_| unusable(file))?;
+    #[cfg(feature = "ide")]
+    keep(path, &text);
     Ok(parse(&text, below))
 }
 
