@@ -30,6 +30,8 @@ pub(crate) mod http;
 pub(crate) mod index;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod jobs;
+#[cfg(any(feature = "host", feature = "lsp"))]
+mod library_copy;
 #[cfg(feature = "host")]
 mod live;
 mod locks;
@@ -1736,6 +1738,8 @@ struct Package {
     paths: BTreeMap<String, String>,
     // F23: the folders a library asks the application to load.
     folders: Vec<String>,
+    /// Its files are held in memory, and its paths are not looked up.
+    held: bool,
 }
 
 type Labels = BTreeSet<String>;
@@ -1760,6 +1764,9 @@ struct Dependency {
     pin: Option<Value>,
     // The line of a package from GitHub: see `publisher`.
     published: Option<Value>,
+    /// A line without `path`: see `library_copy`.
+    #[cfg(any(feature = "host", feature = "lsp"))]
+    stored: Option<library_copy::Stored>,
 }
 
 impl Dependency {
@@ -1847,6 +1854,23 @@ impl Dependency {
         }
         let explicit = fields.get("labels");
         let pin = fields.get("pin");
+        // A line without a path, whose library comes from the store.
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        let stored = match pin.and_then(|pin| library_copy::line(id, pin)) {
+            None => None,
+            Some(read) => {
+                let other = ["path", "shared", "host", "version", "commit", "sha256"];
+                let other = other.iter().any(|key| fields.contains_key(*key));
+                Some(
+                    read.filter(|_| application && !other)
+                        .ok_or_else(manifest_error)?,
+                )
+            }
+        };
+        #[cfg(not(any(feature = "host", feature = "lsp")))]
+        let stored: Option<()> = None;
+        // Its own pin, apart from that of a copy in a folder.
+        let pin = pin.filter(|_| stored.is_none());
         if let Some(v) = pin
             && (!fields.contains_key("path")
                 || !application
@@ -1866,8 +1890,9 @@ impl Dependency {
         #[cfg(not(feature = "host"))]
         let extra = 0;
         // Its version, commit and sha256, or one of path, version and shared.
-        if fields.len()
+        if fields.len() + usize::from(stored.is_some())
             != if published { 3 + from } else { 1 + origin }
+                + usize::from(stored.is_some())
                 + extra
                 + usize::from(explicit.is_some())
                 + usize::from(pin.is_some())
@@ -1888,7 +1913,15 @@ impl Dependency {
             labels.extend(DEV_LABELS.map(str::to_owned));
         }
         let source_mcp = application && id == MCP && fields.contains_key("path");
-        let path = if published {
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        let at = stored
+            .as_ref()
+            .map(|stored| library_copy::folder(id, &stored.version));
+        #[cfg(not(any(feature = "host", feature = "lsp")))]
+        let at: Option<String> = None;
+        let path = if at.is_some() {
+            at
+        } else if published {
             Some(publisher::folder(id))
         } else if shared.is_some() {
             None
@@ -1923,6 +1956,8 @@ impl Dependency {
             Some(path.to_owned())
         };
         Ok(Self {
+            #[cfg(any(feature = "host", feature = "lsp"))]
+            stored,
             path,
             labels,
             pin: pin.cloned(),
@@ -2194,6 +2229,7 @@ impl Package {
             has_commands: false,
             paths: BTreeMap::new(),
             folders: Vec::new(),
+            held: false,
             parts: Vec::new(),
         }
     }
@@ -2226,6 +2262,17 @@ impl Package {
             })
             .map_err(|e| at(e, &path, None))?;
         Ok(package)
+    }
+
+    /// A source file that the manifest names. The paths of a held package
+    /// passed the rules of a package file.
+    fn file(&self, spec: &str) -> Result<PathBuf> {
+        let plain = spec.strip_prefix("./").unwrap_or(spec);
+        match self.held {
+            true if local_path(plain) && !plain.contains("..") => Ok(self.root.join(plain)),
+            true => Err(denied()),
+            false => resolve_path(self, &self.root, spec, false),
+        }
     }
 
     fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
@@ -2502,9 +2549,9 @@ impl Package {
                 .get(".")
                 .and_then(Value::as_str)
                 .ok_or_else(manifest_error)?;
-            self.entry = resolve_path(self, &self.root, export, false)?;
+            self.entry = self.file(export)?;
             for part in part_names(&data)? {
-                let path = resolve_path(self, &self.root, part, false)?;
+                let path = self.file(part)?;
                 if path == self.entry {
                     return Err(manifest_error());
                 }
@@ -2727,6 +2774,8 @@ struct Graph<'a> {
     /// The folders of `SQL_PACKAGES` that another one of them brought.
     brought_sql: BTreeSet<PathBuf>,
     budget: u64,
+    /// The checked files of the libraries of lines without `path`.
+    held: BTreeMap<PathBuf, String>,
     /// The files that a shell has read, and those that this line reads.
     #[cfg(all(feature = "host", feature = "ide"))]
     texts: Option<(shell::Texts, shell::Texts)>,
@@ -2752,6 +2801,7 @@ impl<'a> Graph<'a> {
             packages.insert(name.clone(), Rc::clone(app));
         }
         Self {
+            held: BTreeMap::new(),
             app,
             project: Rc::new(Project::of(app)),
             library: None,
@@ -2934,6 +2984,10 @@ impl<'a> Graph<'a> {
             return self.library(self.app, spec);
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        if package.root == self.app.root && dep.stored.is_some() {
+            return self.stored(spec, path);
+        }
         if package.root == self.app.root && absent(&package.root, path) {
             return Err(self.not_there());
         }
@@ -2965,6 +3019,44 @@ impl<'a> Graph<'a> {
         if let Some(line) = line.and_then(|dep| dep.published.as_ref()) {
             publisher::check(&loaded, line)?;
         }
+        self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
+        Ok(loaded)
+    }
+
+    /// The library of a line without `path`, from its checked bytes.
+    #[cfg(any(feature = "host", feature = "lsp"))]
+    fn stored(&mut self, spec: &str, path: &str) -> Result<Rc<Package>> {
+        if let Some(loaded) = self.packages.get(spec) {
+            return Ok(Rc::clone(loaded));
+        }
+        // All of them at once, so that one error names every one that is not there.
+        if self.held.is_empty() {
+            let lines: Vec<_> = self
+                .app
+                .dependencies
+                .iter()
+                .filter(|(id, dep)| !self.omitted(id, dep))
+                .filter_map(|(id, dep)| Some((id.as_str(), dep.stored.as_ref()?)))
+                .collect();
+            self.held = library_copy::open(&self.app.root, &lines)?
+                .into_iter()
+                .collect();
+        }
+        let root = self.app.root.join(path);
+        let manifest = self.held.get(&root.join(MANIFEST));
+        let manifest = manifest.ok_or_else(manifest_error)?.clone();
+        let mut package = Package::empty(root, PathBuf::new());
+        package.held = true;
+        package.validate(&manifest, Some(spec))?;
+        let pin = self
+            .app
+            .dependencies
+            .get(spec)
+            .and_then(|dep| dep.stored.as_ref());
+        if let (Some(pin), Some(info)) = (pin, package.manifest.as_mut()) {
+            Rc::make_mut(info)["stored"] = json!({"digest": pin.digest, "size": pin.size});
+        }
+        let loaded = Rc::new(package);
         self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
         Ok(loaded)
     }
@@ -3031,6 +3123,16 @@ impl<'a> Graph<'a> {
     }
 
     fn read(&mut self, path: &Path) -> Result<String> {
+        // What was checked is what is compiled: the file is not read again.
+        if let Some(text) = self.held.get(path) {
+            let limit = || error("KS_MODULE_LIMIT", "Module graph exceeds size limit");
+            let left = self.budget.checked_sub(text.len() as u64);
+            self.budget = left.ok_or_else(limit)?;
+            return Ok(match path.ends_with(MANIFEST) {
+                true => crate::jsonc::plain(text.clone()),
+                false => text.clone(),
+            });
+        }
         #[cfg(feature = "lsp")]
         if let Some(reads) = &mut self.reads {
             return reads.read(path, &mut self.budget);
