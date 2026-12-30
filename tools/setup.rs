@@ -680,7 +680,7 @@ fn install_over(
     let assets = assets.or_else(|| upgrade_from.map(|_| (bin.join(CATALOG), bin.join(EXTENSION))));
     #[cfg(not(production))]
     if let Some((catalog, editor)) = assets {
-        copy_asset(&catalog, &stage.join(CATALOG), 4 * 1024 * 1024)?;
+        copy_asset(&catalog, &stage.join(CATALOG), 16 * 1024 * 1024)?;
         copy_asset(&editor, &stage.join(EXTENSION), 131072)?;
         // The signed index and signature travel together beside the catalogue.
         let index = catalog.with_file_name(INDEX);

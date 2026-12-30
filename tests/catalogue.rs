@@ -108,8 +108,12 @@ fn only_an_unmanaged_cli_without_a_sibling_accepts_an_absolute_catalogue() {
         probe(case, Some(&external), None);
     }
     // Trailing whitespace keeps the JSON valid so only the size limit rejects it.
+    let mut large = catalogue("large").into_bytes();
+    large.resize(16 * 1024 * 1024, b' ');
+    fs::write(&sibling, large).unwrap();
+    probe("large", Some(&external), Some("large"));
     let mut oversized = catalogue("oversized").into_bytes();
-    oversized.resize(4 * 1024 * 1024 + 1, b' ');
+    oversized.resize(16 * 1024 * 1024 + 1, b' ');
     fs::write(&sibling, oversized).unwrap();
     probe("oversized", Some(&external), None);
 }
