@@ -429,6 +429,24 @@ fn many_names_that_never_settle_do_not_stop_a_listing() {
     assert_eq!(field(&found, "skipped"), Val::Int(20));
 }
 
+/// The looks that a call has at the least are for all its names together, as
+/// its second is: each look costs much on a computer with much to do.
+#[test]
+fn a_name_after_a_spent_patience_gets_one_look() {
+    let until = crate::system::Patience::default();
+    let looks = std::cell::Cell::new(0);
+    let never = || {
+        looks.set(looks.get() + 1);
+        Err::<(), _>(crate::system::MOVED)
+    };
+    let patient = || crate::system::patient(&until, never);
+    assert_eq!(patient(), Err(crate::system::MOVED));
+    assert!(looks.get() > 100, "{}", looks.get());
+    looks.set(0);
+    assert_eq!(patient(), Err(crate::system::MOVED));
+    assert_eq!(looks.get(), 1);
+}
+
 /// Another program replaces the file in one step between the check and the use,
 /// as two that run the same script do. Once is no reason to stop.
 #[test]
