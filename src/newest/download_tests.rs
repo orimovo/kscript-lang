@@ -1,7 +1,8 @@
 use super::*;
 
 /// curl's part: the answer depends on the URL, which is the last argument.
-const STAND_IN: &str = r#"for url; do :; done
+const STAND_IN: &str = r#"case " $* " in *" --globoff "*) ;; *) exit 2 ;; esac
+for url; do :; done
 case $url in
   */there) printf 'HTTP/2 200\r\n\r\nbytes' ;;
   */on) printf 'HTTP/2 302\r\nLocation: https://objects.githubusercontent.com/there\r\n\r\n' ;;

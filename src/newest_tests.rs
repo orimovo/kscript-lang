@@ -246,6 +246,51 @@ mod fetched {
     }
 
     #[test]
+    fn a_damaged_folder_above_the_offered_release_is_named_and_costs_nothing() {
+        let (home, installed) = (Folder::new(), Folder::new());
+        place(&installed.0, "catalog/10.1", &[]);
+        for name in ["99990.1", "99991.1"] {
+            fs::create_dir_all(home.0.join("registry").join(name)).unwrap();
+        }
+        for offer in [
+            "catalog/12.1",
+            "catalog/12.1",
+            "catalog/13.1",
+            "catalog/14.1",
+        ] {
+            let refused = get(&home, &installed, &offered(offer, 7, LIST)).unwrap_err();
+            let said = refused["message"].as_str().unwrap();
+            assert!(said.contains("99991.1"), "{said}");
+        }
+        // What was fetched stays, and so does the folder: it may be newer.
+        assert_eq!(names(&home), ["13.1", "14.1", "99990.1", "99991.1"]);
+        for name in ["99990.1", "99991.1"] {
+            fs::remove_dir(home.0.join("registry").join(name)).unwrap();
+        }
+        assert_eq!(tag(&home, &installed), "catalog/14.1");
+    }
+
+    #[test]
+    fn a_replacement_that_stopped_halfway_is_not_passed_over() {
+        let (home, installed) = (Folder::new(), Folder::new());
+        place(&installed.0, "catalog/10.1", &[]);
+        fs::create_dir_all(home.0.join("registry/.old-11.1~1")).unwrap();
+        assert!(accepted(&home, &installed, "catalog/1.1").is_err());
+        assert!(get(&home, &installed, &offered("catalog/11.1", 7, LIST)).unwrap());
+        assert_eq!(tag(&home, &installed), "catalog/11.1");
+        assert_eq!(names(&home), ["11.1"]);
+    }
+
+    #[test]
+    fn a_replacement_that_fails_puts_the_folder_back() {
+        let home = Folder::new();
+        let (target, old) = (home.0.join("11.1"), home.0.join(".old-11.1~1"));
+        fs::create_dir(&target).unwrap();
+        assert!(super::super::fetch::replace(&home.0.join("gone"), &target, &old).is_err());
+        assert!(target.is_dir() && !old.exists());
+    }
+
+    #[test]
     fn two_updates_at_once_leave_one_whole_release() {
         let (home, installed) = (Folder::new(), Folder::new());
         place(&installed.0, "catalog/10.1", &[]);

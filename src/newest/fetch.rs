@@ -53,13 +53,25 @@ fn write(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Folders that a stopped run left, and all releases but the newest two: a
-/// command that runs now can still read the one before.
-fn tidy(home: &Path) {
-    let mut releases = kept(home);
+/// command that runs now can still read the one before. Only a folder that
+/// verifies is one of those two, and a damaged one above them stays: it may be a
+/// release that is newer than what GitHub offers for now.
+fn tidy(home: &Path, key: &str, fetched: (u64, u64)) {
+    let (mut releases, others): (Vec<_>, Vec<_>) =
+        kept(home).into_iter().partition(|(number, folder)| {
+            held(folder, key)
+                .is_some_and(|there| there.number == *number && !hidden(folder) && there.whole())
+        });
     releases.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
     for (_, folder) in releases.into_iter().skip(2) {
         let _ = fs::remove_dir_all(folder);
     }
+    for (number, folder) in others {
+        if number <= fetched {
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+    // What a stopped run was writing.
     let day = Duration::from_secs(24 * 60 * 60);
     for entry in fs::read_dir(kept_in(home)).into_iter().flatten().flatten() {
         let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| {
@@ -67,10 +79,46 @@ fn tidy(home: &Path) {
                 .duration_since(at)
                 .is_ok_and(|age| age > day)
         });
-        if old && entry.file_name().to_string_lossy().starts_with('.') {
+        if old && entry.file_name().to_string_lossy().starts_with(".new-") {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
+}
+
+fn hidden(folder: &Path) -> bool {
+    folder
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
+/// A damaged folder above every release that verifies makes each read fail.
+/// Say which, because only a person can tell that it is safe to remove.
+fn unstuck(home: &Path, installed: Option<&Path>, key: &str, minimum: Option<&str>) -> Result<()> {
+    let (_, broken) = best(Some(home), installed, key, minimum);
+    let Some(number) = broken else {
+        return Ok(());
+    };
+    let folder = kept(home)
+        .into_iter()
+        .find(|(held, _)| *held == number)
+        .map(|(_, folder)| folder)
+        .unwrap_or_else(|| kept_in(home));
+    Err(crate::diagnostic(
+        "KS_CATALOG_SIGNATURE",
+        &format!(
+            "{} is damaged and names a newer release than the one offered. Remove it, then run kscript update again",
+            folder.display()
+        ),
+    ))
+}
+
+/// Moves what is at `target` to `old` and `aside` in its place, or leaves
+/// `target` as it was.
+pub(super) fn replace(aside: &Path, target: &Path, old: &Path) -> std::io::Result<()> {
+    fs::rename(target, old)?;
+    fs::rename(aside, target).inspect_err(|_| {
+        let _ = fs::rename(old, target);
+    })
 }
 
 /// Holds when it moved. False leaves this computer as it was: what is offered
@@ -100,6 +148,7 @@ pub(crate) fn fetch(
     }
     let (current, _) = best(Some(home), installed, key, minimum);
     if current.is_some_and(|c| c.number > number || c.number == number && c.whole()) {
+        unstuck(home, installed, key, minimum)?;
         return Ok(false);
     }
     let registry = kept_in(home);
@@ -135,10 +184,8 @@ pub(crate) fn fetch(
         if held(&target, key).is_some_and(|there| there.number == number && there.whole()) {
             return Ok(());
         }
-        let old = registry.join(format!(".old-{own}"));
-        fs::rename(&target, &old)
-            .and_then(|()| fs::rename(&aside, &target))
-            .map_err(|e| unwritten(&target, &e))?;
+        let old = registry.join(format!(".old-{}.{}~{own}", number.0, number.1));
+        replace(&aside, &target, &old).map_err(|e| unwritten(&target, &e))?;
         let _ = fs::remove_dir_all(old);
         Ok(())
     })();
@@ -148,6 +195,7 @@ pub(crate) fn fetch(
     fs::File::open(&registry)
         .and_then(|folder| folder.sync_all())
         .map_err(|e| unwritten(&registry, &e))?;
-    tidy(home);
+    tidy(home, key, number);
+    unstuck(home, installed, key, minimum)?;
     Ok(true)
 }
