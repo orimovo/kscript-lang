@@ -12,7 +12,7 @@ if ($PSBoundParameters.ContainsKey('LibrariesTag')) {
 }
 $version = '0.22.0'
 # The newest release candidate that no final release has ended, or nothing.
-$candidate = ''
+$candidate = '0.22.1-rc.1'
 $release = $version
 if ($Rc) {
     if ($candidate -cnotmatch '\A([0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+)?\z') {
@@ -157,8 +157,8 @@ try {
         # the newest candidate. cut_release.py copies them from catalogue.json.
         $pinnedTag = 'catalog/1295.1'
         $pinnedSha256 = 'b457ff63e7383471cd9b85825a09814d1d24320ec430f1ee03d87fa3282b7f7a'
-        $candidateTag = 'catalog/1023.4'
-        $candidateSha256 = '3cedd58e3d3e6dc40b08122b61719cb6032ab478b732ad9c4bb5f9234d0ef411'
+        $candidateTag = 'catalog/1356.1'
+        $candidateSha256 = '8579157e0971eaae31e4544dfe2f6d8afb4cb6785cd467391e9fa6e85ad632e6'
         if ($Rc -and $candidate) {
             $pinnedTag = $candidateTag
             $pinnedSha256 = $candidateSha256
