@@ -84,7 +84,7 @@ pub(super) struct Change {
     made: bool,
 }
 
-fn busy() -> Value {
+pub(super) fn busy() -> Value {
     let mut e = error(
         "KS_PACKAGE_CONFLICT",
         "Another kscript lib command is changing this project",
@@ -290,6 +290,15 @@ impl Change {
             e["file"] = json!(at.to_string_lossy());
         }
         e
+    }
+
+    /// Puts packages that kscript.json declares already where nothing is, and
+    /// leaves kscript.json as it is. Each folder arrives whole.
+    pub(super) fn settle(self) -> Result<()> {
+        for Ready { id, at, .. } in &self.ready {
+            self.free(id, at, None)?;
+        }
+        self.replace()
     }
 
     /// Puts the packages in place and writes the manifest, or neither.

@@ -402,8 +402,15 @@ fn command(
         if file != "get" {
             return Err(usage());
         }
+        let (locked, extra): (Vec<&str>, Vec<&str>) = extra
+            .iter()
+            .map(String::as_str)
+            .partition(|flag| *flag == "--locked");
+        if locked.len() > 1 {
+            return Err(usage());
+        }
         #[cfg(feature = "ide")]
-        if !extra.iter().any(|flag| flag == "--global") {
+        if !extra.iter().any(|flag| *flag == "--global") {
             modules::commands::recover()?;
         }
         let mut omit = Vec::new();
@@ -418,6 +425,10 @@ fn command(
             }
         }
         let root = if global { global_root()? } else { ".".into() };
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if !global {
+            return modules::commands::restore::get(&root, &omit, !locked.is_empty());
+        }
         return modules::lib_get(&root, &omit);
     }
     #[cfg(not(feature = "host"))]
@@ -1620,6 +1631,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    modules::commands::restore::allow(downloads(&args));
     let script = args
         .first()
         .is_some_and(|s| s.ends_with(".kscript") && !s.starts_with('-'));
@@ -2053,6 +2066,20 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             if environment == "prod" && !implicit {
                 return Err(failure("KS_TOOL_ENVIRONMENT"));
             }
+            // What changes the libraries of this project.
+            #[cfg(feature = "host")]
+            let here = library
+                && matches!(
+                    rest.first().map(String::as_str),
+                    Some("add" | "remove" | "update")
+                )
+                && !rest
+                    .iter()
+                    .any(|arg| arg == "--global" || arg == "--dry-run");
+            #[cfg(feature = "host")]
+            if here {
+                modules::commands::restore::before_change(Path::new("."));
+            }
             let value = if library {
                 match rest {
                     [verb, ids @ ..] if verb == "remove" && !ids.is_empty() => {
@@ -2092,6 +2119,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             } else {
                 modules::commands::invoke(first, rest)?
             };
+            #[cfg(feature = "host")]
+            if here {
+                modules::commands::restore::after_change(Path::new("."))?;
+            }
             terminal::result(&args, &value, human);
             return Ok(ExitCode::SUCCESS);
         }
@@ -2258,6 +2289,17 @@ fn misfit(problem: words::Problem) -> Value {
         }
     }
     error
+}
+
+/// Whether the command may download the libraries that git does not hold.
+/// What only reads a project for an editor or an assistant does not.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn downloads(args: &[String]) -> bool {
+    let first = args.first().map_or("", String::as_str);
+    !matches!(
+        first,
+        "lsp" | "mcp" | "debug" | "complete" | "agents" | "lib" | "docs" | "fmt" | "kscript/fmt"
+    )
 }
 
 /// `--jobs now` runs jobs in the program that dispatches them, which only a

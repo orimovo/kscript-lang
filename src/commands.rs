@@ -42,6 +42,9 @@ mod change;
 mod global;
 #[path = "install.rs"]
 mod install;
+#[cfg(feature = "host")]
+#[path = "lib_restore.rs"]
+pub(crate) mod restore;
 #[path = "lib_update.rs"]
 mod update;
 pub(crate) use global::update_global;

@@ -107,6 +107,7 @@ mod large_requests;
 mod large_values;
 mod lazy_guards;
 mod less_ceremony;
+mod libraries_outside_git;
 mod library_bundles;
 mod library_updates;
 mod lint;

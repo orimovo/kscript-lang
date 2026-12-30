@@ -1736,6 +1736,9 @@ struct Package {
     paths: BTreeMap<String, String>,
     // F23: the folders a library asks the application to load.
     folders: Vec<String>,
+    /// `"commitLibraries": false`: the libraries are not in git, so a command
+    /// downloads the ones that are not there.
+    external: bool,
 }
 
 type Labels = BTreeSet<String>;
@@ -1758,6 +1761,8 @@ struct Dependency {
     path: Option<String>,
     labels: Labels,
     pin: Option<Value>,
+    /// The `catalog/N.M` that the pin names, apart from it so that pins compare.
+    catalog: Option<String>,
     // The line of a package from GitHub: see `publisher`.
     published: Option<Value>,
 }
@@ -1846,8 +1851,18 @@ impl Dependency {
             return Err(manifest_error());
         }
         let explicit = fields.get("labels");
-        let pin = fields.get("pin");
-        if let Some(v) = pin
+        let mut pin = fields.get("pin").cloned();
+        let catalog = pin
+            .as_mut()
+            .and_then(|pin| pin.as_object_mut()?.remove("catalog"));
+        let catalog = match catalog {
+            None => None,
+            Some(tag) => {
+                let tag = tag.as_str().filter(|tag| release_tag(tag));
+                Some(tag.ok_or_else(manifest_error)?.to_owned())
+            }
+        };
+        if let Some(v) = &pin
             && (!fields.contains_key("path")
                 || !application
                 || v.as_object().is_none_or(|o| o.len() != 3)
@@ -1870,7 +1885,7 @@ impl Dependency {
             != if published { 3 + from } else { 1 + origin }
                 + extra
                 + usize::from(explicit.is_some())
-                + usize::from(pin.is_some())
+                + usize::from(fields.contains_key("pin"))
                 + usize::from(service.is_some())
                 + usize::from(listen.is_some())
                 + usize::from(write.is_some())
@@ -1925,7 +1940,8 @@ impl Dependency {
         Ok(Self {
             path,
             labels,
-            pin: pin.cloned(),
+            pin,
+            catalog,
             service: on(service),
             listen: on(listen),
             write: on(write),
@@ -1946,6 +1962,34 @@ impl Dependency {
             published: published.then(|| value.clone()),
         })
     }
+}
+
+fn commands_missing(path: &Path) -> bool {
+    matches!(path.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
+}
+
+/// A library that git does not hold and that nothing downloaded.
+fn not_downloaded(id: &str) -> Value {
+    let mut e = error("KS_IMPORT", "This library is not downloaded yet");
+    e["package"] = json!(id);
+    e["help"] = json!(if cfg!(all(feature = "ide", feature = "host")) {
+        "Run kscript lib get"
+    } else {
+        "This build has no downloads. Run kscript lib get with the developer CLI first."
+    });
+    e
+}
+
+/// `catalog/RUN.ATTEMPT`, as kscript-libraries tags a release.
+fn release_tag(tag: &str) -> bool {
+    let number = |n: &str| {
+        !n.is_empty()
+            && n.len() <= 9
+            && !n.starts_with('0')
+            && n.bytes().all(|b| b.is_ascii_digit())
+    };
+    let parts = tag.strip_prefix("catalog/").and_then(|t| t.split_once('.'));
+    parts.is_some_and(|(run, attempt)| number(run) && number(attempt))
 }
 
 /// The package whose `sql.on(NAME)` reaches a further database.
@@ -2161,6 +2205,7 @@ impl Package {
             has_commands: false,
             paths: BTreeMap::new(),
             folders: Vec::new(),
+            external: false,
             parts: Vec::new(),
         }
     }
@@ -2235,6 +2280,10 @@ impl Package {
             } else if manifest::release(range).is_none() && !manifest::series(range) {
                 return Err(manifest_error());
             }
+        }
+        if let Some(commit) = fields.get("commitLibraries") {
+            let commit = commit.as_bool().filter(|_| expected.is_none());
+            self.external = !commit.ok_or_else(manifest_error)?;
         }
         if let Some(main) = fields.get("main") {
             if expected.is_some() {
@@ -2484,6 +2533,17 @@ impl Package {
             return Err(manifest_error());
         }
         Ok(())
+    }
+
+    /// What a changed library of the application also means where git does not
+    /// hold it.
+    fn changed(&self, mut e: Value) -> Value {
+        if self.external {
+            e["help"] = json!(
+                "libraries/ is not committed, so this change stays on this computer and is lost with the folder. Copy what you want to keep first, then delete the folder and run kscript lib get."
+            );
+        }
+        e
     }
 
     // Only a deliberate lib get may replace a stale selection. Always check
@@ -2901,6 +2961,16 @@ impl<'a> Graph<'a> {
             return self.library(self.app, spec);
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
+        if package.root == self.app.root
+            && self.app.external
+            && commands_missing(&package.root.join(path))
+        {
+            #[cfg(all(feature = "ide", feature = "host"))]
+            commands::restore::on_demand(&self.app.root)?;
+            if commands_missing(&package.root.join(path)) {
+                return Err(not_downloaded(spec));
+            }
+        }
         let root = resolve_path(package, &package.root, path, true)?;
         if SQL_PACKAGES.contains(&spec) && self.sql_package(package) {
             self.brought_sql.insert(root.clone());
@@ -2919,10 +2989,10 @@ impl<'a> Graph<'a> {
             let manifest = loaded.manifest.as_ref().ok_or_else(manifest_error)?;
             if manifest["sha256"] != pin["manifestSha256"] || manifest["version"] != pin["version"]
             {
-                return Err(error(
+                return Err(self.app.changed(error(
                     "KS_LOCK_DRIFT",
                     "Installed package manifest differs from the selected version",
-                ));
+                )));
             }
         }
         let line = self.app.dependencies.get(spec);
@@ -3009,10 +3079,10 @@ impl<'a> Graph<'a> {
                     line["sha256"] != publisher::sha256(manifest.unwrap_or_default(), &code)
                 }))
         {
-            return Err(error(
+            return Err(self.app.changed(error(
                 "KS_LOCK_DRIFT",
                 "Installed package source differs from the selected version",
-            ));
+            )));
         }
         let mut stmts = if let Some(stmts) = self.partial.take() {
             stmts
