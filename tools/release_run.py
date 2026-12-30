@@ -7,6 +7,9 @@ release downloads and hands to the setup. DIST holds the developer setup that to
 with the publisher's key. Nothing stands in for GitHub: the libraries, their
 signed lists and the services are the published ones. Each step prints what it
 checked, and the first thing that does not hold ends the run.
+
+With --installer-is-newest, for an installer that already carries the newest
+catalogue, `kscript update` has nothing to move from and step C is left out.
 """
 import argparse
 import hashlib
@@ -249,6 +252,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dist", type=Path, required=True)
     parser.add_argument("--services", type=Path, required=True)
+    parser.add_argument("--installer-is-newest", action="store_true")
     arguments = parser.parse_args()
     name = dist.archive_name(False).replace("kscript-", "kscript-setup-").removesuffix(".zip") + dist.EXE
     setup = arguments.dist.resolve() / name
@@ -261,7 +265,11 @@ def main():
         hold(first.kscript("--verify-libraries").stdout.strip() != "", "kscript accepts the signed catalogue it came with")
         clean_computer(first, work, setup, services)
         project = paths(first)
-        update(first, project)
+        if arguments.installer_is_newest:
+            print("\n== C: left out\nnot checked: kscript update, because this installer carries the newest catalogue",
+                  flush=True)
+        else:
+            update(first, project)
         uninstall(first)
     print("\nEvery step held.", flush=True)
 

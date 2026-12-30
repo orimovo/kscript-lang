@@ -4,6 +4,11 @@ name: Release run
 # secret and publishes nothing.
 on:
   workflow_dispatch:
+    inputs:
+      installer-is-newest:
+        description: catalogue.json pins the newest catalogue, so leave out kscript update
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,4 +41,4 @@ jobs:
       - name: Package the installer
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install, download, vendor, update and uninstall
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/release_run.py --dist dist --services target/kscript-services${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/release_run.py --dist dist --services target/kscript-services${{ runner.os == 'Windows' && '.exe' || '' }} ${{ inputs.installer-is-newest && '--installer-is-newest' || '' }}
