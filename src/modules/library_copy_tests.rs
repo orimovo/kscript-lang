@@ -985,8 +985,13 @@ mod vendoring {
         let listed = lib_list(&app, false).unwrap();
         assert_eq!(listed["libraries"][0]["where"], "project", "{listed}");
         assert_eq!(listed["libraries"][0]["changed"], false);
-        // Once more changes nothing.
-        assert_eq!(vendor(&app, &[]).unwrap()["vendored"], json!([]));
+        // Once more changes nothing, and says why of a name.
+        let again = vendor(&app, &["kscript/probe".into()]).unwrap();
+        assert_eq!(again["vendored"], json!([]));
+        assert_eq!(
+            again["skipped"],
+            json!(["kscript/probe is in the project already"])
+        );
 
         serve(Some(package(&files("made"))));
         let reply = undo(&app, &[], false).unwrap();
@@ -1048,6 +1053,8 @@ mod vendoring {
             withdrawals: true,
             packages: crate::listed::Packages::new(Box::new(move || listed)),
         }))));
+        // Never of all libraries at once.
+        assert_eq!(undo(&app, &[], true).unwrap_err()["code"], "KS_USAGE");
         undo(&app, &["kscript/probe".into()], true).unwrap();
         assert!(!world.app(COPY).exists());
         world.load().unwrap();

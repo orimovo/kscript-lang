@@ -63,7 +63,9 @@ pub(crate) fn vendor(root: &Path, names: &[String]) -> Result<Value> {
     let left = app.dependencies.iter();
     let left = left.filter(|(id, dep)| dep.stored.is_some() && !chosen.contains(*id));
     let left: Vec<&String> = left.map(|(id, _)| id).collect();
-    Ok(json!({"vendored": chosen, "downloaded": left, "locks": locks}))
+    let there = |id: &str, dep: &Dependency| in_project(id, dep);
+    let skipped = skipped(&app, names, &chosen, there, "is in the project already");
+    Ok(json!({"vendored": chosen, "downloaded": left, "skipped": skipped, "locks": locks}))
 }
 
 /// `lib vendor --undo`. A version is taken back only when the publisher has a
@@ -74,11 +76,16 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
     let omit: Vec<_> = app.selection(true)?.into_iter().collect();
     let mut data = manifest(root, &app)?;
     let renewal = renewal(root)?;
-    let ours = |id: &str, dep: &Dependency| {
-        let at = dep.path.as_deref();
-        dep.pin.is_some() && at.is_some_and(|at| at == folder(id) || at == slug(id))
-    };
-    let chosen = chosen(&app, names, ours)?;
+    // It is the one call that loses somebody's work, so it says of which.
+    if discard && names.is_empty() {
+        let mut e = error(
+            "KS_USAGE",
+            "--discard-changes takes the names of the libraries",
+        );
+        e["help"] = json!("Run: kscript lib vendor --undo --discard-changes PACKAGE...");
+        return Err(e);
+    }
+    let chosen = chosen(&app, names, in_project)?;
     let mut changed = vec![];
     let mut places = vec![];
     for id in &chosen {
@@ -148,14 +155,44 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
         locks = renewal.renew(&chosen.iter().cloned().collect(), None);
     }
     let left = app.dependencies.iter();
-    let left = left.filter(|(id, dep)| ours(id, dep) && !chosen.contains(*id));
+    let left = left.filter(|(id, dep)| in_project(id, dep) && !chosen.contains(*id));
     let left: Vec<&String> = left.map(|(id, _)| id).collect();
-    Ok(json!({"downloaded": chosen, "vendored": left, "locks": locks}))
+    let there = |_: &str, dep: &Dependency| dep.stored.is_some();
+    let skipped = skipped(&app, names, &chosen, there, "is not in the project");
+    Ok(json!({"downloaded": chosen, "vendored": left, "skipped": skipped, "locks": locks}))
+}
+
+/// Whether the line is one that `lib vendor` or `lib add` wrote into the project.
+fn in_project(id: &str, dep: &Dependency) -> bool {
+    let at = dep.path.as_deref();
+    id.starts_with("kscript/")
+        && dep.pin.is_some()
+        && at.is_some_and(|at| at == folder(id) || at == slug(id))
 }
 
 fn renewal(root: &Path) -> Result<Renewal> {
     let whole = root.canonicalize().map_err(|_| denied())?;
     Ok(Renewal::of(&Package::load(whole, None, PathBuf::new())?))
+}
+
+/// One line for each name that was given and that nothing happens to.
+fn skipped(
+    app: &Package,
+    names: &[String],
+    chosen: &[String],
+    there: impl Fn(&str, &Dependency) -> bool,
+    done: &str,
+) -> Vec<String> {
+    let stays = names.iter().filter(|name| !chosen.contains(name));
+    let why = stays.map(|name| {
+        let why = match app.dependencies.get(name) {
+            _ if !name.starts_with("kscript/") => "is not a kscript/ library",
+            Some(dep) if there(name, dep) => done,
+            _ => "has a line that lib vendor did not write",
+        };
+        format!("{name} {why}")
+    });
+    why.collect()
 }
 
 /// The named libraries, or every first-party one that `movable` holds for.

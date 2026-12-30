@@ -239,7 +239,8 @@ Examples
   kscript lib repo list [--global]
   kscript lib get [--global] [--omit=LABEL,...] [--locked] [--offline]
   kscript lib vendor [PACKAGE...]
-  kscript lib vendor --undo [PACKAGE...] [--discard-changes]
+  kscript lib vendor --undo [PACKAGE...]
+  kscript lib vendor --undo --discard-changes PACKAGE...
 
   A package from git is URL[@VERSION], URL#NAME[@VERSION] for one of several
   in a repository, or owner/name[@VERSION] once its repository is listed with
