@@ -12,6 +12,8 @@ case $url in
   */none) printf 'HTTP/2 404\r\n\r\n' ;;
   */endless) printf 'HTTP/2 200\r\n\r\n'; exec /bin/cat /dev/zero ;;
   */offline) exit 6 ;;
+  */plain-setting) echo "curl: (5) Unsupported proxy syntax in 'http://me:hunter2'" >&2; exit 5 ;;
+  */encoded-setting) echo "curl: (5) Unsupported proxy syntax in 'http://me:hunter2%40127.0.0.1:1'" >&2; exit 5 ;;
 esac"#;
 
 fn get(path: &str, limit: u64) -> std::result::Result<Vec<u8>, &'static str> {
@@ -24,18 +26,43 @@ fn get(path: &str, limit: u64) -> std::result::Result<Vec<u8>, &'static str> {
     download(&curl, &url, limit, Duration::from_secs(30)).map_err(|(why, _)| why)
 }
 
+/// `get`, with curl's number beside the sentence.
+fn failure(path: &str, limit: u64) -> std::result::Result<Vec<u8>, (&'static str, Option<i32>)> {
+    let curl = || {
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", STAND_IN, "curl"]);
+        Some(shell)
+    };
+    let url = format!("https://github.com/{path}");
+    download(&curl, &url, limit, Duration::from_secs(30))
+}
+
 #[test]
-fn a_failure_of_curl_is_told_in_its_words_without_a_sign_in() {
-    let said = |text: &str| said_by_curl(Some(6), text.as_bytes());
+fn nothing_that_curl_says_reaches_the_failure() {
+    // The stand-in repeats a proxy setting with a password, as curl can.
+    for name in ["plain-setting", "encoded-setting"] {
+        let (why, exit) = failure(name, 5).unwrap_err();
+        assert_eq!(exit, Some(5));
+        let shown = failed_download(why, exit);
+        assert_eq!(
+            shown["message"],
+            "The proxy cannot be found (curl error 5: the proxy cannot be found or read)"
+        );
+        let all = shown.to_string();
+        for secret in ["hunter2", "me:"] {
+            assert!(!all.contains(secret), "{all}");
+        }
+    }
+    let offline = |code| failed_download("GitHub cannot be reached", code)["message"].clone();
     assert_eq!(
-        said("curl: (6) Could not resolve host: github.com\n"),
-        "curl: (6) Could not resolve host: github.com"
+        offline(Some(6)),
+        "GitHub cannot be reached (curl error 6: the name was not found)"
     );
     assert_eq!(
-        said("curl: (7) http://me:secret@proxy refused"),
-        "curl: (6)"
+        offline(Some(99)),
+        "GitHub cannot be reached (curl error 99)"
     );
-    assert_eq!(said(""), "curl: (6)");
+    assert_eq!(offline(None), "GitHub cannot be reached");
 }
 
 #[test]
