@@ -429,6 +429,33 @@ fn many_names_that_never_settle_do_not_stop_a_listing() {
     assert_eq!(field(&found, "skipped"), Val::Int(20));
 }
 
+/// The looks that a call has at the least are for all its names together, as
+/// its second is: each look costs much on a computer with much to do. Each name
+/// still has three of its own, so that a file that is just being replaced is
+/// not left out.
+#[test]
+fn a_name_after_a_spent_patience_gets_three_looks() {
+    let until = crate::system::Patience::default();
+    let looks = std::cell::Cell::new(0);
+    // A name that settles at this look, and none does at zero.
+    let settles = |at: usize| {
+        looks.set(0);
+        crate::system::patient(&until, || {
+            looks.set(looks.get() + 1);
+            match looks.get() == at {
+                true => Ok(()),
+                false => Err(crate::system::MOVED),
+            }
+        })
+    };
+    assert_eq!(settles(0), Err(crate::system::MOVED));
+    assert!(looks.get() > 100, "{}", looks.get());
+    assert_eq!(settles(3), Ok(()));
+    assert_eq!(settles(0), Err(crate::system::MOVED));
+    assert_eq!(looks.get(), 3);
+    assert_eq!(settles(4), Err(crate::system::MOVED));
+}
+
 /// Another program replaces the file in one step between the check and the use,
 /// as two that run the same script do. Once is no reason to stop.
 #[test]
