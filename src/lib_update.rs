@@ -532,8 +532,9 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
         let named = |item: &Value| item["package"].as_str().map(str::to_owned);
         let moved: BTreeSet<String> = updated.iter().chain(&added).filter_map(named).collect();
         let blocked = (!problems.is_null()).then(|| json!({"why": "compile"}));
-        replace_all(&again)?;
+        // What can refuse comes before the commands move.
         change.keep_line_ends(root)?;
+        replace_all(&again)?;
         change.commit(&data, &omit)?;
         locks = renewal.renew(&moved, blocked);
     }

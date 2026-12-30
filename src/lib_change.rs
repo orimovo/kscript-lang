@@ -281,15 +281,27 @@ impl Change {
             return Ok(());
         }
         let path = root.join(".gitattributes");
+        let unfit = || {
+            let mut e = error(
+                "KS_PACKAGE_CONFLICT",
+                "KScript cannot add its lines to .gitattributes",
+            );
+            e["help"] = json!(
+                "Nothing was changed. Make it a plain UTF-8 file of at most 64 KiB that can be written, then run this again."
+            );
+            e["file"] = json!(".gitattributes");
+            e
+        };
         let old = match missing(&path) {
             true => String::new(),
-            false => read(&path, &mut (64 * 1024))?,
+            false => read(&path, &mut (64 * 1024)).map_err(|_| unfit())?,
         };
         let mut text = old.clone();
         for line in folders {
             let lines: Vec<&str> = text.lines().map(str::trim).collect();
             let at = lines.iter().rposition(|held| *held == line);
-            if at.is_some_and(|at| !lines[at..].iter().any(|held| held.starts_with("* "))) {
+            let all = |held: &&str| matches!(held.split_whitespace().next(), Some("*" | "**"));
+            if at.is_some_and(|at| !lines[at..].iter().any(all)) {
                 continue;
             }
             if !text.is_empty() && !text.ends_with('\n') {
@@ -301,7 +313,7 @@ impl Change {
         if text == old {
             return Ok(());
         }
-        fs::write(&path, text).map_err(|_| denied())
+        fs::write(&path, text).map_err(|_| unfit())
     }
 
     /// Lets `app` find the packages that wait, in memory only.
