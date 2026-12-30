@@ -78,7 +78,7 @@ impl World {
             lists: crate::listed::Lists::default(),
             by_version: false,
             withdrawals: true,
-            packages: None,
+            packages: crate::listed::Packages::new(Box::new(|| Value::Null)),
         }))));
     }
 
@@ -616,7 +616,7 @@ fn publish(rights: Value, withdrawn: Value) {
         lists,
         by_version: true,
         withdrawals: true,
-        packages: None,
+        packages: crate::listed::Packages::new(Box::new(|| Value::Null)),
     }))));
 }
 
@@ -748,7 +748,9 @@ fn lib_list_names_a_newer_version_the_listed_rights_and_a_withdrawal() {
             lists,
             by_version: true,
             withdrawals: true,
-            packages: Some(packages.to_vec()),
+            packages: crate::listed::Packages::new(Box::new(move || {
+                serde_json::from_slice(packages).unwrap()
+            })),
         }))));
         let listed = lib_list(&world.0.join("app"), false).unwrap();
         listed["libraries"][0].clone()
@@ -771,7 +773,7 @@ fn a_line_without_a_path_wants_the_list_of_withdrawn_versions() {
                 lists: Lists::default(),
                 by_version: false,
                 withdrawals,
-                packages: None,
+                packages: crate::listed::Packages::new(Box::new(|| Value::Null)),
             }))
         }));
         let failed = world.load().unwrap_err();

@@ -40,6 +40,13 @@ fn unreadable() -> Value {
     )
 }
 
+/// The reason as it is shown. One that a terminal cannot show as it is still
+/// withdraws, so it gets a text of KScript's own.
+fn shown(reason: Option<&Value>) -> String {
+    let text = reason.and_then(Value::as_str).and_then(line);
+    text.unwrap_or_else(|| "its reason cannot be shown here".to_owned())
+}
+
 /// One line that a terminal can show as it is.
 fn line(text: &str) -> Option<String> {
     let plain = !text.is_empty()
@@ -59,9 +66,13 @@ pub(crate) struct Published {
     /// The release names the withdrawn versions, if there are none too. One
     /// that does not says nothing about them.
     pub withdrawals: bool,
-    /// The packages list, as its bytes: read only to show versions.
-    pub packages: Option<Vec<u8>>,
+    /// The packages list, read at its first use: only what shows versions
+    /// needs it, and no run does.
+    pub packages: Packages,
 }
+
+/// Null where there is no list, or it cannot be read.
+pub(crate) type Packages = std::sync::LazyLock<Value, Box<dyn FnOnce() -> Value + Send>>;
 
 #[cfg(test)]
 thread_local! {
@@ -80,25 +91,30 @@ fn accepted() -> Result<Option<Published>> {
     let home = crate::global_root().ok();
     let minimum = crate::rights::MINIMUM;
     let newest = crate::newest::Newest::accepted(home.as_deref(), installed, key, minimum)?;
-    let Some(newest) = newest else {
-        return Ok(None);
-    };
+    newest.map(published_by).transpose()
+}
+
+/// What a release says. A damaged list of rights or withdrawals is an error,
+/// and the packages list is not read here.
+fn published_by(newest: crate::newest::Newest) -> Result<Published> {
     let rights = newest.list("kscript-rights-v2.json")?;
     let withdrawn = newest.list("kscript-withdrawn-v1.json")?;
-    Ok(Some(Published {
+    Ok(Published {
         lists: Lists::read(rights.as_deref(), withdrawn.as_deref())?,
         by_version: rights.is_some(),
         withdrawals: withdrawn.is_some(),
-        packages: newest.list("kscript-packages-v1.json")?,
-    }))
+        packages: Packages::new(Box::new(move || {
+            let bytes = newest.list("kscript-packages-v1.json").ok().flatten();
+            let data = bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            data.unwrap_or(Value::Null)
+        })),
+    })
 }
 
 /// The newest version of a library in the packages list, which only what
 /// shows versions reads: no run does.
 pub(crate) fn newest_of(name: &str) -> Option<String> {
-    let published = published().ok()??;
-    let data = serde_json::from_slice(published.packages.as_ref()?).ok()?;
-    newest_in(&data, name)
+    newest_in(&published().ok()??.packages, name)
 }
 
 /// The highest version that the list has of `name`.
@@ -161,7 +177,7 @@ impl Lists {
                         name: text("name")?,
                         version: text("version")?,
                         digest: text("digest")?,
-                        reason: line(entry["reason"].as_str()?)?,
+                        reason: shown(entry.get("reason")),
                     })
                 };
                 lists.withdrawn.push(read().ok_or_else(unreadable)?);
@@ -179,6 +195,27 @@ impl Lists {
     /// unknown version or other bytes have none.
     pub(crate) fn rights(&self, loaded: Loaded) -> &[&'static str] {
         self.entry(loaded).map_or(&[], |version| &version.rights)
+    }
+
+    /// A line to show when these bytes are loaded from a folder although the
+    /// publisher withdrew their name and version: the bytes are others, such
+    /// as after other line ends, so nothing says that they are withdrawn.
+    pub(crate) fn warning(&self, loaded: Loaded) -> Option<String> {
+        if self.refusal(loaded).is_some() {
+            return None;
+        }
+        let listed = self
+            .withdrawn
+            .iter()
+            .find(|w| w.name == loaded.name && w.version == loaded.version);
+        let entry = || self.rights.get(loaded.name)?.get(loaded.version);
+        let reason = listed
+            .map(|w| &w.reason)
+            .or_else(|| entry()?.reason.as_ref())?;
+        Some(format!(
+            "kscript: this copy of {} {} has other bytes than the one that the publisher withdrew, so it is loaded. The reason given for that one: {reason}",
+            loaded.name, loaded.version
+        ))
     }
 
     /// Why these bytes must not run: the publisher withdrew them, or took
@@ -209,17 +246,15 @@ impl Lists {
 }
 
 impl Version {
-    /// A right that this compiler does not know spoils the list, as in the
-    /// list of one version of each library.
+    /// A right that this compiler does not know is not given, and takes
+    /// nothing from the rest of the list.
     fn read(entry: &Value) -> Option<Self> {
         let mut rights = vec![];
         for right in entry["rights"].as_array()? {
-            rights.push(*RIGHTS.iter().find(|known| right == **known)?);
+            let right = right.as_str()?;
+            rights.extend(RIGHTS.iter().find(|known| right == **known));
         }
-        let reason = match entry.get("reason") {
-            None => None,
-            Some(reason) => Some(line(reason.as_str()?)?),
-        };
+        let reason = entry.get("reason").map(|reason| shown(Some(reason)));
         // A version with a reason has lost what it had.
         if reason.is_some() {
             rights.clear();

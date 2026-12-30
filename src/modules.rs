@@ -3202,6 +3202,12 @@ impl<'a> Graph<'a> {
         if let Some(refused) = published.lists.refusal(loaded) {
             return Err(refused);
         }
+        if !package.held
+            && let Some(warning) = published.lists.warning(loaded)
+        {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "{warning}");
+        }
         Ok(Some((published, digest)))
     }
 
