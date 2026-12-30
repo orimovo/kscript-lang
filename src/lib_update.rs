@@ -533,6 +533,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
         let moved: BTreeSet<String> = updated.iter().chain(&added).filter_map(named).collect();
         let blocked = (!problems.is_null()).then(|| json!({"why": "compile"}));
         replace_all(&again)?;
+        change.keep_line_ends(root)?;
         change.commit(&data, &omit)?;
         locks = renewal.renew(&moved, blocked);
     }
