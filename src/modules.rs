@@ -1867,8 +1867,21 @@ impl Dependency {
                 )
             }
         };
+        // The command of production has no code that checks a publisher.
         #[cfg(not(any(feature = "host", feature = "lsp")))]
-        let stored: Option<()> = None;
+        let stored: Option<()> = match pin {
+            Some(pin) if pin.get("digest").is_some() => {
+                let mut e = error(
+                    "KS_MANIFEST",
+                    "This command takes no library without a path",
+                );
+                e["package"] = json!(id);
+                e["help"] =
+                    json!("Build the program with the developer CLI, and run what it built");
+                return Err(e);
+            }
+            _ => None,
+        };
         // Its own pin, apart from that of a copy in a folder.
         let pin = pin.filter(|_| stored.is_none());
         if let Some(v) = pin

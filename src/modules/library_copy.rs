@@ -80,29 +80,6 @@ fn trust() -> Result<Trust> {
     })
 }
 
-/// Whether line 1 is the publisher's signature of this claim.
-fn signed(key: &str, claim: &Claim, signature: &[u8; 64]) -> bool {
-    use ed25519_dalek::{Signature, VerifyingKey};
-    let mut public = [0; 32];
-    if key.len() != 64 || !key.is_ascii() {
-        return false;
-    }
-    for (i, byte) in public.iter_mut().enumerate() {
-        let Ok(read) = u8::from_str_radix(&key[2 * i..2 * i + 2], 16) else {
-            return false;
-        };
-        *byte = read;
-    }
-    VerifyingKey::from_bytes(&public)
-        .ok()
-        .filter(|public| !public.is_weak())
-        .is_some_and(|public| {
-            let signature = Signature::from_bytes(signature);
-            let text = claim.signed_text();
-            public.verify_strict(text.as_bytes(), &signature).is_ok()
-        })
-}
-
 /// The files of the copy, when it holds nothing but plain files and folders
 /// that hold some, within the limits of a package.
 fn walk(folder: &Path, below: &str, found: &mut Texts) -> Option<()> {
@@ -210,7 +187,9 @@ fn one(root: &Path, id: &str, pin: &Stored, trust: &Trust) -> Result<Option<Text
         digest: &pin.digest,
         size: pin.size,
     };
-    let vouched = |claim: &Claim, signature: &[u8; 64]| signed(&trust.key, claim, signature);
+    let vouched = |claim: &Claim, signature: &[u8; 64]| {
+        package_file::signed_by(Some(&trust.key), claim, signature)
+    };
     let held = rebuilt(base, id, &pin.version);
     if let Some((file, _)) = &held
         && let Ok(files) = package_file::open(file, wanted, &vouched)
