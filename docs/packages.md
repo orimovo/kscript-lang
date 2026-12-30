@@ -310,7 +310,7 @@ Neither list command creates a directory, modifies a lock or executes a command.
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
 
-In a fresh copy of a project without `libraries/`, `kscript lib update` puts them all back at once, at the versions that `kscript.json` pins. A newer KScript release moves them up instead.
+In a fresh copy of a project without `libraries/`, `kscript lib update` puts them all back at once, at the versions that `kscript.json` pins. A newer KScript release moves them up instead. A command that needs a library whose folder is not there fails with `KS_LIBRARY_MISSING`, which names every such library and that command. A library of your own comes back from git.
 
 A copy that your project keeps can be too old for a new library. Then `lib add` changes nothing, shows what does not compile, and names the command that helps: `kscript lib update kscript/sql`.
 

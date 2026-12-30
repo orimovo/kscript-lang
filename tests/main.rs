@@ -134,6 +134,7 @@ mod memory;
 mod method_docs;
 mod method_wins;
 mod methods;
+mod missing_libraries;
 mod mistakes;
 mod model_binding;
 mod model_exposure;

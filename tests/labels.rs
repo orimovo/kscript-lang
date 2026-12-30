@@ -223,7 +223,7 @@ fn malformed_labels_missing_sources_and_stale_manifests_do_not_reset_selection()
             Some("KS_LABEL"),
         );
     }
-    p.invoke(&["lib", "get"], Some("KS_IMPORT_PATH"));
+    p.invoke(&["lib", "get"], Some("KS_LIBRARY_MISSING"));
     for labels in [
         r#""batch""#,
         r#"["batch","batch"]"#,

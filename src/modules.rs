@@ -1948,6 +1948,11 @@ impl Dependency {
     }
 }
 
+/// Nothing is there, which is another thing than a link or a file.
+fn absent(path: &Path) -> bool {
+    matches!(path.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
+}
+
 /// The package whose `sql.on(NAME)` reaches a further database.
 pub(crate) const SQL: &str = "kscript/sql";
 
@@ -2901,6 +2906,9 @@ impl<'a> Graph<'a> {
             return self.library(self.app, spec);
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
+        if package.root == self.app.root && absent(&package.root.join(path)) {
+            return Err(self.not_there());
+        }
         let root = resolve_path(package, &package.root, path, true)?;
         if SQL_PACKAGES.contains(&spec) && self.sql_package(package) {
             self.brought_sql.insert(root.clone());
@@ -2931,6 +2939,49 @@ impl<'a> Graph<'a> {
         }
         self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
         Ok(loaded)
+    }
+
+    /// Every library of the application that is not in its folder, and what
+    /// brings them back: KScript its own, git those of the project.
+    fn not_there(&self) -> Value {
+        let gone = self.app.dependencies.iter().filter(|(id, dep)| {
+            let at = dep.path.as_ref().map(|path| self.app.root.join(path));
+            !self.omitted(id, dep) && at.is_some_and(|at| absent(&at))
+        });
+        let (mut installed, mut own) = (vec![], vec![]);
+        let mut all = vec![];
+        for (id, dep) in gone {
+            all.push(id.as_str());
+            if dep.pin.is_some() || dep.published.is_some() || id.starts_with("kscript/") {
+                installed.push(id.as_str());
+            } else {
+                own.extend(dep.path.as_deref());
+            }
+        }
+        let mut help = vec![];
+        if !installed.is_empty() {
+            let tool = match cfg!(feature = "ide") {
+                true => "",
+                false => " with the developer CLI",
+            };
+            help.push(format!(
+                "Run{tool}: kscript lib update {}. A newer KScript moves versions up.",
+                installed.join(" ")
+            ));
+        }
+        if !own.is_empty() {
+            help.push(format!(
+                "Restore from git what is your own: {}.",
+                own.join(", ")
+            ));
+        }
+        let mut e = error(
+            "KS_LIBRARY_MISSING",
+            "Libraries of this project are not in their folders",
+        );
+        e["packages"] = json!(all);
+        e["help"] = json!(help.join(" "));
+        e
     }
 
     fn parse(&mut self, path: &Path, source: &str, test: bool) -> Result<Vec<Stmt>> {
