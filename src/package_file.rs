@@ -167,21 +167,30 @@ pub(crate) fn size(files: &BTreeMap<String, String>) -> u64 {
     files.values().map(|text| text.len() as u64).sum()
 }
 
+/// A JSON string. What needs no escape, which is nearly all of a source file,
+/// is copied in runs.
 fn quote(text: &str, out: &mut String) {
     out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\u{c}' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            c if c < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
+    let mut from = 0;
+    for (at, byte) in text.bytes().enumerate() {
+        if byte >= b' ' && byte != b'"' && byte != b'\\' {
+            continue;
+        }
+        // Each byte that is escaped is one character of its own in UTF-8.
+        out.push_str(&text[from..at]);
+        from = at + 1;
+        match byte {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            8 => out.push_str("\\b"),
+            b'\t' => out.push_str("\\t"),
+            b'\n' => out.push_str("\\n"),
+            12 => out.push_str("\\f"),
+            b'\r' => out.push_str("\\r"),
+            _ => out.push_str(&format!("\\u{byte:04x}")),
         }
     }
+    out.push_str(&text[from..]);
     out.push('"');
 }
 
@@ -289,10 +298,41 @@ pub(crate) fn open(
     if data["format"] != 1 || encode(pin.name, pin.version, &files).as_bytes() != body {
         return Err(refused("encoding"));
     }
-    if digest(&files) != pin.digest || size(&files) != pin.size {
-        return Err(refused("digest"));
-    }
+    pinned(pin, &files)?;
     Ok(Files(files))
+}
+
+fn pinned(pin: Pin, files: &BTreeMap<String, String>) -> Result<()> {
+    match digest(files) == pin.digest && size(files) == pin.size {
+        true => Ok(()),
+        false => Err(refused("digest")),
+    }
+}
+
+/// `open` of the package file that `head`, a first line, and these files make
+/// in the one encoding. The files are at hand, so nothing is read back from
+/// the bytes: they are written here, which is the only reading of them.
+pub(crate) fn open_files(
+    head: &[u8],
+    files: &BTreeMap<String, String>,
+    pin: Pin,
+    vouched: &dyn Fn(&Claim, &[u8; 64]) -> bool,
+) -> Result<()> {
+    if !name_fits(pin.name) || !version_fits(pin.version) || !digest_fits(pin.digest) {
+        return Err(refused("pin"));
+    }
+    let mut file = head.to_vec();
+    file.extend_from_slice(encode(pin.name, pin.version, files).as_bytes());
+    let (signature, body) = split(&file)?;
+    let claim = Claim {
+        pin,
+        bytes: &hex(body),
+    };
+    if !vouched(&claim, &signature) {
+        return Err(refused("publisher"));
+    }
+    check(pin.name, pin.version, files)?;
+    pinned(pin, files)
 }
 
 #[cfg(test)]

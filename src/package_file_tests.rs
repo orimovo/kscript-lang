@@ -108,6 +108,49 @@ fn a_signed_package_opens_as_it_was_written() {
 }
 
 #[test]
+fn files_at_hand_are_judged_as_their_package_file_is() {
+    let (file, digest, size) = signed(body().as_bytes(), &files());
+    let head = &file[..148];
+    let mut changed = files();
+    changed.insert(
+        "src/index.kscript".into(),
+        "export fn made(): int => 1\n".into(),
+    );
+    let mut more = files();
+    more.insert("src/extra.kscript".into(), String::new());
+    for held in [files(), changed, more] {
+        let pin = Pin {
+            name: "kscript/probe",
+            version: "1.0.0",
+            digest: &digest,
+            size,
+        };
+        let mut whole = head.to_vec();
+        whole.extend_from_slice(encode(pin.name, pin.version, &held).as_bytes());
+        let read = open(&whole, pin, &publisher).map(|_| ());
+        let at_hand = open_files(head, &held, pin, &publisher);
+        assert_eq!(at_hand.is_ok(), held == files());
+        assert_eq!(
+            at_hand.map_err(|e| e["reason"].clone()),
+            read.map_err(|e| e["reason"].clone())
+        );
+    }
+}
+
+#[test]
+fn a_text_is_quoted_as_serde_json_quotes_it() {
+    let all: String = (0..=0x7f_u8)
+        .map(char::from)
+        .chain("é\u{2028}日😀".chars())
+        .collect();
+    for text in [all.as_str(), "", "\"", "plain", "é\né"] {
+        let mut out = String::new();
+        quote(text, &mut out);
+        assert_eq!(out, serde_json::to_string(text).unwrap());
+    }
+}
+
+#[test]
 fn nothing_is_read_before_the_publisher_vouches_for_it() {
     // Not JSON at all: the refusal is about the publisher, not the bytes.
     let (mut file, digest, size) = signed(b"{", &files());
