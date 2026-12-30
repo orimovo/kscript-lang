@@ -159,6 +159,14 @@ the image crate and four-byte loop alignment. Keep the image at
 optimisation level 2 with overflow checks. The deployed check measures the
 resulting standalone program, including its request instruction counts.
 Keep the baseline and its 10% limit unchanged when testing linker changes.
+When a change makes the program smaller for good, set the baseline down.
+
+A runtime that Cargo builds for programs with host calls is optimised as one
+program (`lto = "fat"` of `profile.image` and `-Clto=fat` for its template).
+On Linux x64 the starter went from 2,198,464 to 1,859,328 bytes with 1 to 3%
+fewer instructions for each request. Optimising for size instead saved 223 KB
+for 20% more instructions, and a lower inline limit 128 to 185 KB for 3 to 5%
+more, so neither is used.
 
 
 The resident peak also counts pages of the program file and of shared libraries that the system has read ahead. One commit had 4,020 KiB on one machine and 4,180 KiB on another. The check therefore leaves the pages of files out, takes the smallest of seven starts and limits the size of the program file by itself. It does not limit a new shared library or a file that the program maps: only the reported resident peak shows those.
@@ -271,6 +279,7 @@ After the build above, run `python3 -B load.py --workers 4` in the same director
 | Metric | Decision |
 | --- | --- |
 | Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed, 220 for the collection stress loop and 115 for validated types and 14 for shared text. |
+| Built program size | A `--fast` web starter or issues application is at most 2,000,000 bytes, checked by [deployed.py](../tools/deployed.py) in the job that compares it with its baseline. It also warns from 5% over the baseline and fails from 10%. The baseline may move in an ordinary change with a progress file, but never above the maximum. Only the owner, in person, raises the maximum. `--native` programs have none yet, and other platforms print their size without failing |
 | Package overhead | Imported median divided by local median must be at most 1.30. Both execute 100,000 function calls with the same answer. This excludes module loading. |
 | Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation, 115 ms for validated types and 18 ms for shared text. Each stripped file must fit in 1,100,000 bytes. The production CLI had a fixed budget of 3,000,000 bytes, approved by the user on 21 December with a size review at step 13 before 1.0. On 29 December the user approved [profile-guided optimisation](#profile-guided-production-command), which takes it over that figure: [budgets.json](../benchmarks/budgets.json) has the ceiling. The ceiling rose from 2,000,000 on 17 December to make room for the elegant blocks compiler features F3 to F8: main was at 1,989,448 bytes, and F7 plus F8 measured 2,013,832. It rose from 2,100,000 on 18 December so typed views and sealed types can ship in every build profile; with them the Linux x64 binary measured 2,183,896 bytes. `opt-level = "z"` would have fitted the old ceiling but slowed some VM workloads by up to three times. The user approved both raises. Review it before the next release. It rose from 2,250,000 on 19 December, approved by the user, because typed views with `<k:...>` tags and named imports together left under 500 bytes in a local build and CI had measured about 4 KB more than local. It rose from 2,350,000 on 20 December, approved by the user, because typed function values add 40,960 bytes in every profile: CI measured 2,388,696 bytes against 2,347,736 on main. 2,400,000 would have left about 11 KB for the next plan steps. |
 | Peak RAM | GNU time reports peak RSS for three fresh processes on both the alias and typed fixtures. Every run must fit in 12,288 KiB for the CLI or 10,240 KiB for native output. Check results on each launch. |
