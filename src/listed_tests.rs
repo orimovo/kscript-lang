@@ -55,7 +55,10 @@ fn a_withdrawn_or_stripped_version_is_refused_with_its_reason() {
         assert_eq!(refused["code"], "KS_LIBRARY_WITHDRAWN");
         assert_eq!(refused["reason"], "Example reason");
         assert_eq!(refused["version"], "0.1.0-rc.29");
-        assert_eq!(refused["help"], "Run: kscript lib update kscript/auth");
+        assert_eq!(
+            refused["help"],
+            "Run: kscript lib update kscript/auth. Programs already built or deployed keep running this version until they are built again."
+        );
         assert!(lists.rights(BAD).is_empty());
         // Other bytes under that version are not what was withdrawn.
         assert!(

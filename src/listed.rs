@@ -200,7 +200,10 @@ impl Lists {
         e["package"] = json!(loaded.name);
         e["version"] = json!(loaded.version);
         e["reason"] = json!(reason);
-        e["help"] = json!(format!("Run: kscript lib update {}", loaded.name));
+        e["help"] = json!(format!(
+            "Run: kscript lib update {}. Programs already built or deployed keep running this version until they are built again.",
+            loaded.name
+        ));
         Some(e)
     }
 }
