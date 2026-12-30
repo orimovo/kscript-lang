@@ -143,10 +143,3 @@ jobs:
       - uses: orimovo/mergify-config/ci-ok@eed808d357fdbbe002093b094559f65c8a9fa9c0 # v1
         with:
           needs: ${{ toJSON(needs) }}
-
-  # TEMPORARY: starts release-run.yml from this branch.
-  release-run:
-    if: github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/release-run.yml
-    with:
-      published: true
