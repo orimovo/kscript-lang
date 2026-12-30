@@ -1395,3 +1395,44 @@ fn a_bundle_lists_plain_package_names_only() {
         assert_eq!(app.state(), before, "{name}");
     }
 }
+
+/// A right that the project says `false` to is refused by name, and nothing
+/// turns it into `true`.
+#[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn a_right_that_the_project_switched_off_is_said_to_be_off() {
+    crate::support::needs_released_catalogue!();
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ks-off-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("kscript.json"), r#"{"schemaVersion":1}"#).unwrap();
+    std::fs::write(
+        dir.join("main.kscript"),
+        "import \"kscript/client\" as client\necho client.get(\"https://a.test/\").text()\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&dir)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(&["lib", "add", "kscript/client"]);
+    let manifest = std::fs::read_to_string(dir.join("kscript.json")).unwrap();
+    let mut data: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    data["dependencies"]["kscript/client"]["service"] = serde_json::json!(false);
+    std::fs::write(dir.join("kscript.json"), data.to_string()).unwrap();
+    run(&["lib", "get"]);
+    let said = run(&["check", "main.kscript"]);
+    assert!(said.contains(r#"says \"service\": false"#), "{said}");
+    let said = run(&["lib", "add", "kscript/client", "--allow", "service"]);
+    assert!(said.contains("switched this right off"), "{said}");
+    let after = std::fs::read_to_string(dir.join("kscript.json")).unwrap();
+    assert!(after.contains(r#""service":false"#), "{after}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -78,7 +78,7 @@ try {
     if (!(Test-KScriptDirectory $bin)) { Write-Output 'KScript is already absent.'; return }
     $marker = [IO.Path]::Combine($bin, '.kscript-install')
     $names = 'kscript.exe', 'kscript-fmt.exe', 'kscript-css.exe', 'kscript-libraries-v1.json', 'kscript-ide.vsix',
-             'kscript-registry-v1.json', 'kscript-registry-v1.sig'
+             'kscript-registry-v1.json', 'kscript-registry-v1.sig', 'kscript-rights-v1.json'
     # Only a developer setup installs the services.
     if ([IO.File]::Exists([IO.Path]::Combine($bin, 'kscript-libraries-v1.json'))) { $names += 'kscript-services.exe' }
     $files = foreach ($name in $names) {

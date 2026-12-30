@@ -20,7 +20,7 @@ const REGISTRY: &str = "orimovo/kscript-libraries";
 /// The release build fixes the publisher's Ed25519 key. A build without one
 /// accepts an unsigned catalogue.
 /// An empty value, as Actions passes for an unset variable, means no key.
-const PUBLISHER: Option<&str> = match option_env!("KSCRIPT_CATALOGUE_PUBLIC_KEY") {
+pub(crate) const PUBLISHER: Option<&str> = match option_env!("KSCRIPT_CATALOGUE_PUBLIC_KEY") {
     Some(key) if !key.is_empty() => Some(key),
     _ => None,
 };
@@ -59,8 +59,17 @@ pub(crate) fn verify_signed(
     signature: &[u8],
     key: &str,
 ) -> Result<String> {
-    use ed25519_dalek::{Signature, VerifyingKey};
     use sha2::{Digest, Sha256};
+    let data = signed_index(index, signature, key)?;
+    if data["sha256"][FILE] != format!("{:x}", Sha256::digest(catalogue)) {
+        return Err(unsigned());
+    }
+    data["tag"].as_str().map(str::to_owned).ok_or_else(unsigned)
+}
+
+/// The release index, once the publisher's signature over its bytes holds.
+pub(crate) fn signed_index(index: &[u8], signature: &[u8], key: &str) -> Result<Value> {
+    use ed25519_dalek::{Signature, VerifyingKey};
     let mut bytes = [0u8; 32];
     if key.len() != 64 || !key.is_ascii() {
         return Err(unsigned());
@@ -78,15 +87,15 @@ pub(crate) fn verify_signed(
         .map_err(|_| unsigned())?;
     let data: Value = serde_json::from_slice(index).map_err(|_| unsigned())?;
     let tag = data["tag"].as_str().filter(|t| tag_number(t).is_some());
-    if data.as_object().is_none_or(|o| o.len() != 5)
+    if tag.is_none()
+        || data.as_object().is_none_or(|o| o.len() != 5)
         || data["schemaVersion"] != 1
         || data["registry"] != REGISTRY
         || !matches!(data["channel"].as_str(), Some("stable" | "prerelease"))
-        || data["sha256"][FILE] != format!("{:x}", Sha256::digest(catalogue))
     {
         return Err(unsigned());
     }
-    tag.map(str::to_owned).ok_or_else(unsigned)
+    Ok(data)
 }
 
 /// `catalog/RUN.ATTEMPT` without leading zeros, as kscript-libraries tags it.
@@ -130,7 +139,18 @@ pub(crate) struct Catalogue(
 );
 
 impl Catalogue {
-    fn place() -> Result<PathBuf> {
+    pub(crate) fn place() -> Result<PathBuf> {
+        let path = Self::path()?;
+        if !path.is_absolute()
+            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4194304)
+        {
+            return Err(invalid());
+        }
+        Ok(path)
+    }
+
+    /// Where the catalogue is read from, whether or not one is there.
+    pub(crate) fn path() -> Result<PathBuf> {
         let exe = env::current_exe().map_err(|_| invalid())?;
         let mut path = exe.with_file_name(FILE);
         // Source-tree tools can supply an absolute path. Never substitute a
@@ -143,11 +163,6 @@ impl Catalogue {
             && let Some(value) = env::var_os("KSCRIPT_CATALOG")
         {
             path = PathBuf::from(value);
-        }
-        if !path.is_absolute()
-            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4194304)
-        {
-            return Err(invalid());
         }
         Ok(path)
     }

@@ -450,6 +450,17 @@ fn give(
                 given.push(json!({"package": id, "right": right}));
             }
         }
+        let off = ids
+            .iter()
+            .find(|id| declared(data, id).is_some_and(|dep| dep[right] == false));
+        if !asked && let Some(id) = off {
+            let mut e = error("KS_USAGE", "The project switched this right off");
+            e["argument"] = json!(right);
+            e["help"] = json!(format!(
+                "Nothing was changed. kscript.json says \"{right}\": false for \"{id}\". Remove that line first."
+            ));
+            return Err(e);
+        }
         if !asked {
             let mut e = error("KS_USAGE", "No package asks for this right");
             e["argument"] = json!(right);
@@ -654,6 +665,8 @@ fn grants(dep: &Dependency) -> Vec<String> {
     for (name, given) in [
         ("listen", dep.listen),
         ("service", dep.service),
+        ("write", dep.write),
+        ("edit", dep.edit),
         ("handlers", dep.handlers),
     ] {
         if given {
@@ -666,6 +679,29 @@ fn grants(dep: &Dependency) -> Vec<String> {
 fn required_by<'a>(id: &str, all: &'a [Installed]) -> Vec<&'a str> {
     let needs = |other: &&Installed| shares(&other.info).any(|shared| shared == id);
     all.iter().filter(needs).map(|p| p.id.as_str()).collect()
+}
+
+/// The rights that the signed list adds to the line of an installed package.
+#[cfg(feature = "host")]
+fn listed(root: &Path, id: &str, dep: &Dependency) -> Option<Vec<&'static str>> {
+    let folder = root.join(dep.path.as_ref()?);
+    let read = |file: &str| fs::read_to_string(folder.join(file)).ok();
+    let manifest = read("kscript.json")?;
+    let data: Value = serde_json::from_str(&manifest).ok()?;
+    let mut parts = std::collections::BTreeMap::new();
+    for part in part_names(&data).ok()? {
+        let name = Path::new(part).file_name()?.to_str()?;
+        parts.insert(name.to_owned(), digest(&read(part)?));
+    }
+    let entry = digest(&read("src/index.kscript")?);
+    let loaded = crate::rights::Loaded {
+        name: id,
+        version: data["version"].as_str()?,
+        manifest: &digest(&manifest),
+        entry: &entry,
+        parts,
+    };
+    Some(dep.adds(crate::rights::of(&loaded)))
 }
 
 /// Reads why the project has a package. Compiles and changes nothing.
@@ -685,10 +721,16 @@ pub(crate) fn why(id: &str) -> Result<Value> {
         .filter(|(_, _, of)| *of == id)
         .map(|(p, member, _)| json!({"package": p.id, "member": member}))
         .collect();
-    Ok(json!({
+    let mut reply = json!({
         "package": id, "version": version, "path": dep.path, "grants": grants(dep),
         "requiredBy": required_by(id, &all), "memberOf": member_of
-    }))
+    });
+    // Those that no line of kscript.json gives.
+    #[cfg(feature = "host")]
+    if let Some(listed) = listed(root, id, dep).filter(|rights| !rights.is_empty()) {
+        reply["listedRights"] = json!(listed);
+    }
+    Ok(reply)
 }
 
 /// Takes packages out of the project: the declaration with its permissions,

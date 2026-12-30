@@ -28,6 +28,8 @@ EXTENSION = ROOT / "target" / VSIX
 # A signed catalogue release adds its index and signature (tools/catalogue.py).
 INDEX = ROOT / "target" / "kscript-registry-v1.json"
 SIGNATURE = ROOT / "target" / "kscript-registry-v1.sig"
+# The rights of the first-party libraries, when the index names them.
+RIGHTS = ROOT / "target" / "kscript-rights-v1.json"
 # Programs of one catalogue release, so fetched beside it and not built here.
 PROGRAM = ROOT / "target" / SERVICES
 MAX_BYTES = 64 * 1024 * 1024
@@ -50,7 +52,20 @@ def binaries(production):
     check_release_catalogue()
     # Only a signed index says which program belongs to the catalogue.
     signed = (SERVICES, INDEX.name, SIGNATURE.name) if signed_catalogue() else ()
-    return (CLI, FORMATTER, STYLES, VSIX, CATALOG.name, *signed)
+    rights = (RIGHTS.name,) if signed_rights() else ()
+    return (CLI, FORMATTER, STYLES, VSIX, CATALOG.name, *signed, *rights)
+
+
+def signed_rights():
+    """Whether the signed index names a list of rights, which is then here."""
+    if not signed_catalogue():
+        return False
+    listed = json.loads(INDEX.read_bytes())["sha256"].get(RIGHTS.name)
+    if listed is None:
+        return False
+    if RIGHTS.is_symlink() or not RIGHTS.is_file() or sha256(RIGHTS.read_bytes()).hexdigest() != listed:
+        raise ValueError(f"{RIGHTS.name} is not the file that the signed index names")
+    return True
 
 
 def check_release_catalogue():
@@ -81,7 +96,8 @@ def signed_catalogue():
 
 
 PROGRAMS = {SERVICES: PROGRAM}
-DATA = {VSIX: EXTENSION, CATALOG.name: CATALOG, INDEX.name: INDEX, SIGNATURE.name: SIGNATURE}
+DATA = {VSIX: EXTENSION, CATALOG.name: CATALOG, INDEX.name: INDEX, SIGNATURE.name: SIGNATURE,
+        RIGHTS.name: RIGHTS}
 
 
 def unpack(data, stage, production):
@@ -110,6 +126,13 @@ def verify_profile(stage, production):
 
     if run(CLI, "--version").strip() != f"kscript {VERSION}".encode("ascii"):
         raise ValueError("Unexpected KScript version")
+    # The list of rights is read by a build with host support alone, which
+    # production is not, so it has no file of it to carry.
+    # Windows embeds install.ps1 for `kscript update`, which names the file in
+    # the developer's downloads, so the bytes say nothing there.
+    named = os.name != "nt" and RIGHTS.name.encode("ascii") in (stage / CLI).read_bytes()
+    if production and named:
+        raise ValueError("The production command reads the list of rights")
     info = json.loads(run(CLI, "context"))["result"]
     tools = info["toolLibraries"]
     dev = not production
@@ -182,6 +205,9 @@ def setup(bin_dir, dest, production, target=None):
     env = dict(os.environ, KSCRIPT_RELEASE_CATALOG=str(CATALOG), KSCRIPT_IDE_VSIX=str(EXTENSION), KSCRIPT_CLI=str((bin_dir / CLI).resolve()),
                KSCRIPT_FMT=str((bin_dir / FORMATTER).resolve()),
                KSCRIPT_CSS=str((bin_dir / STYLES).resolve()), KSCRIPT_VERSION=VERSION)
+    if not production and signed_rights():
+        flags.extend(["--cfg", "signed_rights"])
+        env.update(KSCRIPT_RELEASE_RIGHTS=str(RIGHTS))
     if not production and signed_catalogue():
         flags.extend(["--cfg", "signed_catalogue"])
         env.update(KSCRIPT_RELEASE_INDEX=str(INDEX), KSCRIPT_RELEASE_SIGNATURE=str(SIGNATURE))

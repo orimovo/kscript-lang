@@ -315,7 +315,7 @@ fn a_package_that_may_save_through_an_adapter_gets_no_raw_write() {
     // Only the application gives them, for a package in its own folder.
     a.put("reader/index.kscript", "export fn load(): string => 'x'");
     for wrong in [
-        json!({"write": false}),
+        json!({"write": null}),
         json!({"edit": "yes"}),
         json!({"write": true, "path": null}),
     ] {
