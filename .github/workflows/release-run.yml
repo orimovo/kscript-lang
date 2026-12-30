@@ -1,0 +1,41 @@
+name: Release run
+# Started by hand only. It builds kscript with the publisher's key and runs it
+# end to end against the published libraries (tools/release_run.py). It has no
+# secret and publishes nothing.
+on:
+  workflow_dispatch:
+  # Lets a branch try it before it is on main, where GitHub offers no button.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-run-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require the publisher key
+        shell: bash
+        run: '[[ "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]'
+      - name: Build the developer tools
+        run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
+      - name: Fetch and verify the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
+      - name: Package the installer
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+      - name: Install, download, vendor, update and uninstall
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/release_run.py --dist dist --services target/kscript-services${{ runner.os == 'Windows' && '.exe' || '' }}
