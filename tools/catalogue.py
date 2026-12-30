@@ -35,8 +35,10 @@ EDITOR = "kscript-ide.vsix"
 INDEX = "kscript-registry-v1.json"
 SIGNATURE = "kscript-registry-v1.sig"
 RIGHTS = "kscript-rights-v1.json"
+# What a signed index can name beside the catalogue.
+LISTS = (RIGHTS, "kscript-packages-v1.json", "kscript-withdrawn-v1.json", "kscript-rights-v2.json")
 LIMITS = {"SHA256SUMS": 65536, CATALOG: 16 * 1024 * 1024, EDITOR: 131072, INDEX: 16384, SIGNATURE: 64,
-          RIGHTS: 262144}
+          **dict.fromkeys(LISTS, 262144), "kscript-packages-v1.json": 4 * 1024 * 1024}
 SERVICES_LIMIT = 32 * 1024 * 1024
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 TAG = re.compile(r"catalog/([1-9][0-9]*)[.]([1-9][0-9]*)")
@@ -145,11 +147,12 @@ def verify(pin, files):
             raise ValueError("Invalid signature length")
         keep.update({INDEX: files[INDEX], SIGNATURE: files[SIGNATURE]})
         # A list that the index does not name is not taken.
-        listed = index.get("sha256", {}).get(RIGHTS)
-        if listed is not None:
-            if sha256(files.get(RIGHTS, b"")).hexdigest() != listed:
-                raise ValueError(f"{RIGHTS} does not match the signed index")
-            keep[RIGHTS] = files[RIGHTS]
+        for name in LISTS:
+            listed = index.get("sha256", {}).get(name)
+            if listed is not None:
+                if sha256(files.get(name, b"")).hexdigest() != listed:
+                    raise ValueError(f"{name} does not match the signed index")
+                keep[name] = files[name]
     return keep
 
 
@@ -171,10 +174,12 @@ def check_signature(index, signature, key):
         raise ValueError("The publisher did not sign this release index")
 
 
-def add_rights(tag, files, opener=urllib.request.urlopen):
-    """Downloads the list of rights too, when the index of `files` names one."""
-    if INDEX in files and RIGHTS in json.loads(files[INDEX]).get("sha256", {}):
-        files[RIGHTS] = download(tag, RIGHTS, opener)
+def add_lists(tag, files, opener=urllib.request.urlopen):
+    """Downloads too each list that the index of `files` names."""
+    listed = json.loads(files[INDEX]).get("sha256", {}) if INDEX in files else {}
+    for name in LISTS:
+        if name in listed:
+            files[name] = download(tag, name, opener)
 
 
 def select(tags, current, key, opener=urllib.request.urlopen):
@@ -193,7 +198,7 @@ def select(tags, current, key, opener=urllib.request.urlopen):
         files = {"SHA256SUMS": sums}
         for name in (CATALOG, EDITOR, INDEX, SIGNATURE):
             files[name] = download(tag, name, opener)
-        add_rights(tag, files, opener)
+        add_lists(tag, files, opener)
         pin = {"tag": tag, "sha256": sha256(files[CATALOG]).hexdigest()}
         check_not_older(pin, current)
         verify(pin, files)
@@ -237,13 +242,13 @@ def fetch(pin, output, opener=urllib.request.urlopen, with_services=False, *, ca
             files[name] = asset(cache, name, LIMITS[name], lambda: download(pin["tag"], name, opener))
         else:
             files[name] = download(pin["tag"], name, opener)
-    add_rights(pin["tag"], files, opener)
+    add_lists(pin["tag"], files, opener)
     keep = verify(pin, files)
     program = services(pin, keep, opener) if with_services else None
     if program:
         keep[SERVICES] = program
     output.mkdir(parents=True, exist_ok=True)
-    for name in (CATALOG, EDITOR, INDEX, SIGNATURE, RIGHTS, SERVICES):
+    for name in (CATALOG, EDITOR, INDEX, SIGNATURE, *LISTS, SERVICES):
         path = output / name
         if path.is_symlink():
             raise ValueError(f"Refusing linked {path}")
@@ -278,7 +283,7 @@ def main(argv=None):
         if INDEX in checksums(files["SHA256SUMS"]):
             for name in (INDEX, SIGNATURE):
                 files[name] = download(args.tag, name)
-        add_rights(args.tag, files)
+        add_lists(args.tag, files)
         verify(candidate, files)
         write_pin(candidate["tag"], candidate["sha256"])
         print(f"{candidate['tag']} {candidate['sha256']}")
