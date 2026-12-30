@@ -694,6 +694,71 @@ fn a_command_that_is_stopped_leaves_no_copy() {
     assert_eq!(before == work.files(), !done.success());
 }
 
+/// Starts `make` as a terminal does, waits for `when`, and ends it and what it
+/// started as Ctrl-C does there.
+#[cfg(all(unix, feature = "ide"))]
+fn stop_when(mut command: Command, when: impl Fn() -> bool) -> std::process::ExitStatus {
+    use std::os::unix::process::CommandExt;
+    let mut child = command.process_group(0).spawn().unwrap();
+    while !when() {
+        assert!(child.try_wait().unwrap().is_none(), "it ended too early");
+    }
+    let group = format!("-{}", child.id());
+    let signal = |name: &str| {
+        Command::new("kill")
+            .args([name, "--", &group])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(signal("-INT"));
+    let done = child.wait().unwrap();
+    while signal("-0") {
+        std::thread::yield_now();
+    }
+    done
+}
+
+/// A new application is built in a temporary copy first, for seconds.
+#[cfg(all(unix, feature = "ide"))]
+#[test]
+fn a_new_application_that_is_stopped_while_it_is_built_leaves_nothing() {
+    let work = Work::new();
+    let temp = Work::empty();
+    let before = work.files();
+    // Its first files are written, and nearly all of the work is still to come.
+    let done = stop_when(making(&work, &temp.0, &["app", "shop", "--api"]), || {
+        let written = |copy: &PathBuf| copy.join("main.kscript").exists();
+        copies(&temp.0).iter().any(written)
+    });
+    assert_eq!(done.code(), Some(130));
+    assert_eq!(work.files(), before);
+    assert!(copies(&temp.0).is_empty());
+}
+
+/// A folder that is there gets the files one by one.
+#[cfg(all(unix, feature = "ide"))]
+#[test]
+fn a_stop_while_the_files_are_placed_waits_for_all_of_them() {
+    let work = Work::new();
+    let temp = Work::empty();
+    work.put("skeleton/kscript.json", r#"{"schemaVersion":1}"#);
+    for number in 0..1900 {
+        work.put(&format!("skeleton/notes/{number:04}.txt"), "note");
+    }
+    fs::create_dir(work.0.join("new")).unwrap();
+    let args = ["app", "new", "--template", "skeleton"];
+    let done = stop_when(making(&work, &temp.0, &args), || {
+        work.0.join("new/kscript.json").exists()
+    });
+    assert!(done.success(), "{done:?}");
+    assert_eq!(
+        fs::read_dir(work.0.join("new/notes")).unwrap().count(),
+        1900
+    );
+}
+
 #[test]
 fn temporary_files_inside_the_project_are_not_copied_too() {
     let work = Work::site();
