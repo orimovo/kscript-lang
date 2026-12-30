@@ -1948,9 +1948,37 @@ impl Dependency {
     }
 }
 
-/// Nothing is there, which is another thing than a link or a file.
-fn absent(path: &Path) -> bool {
-    matches!(path.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
+/// How many libraries the help of a missing one puts into a command.
+const NAMED: usize = 8;
+
+/// Nothing is there below `root`, and no link on the way says otherwise.
+fn absent(root: &Path, path: &str) -> bool {
+    let mut at = root.to_owned();
+    for part in path.split('/') {
+        at.push(part);
+        match at.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Err(e) => return e.kind() == ErrorKind::NotFound,
+            Ok(_) => return false,
+        }
+    }
+    false
+}
+
+/// A path of the project, which may hold anything: in quotes, and without
+/// what would change how a terminal shows the line.
+fn quoted(path: &str) -> String {
+    let mut out = "\"".to_owned();
+    for c in path.chars() {
+        let turns = matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c.is_control() || turns => out.push_str(&format!("\\u{{{:x}}}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// The package whose `sql.on(NAME)` reaches a further database.
@@ -2906,7 +2934,7 @@ impl<'a> Graph<'a> {
             return self.library(self.app, spec);
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
-        if package.root == self.app.root && absent(&package.root.join(path)) {
+        if package.root == self.app.root && absent(&package.root, path) {
             return Err(self.not_there());
         }
         let root = resolve_path(package, &package.root, path, true)?;
@@ -2945,8 +2973,8 @@ impl<'a> Graph<'a> {
     /// brings them back: KScript its own, git those of the project.
     fn not_there(&self) -> Value {
         let gone = self.app.dependencies.iter().filter(|(id, dep)| {
-            let at = dep.path.as_ref().map(|path| self.app.root.join(path));
-            !self.omitted(id, dep) && at.is_some_and(|at| absent(&at))
+            let at = dep.path.as_ref();
+            !self.omitted(id, dep) && at.is_some_and(|at| absent(&self.app.root, at))
         });
         let (mut installed, mut own) = (vec![], vec![]);
         let mut all = vec![];
@@ -2964,15 +2992,23 @@ impl<'a> Graph<'a> {
                 true => "",
                 false => " with the developer CLI",
             };
+            // Without names it brings all of them back.
+            let names = match installed.len() <= NAMED {
+                true => [" ", &installed.join(" ")].concat(),
+                false => String::new(),
+            };
             help.push(format!(
-                "Run{tool}: kscript lib update {}. A newer KScript moves versions up.",
-                installed.join(" ")
+                "Run{tool}: kscript lib update{names}. A newer KScript moves versions up."
             ));
         }
         if !own.is_empty() {
+            let mut shown: Vec<String> = own.iter().take(3).map(|path| quoted(path)).collect();
+            if own.len() > 3 {
+                shown.push(format!("and {} more", own.len() - 3));
+            }
             help.push(format!(
                 "Restore from git what is your own: {}.",
-                own.join(", ")
+                shown.join(", ")
             ));
         }
         let mut e = error(
