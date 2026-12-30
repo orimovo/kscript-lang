@@ -383,7 +383,7 @@ impl Watch {
                     at.is_some() && seen.0.get(*file) != Some(*at) && !file.is_dir()
                 });
                 let changed = changed.map(|(file, _)| self.shown(file)).next();
-                self.attempt(changed.as_deref());
+                self.attempt(changed.as_deref(), &now.0);
                 // The lock may be its own work, and the program has other files.
                 let own = [Some(self.lock.as_path()), self.lock.parent()];
                 let known = |file: &PathBuf| {
@@ -404,10 +404,29 @@ impl Watch {
         crate::runtime::shown(&short.unwrap_or(file).to_string_lossy(), 200)
     }
 
-    fn attempt(&mut self, changed: Option<&str>) {
+    /// What a reload is named after: the file whose stamp showed it, else the
+    /// first whose stamp is no longer the one in `read`, so a save that came
+    /// between the stamps and the loading of the program has its name too.
+    fn named(&self, changed: Option<&str>, read: &Stamps) -> String {
+        let newer = || {
+            let mut files = self.files.iter().filter(|file| {
+                let before = read.get(*file);
+                // Loading may write the lock.
+                **file != self.lock && !file.is_dir() && before.is_some_and(|at| *at != stamp(file))
+            });
+            files.next().map(|file| self.shown(file))
+        };
+        let changed = changed.map(str::to_owned).or_else(newer);
+        changed.unwrap_or_else(|| "the project".into())
+    }
+
+    /// `read` holds the stamps of the sources from just before this loads them.
+    fn attempt(&mut self, changed: Option<&str>, read: &Stamps) {
         let began = Instant::now();
         match self.compiled() {
             Ok(Some(next)) => {
+                // Now, before a later save can pass for the one that was read.
+                let named = self.named(changed, read);
                 let turn = TURN.load(Ordering::Relaxed) + 1;
                 self.swap(turn, Some(next));
                 // It says so once a worker is there, or what went wrong.
@@ -419,8 +438,7 @@ impl Watch {
                     }
                 }
                 self.settled(format_args!(
-                    "Reloaded {} in {} ms",
-                    changed.unwrap_or("the project"),
+                    "Reloaded {named} in {} ms",
                     began.elapsed().as_millis()
                 ));
             }
@@ -619,6 +637,37 @@ mod tests {
         let files = [("main.kscript", "echo 1\n"), (".env", "GREETING=old\n")];
         let told = save_at_the_start("env", &files, (".env", "GREETING=new\n"));
         assert!(told.contains("KS_SERVE"), "{told}");
+    }
+
+    #[test]
+    fn a_save_after_the_stamps_is_named_all_the_same() {
+        let root = std::env::temp_dir().join(format!("kscript-named-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let books = root.join("books.kscript");
+        let lock = root.join("kscript.dev.lock");
+        std::fs::write(&books, "old").unwrap();
+        let watch = Watch {
+            path: root.join("main.kscript"),
+            dev: true,
+            locked: false,
+            files: [root.clone(), books.clone(), lock.clone()].into(),
+            lock: lock.clone(),
+            public: None,
+            source: String::new(),
+            fixed: Default::default(),
+            sockets: Default::default(),
+            told: String::new(),
+            retry: false,
+        };
+        let read = watch.sources();
+        assert_eq!(watch.named(None, &read), "the project");
+        // What the loading itself writes is no save of anybody.
+        std::fs::write(&lock, "{}").unwrap();
+        assert_eq!(watch.named(None, &read), "the project");
+        std::fs::write(&books, "newer").unwrap();
+        assert_eq!(watch.named(None, &read), "books.kscript");
+        assert_eq!(watch.named(Some("main.kscript"), &read), "main.kscript");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
