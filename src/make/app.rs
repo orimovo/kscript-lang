@@ -337,6 +337,9 @@ pub(super) fn run(args: &[String], human: bool) -> Result<Value> {
     }
     let choices = Choices::from(&words, human)?;
     if !choices.serves() {
+        if !words.dry {
+            super::plan::placing();
+        }
         return crate::starters::create(&choices.kind, root, words.dry);
     }
     modules::directory(root.parent().ok_or_else(crate::usage)?)?;
@@ -402,6 +405,7 @@ fn copy_of(from: &Path, root: &Path, dry: bool) -> Result<Value> {
     let shown: Vec<_> = files.keys().cloned().collect();
     if !dry {
         let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
+        super::plan::placing();
         crate::starters::place(root, files.collect(), |_| Ok(()))?;
     }
     Ok(json!({
@@ -473,6 +477,7 @@ fn add_with(
     let mut plan = Plan {
         together: main.is_some(),
         migration: tables,
+        scratch: true,
         ..Plan::default()
     };
     for (name, text) in files {
@@ -665,6 +670,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         notes.append(&mut plan.notes);
         later.extend(plan.next.pop());
         let words = Words::parse("deploy", &["--add".to_owned()])?;
+        plan.scratch = true;
         plan.finish(&dir, &words, false)?;
     }
     let manifest: Value =
@@ -742,6 +748,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         return Ok(result);
     }
     let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
+    super::plan::placing();
     crate::starters::place(root, files.collect(), |_| Ok(()))?;
     if let Some(server) = server.filter(|_| choices.docker) {
         super::deploy::secrets(root, server, &mut result);
