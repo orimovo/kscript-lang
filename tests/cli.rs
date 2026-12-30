@@ -81,6 +81,92 @@ fn web_starter_is_offline_locked_and_refuses_replacement() {
 
 #[cfg(feature = "host")]
 #[test]
+fn a_web_project_checks_after_a_clone_with_autocrlf() {
+    support::needs_released_catalogue!();
+    let base = env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ks-autocrlf-{}", std::process::id()));
+    fs::create_dir_all(&base).unwrap();
+    let cli = env!("CARGO_BIN_EXE_kscript");
+    let git = |folder: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(folder)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &base)
+            .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+    };
+    let check = |folder: &std::path::Path| {
+        let out = Command::new(cli)
+            .current_dir(folder)
+            .env_remove("KSCRIPT_ENV")
+            .args(["check", "web.kscript", "--locked"])
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    };
+    let cloned = |to: &str| {
+        let args = ["clone", "-q", "-c", "core.autocrlf=true", "made", to];
+        git(&base, &args);
+        base.join(to)
+    };
+    let made = base.join("made");
+    let out = Command::new(cli)
+        .args(["make", "app", "--web"])
+        .arg(&made)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    git(&made, &["init", "-q"]);
+    git(&made, &["add", "-A"]);
+    git(&made, &["commit", "-q", "-m", "new"]);
+
+    // A new project tells Git to keep its line ends.
+    let new = cloned("new");
+    let entry = fs::read_to_string(new.join("web.kscript")).unwrap();
+    assert!(!entry.contains('\r'));
+    let (passed, said) = check(&new);
+    assert!(passed, "{said}");
+
+    // An older one has no such line, and its libraries are no longer signed.
+    git(&made, &["rm", "-q", ".gitattributes"]);
+    git(&made, &["commit", "-q", "-m", "old"]);
+    let old = cloned("old");
+    let (passed, said) = check(&old);
+    assert!(!passed);
+    assert!(
+        said.contains("Git changed the line ends of kscript/io"),
+        "{said}"
+    );
+    assert!(
+        said.contains("git checkout HEAD -- \\\"kscript-io\\\""),
+        "{said}"
+    );
+    assert!(!said.contains("KS_LOCK_DRIFT"), "{said}");
+
+    // What the message says gets them back.
+    fs::write(old.join(".gitattributes"), "* text=auto eol=lf\n").unwrap();
+    git(&old, &["add", ".gitattributes"]);
+    git(&old, &["commit", "-q", "-m", "lf"]);
+    for folder in ["kscript-io", "kscript-http", "kscript-html"] {
+        git(&old, &["rm", "-r", "-q", "--cached", folder]);
+        git(&old, &["checkout", "HEAD", "--", folder]);
+    }
+    let (passed, said) = check(&old);
+    assert!(passed, "{said}");
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[cfg(feature = "host")]
+#[test]
 fn serve_checks_locks_and_grants_before_listening() {
     support::needs_released_catalogue!();
     let root = env::temp_dir()
