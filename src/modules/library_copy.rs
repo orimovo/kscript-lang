@@ -15,6 +15,9 @@ const HEAD: usize = 148;
 /// What a line without `path` records.
 #[derive(Clone)]
 pub(super) struct Stored {
+    /// Where its copy is, from the project. Not `Dependency::path`, so that
+    /// nothing reads the files there without the check.
+    pub folder: String,
     pub version: String,
     pub digest: String,
     pub size: u64,
@@ -27,10 +30,14 @@ pub(super) fn line(id: &str, pin: &Value) -> Option<Option<Stored>> {
     }
     let text = |key: &str| pin[key].as_str().map(str::to_owned);
     let read = || {
+        let version = text("version").filter(|v| package_file::version_fits(v))?;
+        let size = pin["size"].as_u64();
+        let size = size.filter(|size| (1..=package_file::FILE_LIMIT as u64).contains(size))?;
         let stored = Stored {
-            version: text("version").filter(|v| package_file::version_fits(v))?,
+            folder: folder(id, &version),
+            version,
             digest: text("digest").filter(|d| package_file::digest_fits(d))?,
-            size: pin["size"].as_u64().filter(|size| *size > 0)?,
+            size,
         };
         (pin.as_object()?.len() == 3 && package_file::name_fits(id)).then_some(stored)
     };
@@ -81,8 +88,9 @@ fn trust() -> Result<Trust> {
 }
 
 /// The files of the copy, when it holds nothing but plain files and folders
-/// that hold some, within the limits of a package.
-fn walk(folder: &Path, below: &str, found: &mut Texts) -> Option<()> {
+/// that hold some, and no more than `left` bytes. It stops as soon as there is
+/// more, before anything is made of them.
+fn walk(folder: &Path, below: &str, found: &mut Texts, left: &mut u64) -> Option<()> {
     if !regular(folder).ok()?.is_dir() {
         return None;
     }
@@ -98,9 +106,10 @@ fn walk(folder: &Path, below: &str, found: &mut Texts) -> Option<()> {
             false => format!("{below}/{name}"),
         };
         if kind.is_dir() && at.len() < 120 {
-            walk(&path, &at, found)?;
+            walk(&path, &at, found, left)?;
         } else if kind.is_file() && found.len() < 256 {
-            let data = bytes(&path, 1024 * 1024)?;
+            let data = bytes(&path, (*left).min(1024 * 1024) as usize)?;
+            *left -= data.len() as u64;
             found.insert(at, String::from_utf8(data).ok()?);
         } else {
             return None;
@@ -111,11 +120,12 @@ fn walk(folder: &Path, below: &str, found: &mut Texts) -> Option<()> {
 
 /// The package file that the copy stands for: its signature line, and its
 /// files in the one encoding.
-fn rebuilt(base: &Path, id: &str, version: &str) -> Option<(Vec<u8>, Texts)> {
+fn rebuilt(base: &Path, id: &str, pin: &Stored) -> Option<(Vec<u8>, Texts)> {
     let mut file = bytes(&base.join(SIGNATURE), HEAD)?;
     let mut files = Texts::new();
-    walk(&base.join("files"), "", &mut files)?;
-    file.extend_from_slice(package_file::encode(id, version, &files).as_bytes());
+    let mut left = pin.size;
+    walk(&base.join("files"), "", &mut files, &mut left)?;
+    file.extend_from_slice(package_file::encode(id, &pin.version, &files).as_bytes());
     Some((file, files))
 }
 
@@ -133,30 +143,49 @@ fn no_link(root: &Path, folder: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes the copy beside its place, then moves it there. Only the folder of
-/// this version is ever removed.
+/// A name beside the copy that nobody can have made in advance.
+fn unused(parent: &Path, what: &str) -> PathBuf {
+    use std::hash::{BuildHasher, Hasher};
+    let random = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    parent.join(format!(".{what}-{random:016x}"))
+}
+
+/// A new file: what is there already, a link too, is not written to.
+fn create(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    fs::File::create_new(path)?.write_all(data)
+}
+
+/// Writes the copy into a new folder beside its place, then moves it there.
+/// Every folder and file of it is made here, or nothing is written. Only the
+/// folder of this version is ever removed.
 fn place(root: &Path, base: &Path, head: &[u8], files: &Texts) -> std::io::Result<()> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let next = NEXT.fetch_add(1, Ordering::Relaxed);
     let parent = base.parent().unwrap_or(root);
     fs::create_dir_all(parent)?;
-    let ignore = root.join(LIBRARIES).join(".gitignore");
-    if ignore.symlink_metadata().is_err() {
-        fs::write(ignore, "*\n")?;
-    }
-    let beside = |what: &str| parent.join(format!(".{what}-{}-{next}", std::process::id()));
-    let (new, old) = (beside("new"), beside("old"));
+    // Fails where there is one already, which is left as it is.
+    let _ = create(&root.join(LIBRARIES).join(".gitignore"), b"*\n");
+    let (new, old) = (unused(parent, "new"), unused(parent, "old"));
+    fs::create_dir(&new)?;
     let written = (|| {
+        let inside = new.join("files");
+        fs::create_dir(&inside)?;
         for (path, text) in files {
-            let target = new.join("files").join(path);
-            fs::create_dir_all(target.parent().unwrap_or(&new))?;
-            fs::write(target, text)?;
+            let mut at = inside.clone();
+            let mut parts = path.split('/').peekable();
+            while let Some(part) = parts.next() {
+                at.push(part);
+                if parts.peek().is_some() && at.symlink_metadata().is_err() {
+                    fs::create_dir(&at)?;
+                }
+            }
+            create(&at, text.as_bytes())?;
         }
-        fs::write(new.join(SIGNATURE), head)?;
+        create(&new.join(SIGNATURE), head)?;
         // Another run may move its own here first, which is as good.
-        let _ = fs::rename(base, &old);
-        fs::rename(&new, base).or_else(|e| match base.is_dir() {
+        let moved = fs::rename(base, &old);
+        fs::rename(&new, base).or_else(|e| match moved.is_ok() && base.is_dir() {
             true => Ok(()),
             false => Err(e),
         })
@@ -190,7 +219,7 @@ fn one(root: &Path, id: &str, pin: &Stored, trust: &Trust) -> Result<Option<Text
     let vouched = |claim: &Claim, signature: &[u8; 64]| {
         package_file::signed_by(Some(&trust.key), claim, signature)
     };
-    let held = rebuilt(base, id, &pin.version);
+    let held = rebuilt(base, id, pin);
     if let Some((file, _)) = &held
         && let Ok(files) = package_file::open(file, wanted, &vouched)
     {

@@ -1786,9 +1786,19 @@ impl Dependency {
         given.iter().filter(adds).copied().collect()
     }
 
+    /// Where its files are, from the project. Those of a line without `path`
+    /// are read through `Package::line_manifest` and the loader alone.
+    fn folder(&self) -> Option<&str> {
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        if let Some(stored) = &self.stored {
+            return Some(&stored.folder);
+        }
+        self.path.as_deref()
+    }
+
     /// Declared as `{"shared": true}`: the application chooses the package.
     fn shared(&self) -> bool {
-        self.path.is_none() && self.tool_version.is_none()
+        self.folder().is_none() && self.tool_version.is_none()
     }
 
     fn dev_only(&self) -> bool {
@@ -1819,7 +1829,8 @@ impl Dependency {
             return Err(manifest_error());
         }
         // The application has its files in a folder of the project.
-        let local = published || fields.contains_key("path");
+        let without = fields.get("pin").is_some_and(|pin| pin.get("digest").is_some());
+        let local = published || without || fields.contains_key("path");
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
             None => Grants::default(),
@@ -1879,7 +1890,7 @@ impl Dependency {
                 // With a reason it is not explained again as a wrong value.
                 e["reason"] = json!("noPublisher");
                 e["help"] =
-                    json!("Build the program with the developer CLI, and run what it built");
+                    json!("Run a program made with kscript build, or run kscript lib vendor in the project with the developer CLI");
                 return Err(e);
             }
             _ => None,
@@ -1928,14 +1939,8 @@ impl Dependency {
             labels.extend(DEV_LABELS.map(str::to_owned));
         }
         let source_mcp = application && id == MCP && fields.contains_key("path");
-        #[cfg(any(feature = "host", feature = "lsp"))]
-        let at = stored
-            .as_ref()
-            .map(|stored| library_copy::folder(id, &stored.version));
-        #[cfg(not(any(feature = "host", feature = "lsp")))]
-        let at: Option<String> = None;
-        let path = if at.is_some() {
-            at
+        let path = if stored.is_some() {
+            None
         } else if published {
             Some(publisher::folder(id))
         } else if shared.is_some() {
@@ -2020,7 +2025,7 @@ fn absent(root: &Path, path: &str) -> bool {
 fn quoted(path: &str) -> String {
     let mut out = "\"".to_owned();
     for c in path.chars() {
-        let turns = matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+        let turns = matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
         match c {
             '"' | '\\' => out.extend(['\\', c]),
             c if c.is_control() || turns => out.push_str(&format!("\\u{{{:x}}}", u32::from(c))),
@@ -2279,6 +2284,16 @@ impl Package {
         Ok(package)
     }
 
+    /// The package of a line without `path`, from its checked manifest.
+    fn held(app: &Self, id: &str, manifest: &str) -> Result<Self> {
+        let folder = app.dependencies.get(id).and_then(Dependency::folder);
+        let root = app.root.join(folder.ok_or_else(manifest_error)?);
+        let mut package = Self::empty(root, PathBuf::new());
+        package.held = true;
+        package.validate(manifest, Some(id))?;
+        Ok(package)
+    }
+
     /// A source file that the manifest names. The paths of a held package
     /// passed the rules of a package file.
     fn file(&self, spec: &str) -> Result<PathBuf> {
@@ -2519,7 +2534,7 @@ impl Package {
                 if self.dependencies.contains_key(id) {
                     return Err(manifest_error());
                 }
-                if let Some(path) = &dependency.path
+                if let Some(path) = dependency.folder()
                     && !self.dependency_roots.insert(self.root.join(path))
                 {
                     return Err(denied());
@@ -2534,7 +2549,7 @@ impl Package {
             .values()
             .filter(|dep| !dep.labels.is_empty())
         {
-            let Some(path) = &dep.path else { continue };
+            let Some(path) = dep.folder() else { continue };
             let root = self.root.join(path);
             if root
                 .ancestors()
@@ -2579,6 +2594,21 @@ impl Package {
             return Err(manifest_error());
         }
         Ok(())
+    }
+
+    /// The manifest of the library of a line without `path`, checked like every
+    /// load of it, or none for another line. Whatever reads such a library
+    /// beside the compiler takes it from here, never from the folder.
+    fn line_manifest(&self, id: &str) -> Result<Option<String>> {
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        if let Some(stored) = self.dependencies.get(id).and_then(|d| d.stored.as_ref()) {
+            let files = library_copy::open(&self.root, &[(id, stored)])?;
+            let manifest = files.get(&self.root.join(&stored.folder).join(MANIFEST));
+            let manifest = manifest.ok_or_else(manifest_error)?.clone();
+            return Ok(Some(crate::jsonc::plain(manifest)));
+        }
+        let _ = id;
+        Ok(None)
     }
 
     // Only a deliberate lib get may replace a stale selection. Always check
@@ -2866,7 +2896,7 @@ impl<'a> Graph<'a> {
     /// The application's own line for this very folder.
     fn chosen(&self, package: &Package) -> Option<&'a Dependency> {
         let dep = self.app.dependencies.get(package.name.as_ref()?)?;
-        let path = dep.path.as_ref()?;
+        let path = dep.folder()?;
         (self.app.root.join(path) == package.root).then_some(dep)
     }
 
@@ -2909,7 +2939,7 @@ impl<'a> Graph<'a> {
     ) -> Result<usize> {
         if spec.starts_with("./") || spec.starts_with("../") {
             // Its line locks no file beside the manifest, entry and parts.
-            if self.published(package) {
+            if self.published(package) || package.held {
                 return Err(denied());
             }
             let path = resolve_path(package, from.parent().ok_or_else(denied)?, spec, false)?;
@@ -2972,8 +3002,7 @@ impl<'a> Graph<'a> {
                     .is_some_and(|owner| {
                         owner.dev_only()
                             && owner
-                                .path
-                                .as_ref()
+                                .folder()
                                 .is_some_and(|p| self.app.root.join(p) == package.root)
                     });
             if !command {
@@ -2998,11 +3027,11 @@ impl<'a> Graph<'a> {
             }
             return self.library(self.app, spec);
         }
-        let path = dep.path.as_ref().ok_or_else(unavailable)?;
         #[cfg(any(feature = "host", feature = "lsp"))]
         if package.root == self.app.root && dep.stored.is_some() {
-            return self.stored(spec, path);
+            return self.stored(spec, dep.folder().unwrap_or_default());
         }
+        let path = dep.path.as_ref().ok_or_else(unavailable)?;
         if package.root == self.app.root && absent(&package.root, path) {
             return Err(self.not_there());
         }
@@ -3042,6 +3071,13 @@ impl<'a> Graph<'a> {
     #[cfg(any(feature = "host", feature = "lsp"))]
     fn stored(&mut self, spec: &str, path: &str) -> Result<Rc<Package>> {
         if let Some(loaded) = self.packages.get(spec) {
+            // Another copy under this name came first.
+            if loaded.root != self.app.root.join(path) {
+                return Err(error(
+                    "KS_PACKAGE_CONFLICT",
+                    "Package resolves to multiple locations",
+                ));
+            }
             return Ok(Rc::clone(loaded));
         }
         // All of them at once, so that one error names every one that is not there.
@@ -3057,12 +3093,9 @@ impl<'a> Graph<'a> {
                 .into_iter()
                 .collect();
         }
-        let root = self.app.root.join(path);
-        let manifest = self.held.get(&root.join(MANIFEST));
+        let manifest = self.held.get(&self.app.root.join(path).join(MANIFEST));
         let manifest = manifest.ok_or_else(manifest_error)?.clone();
-        let mut package = Package::empty(root, PathBuf::new());
-        package.held = true;
-        package.validate(&manifest, Some(spec))?;
+        let mut package = Package::held(self.app, spec, &manifest)?;
         let pin = self
             .app
             .dependencies
@@ -7080,10 +7113,15 @@ pub(crate) fn standard(root: &Path, name: &str) -> Result<Value> {
     let wrong = |why: &str| error("KS_MANIFEST", &["check.standard: ", name, why].concat());
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let dependency = app.dependencies.get(name);
-    let path = dependency.and_then(|dependency| dependency.path.as_ref());
-    let path = path.ok_or_else(|| wrong(" is no dependency of this project"))?;
-    let root = resolve_path(&app, &app.root, path, true)?;
-    let package = Package::load(root, Some(name), PathBuf::new())?;
+    let package = match app.line_manifest(name)? {
+        Some(manifest) => Package::held(&app, name, &manifest)?,
+        None => {
+            let path = dependency.and_then(|dependency| dependency.path.as_ref());
+            let path = path.ok_or_else(|| wrong(" is no dependency of this project"))?;
+            let root = resolve_path(&app, &app.root, path, true)?;
+            Package::load(root, Some(name), PathBuf::new())?
+        }
+    };
     if let Some(pin) = dependency.and_then(|dependency| dependency.pin.as_ref()) {
         let manifest = package.manifest.as_ref().ok_or_else(manifest_error)?;
         if manifest["sha256"] != pin["manifestSha256"] || manifest["version"] != pin["version"] {

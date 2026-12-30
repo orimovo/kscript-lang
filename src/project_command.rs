@@ -182,12 +182,17 @@ pub(crate) fn programs() -> Vec<(String, String)> {
         let mut found = vec![];
         for (library, dep) in &app.dependencies {
             // One from GitHub adds no command.
-            let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
-                continue;
+            let manifest = match app.line_manifest(library)? {
+                Some(manifest) => manifest,
+                None => {
+                    let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
+                        continue;
+                    };
+                    let manifest = resolve_path(&app, root, path, true)?.join(MANIFEST);
+                    read(&manifest, &mut budget)?
+                }
             };
-            let manifest = resolve_path(&app, root, path, true)?.join(MANIFEST);
-            let data: Value = serde_json::from_str(&read(&manifest, &mut budget)?)
-                .map_err(|_| manifest_error())?;
+            let data: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
             for (name, spec) in data["commands"].as_object().into_iter().flatten() {
                 if spec["program"].is_string() && valid(name) {
                     found.push((name.clone(), library.clone()));
@@ -234,9 +239,14 @@ pub(crate) fn program(command: &str) -> Result<Option<Program>> {
         others.extend(found.keys().map(|id| json!({"package":id})));
         return Err(tools_registry::conflict(&others));
     }
-    let path = app.dependencies[&library].path.as_deref();
-    let root = resolve_path(&app, root, path.ok_or_else(manifest_error)?, true)?;
-    let package = Package::load(root, Some(&library), PathBuf::new())?;
+    let package = match app.line_manifest(&library)? {
+        Some(manifest) => Package::held(&app, &library, &manifest)?,
+        None => {
+            let path = app.dependencies[&library].path.as_deref();
+            let root = resolve_path(&app, root, path.ok_or_else(manifest_error)?, true)?;
+            Package::load(root, Some(&library), PathBuf::new())?
+        }
+    };
     let folders = package.folders.iter().map(|folder| {
         let name = folder_name(folder);
         let dir = app.paths.get(name).unwrap_or(folder);
@@ -734,16 +744,23 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
     let mut selected = BTreeMap::new();
     let mut budget = MAX_BYTES;
     for (name, dep) in &app.dependencies {
-        // One from GitHub adds no command. It has no pin either, so it would
-        // pass for the project's own folder below.
-        let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
-            continue;
-        };
         if !dep.labels.is_disjoint(omit) || command.contains('/') && command != name {
             continue;
         }
-        let package = resolve_path(app, root, path, true)?;
-        let manifest = read(&package.join(MANIFEST), &mut budget)?;
+        let checked = app.line_manifest(name)?;
+        // One of the store is installed, as one with a pin in a folder is.
+        let installed = dep.pin.is_some() || checked.is_some();
+        let manifest = match checked {
+            Some(manifest) => manifest,
+            None => {
+                // One from GitHub adds no command. It has no pin either, so it
+                // would pass for the project's own folder below.
+                let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
+                    continue;
+                };
+                read(&resolve_path(app, root, path, true)?.join(MANIFEST), &mut budget)?
+            }
+        };
         let changed = |pin: &Value| digest(&manifest) != pin["manifestSha256"];
         if dep.pin.as_ref().is_some_and(changed) {
             return Err(error(
@@ -755,7 +772,7 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
         // A library in the project's own folder has no pin. Its programs run
         // like the project itself, and its other commands need installing.
         let program = |spec: &Value| spec["program"].is_string();
-        if dep.pin.is_none()
+        if !installed
             && !data["commands"].as_object().is_some_and(|all| {
                 all.iter()
                     .any(|(name, spec)| name == command && program(spec))

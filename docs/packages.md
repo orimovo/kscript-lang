@@ -246,7 +246,9 @@ A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", 
 | Lock | Its files are named `store:NAME/FILE`, with digest and size. Only a lock that holds one has `schemaVersion` 4 |
 | Missing | `KS_LIBRARY_MISSING` names every library that is not on the computer |
 
-A KScript that was built without the publisher's key takes no such line. Neither does the production command, which has no code that checks a publisher. A program that `kscript build` made needs neither: it carries its code.
+A KScript that was built without the publisher's key takes no such line. 
+
+⚠️ **Production runs built programs and vendored sources, and never fetches.** The production command has no code that checks a publisher, so it refuses a line without `path`. On a server or in a Docker image, run a program that `kscript build` made, which carries its code, or give the project its libraries in folders with `kscript lib vendor` of the developer CLI (planned). `lib vendor` needs no network where the store has the libraries.
 
 ## Settings of a desktop app
 
