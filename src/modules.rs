@@ -1802,6 +1802,38 @@ struct Package {
 
 type Labels = BTreeSet<String>;
 
+/// Refuses every line without `path` at once, so that one try names them all.
+#[cfg(not(any(feature = "host", feature = "lsp")))]
+fn no_line_without_path(manifest: &serde_json::Map<String, Value>) -> Result<()> {
+    let lines = ["dependencies", "devDependencies"].into_iter();
+    let lines = lines.filter_map(|field| manifest.get(field)?.as_object());
+    let without = lines.flatten().filter(|(_, line)| {
+        let pin = line.get("pin");
+        pin.is_some_and(|pin| pin.get("digest").is_some())
+    });
+    let mut named: Vec<&str> = without.map(|(id, _)| id.as_str()).collect();
+    named.sort_unstable();
+    named.dedup();
+    let Some(first) = named.first() else {
+        return Ok(());
+    };
+    let mut e = error(
+        "KS_MANIFEST",
+        &format!(
+            "This command takes no library without a path: {}",
+            named.join(", ")
+        ),
+    );
+    e["package"] = json!(first);
+    e["packages"] = json!(named);
+    // With a reason it is not explained again as a wrong value.
+    e["reason"] = json!("noPublisher");
+    e["help"] = json!(
+        "Run a program made with kscript build, or run kscript lib vendor in the project with the developer CLI"
+    );
+    Err(e)
+}
+
 struct Dependency {
     tool_version: Option<String>,
     service: bool,
@@ -1938,24 +1970,10 @@ impl Dependency {
                 )
             }
         };
-        // The command of production has no code that checks a publisher.
+        // The command of production has no code that checks a publisher:
+        // `validate` refuses such a line before it comes here.
         #[cfg(not(any(feature = "host", feature = "lsp")))]
-        let stored: Option<()> = match pin {
-            Some(pin) if pin.get("digest").is_some() => {
-                let mut e = error(
-                    "KS_MANIFEST",
-                    "This command takes no library without a path",
-                );
-                e["package"] = json!(id);
-                // With a reason it is not explained again as a wrong value.
-                e["reason"] = json!("noPublisher");
-                e["help"] = json!(
-                    "Run a program made with kscript build, or run kscript lib vendor in the project with the developer CLI"
-                );
-                return Err(e);
-            }
-            _ => None,
-        };
+        let stored: Option<()> = None;
         // Its own pin, apart from that of a copy in a folder.
         let pin = pin.filter(|_| stored.is_none());
         if let Some(v) = pin
@@ -2606,6 +2624,8 @@ impl Package {
             let Some(deps) = fields.get(field).filter(|_| !bundle) else {
                 continue;
             };
+            #[cfg(not(any(feature = "host", feature = "lsp")))]
+            no_line_without_path(fields)?;
             for (id, declaration) in deps.as_object().ok_or_else(manifest_error)? {
                 let dependency = Dependency::parse(id, declaration, dev, expected.is_none())?;
                 if self.dependencies.contains_key(id) {

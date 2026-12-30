@@ -57,8 +57,8 @@ pub(crate) fn read(value: &Value) -> Option<Settings> {
 
 impl Settings {
     /// `below` is the path from the folder of kscript.json, with `/`.
-    // The language server and kscript-fmt ask; a build with `fmt` alone does not.
-    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
+    // The language server asks where it can format, and so does kscript-fmt.
+    #[cfg_attr(not(all(feature = "lsp", feature = "fmt")), allow(dead_code))]
     pub(crate) fn excludes(&self, below: &str) -> bool {
         self.exclude.iter().any(|entry| {
             below

@@ -1001,7 +1001,8 @@ mod vendoring {
         assert_eq!(ASKED.get(), 2);
         assert_eq!(reply["downloaded"], json!(["kscript/probe"]));
         assert_eq!(json_of(&world, "kscript.json"), before);
-        assert!(!world.app(COPY).exists());
+        // The folder that held only libraries goes with them.
+        assert!(!world.app("libraries").exists());
         world.load().unwrap();
         let listed = lib_list(&app, false).unwrap();
         assert_eq!(listed["libraries"][0]["where"], "downloaded", "{listed}");
@@ -1088,8 +1089,10 @@ mod vendoring {
         }))));
         // Never of all libraries at once.
         assert_eq!(undo(&app, &[], true).unwrap_err()["code"], "KS_USAGE");
+        fs::create_dir_all(world.app("libraries/own")).unwrap();
         undo(&app, &["kscript/probe".into()], true).unwrap();
         assert!(!world.app(COPY).exists());
+        assert!(world.app("libraries/own").exists());
         world.load().unwrap();
     }
 
