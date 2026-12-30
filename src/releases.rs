@@ -92,8 +92,11 @@ fn request(url: &str, size: usize, seconds: u32) -> Option<Command> {
         curl.current_dir(&root);
         curl
     };
-    curl.env_clear()
-        .args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https"])
+    curl.env_clear();
+    // Windows resolves no name without it.
+    #[cfg(windows)]
+    curl.env("SystemRoot", std::env::var_os("SystemRoot")?);
+    curl.args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https"])
         .args(["--max-redirs", "5", "--max-time", &seconds.to_string()])
         .args(["--max-filesize", &size.to_string()])
         .arg(url)
