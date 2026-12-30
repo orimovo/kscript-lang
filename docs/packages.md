@@ -240,9 +240,9 @@ A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", 
 | --- | --- |
 | Package file | `package.kspkg`: line 1 is the publisher's Ed25519 signature over the name, version, digest, size and the SHA-256 of the bytes. The rest is the package in one encoding, see [package_file.rs](../src/package_file.rs) |
 | Digest | `k1:` and the SHA-256 of one line for each file: its SHA-256, size and path |
-| Store | `KSCRIPT_STORE`, an absolute folder, or `~/.kscript/store`. One file for each version. Nothing in it is trusted |
+| Store | `KSCRIPT_STORE`, an absolute folder, or `~/.kscript/store`. One file for each version. Nothing in it is trusted. Written only where each folder above belongs to root or to you, which some sandboxes do not give for `/`, and where the temporary folder can be written. Otherwise the checked bytes come from memory |
 | Copy in the project | `.kscript/libraries/<slug>/<version>/`, filled from the store. A cache: a copy that differs from its pin is replaced, with one line |
-| Every load | The bytes must match the pin, and the publisher must vouch for them. The compiler gets the bytes that were checked. A link on the way is refused |
+| Every load | The bytes must match the pin, and the publisher must vouch for them. The compiler gets the bytes that were checked. A link on the way is refused, and no line with `path` points into `.kscript/libraries` |
 | Lock | Its files are named `store:NAME/FILE`, with digest and size. Only a lock that holds one has `schemaVersion` 4 |
 | Missing | `KS_LIBRARY_MISSING` names every library that is not on the computer |
 

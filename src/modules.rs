@@ -1973,7 +1973,8 @@ impl Dependency {
             }
             let path = value["path"].as_str().ok_or_else(manifest_error)?;
             let path = path.strip_prefix("./").unwrap_or(path);
-            if !local_path(path) {
+            // The cache of copies is never a source.
+            if !local_path(path) || application && at_the_cache(Path::new(path)) {
                 return Err(denied());
             }
             Some(path.to_owned())
@@ -2008,6 +2009,17 @@ impl Dependency {
 
 /// How many libraries the help of a missing one puts into a command.
 const NAMED: usize = 8;
+
+/// Whether a folder of the project lies in `.kscript/libraries`, or holds it,
+/// also on a file system that ignores case.
+fn at_the_cache(folder: &Path) -> bool {
+    let cache = [".kscript", "libraries"];
+    let mut parts = folder.components();
+    parts
+        .by_ref()
+        .zip(cache)
+        .all(|(part, name)| part.as_os_str().eq_ignore_ascii_case(name))
+}
 
 /// Nothing is there below `root`, and no link on the way says otherwise.
 fn absent(root: &Path, path: &str) -> bool {
@@ -3034,7 +3046,24 @@ impl<'a> Graph<'a> {
         if package.root == self.app.root && dep.stored.is_some() {
             return self.stored(spec, dep.folder().unwrap_or_default());
         }
+        // What the application takes from the store loads from there alone.
+        #[cfg(any(feature = "host", feature = "lsp"))]
+        if self
+            .app
+            .dependencies
+            .get(spec)
+            .is_some_and(|line| line.stored.is_some())
+        {
+            return Err(error(
+                "KS_PACKAGE_CONFLICT",
+                "Package resolves to multiple locations",
+            ));
+        }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
+        let inside = package.root.join(path);
+        if inside.strip_prefix(&self.app.root).is_ok_and(at_the_cache) {
+            return Err(denied());
+        }
         if package.root == self.app.root && absent(&package.root, path) {
             return Err(self.not_there());
         }
@@ -3075,7 +3104,7 @@ impl<'a> Graph<'a> {
     fn stored(&mut self, spec: &str, path: &str) -> Result<Rc<Package>> {
         if let Some(loaded) = self.packages.get(spec) {
             // Another copy under this name came first.
-            if loaded.root != self.app.root.join(path) {
+            if !loaded.held || loaded.root != self.app.root.join(path) {
                 return Err(error(
                     "KS_PACKAGE_CONFLICT",
                     "Package resolves to multiple locations",

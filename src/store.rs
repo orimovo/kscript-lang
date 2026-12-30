@@ -257,7 +257,7 @@ fn user() -> std::result::Result<u32, &'static str> {
     {
         use std::os::unix::fs::MetadataExt;
         let probe = unused(&std::env::temp_dir());
-        let no = "it cannot be told who runs this";
+        let no = "the temporary folder cannot be written, so it cannot be told who runs this";
         let file = fs::File::create_new(&probe).map_err(|_| no)?;
         let user = file.metadata().map(|meta| meta.uid());
         let _ = fs::remove_file(probe);

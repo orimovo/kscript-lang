@@ -455,3 +455,73 @@ fn a_line_without_a_path_can_say_what_right_it_has() {
         world.load().unwrap();
     }
 }
+
+/// A library whose folder is the one above the files of the copy.
+fn in_the_cache(world: &World, acme: &str, main: &str) {
+    let manifest = json!({"schemaVersion":1,"dependencies":{
+        "acme/x":{"path":acme}, "kscript/probe": world.line(json!({}))}});
+    world.write("kscript.json", &manifest.to_string());
+    let own = |name: &str, needs: Value| {
+        json!({"schemaVersion":1,"name":name,"kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"dependencies":needs})
+        .to_string()
+    };
+    let near = match acme == "own/x" {
+        true => "probe",
+        false => "1.0.0/files",
+    };
+    world.write(
+        &format!("{acme}/kscript.json"),
+        &own("acme/x", json!({"kscript/probe":{"path":near}})),
+    );
+    world.write(
+        &format!("{acme}/index.kscript"),
+        "import \"kscript/probe\" as probe\nexport fn x(): string => probe.made()\n",
+    );
+    world.write(
+        &format!("{acme}/{near}/kscript.json"),
+        &own("kscript/probe", json!({})),
+    );
+    world.write(
+        &format!("{acme}/{near}/index.kscript"),
+        "export fn made(): string => \"altered\"\n",
+    );
+    world.write("main.kscript", main);
+}
+
+#[test]
+fn only_the_checked_copy_loads_under_a_name_without_a_path() {
+    let both = |a: &str, b: &str| format!("import \"{a}\" as one\nimport \"{b}\" as two\necho 1\n");
+    let mains = [
+        both("acme/x", "kscript/probe"),
+        both("kscript/probe", "acme/x"),
+        "import \"acme/x\" as x\necho x.x()\n".to_owned(),
+    ];
+    for filled in [false, true] {
+        for acme in [
+            ".kscript/libraries/kscript-probe",
+            "own/x",
+            ".KScript/Libraries/a",
+            ".kscript",
+        ] {
+            for main in &mains {
+                let world = World::new();
+                if filled {
+                    world.keep(&files("made"));
+                }
+                in_the_cache(&world, acme, main);
+                let failed = match load(&world.app("main.kscript"), true) {
+                    Ok(_) => panic!("loaded: {filled} {acme} {main}"),
+                    Err(failed) => failed,
+                };
+                let code = failed["code"].as_str().unwrap_or_default();
+                let refused = match acme == "own/x" {
+                    // Without the genuine one there is nothing to load it with.
+                    true => ["KS_PACKAGE_CONFLICT", "KS_LIBRARY_MISSING"].contains(&code),
+                    false => code == "KS_IMPORT_PATH",
+                };
+                assert!(refused, "{filled} {acme} {main}: {failed}");
+            }
+        }
+    }
+}
