@@ -323,6 +323,7 @@ pub(super) fn install(
     }
     let mut needs = check.needs;
     let given = give(&mut data, &mut needs, &ids, allow)?;
+    change.keep_line_ends(root)?;
     change.commit(&data, &omit)?;
     let members: Vec<_> = members
         .into_iter()
