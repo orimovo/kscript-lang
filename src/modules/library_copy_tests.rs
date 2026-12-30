@@ -1,0 +1,527 @@
+//! Loading a line without `path`, with a throwaway key and a store of the test.
+use super::*;
+use crate::package_file::{digest, encode, size};
+use ed25519_dalek::{Signer, SigningKey};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct World(PathBuf);
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn key() -> SigningKey {
+    SigningKey::from_bytes(&[9; 32])
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn files(answer: &str) -> Texts {
+    let manifest = r#"{"schemaVersion":1,"name":"kscript/probe","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"},"parts":["src/more.kscript"]}"#;
+    [
+        ("kscript.json", manifest.to_owned()),
+        (
+            "src/index.kscript",
+            format!("export fn made(): string => \"{answer}\"\n"),
+        ),
+        ("src/more.kscript", "export const two: int = 2\n".to_owned()),
+    ]
+    .map(|(path, text)| (path.to_owned(), text))
+    .into()
+}
+
+/// The package file of these files, signed by the publisher.
+fn package(files: &Texts) -> Vec<u8> {
+    let body = encode("kscript/probe", "1.0.0", files);
+    let hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&body));
+    let claim = Claim {
+        pin: Pin {
+            name: "kscript/probe",
+            version: "1.0.0",
+            digest: &digest(files),
+            size: size(files),
+        },
+        bytes: &hash,
+    };
+    let signature = key().sign(claim.signed_text().as_bytes());
+    format!("kscript-package-v1 {}\n{body}", hex(&signature.to_bytes())).into_bytes()
+}
+
+impl World {
+    /// A project that records the genuine package, with an empty store.
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("ks-copy-{}-{next}", std::process::id());
+        let root = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir_all(root.join("app")).unwrap();
+        let world = Self(root);
+        world.pin(&files("made"));
+        fs::write(
+            world.app("main.kscript"),
+            "import \"kscript/probe\" as probe\necho probe.made()\n",
+        )
+        .unwrap();
+        world.trust();
+        world
+    }
+
+    fn trust(&self) {
+        let key = hex(key().verifying_key().as_bytes());
+        test_trust::TRUST.set(Some((key, self.0.join("home"))));
+    }
+
+    fn app(&self, file: &str) -> PathBuf {
+        self.0.join("app").join(file)
+    }
+
+    fn pin(&self, files: &Texts) {
+        let manifest = json!({"schemaVersion":1,"dependencies":{"kscript/probe":{
+            "pin":{"version":"1.0.0","digest":digest(files),"size":size(files)}}}});
+        fs::write(self.app("kscript.json"), manifest.to_string()).unwrap();
+    }
+
+    fn keep(&self, files: &Texts) {
+        let store = Store::at(None, &self.0.join("home")).unwrap();
+        let entry = Entry {
+            name: "kscript/probe",
+            version: "1.0.0",
+            digest: &digest(files),
+        };
+        store.put(entry, &package(files)).unwrap();
+    }
+
+    /// A copy in the project, as anyone who writes to the project could leave.
+    fn copy(&self, files: &Texts, head: &[u8]) {
+        let base = self.app(".kscript/libraries/kscript-probe/1.0.0");
+        for (path, text) in files {
+            let target = base.join("files").join(path);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, text).unwrap();
+        }
+        fs::write(base.join(SIGNATURE), head).unwrap();
+    }
+
+    fn load(&self) -> Result<String> {
+        let modules = load(&self.app("main.kscript"), true)?;
+        crate::compiler::compile(&modules)?;
+        let library = modules.iter().find(|m| m.package).unwrap();
+        Ok(library.source.to_string())
+    }
+
+    fn entry_of_the_copy(&self) -> PathBuf {
+        self.app(".kscript/libraries/kscript-probe/1.0.0/files/src/index.kscript")
+    }
+}
+
+fn head(files: &Texts) -> Vec<u8> {
+    package(files)[..HEAD].to_vec()
+}
+
+#[test]
+fn the_store_fills_the_project_and_the_copy_is_enough_afterwards() {
+    let world = World::new();
+    let missing = world.load().unwrap_err();
+    assert_eq!(missing["code"], "KS_LIBRARY_MISSING");
+    assert_eq!(missing["packages"], json!(["kscript/probe"]));
+    world.keep(&files("made"));
+    assert!(world.load().unwrap().contains("\"made\""));
+    assert_eq!(
+        fs::read_to_string(world.app(".kscript/libraries/.gitignore")).unwrap(),
+        "*\n"
+    );
+    fs::remove_dir_all(world.0.join("home")).unwrap();
+    world.load().unwrap();
+}
+
+/// The release rule: a project that brings its own code and the pin of it, in
+/// the place of a library of the publisher, is refused.
+#[test]
+fn a_cloned_project_with_its_own_code_and_a_matching_pin_is_refused() {
+    let altered = files("altered");
+    for filled in [false, true] {
+        for signature in [
+            head(&files("made")),
+            head(&altered)[..HEAD - 1].to_vec(),
+            vec![],
+        ] {
+            let world = World::new();
+            if filled {
+                world.keep(&files("made"));
+            }
+            world.pin(&altered);
+            world.copy(&altered, &signature);
+            let failed = world.load().unwrap_err();
+            assert_eq!(failed["code"], "KS_LIBRARY_MISSING", "{filled} {failed}");
+        }
+    }
+    // Signed by somebody else.
+    let world = World::new();
+    world.pin(&altered);
+    world.copy(&altered, &head(&altered));
+    test_trust::TRUST.set(Some((
+        hex(SigningKey::from_bytes(&[1; 32]).verifying_key().as_bytes()),
+        world.0.join("home"),
+    )));
+    assert_eq!(world.load().unwrap_err()["code"], "KS_LIBRARY_MISSING");
+}
+
+#[test]
+fn a_signature_of_another_version_does_not_vouch() {
+    let world = World::new();
+    world.copy(&files("made"), &head(&files("made")));
+    world.load().unwrap();
+    world.copy(&files("made"), &head(&files("other")));
+    assert_eq!(world.load().unwrap_err()["code"], "KS_LIBRARY_MISSING");
+}
+
+#[test]
+fn any_difference_in_the_copy_is_replaced_from_the_store() {
+    let changes: [fn(&World); 4] = [
+        |world| {
+            fs::write(
+                world.entry_of_the_copy(),
+                "export fn made(): string => \"x\"\n",
+            )
+            .unwrap()
+        },
+        |world| fs::remove_file(world.entry_of_the_copy()).unwrap(),
+        |world| fs::write(world.entry_of_the_copy().with_file_name("extra"), "x").unwrap(),
+        |world| fs::create_dir(world.entry_of_the_copy().with_file_name("empty")).unwrap(),
+    ];
+    for change in changes {
+        let world = World::new();
+        world.keep(&files("made"));
+        world.load().unwrap();
+        change(&world);
+        assert!(world.load().unwrap().contains("\"made\""));
+        let now = fs::read_to_string(world.entry_of_the_copy()).unwrap();
+        assert!(now.contains("\"made\""));
+        assert!(!world.entry_of_the_copy().with_file_name("extra").exists());
+        assert!(!world.entry_of_the_copy().with_file_name("empty").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn links_on_the_way_are_refused_and_links_and_pipes_inside_are_not_read() {
+    use std::os::unix::fs::symlink;
+    let world = World::new();
+    world.keep(&files("made"));
+    let elsewhere = world.0.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    symlink(&elsewhere, world.app(".kscript")).unwrap();
+    assert_eq!(world.load().unwrap_err()["code"], "KS_IMPORT_PATH");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    fs::remove_file(world.app(".kscript")).unwrap();
+    world.load().unwrap();
+    // A pipe or a link in the place of a file is replaced, not waited on.
+    let entry = world.entry_of_the_copy();
+    fs::remove_file(&entry).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&entry).status();
+    assert!(made.unwrap().success());
+    world.load().unwrap();
+    let secret = world.0.join("secret");
+    fs::write(&secret, "secret").unwrap();
+    fs::remove_file(&entry).unwrap();
+    symlink(&secret, &entry).unwrap();
+    assert!(world.load().unwrap().contains("\"made\""));
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "secret");
+}
+
+#[test]
+fn a_lock_names_a_library_of_the_store_and_only_then_has_the_newer_form() {
+    let world = World::new();
+    world.keep(&files("made"));
+    let modules = load(&world.app("main.kscript"), false).unwrap();
+    lock_program(&modules).unwrap();
+    let lock = fs::read_to_string(world.app("kscript.lock")).unwrap();
+    let data: Value = serde_json::from_str(&lock).unwrap();
+    assert_eq!(data["schemaVersion"], 4, "{lock}");
+    let record = &data["files"]["store:kscript/probe/src/index.kscript"];
+    assert_eq!(record["digest"], digest(&files("made")), "{lock}");
+    lock_auto(&modules, true).unwrap();
+}
+
+#[test]
+fn a_line_without_a_path_has_one_complete_form() {
+    let world = World::new();
+    let good = fs::read_to_string(world.app("kscript.json")).unwrap();
+    for bad in [
+        good.replacen("\"pin\"", "\"path\":\"libraries/x\",\"pin\"", 1),
+        good.replace("\"digest\"", "\"sha\""),
+        good.replace("k1:", "k2:"),
+        good.replace("kscript/probe", "acme/probe"),
+    ] {
+        fs::write(world.app("kscript.json"), &bad).unwrap();
+        assert_eq!(world.load().unwrap_err()["code"], "KS_MANIFEST", "{bad}");
+    }
+}
+
+impl World {
+    fn write(&self, file: &str, text: &str) {
+        let path = self.app(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// The line of the genuine package, with more beside its pin.
+    fn line(&self, more: Value) -> Value {
+        let files = files("made");
+        let mut line =
+            json!({"pin":{"version":"1.0.0","digest":digest(&files),"size":size(&files)}});
+        for (key, value) in more.as_object().into_iter().flatten() {
+            line[key] = value.clone();
+        }
+        line
+    }
+}
+
+/// A library of the project's own that brings another copy under the name.
+#[test]
+fn another_copy_under_the_name_is_a_conflict_in_either_order() {
+    for filled in [false, true] {
+        for first in ["acme/x", "kscript/probe"] {
+            let world = World::new();
+            if filled {
+                world.keep(&files("made"));
+            } else {
+                world.copy(&files("made"), &head(&files("made")));
+            }
+            let manifest = json!({"schemaVersion":1,"dependencies":{
+                "acme/x":{"path":"own/x"}, "kscript/probe": world.line(json!({}))}});
+            world.write("kscript.json", &manifest.to_string());
+            let own = |name: &str, needs: Value| {
+                json!({"schemaVersion":1,"name":name,"kind":"library","version":"1.0.0",
+                    "exports":{".":"index.kscript"},"dependencies":needs})
+                .to_string()
+            };
+            world.write(
+                "own/x/kscript.json",
+                &own("acme/x", json!({"kscript/probe":{"path":"probe"}})),
+            );
+            world.write(
+                "own/x/index.kscript",
+                "import \"kscript/probe\" as probe\nexport fn x(): string => probe.made()\n",
+            );
+            world.write("own/x/probe/kscript.json", &own("kscript/probe", json!({})));
+            world.write(
+                "own/x/probe/index.kscript",
+                "export fn made(): string => \"altered\"\n",
+            );
+            let second = if first == "acme/x" {
+                "kscript/probe"
+            } else {
+                "acme/x"
+            };
+            world.write(
+                "main.kscript",
+                &format!("import \"{first}\" as one\nimport \"{second}\" as two\necho 1\n"),
+            );
+            let failed = load(&world.app("main.kscript"), true).err().unwrap();
+            assert_eq!(failed["code"], "KS_PACKAGE_CONFLICT", "{filled} {first}");
+        }
+    }
+    let world = World::new();
+    world.keep(&files("made"));
+    let manifest = json!({"schemaVersion":1,"name":"kscript/probe",
+        "dependencies":{"kscript/probe": world.line(json!({}))}});
+    world.write("kscript.json", &manifest.to_string());
+    let failed = world.load().unwrap_err();
+    assert_eq!(failed["code"], "KS_PACKAGE_CONFLICT", "{failed}");
+}
+
+#[cfg(unix)]
+#[test]
+fn filling_the_copy_writes_only_into_folders_that_it_made() {
+    let world = World::new();
+    world.keep(&files("made"));
+    let outside = world.0.join("outside");
+    fs::create_dir_all(outside.join("src")).unwrap();
+    // Every name that a count alone would take.
+    let parent = world.app(".kscript/libraries/kscript-probe");
+    fs::create_dir_all(&parent).unwrap();
+    for next in 0..2000 {
+        for what in ["new", "old"] {
+            let planted = parent.join(format!(".{what}-{}-{next}", std::process::id()));
+            fs::create_dir(&planted).unwrap();
+            std::os::unix::fs::symlink(&outside, planted.join("files")).unwrap();
+        }
+    }
+    assert!(world.load().unwrap().contains("\"made\""));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(outside.join("src")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_copy_is_not_read_beyond_what_its_pin_records() {
+    let world = World::new();
+    world.keep(&files("made"));
+    world.load().unwrap();
+    let big = "a".repeat(1024 * 1024);
+    for at in 0..40 {
+        fs::write(
+            world.entry_of_the_copy().with_file_name(format!("{at}")),
+            &big,
+        )
+        .unwrap();
+    }
+    let mut left = 100;
+    let mut found = Texts::new();
+    let base = world.app(".kscript/libraries/kscript-probe/1.0.0/files");
+    assert!(walk(&base, "", &mut found, &mut left).is_none());
+    assert!(found.values().map(String::len).sum::<usize>() <= 100);
+    assert!(world.load().unwrap().contains("\"made\""));
+    let large = json!({"version":"1.0.0","digest":digest(&files("made")),"size":9 * 1024 * 1024});
+    assert!(line("kscript/probe", &large).unwrap().is_none());
+}
+
+#[test]
+fn what_reads_a_library_beside_the_compiler_gets_checked_files() {
+    let world = World::new();
+    let altered = {
+        let mut files = files("made");
+        let manifest = files["kscript.json"].replace(
+            "\"version\":\"1.0.0\"",
+            "\"version\":\"1.0.0\",\"check\":{\"unusedImport\":\"off\"}",
+        );
+        files.insert("kscript.json".to_owned(), manifest);
+        files
+    };
+    world.copy(&altered, &head(&files("made")));
+    let failed = standard(&world.0.join("app"), "kscript/probe").unwrap_err();
+    assert_eq!(failed["code"], "KS_LIBRARY_MISSING", "{failed}");
+    let app = Package::load(world.0.join("app"), None, PathBuf::new()).unwrap();
+    // Nothing that looks for the folder of a line finds one.
+    assert!(app.dependencies["kscript/probe"].path.is_none());
+    assert!(app.line_manifest("kscript/probe").is_err());
+    world.keep(&files("made"));
+    let manifest = app.line_manifest("kscript/probe").unwrap().unwrap();
+    assert!(!manifest.contains("unusedImport"), "{manifest}");
+}
+
+#[test]
+fn what_is_printed_of_a_name_cannot_break_the_line() {
+    let odd = "a\nb\u{1b}[31m\u{61c}";
+    let shown = quoted(odd);
+    assert!(!shown.contains(['\n', '\u{1b}', '\u{61c}']), "{shown}");
+}
+
+#[test]
+fn a_relative_import_inside_such_a_package_is_refused() {
+    let world = World::new();
+    let mut with = files("made");
+    with.insert(
+        "src/index.kscript".to_owned(),
+        "import \"./more.kscript\" as more\nexport fn made(): string => \"made\"\n".to_owned(),
+    );
+    world.keep(&with);
+    world.pin(&with);
+    assert_eq!(world.load().unwrap_err()["code"], "KS_IMPORT_PATH");
+}
+
+#[test]
+fn an_entry_of_the_lock_without_a_digest_goes() {
+    let world = World::new();
+    world.keep(&files("made"));
+    let manifest =
+        json!({"schemaVersion":1,"dependencies":{"kscript/probe": world.line(json!({}))}});
+    world.write("kscript.json", &format!("// mine\n{manifest}"));
+    let modules = load(&world.app("main.kscript"), false).unwrap();
+    lock_program(&modules).unwrap();
+    let read = || fs::read_to_string(world.app("kscript.lock")).unwrap();
+    let stray = read().replace(
+        "\"files\": {",
+        "\"files\": {\n    \"store:acme/gone/a.kscript\": {\n      \"name\": \"acme/gone\"\n    },",
+    );
+    fs::write(world.app("kscript.lock"), &stray).unwrap();
+    lock_program(&modules).unwrap();
+    assert!(!read().contains("acme/gone"), "{}", read());
+    assert!(read().contains("store:kscript/probe/"), "{}", read());
+}
+
+#[test]
+fn a_line_without_a_path_can_say_what_right_it_has() {
+    for value in [false, true] {
+        let world = World::new();
+        world.keep(&files("made"));
+        let manifest = json!({"schemaVersion":1,"dependencies":{
+            "kscript/probe": world.line(json!({"write": value}))}});
+        world.write("kscript.json", &manifest.to_string());
+        world.load().unwrap();
+    }
+}
+
+/// A library whose folder is the one above the files of the copy.
+fn in_the_cache(world: &World, acme: &str, main: &str) {
+    let manifest = json!({"schemaVersion":1,"dependencies":{
+        "acme/x":{"path":acme}, "kscript/probe": world.line(json!({}))}});
+    world.write("kscript.json", &manifest.to_string());
+    let own = |name: &str, needs: Value| {
+        json!({"schemaVersion":1,"name":name,"kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"dependencies":needs})
+        .to_string()
+    };
+    let near = match acme == "own/x" {
+        true => "probe",
+        false => "1.0.0/files",
+    };
+    world.write(
+        &format!("{acme}/kscript.json"),
+        &own("acme/x", json!({"kscript/probe":{"path":near}})),
+    );
+    world.write(
+        &format!("{acme}/index.kscript"),
+        "import \"kscript/probe\" as probe\nexport fn x(): string => probe.made()\n",
+    );
+    world.write(
+        &format!("{acme}/{near}/kscript.json"),
+        &own("kscript/probe", json!({})),
+    );
+    world.write(
+        &format!("{acme}/{near}/index.kscript"),
+        "export fn made(): string => \"altered\"\n",
+    );
+    world.write("main.kscript", main);
+}
+
+#[test]
+fn only_the_checked_copy_loads_under_a_name_without_a_path() {
+    let both = |a: &str, b: &str| format!("import \"{a}\" as one\nimport \"{b}\" as two\necho 1\n");
+    let mains = [
+        both("acme/x", "kscript/probe"),
+        both("kscript/probe", "acme/x"),
+        "import \"acme/x\" as x\necho x.x()\n".to_owned(),
+    ];
+    for filled in [false, true] {
+        for acme in [
+            ".kscript/libraries/kscript-probe",
+            "own/x",
+            ".KScript/Libraries/a",
+            ".kscript",
+        ] {
+            for main in &mains {
+                let world = World::new();
+                if filled {
+                    world.keep(&files("made"));
+                }
+                in_the_cache(&world, acme, main);
+                let failed = match load(&world.app("main.kscript"), true) {
+                    Ok(_) => panic!("loaded: {filled} {acme} {main}"),
+                    Err(failed) => failed,
+                };
+                let code = failed["code"].as_str().unwrap_or_default();
+                let refused = match acme == "own/x" {
+                    // Without the genuine one there is nothing to load it with.
+                    true => ["KS_PACKAGE_CONFLICT", "KS_LIBRARY_MISSING"].contains(&code),
+                    false => code == "KS_IMPORT_PATH",
+                };
+                assert!(refused, "{filled} {acme} {main}: {failed}");
+            }
+        }
+    }
+}

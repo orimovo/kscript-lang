@@ -4,12 +4,12 @@ use crate::Result;
 #[cfg(any(feature = "ide", test))]
 use crate::json::json;
 use serde_json::Value;
-use std::{env, fs, io::Write, path::PathBuf, sync::OnceLock};
+use std::{env, fs, path::PathBuf};
 
-/// The library sets that `kscript update` keeps.
-pub(crate) mod sets;
-
-pub(crate) const FILE: &str = "kscript-libraries-v1.json";
+const FILE: &str = "kscript-libraries-v1.json";
+/// The most that a catalogue can be. The installers, `tools/catalogue.py` and
+/// setup hold the same, and the signer of kscript-libraries refuses more.
+pub(crate) const LIMIT: u64 = 16 << 20;
 fn invalid() -> Value {
     crate::diagnostic(
         "KS_CATALOG",
@@ -17,8 +17,8 @@ fn invalid() -> Value {
     )
 }
 
-pub(crate) const INDEX: &str = "kscript-registry-v1.json";
-pub(crate) const SIGNATURE: &str = "kscript-registry-v1.sig";
+const INDEX: &str = "kscript-registry-v1.json";
+const SIGNATURE: &str = "kscript-registry-v1.sig";
 const REGISTRY: &str = "orimovo/kscript-libraries";
 /// The release build fixes the publisher's Ed25519 key. A build without one
 /// accepts an unsigned catalogue.
@@ -70,9 +70,11 @@ pub(crate) fn verify_signed(
     data["tag"].as_str().map(str::to_owned).ok_or_else(unsigned)
 }
 
-/// The release index, once the publisher's signature over its bytes holds.
-pub(crate) fn signed_index(index: &[u8], signature: &[u8], key: &str) -> Result<Value> {
+/// Holds when `signature` is the strict Ed25519 signature of `message` under
+/// the publisher's key. Without a key nothing holds.
+pub(crate) fn verified(message: &[u8], signature: &[u8], key: Option<&str>) -> Result<()> {
     use ed25519_dalek::{Signature, VerifyingKey};
+    let key = key.ok_or_else(unsigned)?;
     let mut bytes = [0u8; 32];
     if key.len() != 64 || !key.is_ascii() {
         return Err(unsigned());
@@ -86,8 +88,13 @@ pub(crate) fn signed_index(index: &[u8], signature: &[u8], key: &str) -> Result<
         .ok_or_else(unsigned)?;
     let signature = Signature::from_slice(signature).map_err(|_| unsigned())?;
     publisher
-        .verify_strict(index, &signature)
-        .map_err(|_| unsigned())?;
+        .verify_strict(message, &signature)
+        .map_err(|_| unsigned())
+}
+
+/// The release index, once the publisher's signature over its bytes holds.
+pub(crate) fn signed_index(index: &[u8], signature: &[u8], key: &str) -> Result<Value> {
+    verified(index, signature, Some(key))?;
     let data: Value = serde_json::from_slice(index).map_err(|_| unsigned())?;
     let tag = data["tag"].as_str().filter(|t| tag_number(t).is_some());
     if tag.is_none()
@@ -139,59 +146,13 @@ pub(crate) fn listed(asset: &str) -> Result<(Option<String>, Option<String>)> {
 pub(crate) struct Catalogue(
     Value,
     #[cfg_attr(not(feature = "ide"), allow(dead_code))] Option<String>,
-    /// The folder that the catalogue and the files beside it are read from.
-    #[cfg_attr(not(feature = "ide"), allow(dead_code))]
-    PathBuf,
 );
-
-/// The bin folder of this command, when setup installed it.
-pub(crate) fn installation() -> Option<PathBuf> {
-    let exe = env::current_exe().ok()?;
-    let bin = exe.parent()?;
-    let marked = bin.join(".kscript-install").symlink_metadata();
-    (marked.is_ok_and(|m| m.is_file()) && bin.file_name()? == "bin").then(|| bin.to_owned())
-}
-
-/// The folder of the library set in use: see [`sets`]. Chosen once, so that
-/// one command never mixes two sets.
-pub(crate) fn library_dir() -> Result<PathBuf> {
-    static SET: OnceLock<Option<PathBuf>> = OnceLock::new();
-    let chosen = SET.get_or_init(|| {
-        let (bin, key) = (installation()?, PUBLISHER?);
-        let choice = sets::choose(&bin, env!("CARGO_PKG_VERSION"), key);
-        if !choice.damaged.is_empty() {
-            let damaged: Vec<_> = choice
-                .damaged
-                .iter()
-                .map(|(run, attempt)| format!("catalog/{run}.{attempt}"))
-                .collect();
-            let used = sets::tag(&choice.dir, key).map_or_else(
-                || "the installed libraries".to_owned(),
-                |(run, attempt)| format!("catalog/{run}.{attempt}"),
-            );
-            // A closed stderr is no reason to fail.
-            let _ = writeln!(
-                std::io::stderr(),
-                "warning: the libraries of {} are damaged. Using {used}. Run kscript update to get them again.",
-                damaged.join(", ")
-            );
-        }
-        Some(choice.dir)
-    });
-    match chosen {
-        Some(dir) => Ok(dir.clone()),
-        None => {
-            let exe = env::current_exe().map_err(|_| invalid())?;
-            exe.parent().map(PathBuf::from).ok_or_else(invalid)
-        }
-    }
-}
 
 impl Catalogue {
     pub(crate) fn place() -> Result<PathBuf> {
         let path = Self::path()?;
         if !path.is_absolute()
-            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4194304)
+            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= LIMIT)
         {
             return Err(invalid());
         }
@@ -201,7 +162,7 @@ impl Catalogue {
     /// Where the catalogue is read from, whether or not one is there.
     pub(crate) fn path() -> Result<PathBuf> {
         let exe = env::current_exe().map_err(|_| invalid())?;
-        let mut path = library_dir()?.join(FILE);
+        let mut path = exe.with_file_name(FILE);
         // Source-tree tools can supply an absolute path. Never substitute a
         // missing catalogue in a managed installation or replace a sibling.
         if !path.try_exists().map_err(|_| invalid())?
@@ -217,22 +178,17 @@ impl Catalogue {
     }
 
     pub(crate) fn load() -> Result<Self> {
-        Self::load_from(&Self::place()?, PUBLISHER)
-    }
-
-    /// The catalogue at `path`, signed with `key` when there is one.
-    pub(crate) fn load_from(path: &std::path::Path, key: Option<&str>) -> Result<Self> {
-        let bytes = fs::read(path).map_err(|_| invalid())?;
-        let tag = match key {
-            Some(key) => Some(signed_tag(&bytes, path, key)?),
+        let path = Self::place()?;
+        let bytes = fs::read(&path).map_err(|_| invalid())?;
+        let tag = match PUBLISHER {
+            Some(key) => Some(signed_tag(&bytes, &path, key)?),
             None => None,
         };
         let data: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         if data["schemaVersion"] != 1 || !data["files"].is_object() {
             return Err(invalid());
         }
-        let dir = path.parent().map(PathBuf::from).ok_or_else(invalid)?;
-        Ok(Self(data, tag, dir))
+        Ok(Self(data, tag))
     }
 
     /// The verified `catalog/N.M` tag when this build requires signatures.
@@ -313,7 +269,7 @@ impl Catalogue {
 
     #[cfg(all(test, feature = "host"))]
     pub(crate) fn with(programs: Value) -> Self {
-        Self(json!({"programs": programs}), None, PathBuf::new())
+        Self(json!({"programs": programs}), None)
     }
 
     #[cfg(feature = "ide")]
@@ -336,7 +292,9 @@ impl Catalogue {
                 "Reinstall the developer distribution to restore the verified IDE library",
             )
         };
-        let path = self.2.join(sets::EDITOR);
+        let path = env::current_exe()
+            .map_err(|_| failure())?
+            .with_file_name("kscript-ide.vsix");
         if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 131072) {
             return Err(failure());
         }

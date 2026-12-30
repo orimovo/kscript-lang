@@ -264,6 +264,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: set for the programs that a test starts, unless the run has `--downloads`.",
     ),
     (
+        "KSCRIPT_STORE",
+        "An absolute folder for the library store that projects share, read only from the environment of the process. A library line without a path is read from it.",
+    ),
+    (
         "KSCRIPT_TEST_GUARD",
         "Internal: set for the process that ends a program of a test when the run is gone.",
     ),

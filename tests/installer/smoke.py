@@ -729,7 +729,7 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
             index = (("kscript-registry-v1.json", 16384), ("kscript-registry-v1.sig", 64),
                      *rights, (dist.services_asset(), 33554432))
             return [f"{base}/{channel}/{name} {limit}" for name, limit in
-                    (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 4194304),
+                    (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 16777216),
                      ("kscript-ide.vsix", 131072), *(index if signed else ()))]
 
         self.assertEqual(self.bootstrap()[2:], expected(default, signed=dist.signed_catalogue()))

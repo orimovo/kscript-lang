@@ -1,32 +1,4 @@
 // Only the embedded bootstrap is interpreted. The remote version lines are data.
-#[cfg(all(feature = "host", feature = "ide"))]
-mod libraries;
-
-/// A production command has no catalogue, so it has no libraries to update.
-#[cfg(not(all(feature = "host", feature = "ide")))]
-mod libraries {
-    use super::{Path, Request, Value};
-    use std::process::ExitCode;
-
-    pub(super) const ONLY: &str = "--libraries-only";
-
-    pub(super) fn lines(_: &Value) -> Vec<String> {
-        Vec::new()
-    }
-
-    pub(super) fn step(_: bool) -> Option<Value> {
-        None
-    }
-
-    pub(super) fn after(_: Request, _: &str, _: &Value, _: &Path) -> Option<Value> {
-        None
-    }
-
-    pub(super) fn status(_: &Value) -> ExitCode {
-        ExitCode::SUCCESS
-    }
-}
-
 use crate::json::json;
 use crate::modules::release;
 use crate::{Result, diagnostic, usage};
@@ -293,7 +265,6 @@ fn lines(reply: &Value, developer: bool) -> Vec<String> {
             "Here {by}, so this folder still runs that version."
         ));
     }
-    lines.extend(libraries::lines(&reply["libraries"]));
     if let Some(command) = reply["extension"].as_str() {
         let command = crate::terminal::clean(command);
         lines.push(format!(
@@ -397,15 +368,6 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     let check = words.iter().any(|word| word == "--check");
     // Installs the release in use again when there is nothing newer.
     let force = words.iter().any(|word| word == "--force");
-    if words == [libraries::ONLY] {
-        let libraries = libraries::step(false).unwrap_or(Value::Null);
-        let status = libraries::status(&libraries);
-        println!(
-            "{}",
-            json!({"schemaVersion":1,"result":{"libraries":libraries}})
-        );
-        return Ok(status);
-    }
     let flag = |word: &&String| *word != "--check" && *word != "--force";
     let words: Vec<String> = words.iter().filter(flag).cloned().collect();
     let request = request(&words)?;
@@ -438,32 +400,18 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     if check {
         let using = computer.in_use();
         let next = target(request, &using, &pins);
-        // Libraries go with the installed release.
-        let libraries = (!matches!(request, Request::Exact(_))
-            && using == env!("CARGO_PKG_VERSION"))
-        .then(|| libraries::step(true))
-        .flatten();
-        let more = libraries
-            .as_ref()
-            .is_some_and(|l| l["state"] == "available" || l["state"] == "unchecked");
         if human {
             let using = crate::terminal::clean(&using);
             match next {
                 Some(next) => println!("{next} is available. {using} is in use."),
                 None => println!("KScript {using} is current"),
             }
-            for line in libraries.iter().flat_map(libraries::lines) {
-                println!("{line}");
-            }
         } else {
-            let mut reply = json!({"version":using,"available":next});
-            if let Some(libraries) = libraries {
-                reply["libraries"] = libraries;
-            }
+            let reply = json!({"version":using,"available":next});
             println!("{}", json!({"schemaVersion":1,"result":reply}));
         }
         // So that a job can tell without reading the text.
-        return Ok(ExitCode::from(u8::from(next.is_some() || more)));
+        return Ok(ExitCode::from(u8::from(next.is_some())));
     }
     let setup = |version: &str, again: bool| {
         let status =
@@ -473,18 +421,9 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     let current = env!("CARGO_PKG_VERSION");
     #[cfg_attr(not(all(feature = "host", feature = "ide")), allow(unused_mut))]
     let mut reply = install(request, force, current, &computer, &pins, setup)?;
-    let libraries = libraries::after(request, current, &reply, &exe);
-    let done = libraries
-        .as_ref()
-        .map_or(ExitCode::SUCCESS, libraries::status);
-    if let Some(libraries) = libraries {
-        reply["libraries"] = libraries;
-    }
     // The extension is its own install, so an update says to renew it.
     #[cfg(all(feature = "host", feature = "ide"))]
-    if (reply["version"] != current || reply["libraries"]["state"] == "moved")
-        && crate::modules::commands::editor_present()
-    {
+    if reply["version"] != current && crate::modules::commands::editor_present() {
         reply["extension"] = json!("kscript ide install");
     }
     if human {
@@ -494,7 +433,7 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     } else {
         println!("{}", json!({"schemaVersion":1,"result":reply}));
     }
-    Ok(done)
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]

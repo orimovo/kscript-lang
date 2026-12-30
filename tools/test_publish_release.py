@@ -274,6 +274,24 @@ class PublishReleaseTests(unittest.TestCase):
         for name in ("cut-release.yml", "release.yml"):
             self.assertIn("pull-requests: write", (TOOLS.parent / ".github/workflows" / name).read_text())
 
+    def test_a_setup_that_installed_updaters_refuse_stops_the_release(self):
+        setup = self.root / "dist/kscript-setup-windows-arm64-dev.exe"
+        setup.write_bytes(b"x" * (32 << 20))
+        self.publish()
+        self.git("branch", "-D", "--quiet", self.env["BRANCH"])
+        (self.root / "calls").unlink()
+        setup.write_bytes(b"x" * ((32 << 20) + 1))
+        # Refused before anything reaches GitHub.
+        self.env.update(CANDIDATE="", BRANCH="")
+        # What the run before made in dist.
+        for made in ("SHA256SUMS", "kscript-ide.vsix"):
+            (self.root / "dist" / made).unlink()
+        result = subprocess.run(["bash", TOOLS / "publish_release.sh"], env=self.env, cwd=self.root,
+                                text=True, capture_output=True, timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kscript-setup-windows-arm64-dev.exe is above 32 MiB", result.stderr)
+        self.assertFalse((self.root / "calls").exists())
+
     def test_a_release_commit_counts_before_it_is_merged_and_nothing_else_does(self):
         self.publish()
         self.git("reset", "--quiet", "--hard")

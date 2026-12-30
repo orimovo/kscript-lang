@@ -26,10 +26,18 @@ HOST = "127.0.0.1"
 WARM, TIMED, STARTS = 200, 1000, 7
 # Requests of each kind in the two counted runs. Their difference leaves startup out.
 FEW, MANY = 5, 25
-BODIES = (65536, 131072, 262144)
+# Large enough that what the network decides, which is as large for every size, stays
+# small beside what the size decides. The largest is near the most a request takes.
+BODIES = (229376, 458752, 917504)
 # One count of a body can be far off the rest, which alone moves `bodyOrder` past its
 # limit. The middle of this many counts drops one such count at each size.
 BODY_COUNTS = 3
+# For the body counts only. glibc copies with `rep movsb` when the addresses suit it,
+# and Cachegrind counts one instruction for each byte of that, a processor far fewer.
+# Where buffers land differs from run to run, so the same program counted twice as
+# much. Without `rep movsb` the count follows the work. Other C libraries ignore it.
+BODY_ENV = {"GLIBC_TUNABLES": "glibc.cpu.x86_rep_movsb_threshold=0x40000000:"
+                              "glibc.cpu.x86_rep_stosb_threshold=0x40000000"}
 # A server must not keep memory for every request it has answered.
 KEPT_KIB = 512
 APPS = {
@@ -86,7 +94,7 @@ def commands(cli, folder, name, backends):
 
 
 class Server:
-    def __init__(self, command, folder, flags, report=None):
+    def __init__(self, command, folder, flags, report=None, env=None):
         with socket.socket() as free:
             free.bind((HOST, 0))
             self.port = free.getsockname()[1]
@@ -95,6 +103,7 @@ class Server:
         self.start = time.perf_counter_ns()
         self.process = subprocess.Popen(
             counter(command, report) if self.counted else command, cwd=folder,
+            env={**os.environ, **(env or {})},
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def __enter__(self):
@@ -131,9 +140,9 @@ def memory(status):
     return now, peak, peak - files
 
 
-def counted(command, folder, flags, requests):
+def counted(command, folder, flags, requests, env=None):
     with tempfile.NamedTemporaryFile(suffix=".count") as report:
-        with Server(command, folder, flags, report.name) as server:
+        with Server(command, folder, flags, report.name, env) as server:
             for request in requests:
                 ask(server.port, *request)
         return instructions(Path(report.name).read_text(encoding="utf-8", errors="replace"))
@@ -146,7 +155,7 @@ def percentile(values, share):
 def body_instructions(command, folder, flags):
     """The instructions to echo a few bodies of each size, the middle of `BODY_COUNTS` runs."""
     return [statistics.median(
-                counted(command, folder, flags, [("POST", "/echo", b"a" * size, b"a" * size)] * FEW)
+                counted(command, folder, flags, [("POST", "/echo", b"a" * size, b"a" * size)] * FEW, BODY_ENV)
                 for _ in range(BODY_COUNTS))
             for size in BODIES]
 

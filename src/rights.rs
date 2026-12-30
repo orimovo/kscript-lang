@@ -13,7 +13,7 @@ const SIGNATURE: &str = "kscript-registry-v1.sig";
 /// The oldest catalogue whose list is taken, so that an older signed list is
 /// no way back: the first release of the libraries with a signed list. Raise it
 /// whenever a release of the list takes a right from a package.
-pub(crate) const MINIMUM: Option<&str> = Some("catalog/1356.1");
+const MINIMUM: Option<&str> = Some("catalog/1356.1");
 
 pub(crate) const RIGHTS: [&str; 5] = ["edit", "handlers", "listen", "service", "write"];
 
@@ -159,7 +159,7 @@ fn installed() -> Option<&'static List> {
         let path = crate::catalogue::Catalogue::path().ok()?;
         let (beside, catalogue) = match path.symlink_metadata() {
             Ok(_) => {
-                let bytes = read(&path, 4_194_304)?;
+                let bytes = read(&path, crate::catalogue::LIMIT)?;
                 (path, Some(bytes))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

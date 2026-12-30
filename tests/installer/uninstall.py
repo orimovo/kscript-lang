@@ -149,24 +149,6 @@ class Uninstall(unittest.TestCase):
         self.assertEqual(tools.read_bytes(), b"user data")
         self.assertEqual((other / self.cli.name).read_bytes(), b"not ours")
 
-    def test_library_sets_go_with_it(self):
-        self.install()
-        libraries = self.root / "libraries"
-        services = "kscript-services.exe" if POWERSHELL else "kscript-services"
-        folders = [libraries / "0.1.5" / "12.1", libraries / "0.1.4" / "9.1", libraries / ".stage"]
-        for folder in folders:
-            folder.mkdir(parents=True)
-            for name in (dist.CATALOG.name, dist.VSIX, services):
-                (folder / name).write_bytes(b"managed asset")
-        (libraries / ".lock").write_bytes(b"")
-        own = libraries / "0.1.5" / "12.1" / "mine"
-        own.write_bytes(b"not ours")
-        self.remove()
-        self.assertEqual(own.read_bytes(), b"not ours")
-        self.assertEqual([p for p in libraries.rglob("*") if p.is_file()], [own])
-        self.assertFalse(folders[1].parent.exists())
-        self.assertFalse(folders[2].exists())
-
     def test_preserve_user_files_and_settings(self):
         self.install()
         keep = [self.root / "kscript.json", self.bin / "extra" / "kscript", self.bin / ".other"]

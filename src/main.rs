@@ -109,11 +109,17 @@ mod method_docs;
 mod modules;
 mod naming;
 mod native;
+// The commands that use it come next: `lib add`, `lib update` and `update`.
+#[cfg(any(feature = "host", feature = "lsp"))]
+#[allow(dead_code, unused_imports)]
+mod newest;
 #[cfg(feature = "ide")]
 mod open_browser;
 #[cfg(feature = "host")]
 mod own;
 mod pack_codec;
+#[cfg(any(feature = "host", feature = "lsp"))]
+mod package_file;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
 mod problems;
@@ -151,6 +157,10 @@ mod sockets;
 mod starters;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 mod stdio;
+#[cfg(any(feature = "host", feature = "lsp"))]
+// `put` is for the download, which comes with `lib get`.
+#[cfg_attr(not(test), allow(dead_code))]
+mod store;
 mod syntax;
 #[cfg(feature = "host")]
 mod system;

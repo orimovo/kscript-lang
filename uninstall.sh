@@ -151,27 +151,6 @@ uninstall_kscript() (
         if regular "$versions/default"; then rm -f "$versions/default"; fi
         rmdir "$versions" 2>/dev/null || :
     fi
-    # The library sets of `kscript update`: libraries/VERSION/N.M. Only the
-    # files of a set are removed, and then the folders that are empty.
-    libraries=$root/libraries
-    if [ -d "$libraries" ] && [ ! -L "$libraries" ]; then
-        for set_folder in "$libraries"/*/*/ "$libraries"/.stage/ "$libraries"/.old/; do
-            set_folder=${set_folder%/}
-            [ -d "$set_folder" ] && safe_directory "$set_folder" || continue
-            for name in kscript-libraries-v1.json kscript-ide.vsix kscript-registry-v1.json \
-                kscript-registry-v1.sig kscript-rights-v1.json kscript-services; do
-                if regular "$set_folder/$name"; then rm -f "$set_folder/$name"; fi
-            done
-            rmdir "$set_folder" 2>/dev/null || :
-        done
-        if regular "$libraries/.lock"; then rm -f "$libraries/.lock"; fi
-        for release in "$libraries"/*/; do
-            release=${release%/}
-            [ ! -L "$release" ] || continue
-            rmdir "$release" 2>/dev/null || :
-        done
-        rmdir "$libraries" 2>/dev/null || :
-    fi
     rm -f "$@"
     rm "$marker"
     rmdir "$bin" 2>/dev/null || :

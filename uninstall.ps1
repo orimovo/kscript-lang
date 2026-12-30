@@ -125,35 +125,6 @@ try {
         [IO.File]::Delete([IO.Path]::Combine($versions, 'default'))
         if (![IO.Directory]::GetFileSystemEntries($versions).Length) { [IO.Directory]::Delete($versions) }
     }
-    # The library sets of `kscript update`: libraries\VERSION\N.M. Only the
-    # files of a set are removed, and then the folders that are empty.
-    $libraries = [IO.Path]::Combine($Root, 'libraries')
-    if (Test-KScriptDirectory $libraries) {
-        $linked = [IO.FileAttributes]::ReparsePoint
-        $releases = @([IO.Directory]::GetDirectories($libraries) |
-            Where-Object { !([IO.File]::GetAttributes($_) -band $linked) })
-        $sets = @(foreach ($release in $releases) { [IO.Directory]::GetDirectories($release) })
-        # .stage and .old are sets too: an update that was stopped left them.
-        $sets += @($releases | Where-Object { [IO.Path]::GetFileName($_) -cin '.stage', '.old' })
-        foreach ($set in $sets) {
-            if ([IO.File]::GetAttributes($set) -band $linked) { continue }
-            foreach ($name in 'kscript-libraries-v1.json', 'kscript-ide.vsix', 'kscript-registry-v1.json',
-                    'kscript-registry-v1.sig', 'kscript-rights-v1.json', 'kscript-services.exe') {
-                $file = [IO.Path]::Combine($set, $name)
-                if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
-            }
-            if ([IO.Directory]::Exists($set) -and ![IO.Directory]::GetFileSystemEntries($set).Length) {
-                [IO.Directory]::Delete($set)
-            }
-        }
-        $lock_ = [IO.Path]::Combine($libraries, '.lock')
-        if ([IO.File]::Exists($lock_)) { [IO.File]::Delete($lock_) }
-        foreach ($folder in @($releases) + $libraries) {
-            if ([IO.Directory]::Exists($folder) -and ![IO.Directory]::GetFileSystemEntries($folder).Length) {
-                [IO.Directory]::Delete($folder)
-            }
-        }
-    }
     # Leave the marker available for a retry if Windows has a busy executable.
     foreach ($file in $files) { [IO.File]::Delete($file) }
     if (!$custom -and !$NoModifyPath -and !$bin.Contains(';')) {
