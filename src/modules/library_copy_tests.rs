@@ -73,7 +73,13 @@ impl World {
     fn trust(&self) {
         let key = hex(key().verifying_key().as_bytes());
         test_trust::TRUST.set(Some((key, self.0.join("home"))));
-        crate::listed::TESTED.set(None);
+        // A release that has the lists and withdrew nothing.
+        crate::listed::TESTED.set(Some(Box::leak(Box::new(crate::listed::Published {
+            lists: crate::listed::Lists::default(),
+            by_version: false,
+            withdrawals: true,
+            packages: None,
+        }))));
     }
 
     fn app(&self, file: &str) -> PathBuf {
@@ -609,6 +615,7 @@ fn publish(rights: Value, withdrawn: Value) {
     TESTED.set(Some(Box::leak(Box::new(Published {
         lists,
         by_version: true,
+        withdrawals: true,
         packages: None,
     }))));
 }
@@ -740,6 +747,7 @@ fn lib_list_names_a_newer_version_the_listed_rights_and_a_withdrawal() {
         TESTED.set(Some(Box::leak(Box::new(Published {
             lists,
             by_version: true,
+            withdrawals: true,
             packages: Some(packages.to_vec()),
         }))));
         let listed = lib_list(&world.0.join("app"), false).unwrap();
@@ -750,4 +758,26 @@ fn lib_list_names_a_newer_version_the_listed_rights_and_a_withdrawal() {
     assert_eq!(item["listedRights"], json!(["service"]), "{item}");
     let item = list(Some("It leaks."));
     assert_eq!(item["withdrawn"], "It leaks.", "{item}");
+}
+
+#[test]
+fn a_line_without_a_path_wants_the_list_of_withdrawn_versions() {
+    use crate::listed::{Lists, Published, TESTED};
+    let world = World::new();
+    world.keep(&files("made"));
+    for published in [None, Some(false)] {
+        TESTED.set(published.map(|withdrawals| -> &'static Published {
+            Box::leak(Box::new(Published {
+                lists: Lists::default(),
+                by_version: false,
+                withdrawals,
+                packages: None,
+            }))
+        }));
+        let failed = world.load().unwrap_err();
+        assert_eq!(failed["code"], "KS_CATALOG", "{published:?} {failed}");
+    }
+    // A line with a path is as it was before there were lists.
+    in_a_folder(&world, &files("made"));
+    world.load().unwrap();
 }

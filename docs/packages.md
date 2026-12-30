@@ -245,6 +245,7 @@ A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", 
 | Every load | The bytes must match the pin, and the publisher must vouch for them. The compiler gets the bytes that were checked. A link on the way is refused, and no line with `path` points into `.kscript/libraries` |
 | Lock | Its files are named `store:NAME/FILE`, with digest and size. Only a lock that holds one has `schemaVersion` 4 |
 | Missing | `KS_LIBRARY_MISSING` names every library that is not on the computer |
+| Withdrawals | Loaded only while the newest accepted release names the withdrawn versions, also when it names none. Otherwise `KS_CATALOG` |
 
 A KScript that was built without the publisher's key takes no such line. 
 

@@ -56,6 +56,9 @@ pub(crate) struct Published {
     /// The release names rights by version. An older one has them for one
     /// version of each library only: see `rights`.
     pub by_version: bool,
+    /// The release names the withdrawn versions, if there are none too. One
+    /// that does not says nothing about them.
+    pub withdrawals: bool,
     /// The packages list, as its bytes: read only to show versions.
     pub packages: Option<Vec<u8>>,
 }
@@ -85,6 +88,7 @@ fn accepted() -> Result<Option<Published>> {
     Ok(Some(Published {
         lists: Lists::read(rights.as_deref(), withdrawn.as_deref())?,
         by_version: rights.is_some(),
+        withdrawals: withdrawn.is_some(),
         packages: newest.list("kscript-packages-v1.json")?,
     }))
 }

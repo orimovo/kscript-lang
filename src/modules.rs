@@ -3158,7 +3158,18 @@ impl<'a> Graph<'a> {
         if std::ptr::eq(package, self.app) {
             return Ok(None);
         }
-        let Some(published) = crate::listed::published()? else {
+        let published = crate::listed::published()?;
+        // Nothing of the store runs while nobody can say what was withdrawn.
+        if package.held && !published.is_some_and(|published| published.withdrawals) {
+            let mut e = error(
+                "KS_CATALOG",
+                "This computer has no list of withdrawn versions, so it loads no library without a path",
+            );
+            e["package"] = json!(name);
+            e["help"] = json!("Run: kscript update");
+            return Err(e);
+        }
+        let Some(published) = published else {
             return Ok(None);
         };
         // The manifest as it lies there, not as it is read without comments.
