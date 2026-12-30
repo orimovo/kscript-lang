@@ -1,10 +1,15 @@
 """The starters of the last KScript release, moved to this build with `lib update`.
 
-  starter_upgrade.py --new KSCRIPT [--old KSCRIPT]
+  starter_upgrade.py --new KSCRIPT [--old KSCRIPT] [--signed]
 
 The libraries of this build are those of KSCRIPT_CATALOG. Without --old the
 development archive of the last release is downloaded from GitHub and checked
 against its SHA256SUMS. Its starters are made with the libraries beside it.
+
+With --signed, KSCRIPT was built with the publisher's key, so both it and the
+released kscript read the signed list of rights, as two installations would,
+and a project has to keep its rights. A build without the key reads no list, so
+then neither gets one.
 
 Each starter is checked and tested with the released kscript first. After
 `lib update`, what passed there must pass, and a test that failed there, such
@@ -36,6 +41,8 @@ CATALOG = "kscript-libraries-v1.json"
 TAG = re.compile(r"refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 BESIDE = ("kscript", CATALOG, "kscript-ide.vsix", "kscript-registry-v1.json",
           "kscript-registry-v1.sig")
+# What gives the first-party libraries their rights without a line.
+RIGHTS = "kscript-rights-v1.json"
 STARTERS = {"web": ["--web"], "fullstack": ["--fullstack"], "api": ["--api"], "app": [],
             "issues": ["--issues"], "desktop": ["--desktop"]}
 # A release may come before windows did.
@@ -115,7 +122,7 @@ def fetch(url, limit):
     return data
 
 
-def released(folder):
+def released(folder, signed=False):
     """The `kscript` of the last release and its version."""
     refs = subprocess.check_output(["git", "ls-remote", "--tags", REPOSITORY], text=True, timeout=60)
     version = last_release(refs)
@@ -125,14 +132,17 @@ def released(folder):
     data = fetch(f"{base}/{name}", 64 * 1024 * 1024)
     if sha256(data).hexdigest() != sums.get(name):
         raise ValueError(f"{name} of v{version} does not match SHA256SUMS")
-    return unpack(data, folder), version
+    return unpack(data, folder, signed), version
 
 
-def unpack(data, folder):
+def unpack(data, folder, signed=False):
     """The files that the released kscript reads beside itself, by name."""
     with ZipFile(BytesIO(data)) as archive:
         # A signed release has the signature of its catalogue there too.
-        present = [member for member in BESIDE if member in archive.namelist()]
+        beside = (*BESIDE, RIGHTS) if signed else BESIDE
+        present = [member for member in beside if member in archive.namelist()]
+        if signed and RIGHTS not in present:
+            raise ValueError(f"The release archive has no {RIGHTS}")
         if not {"kscript", CATALOG} <= set(present):
             raise ValueError("The release archive has no kscript with a catalogue")
         for member in present:
@@ -172,6 +182,47 @@ class Project:
         return found
 
 
+def install(new, catalogue, folder):
+    """The new build with what an installation has beside it: the catalogue, its
+    signed index and lists, and the editor extension."""
+    shutil.copy2(new, folder / "kscript")
+    for name in (*BESIDE[1:], RIGHTS):
+        source = catalogue.parent / (catalogue.name if name == CATALOG else name)
+        if not source.is_file():
+            raise ValueError(f"{source} is missing: an installation has it")
+        shutil.copyfile(source, folder / name)
+    return folder / "kscript"
+
+
+def check_signatures(kscript):
+    """Fails unless this kscript holds its catalogue to the publisher's signature."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("KSCRIPT_")}
+    done = subprocess.run([str(kscript), "--verify-libraries"], env={**env, "KSCRIPT_ENV": "dev"},
+                          capture_output=True, text=True, timeout=120)
+    if done.returncode or not done.stdout.startswith("catalog/"):
+        raise ValueError("--signed needs a --new built with KSCRIPT_CATALOGUE_PUBLIC_KEY and a signed "
+                         f"catalogue. --verify-libraries ended with {done.returncode} and said: "
+                         f"{(done.stdout + done.stderr)[-2000:]!r}")
+
+
+def listed_rights(project):
+    """The rights that the signed list gives each library of the project, as
+    `tree --why` says them."""
+    manifest = json.loads((project.folder / "kscript.json").read_text(encoding="utf-8"))
+    found = {}
+    for name in manifest.get("dependencies", {}):
+        rights = (project.run("tree", "main.kscript", "--why", name)[1].get("result") or {}).get("listedRights")
+        if rights:
+            found[name] = sorted(rights)
+    return found
+
+
+def lost_rights(before, after):
+    """Each listed right of before that is not there any more."""
+    return sorted(f"{name} {right}" for name, rights in before.items()
+                  for right in rights if right not in after.get(name, []))
+
+
 def upgrade(new, before, by_hand):
     """What `lib update` owes a project of the last release."""
     code, reply = new.run("lib", "update")
@@ -200,21 +251,30 @@ def main(argv=None):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--new", type=Path, required=True)
     parser.add_argument("--old", type=Path)
+    parser.add_argument("--signed", action="store_true", help="compare the listed rights too")
     args = parser.parse_args(argv)
     catalogue = os.environ.get("KSCRIPT_CATALOG")
     if not catalogue:
         parser.error("set KSCRIPT_CATALOG to the catalogue of this build")
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary).resolve()
-        for name in ("release", "projects", "home"):
+        for name in ("release", "projects", "home", "new"):
             (work / name).mkdir()
+        new, beside = args.new.resolve(), Path(catalogue).resolve()
+        if args.signed:
+            # Read as an installation reads them, not from KSCRIPT_CATALOG.
+            try:
+                new, beside = install(new, beside, work / "new"), None
+                check_signatures(new)
+            except ValueError as error:
+                parser.error(str(error))
         if args.old:
             old = args.old.resolve()
             version = subprocess.check_output([str(old), "--version"], text=True).split()[-1]
         else:
-            old, version = released(work / "release")
+            old, version = released(work / "release", args.signed)
         by_hand = hand_changes(ROOT, version)
-        failed = 0
+        failed = listed = 0
         for name, flags in STARTERS.items():
             maker = Project(old, work / "projects", work / "home", None)
             code, reply = maker.run("make", "app", name, *flags)
@@ -224,19 +284,32 @@ def main(argv=None):
                     continue
                 raise ValueError(f"v{version} cannot make the {name} starter: {json.dumps(reply)}")
             folder = work / "projects" / name
-            project = Project(args.new.resolve(), folder, work / "home", Path(catalogue).resolve())
+            project = Project(new, folder, work / "home", beside)
             try:
                 # On a copy: a test may leave data behind.
                 first = work / "before" / name
                 shutil.copytree(folder, first, symlinks=True)
-                before = Project(old, first, work / "home", None).outcomes()
+                was = Project(old, first, work / "home", None)
+                before = was.outcomes()
+                held = listed_rights(was) if args.signed else {}
+                listed += bool(held)
                 # A released starter that does not check proves nothing.
                 if before["check"] and name not in by_hand:
                     raise ValueError(f"v{version} does not check its own starter: {before['check']}")
-                print(f"{name} of v{version}: {upgrade(project, before, name in by_hand)}")
+                said = upgrade(project, before, name in by_hand)
+                if held:
+                    if lost := lost_rights(held, listed_rights(project)):
+                        raise ValueError(f"the update lost listed rights: {', '.join(lost)}")
+                    said += f". Kept: {', '.join(f'{lib} {r}' for lib, rs in sorted(held.items()) for r in rs)}"
+                print(f"{name} of v{version}: {said}")
             except ValueError as error:
                 failed += 1
                 print(f"FAIL {name} of v{version}: {error}")
+        if args.signed:
+            if not listed:
+                print(f"FAIL: no starter of v{version} has a listed right, so none was compared")
+                return 1
+            print(f"Starters whose listed rights were compared: {listed}")
         return 1 if failed else 0
 
 
