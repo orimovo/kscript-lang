@@ -191,6 +191,41 @@ class Uninstall(unittest.TestCase):
         self.remove()
         self.assertEqual(own.read_bytes(), b"not ours")
 
+    def test_of_the_fetched_releases_only_what_kscript_wrote_goes(self):
+        ours = ("kscript-registry-v1.json", "kscript-registry-v1.sig", "kscript-rights-v1.json",
+                "kscript-rights-v2.json", "kscript-withdrawn-v1.json", "kscript-packages-v1.json",
+                "kscript-services-linux-x64", "kscript-services-windows-x64.exe",
+                ".new-kscript-services-macos-arm64-7")
+        releases = ("12.1", ".new-7-0", ".old-11.1~7-1")
+
+        def write(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+
+        self.install()
+        registry = self.root / "registry"
+        for release in releases:
+            for name in ours:
+                write(registry / release / name)
+        self.remove(self.root_flag, str(self.root), self.skip_flag)
+        self.assertFalse(registry.exists())
+
+        # A custom root can be a folder that holds other things.
+        self.install()
+        for release in releases:
+            write(registry / release / ours[0])
+        others = [registry / "mine/data", registry / "notes.1/kscript-registry-v1.json",
+                  registry / "13.1/mine", registry / "mine.txt", registry / "14.1/sub/data"]
+        for path in others:
+            write(path)
+        write(registry / "13.1" / ours[0])
+        self.remove(self.root_flag, str(self.root), self.skip_flag)
+        for path in others:
+            self.assertEqual(path.read_text(), "x", path)
+        for release in releases:
+            self.assertFalse((registry / release).exists(), release)
+        self.assertFalse((registry / "13.1" / ours[0]).exists())
+
     def test_custom_root_and_path_opt_out(self):
         profile = self.home / ".profile"
         profile.write_bytes(snippet("POSIX"))

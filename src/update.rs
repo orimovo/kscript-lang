@@ -402,6 +402,9 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     let unknown = |mut e: Value| {
         if check {
             e["code"] = json!("KS_UPDATE_CHECK");
+            if e["message"] == failure()["message"] {
+                e["message"] = json!("Cannot check for updates. Nothing changed.");
+            }
         }
         e
     };
