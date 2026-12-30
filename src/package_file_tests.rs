@@ -182,7 +182,7 @@ fn names_versions_and_paths_keep_to_their_form() {
         "1.0.0-rc.01",
         "1.0.0-RC",
         "1.0.0-",
-        "18446744073709551616.0.0",
+        "9223372036854775808.0.0",
     ] {
         assert!(!version_fits(version), "{version}");
     }
@@ -206,6 +206,8 @@ fn names_versions_and_paths_keep_to_their_form() {
         assert!(!path_fits(path), "{path}");
     }
     assert!(path_fits("src/index.kscript") && path_fits("console.kscript"));
+    // As the publisher's signer: the numbered devices start at 1.
+    assert!(path_fits("com0") && path_fits("lpt0.txt") && !path_fits("lpt9"));
     for together in [["a", "A"], ["src/a", "SRC/b"], ["a", "A/b"], ["a/b", "a"]] {
         assert!(!apart(together.into_iter()), "{together:?}");
     }

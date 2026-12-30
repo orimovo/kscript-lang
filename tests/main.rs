@@ -174,6 +174,7 @@ mod polymorphic_ids;
 mod private_fields;
 mod process;
 mod process_timeout;
+mod production_lines;
 mod profiles;
 mod project_blocks;
 mod project_locks;

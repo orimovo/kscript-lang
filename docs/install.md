@@ -198,6 +198,8 @@ See the [calendar program](https://github.com/orimovo/kscript-libraries/blob/e57
 | `--developer` | Same CLI plus `kscript lib add kscript/ide` followed by `kscript ide install` |
 | `--production` | Minimal CLI without optional host and developer tools |
 
+A server or a Docker image with the production CLI runs a program made with `kscript build`, or the sources of a project that holds its libraries in folders. The production CLI never fetches, and it refuses a [library line without a path](packages.md#libraries-without-a-path), because it has no code that checks a publisher. `kscript lib vendor` of the developer CLI, which gives a project such folders, is planned.
+
 The editor step requires VS Code. The CLI searches for the editor launcher on the system and supports `KSCRIPT_CODE` pointing at an absolute CLI executable. The installer leaves the working CLI installed if the editor step fails. Fix the reported editor error and rerun the developer install. In a custom location set the VS Code user setting `kscript.server.path` to the absolute path of the installed command. F5 starts the [VM debugger](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-debug) in trusted projects.
 
 ## Try the installation

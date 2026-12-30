@@ -265,7 +265,7 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     (
         "KSCRIPT_STORE",
-        "An absolute folder for the library store that projects share, read only from the environment of the process. No command uses it yet.",
+        "An absolute folder for the library store that projects share, read only from the environment of the process. A library line without a path is read from it.",
     ),
     (
         "KSCRIPT_TEST_GUARD",

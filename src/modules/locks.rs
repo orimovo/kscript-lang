@@ -10,6 +10,8 @@ type Names = BTreeSet<String>;
 type Files = Map<String, Value>;
 
 const LIMIT: usize = 4 * 1024 * 1024;
+/// The key of a file of a library of the store.
+const STORE: &str = "store:";
 
 /// What a command does with a lock.
 #[derive(Clone, Copy, PartialEq)]
@@ -111,7 +113,16 @@ impl Reached {
             found
                 .names
                 .extend(manifest["name"].as_str().map(str::to_owned));
-            found.files.insert(lock_path(&project.root, &m.path)?, file);
+            let mut key = lock_path(&project.root, &m.path)?;
+            // A library of the store is named, not placed: its folder may move.
+            if let Some(stored) = manifest.get("stored") {
+                file["digest"] = stored["digest"].clone();
+                file["size"] = stored["size"].clone();
+                let inside = key.split_once("/files/").ok_or_else(denied)?.1;
+                let name = manifest["name"].as_str().unwrap_or_default();
+                key = format!("{STORE}{name}/{inside}");
+            }
+            found.files.insert(key, file);
         }
         Ok(found)
     }
@@ -178,7 +189,10 @@ impl Lock {
     }
 
     fn data(&self) -> Value {
-        let mut data = json!({"schemaVersion":3,"manifest":self.manifest,"files":self.files});
+        // Only a lock that needs it has the newer form, so no older one drifts.
+        let stored = self.files.keys().any(|key| key.starts_with(STORE));
+        let version = if stored { 4 } else { 3 };
+        let mut data = json!({"schemaVersion":version,"manifest":self.manifest,"files":self.files});
         if self.dev {
             data["environment"] = json!("dev");
         }
@@ -193,7 +207,24 @@ impl Lock {
     /// while it is there.
     fn take(&mut self, root: &Path, found: &Reached) {
         let there = |path: &str| local_path(path) && root.join(path).symlink_metadata().is_ok();
-        self.files.retain(|path, _| there(path));
+        // Another program's library of the store stays while kscript.json
+        // names it, also before it is on this computer.
+        let declared = read(&root.join(MANIFEST), &mut 65536)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .unwrap_or_default();
+        let named = |record: &Value| {
+            let name = record["name"].as_str().unwrap_or_default();
+            ["dependencies", "devDependencies"].iter().any(|field| {
+                let pinned = &declared[*field][name]["pin"]["digest"];
+                record["digest"].is_string() && *pinned == record["digest"]
+            })
+        };
+        self.files
+            .retain(|path, record| match path.starts_with(STORE) {
+                true => named(record),
+                false => there(path),
+            });
         self.files.extend(found.files.clone());
         if let Some(manifest) = &found.manifest {
             self.manifest = manifest.clone();

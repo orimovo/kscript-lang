@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Folder(PathBuf);
 
@@ -26,7 +27,7 @@ impl Drop for Folder {
 const ENTRY: Entry = Entry {
     name: "kscript/probe",
     version: "1.0.0",
-    digest: "k1:ab",
+    digest: "k1:abababababababababababababababababababababababababababababababab",
 };
 
 #[test]
@@ -36,7 +37,10 @@ fn an_entry_is_one_file_that_is_read_back() {
     assert_eq!(store.read(ENTRY), None);
     store.put(ENTRY, b"first").unwrap();
     store.put(ENTRY, b"first").unwrap();
-    let path = home.0.join("store/v1/kscript-probe/1.0.0/k1-ab");
+    let path = home.0.join(format!(
+        "store/v1/kscript-probe/1.0.0/{}",
+        ENTRY.digest.replace(':', "-")
+    ));
     assert_eq!(store.path(ENTRY), path);
     assert_eq!(store.read(ENTRY).unwrap(), b"first");
     // No temporary file stays.
@@ -168,4 +172,68 @@ fn a_package_of_the_store_wants_the_publisher() {
     assert_eq!(store.package(pin, Some(&public)).unwrap().unwrap().0, files);
     let failed = store.package(pin, None).unwrap_err();
     assert_eq!(failed["reason"], "publisher");
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_made_in_a_store_that_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Folder::new();
+    let root = home.0.join("store");
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(home.store().put(ENTRY, b"data").is_err());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_above_the_store_belongs_to_root_or_to_this_user() {
+    use std::os::unix::fs::{MetadataExt, chown};
+    let home = Folder::new();
+    // Only root can give a folder away, so only then is there something to try.
+    if fs::metadata(&home.0).unwrap().uid() != 0 {
+        return;
+    }
+    let theirs = home.0.join("theirs");
+    fs::create_dir(&theirs).unwrap();
+    chown(&theirs, Some(1234), None).unwrap();
+    let store = Store::at(Some(theirs.join("store").into()), &home.0).unwrap();
+    assert!(store.put(ENTRY, b"data").is_err());
+    assert!(!theirs.join("store").exists());
+}
+
+#[test]
+fn an_entry_that_is_not_one_reaches_no_file() {
+    let home = Folder::new();
+    let outside = home.0.join("outside");
+    fs::write(&outside, b"data").unwrap();
+    let store = home.store();
+    store.put(ENTRY, b"data").unwrap();
+    let digest = outside.to_str().unwrap();
+    for entry in [
+        Entry { digest, ..ENTRY },
+        Entry {
+            version: "..",
+            ..ENTRY
+        },
+        Entry {
+            name: "kscript/../x",
+            ..ENTRY
+        },
+    ] {
+        assert_eq!(store.read(entry), None);
+        assert!(store.put(entry, b"data").is_err());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_store_folder_that_is_a_link_is_not_read() {
+    let home = Folder::new();
+    home.store().put(ENTRY, b"data").unwrap();
+    let root = home.0.join("store");
+    fs::rename(&root, home.0.join("moved")).unwrap();
+    std::os::unix::fs::symlink(home.0.join("moved"), &root).unwrap();
+    assert_eq!(home.store().read(ENTRY), None);
 }

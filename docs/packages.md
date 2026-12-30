@@ -230,6 +230,26 @@ The package gets no right: read the code, then write the rights beside the line 
 
 `kscript fmt`, `check --fix` and the editor do not rewrite the folder, and its tests are not the project's. Without its line the folder is the project's own code, so `kscript lib remove` deletes the locked files with the line, and names a folder that was changed or holds more. Cases: [`src/modules/publisher/tests.rs`](../src/modules/publisher/tests.rs) and [`tests/publishers.rs`](../tests/publishers.rs).
 
+## Libraries without a path
+
+**In progress.** Agreed 30 December 2026. No command writes such a line yet, and nothing downloads.
+
+A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", "digest": "k1:…", "size": 512}`.
+
+| Part | Rule |
+| --- | --- |
+| Package file | `package.kspkg`: line 1 is the publisher's Ed25519 signature over the name, version, digest, size and the SHA-256 of the bytes. The rest is the package in one encoding, see [package_file.rs](../src/package_file.rs) |
+| Digest | `k1:` and the SHA-256 of one line for each file: its SHA-256, size and path |
+| Store | `KSCRIPT_STORE`, an absolute folder, or `~/.kscript/store`. One file for each version. Nothing in it is trusted. Written only where each folder above belongs to root or to you, which some sandboxes do not give for `/`, and where the temporary folder can be written. Otherwise the checked bytes come from memory |
+| Copy in the project | `.kscript/libraries/<slug>/<version>/`, filled from the store. A cache: a copy that differs from its pin is replaced, with one line |
+| Every load | The bytes must match the pin, and the publisher must vouch for them. The compiler gets the bytes that were checked. A link on the way is refused, and no line with `path` points into `.kscript/libraries` |
+| Lock | Its files are named `store:NAME/FILE`, with digest and size. Only a lock that holds one has `schemaVersion` 4 |
+| Missing | `KS_LIBRARY_MISSING` names every library that is not on the computer |
+
+A KScript that was built without the publisher's key takes no such line. 
+
+⚠️ **Production runs built programs and vendored sources, and never fetches.** The production command has no code that checks a publisher, so it refuses a line without `path`. On a server or in a Docker image, run a program that `kscript build` made, which carries its code, or give the project its libraries in folders with `kscript lib vendor` of the developer CLI (planned). `lib vendor` needs no network where the store has the libraries.
+
 ## Settings of a desktop app
 
 `app` in the `kscript.json` of an application holds the name, version, id, icon, files and rights of a [packaged app](desktop.md#make-an-app-to-open-with-a-double-click). A library cannot have it. The command checks only that it is an object: the window program knows its settings and says which one is wrong.
