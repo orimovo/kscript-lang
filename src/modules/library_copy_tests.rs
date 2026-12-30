@@ -887,3 +887,50 @@ fn lib_get_fetches_every_line_and_locked_changes_no_file() {
     );
     assert_eq!(ASKED.get(), 1);
 }
+
+#[cfg(feature = "lsp")]
+#[test]
+fn the_editor_takes_a_library_that_arrives_while_a_file_is_open() {
+    let world = World::new();
+    let workspace = crate::lsp::Workspace::load(&[world.0.join("app")]).unwrap();
+    let mut editor = crate::lsp::driven(workspace);
+    let uri = |path: PathBuf| format!("file://{}", path.display());
+    let mut send = |method: &str, params: Value| {
+        let mut message = json!({"jsonrpc":"2.0","method":method,"params":params});
+        if method == "initialize" {
+            message["id"] = json!(1);
+        }
+        editor(message)
+    };
+    send(
+        "initialize",
+        json!({"capabilities":{"workspace":{
+        "didChangeWatchedFiles":{"dynamicRegistration":true}}}}),
+    );
+    send("initialized", json!({}));
+    let main = uri(world.app("main.kscript"));
+    let text = fs::read_to_string(world.app("main.kscript")).unwrap();
+    let shown = send(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":main,"languageId":"kscript","version":1,"text":text}}),
+    );
+    // One problem names what is missing, and the editor downloads nothing.
+    let problems = shown[0]["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{shown:?}");
+    assert_eq!(problems[0]["code"], "KS_LIBRARY_MISSING");
+
+    // As `kscript lib get` leaves it: the store has it and the copy is written.
+    world.keep(&files("made"));
+    world.load().unwrap();
+    let copy = world.entry_of_the_copy();
+    let arrived = send(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes":[{"uri":uri(copy),"type":1}]}),
+    );
+    assert_eq!(arrived[0]["params"]["uri"], main, "{arrived:?}");
+    assert_eq!(
+        arrived[0]["params"]["diagnostics"],
+        json!([]),
+        "{arrived:?}"
+    );
+}

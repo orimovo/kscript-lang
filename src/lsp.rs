@@ -108,6 +108,13 @@ fn typed(request: &Value) -> Option<&str> {
         .filter(|_| change)
 }
 
+/// A server that a test hands one message at a time, on its own thread.
+#[cfg(test)]
+pub(crate) fn driven(workspace: Workspace) -> impl FnMut(Value) -> Vec<Value> {
+    let mut server = Server::new(workspace).unwrap();
+    move |message| server.handle(&message).unwrap()
+}
+
 pub(crate) fn serve(
     input: impl BufRead + Send + 'static,
     mut output: impl Write,
