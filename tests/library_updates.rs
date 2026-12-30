@@ -158,6 +158,56 @@ fn reason<'a>(reply: &'a Value, id: &str) -> &'a Value {
     &kept.iter().find(|item| item["package"] == id).unwrap()["reason"]
 }
 
+/// What Git does with the line ends of a file: `unset` keeps its bytes.
+fn text_of(app: &App, file: &str) -> String {
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&app.root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &app.root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    let said = git(&["check-attr", "text", "--", file]);
+    said.trim().rsplit(' ').next().unwrap().to_owned()
+}
+
+#[test]
+fn a_copy_that_lib_add_or_update_writes_keeps_its_bytes_in_git() {
+    const ALL: &str = "* text=auto eol=lf\n";
+    const OURS: &str = "libraries/** -text\n";
+    let copy = "libraries/kscript-wire/src/index.kscript";
+    // A new file, the line of a new project, and both in the order that would
+    // turn conversion on again.
+    for held in [None, Some(ALL.to_owned()), Some(format!("{OURS}{ALL}"))] {
+        let app = App::new(before());
+        if let Some(held) = &held {
+            app.put(".gitattributes", held);
+        }
+        app.ok(&["lib", "add", WIRE]);
+        assert_eq!(text_of(&app, copy), "unset", "{held:?}");
+        let written = app.text(".gitattributes");
+        app.ok(&["lib", "add", WIRE]);
+        assert_eq!(app.text(".gitattributes"), written);
+    }
+    // A project that keeps a library beside its libraries folder.
+    let mut app = App::new(before());
+    app.put(".gitattributes", ALL);
+    app.ok(&["lib", "add", WIRE]);
+    app.put("main.kscript", USES);
+    let (from, to) = ("libraries/kscript-wire", "kscript-wire");
+    fs::rename(app.root.join(from), app.root.join(to)).unwrap();
+    app.declare(WIRE, "path", json!(to));
+    app.put(".gitattributes", ALL);
+    app.catalogue = after().build();
+    app.ok(&["lib", "update"]);
+    assert_eq!(text_of(&app, "kscript-wire/src/index.kscript"), "unset");
+}
+
 #[test]
 fn without_a_selector_the_only_version_is_taken_and_named_a_candidate() {
     let app = App::new(before().add(tint()));
