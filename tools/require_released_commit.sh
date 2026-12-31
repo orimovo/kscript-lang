@@ -20,23 +20,12 @@ temp=$(mktemp -d)
 trap 'git worktree remove --force "$temp/tree"; rmdir "$temp"' EXIT
 git worktree add --quiet --detach "$temp/tree" "$parent"
 cd "$temp/tree"
-# The catalogue pin, the site lock and the deployment's kscript/server are the
-# release's own. The pin never goes back.
+# The catalogue pin and the site lock are the release's own. The pin never goes back.
 git show "$parent:catalogue.json" > "$temp/catalogue.json"
 git show "$sha:catalogue.json" > catalogue.json
 python3 -B tools/catalogue.py check --not-older-than "$temp/catalogue.json"
 rm "$temp/catalogue.json"
 git show "$sha:site/kscript.lock" > site/kscript.lock
-if ! git diff --quiet "$parent" "$sha" -- site/deploy; then
-    mkdir "$temp/deploy"
-    for name in kscript.json kscript.command-deploy.lock; do
-        cp "site/deploy/$name" "$temp/deploy/$name"
-        git show "$sha:site/deploy/$name" > "site/deploy/$name"
-    done
-    python3 -B tools/cut_release.py --renews "$temp/deploy"
-    git add -- site/deploy/kscript.json site/deploy/kscript.command-deploy.lock
-    rm -r "$temp/deploy"
-fi
 python3 -B tools/cut_release.py --version="${tag#v}" --write > /dev/null
 git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock
 test "$(git write-tree)" = "$(git rev-parse "$sha^{tree}")"

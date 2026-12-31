@@ -49,6 +49,13 @@ jobs:
           # Kept now, before anything is built from the checkout.
           mkdir -p "$RUNNER_TEMP/pin/site"
           cp catalogue.json "$RUNNER_TEMP/pin/"
+      # A new kscript/server deploys the site, so a person reads it in a pull
+      # request first. Before anything is built.
+      - name: Stop for a kscript/server that the site's deployment does not name
+        run: |
+          set -euo pipefail
+          python3 -B tools/catalogue.py fetch --output target
+          python3 -B tools/site_deploy.py --check-server
       # It reads library sources, so it has no token.
       - name: Lock the site again for a newer catalogue
         if: steps.pin.outputs.moved == 'true'
@@ -58,18 +65,10 @@ jobs:
           cargo build --locked --features ide --bin kscript
           KSCRIPT_CATALOG="$PWD/target/kscript-libraries-v1.json" \
             python3 -B -c 'import sys; sys.path.insert(0, "tools"); import docs_site; docs_site.refresh_lock(docs_site.ROOT)'
-          # The deployment of the site locks kscript/server too.
-          export KSCRIPT_CATALOG="$PWD/target/kscript-libraries-v1.json" KSCRIPT_CLI="$PWD/target/debug/kscript"
-          python3 -B tools/site_deploy.py --refresh-lock --if-changed
-          # A new one that asks for other programs or variables stops the cut.
-          python3 -B tools/test_site_deploy.py \
-            SiteDeploy.test_the_locked_plan_needs_exactly_the_grants_that_the_job_gives
       - name: Keep the site lock for the release
         run: |
           set -euo pipefail
           cp site/kscript.lock "$RUNNER_TEMP/pin/site/"
-          mkdir "$RUNNER_TEMP/pin/site/deploy"
-          cp site/deploy/kscript.json site/deploy/kscript.command-deploy.lock "$RUNNER_TEMP/pin/site/deploy/"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-catalogue
@@ -99,8 +98,6 @@ jobs:
           set -euo pipefail
           cp "$RUNNER_TEMP/pin/catalogue.json" catalogue.json
           cp "$RUNNER_TEMP/pin/site/kscript.lock" site/kscript.lock
-          cp "$RUNNER_TEMP/pin/site/deploy/kscript.json" site/deploy/kscript.json
-          cp "$RUNNER_TEMP/pin/site/deploy/kscript.command-deploy.lock" site/deploy/kscript.command-deploy.lock
       - id: plan
         name: Check the requested version and show its exact changes
         env:
@@ -129,7 +126,7 @@ jobs:
             echo 'A pull request moves the installer pins on main after the release is verified.'
             echo
             echo '```diff'
-            git diff -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock site/deploy
+            git diff -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -158,7 +155,7 @@ jobs:
           set -euo pipefail
           bash tools/require_release_base.sh
           python3 -B tools/cut_release.py --version="$VERSION" --write
-          git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock site/deploy
+          git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Release v$VERSION"
           branch="release/kscript-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

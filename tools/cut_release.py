@@ -156,41 +156,13 @@ def plan(requested):
     return target, files
 
 
-def reviewed(folder):
-    """What a person reviewed in the deployment's manifest and lock: all but the
-    version and sums of kscript/server."""
-    manifest, lock = (json.loads((folder / name).read_text(encoding="utf-8"))
-                      for name in ("kscript.json", "kscript.command-deploy.lock"))
-    manifest["dependencies"]["kscript/server"]["pin"] = None
-    for name, entry in lock["files"].items():
-        # The project's own manifest names the pin, so its sum moves with it.
-        if entry["manifest"]["name"] is None:
-            entry["manifest"]["sha256"] = None
-        if name.startswith("libraries/kscript-server/"):
-            entry["sha256"] = entry["manifest"]["sha256"] = entry["manifest"]["version"] = None
-    return manifest, lock
-
-
-def renews(old):
-    if reviewed(ROOT / "site/deploy") != reviewed(old):
-        raise ValueError("site/deploy changed in more than the version and sums of kscript/server")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--current", action="count", default=0, help="validate and print the current release")
     choice.add_argument("--version", action="append", help="patch, minor, major or a higher version")
-    choice.add_argument("--renews", type=Path, metavar="OLD",
-                        help="refuse a site/deploy that differs from the folder OLD in more than a new kscript/server")
     parser.add_argument("--write", action="count", default=0, help="apply the planned version locally")
     args = parser.parse_args()
-    if args.renews:
-        try:
-            renews(args.renews)
-        except (OSError, KeyError, TypeError, ValueError) as error:
-            parser.error(str(error))
-        return
     if args.current + args.write > 1 or args.version and len(args.version) != 1:
         parser.error("use --current alone or --version once with optional --write")
     try:
