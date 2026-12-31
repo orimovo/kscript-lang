@@ -159,7 +159,13 @@ class InstallSmoke(unittest.TestCase):
         # constants and instructions must not be pulled into the server.
         site = self.home / "site"
         self.invoke(self.cli, "lib", "add", "kscript/graph", cwd=site)
-        self.assertTrue((site / "libraries/kscript-graph/src/index.kscript").is_file())
+        line = json.loads((site / "kscript.json").read_text(encoding="utf-8"))["dependencies"]["kscript/graph"]
+        # A build with the publisher's key, as a release has, writes the line
+        # alone and takes the library from the store that setup filled. One
+        # without writes its folder.
+        keyed = bool(self.invoke(self.cli, "--verify-libraries"))
+        self.assertEqual("path" not in line, keyed, line)
+        self.assertEqual((site / "libraries/kscript-graph/src/index.kscript").is_file(), not keyed)
         self.invoke(self.cli, "lock", "main.kscript", cwd=site)
         app.unlink()
         self.invoke(self.cli, "build", "main.kscript", "--out", app, "--locked", cwd=site)
@@ -177,6 +183,9 @@ class InstallSmoke(unittest.TestCase):
                 for label, payload in (("developer", developer), ("production", production),
                                        ("web application", standalone)):
                     self.assertFalse(source.encode() in payload, (label, path))
+        # The library does load, in either form. Last, as this run writes locks.
+        (site / "probe.kscript").write_text('import "kscript/graph" as graph\necho "loaded"\n', encoding="utf-8")
+        self.assertIn("loaded", self.invoke(self.cli, "probe.kscript", cwd=site))
 
     def test_every_embedded_runtime_runs(self):
         # The CLI carries one prelinked runtime per kind and size of program.
