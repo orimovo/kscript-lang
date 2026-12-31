@@ -172,11 +172,23 @@ jobs:
       candidate: ${{ inputs.candidate }}
       base: ${{ needs.platforms.outputs.base }}
 
+  # The package jobs build without the publisher's key, so their kscript writes
+  # other project files than a released one. This runs the installer's smoke
+  # test on a build of the released kind.
+  release-smoke:
+    needs: platforms
+    permissions:
+      contents: read
+    uses: ./.github/workflows/fresh-install.yml
+    with:
+      os: '["ubuntu-24.04"]'
+      ref: ${{ inputs.candidate || github.sha }}
+
   # The one check the ruleset and the queue wait for. No other workflow may
   # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, tests, package-x64, package-arm64, package-intel, package-apple-silicon, benchmarks, site]
+    needs: [platforms, tests, package-x64, package-arm64, package-intel, package-apple-silicon, benchmarks, release-smoke, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
