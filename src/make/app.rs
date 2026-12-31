@@ -573,7 +573,13 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
                 project!("owned/notes.test.kscript"),
             ),
         ];
-        let routes = [("routes/api.kscript", project!("owned/api_routes.kscript"))];
+        // Where there are pages, the health answer is that of the pages too.
+        let api = if pages {
+            project!("owned/site_api_routes.kscript")
+        } else {
+            project!("owned/api_routes.kscript")
+        };
+        let routes = [("routes/api.kscript", api)];
         add_with(&dir, &notes, None, &routes, true)?;
     } else if choices.stores() {
         let files = [

@@ -1713,6 +1713,45 @@ mod updating {
         test_trust::OFFLINE.set(false);
     }
 
+    /// Where the lists name each version, `--web` writes its `kscript/` lines
+    /// without a path and copies no folder. One version that they lack keeps
+    /// every folder, so that a project has one form.
+    #[test]
+    fn the_web_starter_writes_lines_without_a_path_all_or_none() {
+        let libs = crate::catalogue::Catalogue::load().unwrap();
+        let original: Value = serde_json::from_str(libs.file("kscript.json").unwrap()).unwrap();
+        let names = ["kscript/html", "kscript/http", "kscript/io"];
+        let listed = |names: &[&str]| {
+            let mut packages = json!({"packages": {}});
+            for id in names {
+                let (version, files) = released(id);
+                packages["packages"][*id][version] =
+                    json!({"digest": digest(&files), "size": size(&files), "file": "x"});
+            }
+            TESTED.set(Some(Box::leak(Box::new(Published {
+                tag: "catalog/7.1".into(),
+                lists: Lists::default(),
+                by_version: false,
+                withdrawals: true,
+                packages: Packages::new(Box::new(move || packages)),
+            }))));
+        };
+        let _world = World::new();
+        listed(&names);
+        let mut manifest = original.clone();
+        assert!(crate::starters::without_paths(&libs, &mut manifest));
+        for id in names {
+            let line = &manifest["dependencies"][id];
+            assert!(line.get("path").is_none(), "{line}");
+            assert_eq!(line["pin"]["version"], released(id).0, "{line}");
+        }
+        listed(&names[..2]);
+        let mut manifest = original.clone();
+        assert!(!crate::starters::without_paths(&libs, &mut manifest));
+        assert_eq!(manifest, original);
+        TESTED.set(None);
+    }
+
     /// `--web` and `--issues` copy a reviewed project with its folders: it
     /// keeps that form, in `lib add` and in `lib update`.
     #[test]
