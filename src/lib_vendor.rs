@@ -7,7 +7,7 @@ use super::change::{Change, exact, folder, slug, untouched};
 use super::install::{conflict, declared, manifest};
 use super::*;
 use crate::package_file;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(crate) fn vendor(root: &Path, names: &[String]) -> Result<Value> {
     let mut change = Change::begin(root)?;
@@ -184,22 +184,20 @@ impl Selection {
     }
 }
 
-/// The lines of .gitattributes that no copy needs once `gone` moved out.
+/// The lines of .gitattributes that nothing needs once `gone` moved out. The
+/// one of `libraries/` also covers packages from git and your own, so it stays
+/// while that folder is there.
 fn unneeded(app: &Package, gone: &[String]) -> Vec<String> {
-    let copies = app.dependencies.iter();
-    let copies = copies.filter(|(id, dep)| in_project(id, dep));
-    let (moved, left): (Vec<_>, Vec<_>) = copies.partition(|(id, _)| gone.contains(id));
-    // A web starter has its copies beside kscript.json, each with its line.
-    let folders = |of: Vec<(&String, &Dependency)>| {
-        let folders = of.into_iter().filter_map(|(_, dep)| dep.path.clone());
-        let folders = folders.map(|at| match at.starts_with("libraries/") {
-            true => "libraries/** -text".to_owned(),
-            false => format!("{at}/** -text"),
-        });
-        folders.collect::<BTreeSet<_>>()
-    };
-    let left = folders(left);
-    folders(moved).difference(&left).cloned().collect()
+    let moved = gone
+        .iter()
+        .filter_map(|id| app.dependencies[id].path.as_deref());
+    let lines = moved.filter_map(|at| match at.starts_with("libraries/") {
+        true => super::change::missing(&app.root.join("libraries"))
+            .then(|| "libraries/** -text".to_owned()),
+        // A web starter has its copies beside kscript.json, each with its line.
+        false => Some(format!("{at}/** -text")),
+    });
+    lines.collect()
 }
 
 /// What a library of the store is checked against. A computer that never ran

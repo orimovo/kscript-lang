@@ -55,6 +55,27 @@ struct Ready {
     was: Option<Value>,
 }
 
+/// Writes a file of the person's own beside it and puts it in its place, so
+/// that a stop or a full disk leaves the old one.
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let beside = path.with_file_name(format!(".kscript-attributes-{}", std::process::id()));
+    let mut file = fs::File::create_new(&beside)?;
+    let done = file
+        .write_all(text.as_bytes())
+        .and_then(|()| match fs::metadata(path) {
+            Ok(old) => file.set_permissions(old.permissions()),
+            Err(_) => Ok(()),
+        })
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let done = done.and_then(|()| fs::rename(&beside, path));
+    if done.is_err() {
+        let _ = fs::remove_file(beside);
+    }
+    done
+}
+
 /// Refuses anything at `path` but a real folder or nothing.
 fn no_link(path: &Path) -> Result<()> {
     match missing(path) || regular(path)?.is_dir() {
@@ -313,7 +334,7 @@ impl Change {
         if text == old {
             return Ok(());
         }
-        fs::write(&path, text).map_err(|_| unfit())
+        replace_file(&path, &text).map_err(|_| unfit())
     }
 
     /// Takes back the lines of `keep_line_ends` for folders that are gone, and
@@ -333,7 +354,7 @@ impl Change {
         }
         let _ = match text.is_empty() {
             true => fs::remove_file(&path),
-            false => fs::write(&path, text),
+            false => replace_file(&path, &text),
         };
     }
 

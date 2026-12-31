@@ -1056,6 +1056,21 @@ mod vendoring {
     }
 
     #[test]
+    fn the_line_of_libraries_stays_while_something_else_is_in_that_folder() {
+        let world = World::new();
+        world.keep(&files("made"));
+        world.write("libraries/acme-x/src/index.kscript", "export fn x() {}\n");
+        let app = world.0.join("app");
+        vendor(&app, &[]).unwrap();
+        serve(Some(package(&files("made"))));
+        undo(&app, &[], false).unwrap();
+        assert_eq!(
+            fs::read_to_string(world.app(".gitattributes")).unwrap(),
+            "libraries/** -text\n"
+        );
+    }
+
+    #[test]
     fn an_undo_that_was_stopped_is_taken_back_or_finished() {
         use crate::modules::commands::STOP;
         for at in [1, 2] {
