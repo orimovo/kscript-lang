@@ -90,13 +90,22 @@ def from_build(setup, services):
     return install
 
 
+def script(root):
+    """The command that installs this checkout's release with the script that the
+    install page names. A script gives a release candidate only when asked, with
+    the catalogue that the candidate was tested with."""
+    candidate = "-" in dist.VERSION
+    if WINDOWS:
+        return [shutil.which("powershell"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "-File", str(ROOT / "install.ps1"), "-Root", str(root), "-NoModifyPath",
+                *(["-Rc"] if candidate else [])]
+    return ["/bin/sh", str(ROOT / "install.sh"), "--root", str(root), "--no-modify-path",
+            *(["--rc"] if candidate else [])]
+
+
 def published(computer):
     """The script that the install page names, into a folder of its own."""
-    if WINDOWS:
-        computer.run(shutil.which("powershell"), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                     ROOT / "install.ps1", "-Root", computer.root, "-NoModifyPath")
-    else:
-        computer.run("/bin/sh", ROOT / "install.sh", "--root", computer.root, "--no-modify-path")
+    computer.run(*script(computer.root))
 
 
 def manifest(project):
