@@ -97,7 +97,10 @@ def environments(computer, files):
     computer lacks. Reading them loads libraries, before anything else does."""
     with zipfile.ZipFile(files / "libraries" / catalogue.BUNDLE) as bundle:
         bundle.extractall(files / "libraries")
-    computer.kscript("make", "app", "server", "--fullstack", "--docker", "--deploy", "server", "--database", "sqlite")
+    made = computer.result("make", "app", "server", "--fullstack", "--docker", "--deploy", "server",
+                           "--database", "sqlite")
+    hold(any("cannot be tried in the local container" in note for note in made["notes"]),
+         "make app --docker says where sign-in can be tried", json.dumps(made["notes"])[:4000])
     project = computer.home / "server"
     (project / "hello.kscript").write_text("echo 1\n", encoding="utf-8", newline="\n")
     addressed(computer, project)

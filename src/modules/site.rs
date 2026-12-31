@@ -120,7 +120,7 @@ pub(crate) fn refusal(after: &str) -> Value {
         "Sign-in needs the address of the site: without http.origin every page of this program fails",
     );
     e["help"] = json!(format!(
-        "Add \"origin\": \"https://shop.example\", with your address, under \"http\" in kscript.json. Then run kscript lib get, {after}. An address of this computer, such as http://127.0.0.1, cannot be one: to try the site here, run kscript serve --service local"
+        "Add \"origin\": \"https://shop.example\", with your address, under \"http\" in kscript.json. Then run kscript lib get, {after}. Sign-in cannot be tried in a container on this computer, because a built program takes only an https address: try sign-in with kscript serve --service local, and the image with a real address"
     ));
     e
 }
@@ -147,6 +147,18 @@ mod tests {
                 let expected = mode == Mode::Run && matches!(name, "dev" | "local");
                 assert_eq!(local(), expected, "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn the_refusal_names_the_way_to_try_sign_in_and_the_image() {
+        let e = refusal("then kscript lock");
+        let help = e["help"].as_str().unwrap();
+        for way in [
+            "sign-in with kscript serve --service local",
+            "the image with a real address",
+        ] {
+            assert!(help.contains(way), "{help}");
         }
     }
 

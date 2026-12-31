@@ -644,6 +644,12 @@ pub(super) fn plan(
                 .to_owned()
         });
     }
+    if target == "docker" && facts.accounts {
+        plan.notes.push(
+            "Sign-in cannot be tried in the local container, because a built program takes only an https address. Try it with kscript serve --service local, and the image with a real address"
+                .to_owned(),
+        );
+    }
     if facts.health.is_none() {
         plan.notes
             .push("Add a route /health and check(\"/health\") to see that it runs".to_owned());
