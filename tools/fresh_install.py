@@ -103,7 +103,7 @@ def environments(computer, files):
         nothing_held(computer, project)
         seen = downloading(computer, files, project, *words)
         said = seen["output"][-3000:]
-        hold(any(name.endswith(".kspkg") for name in seen["https"]) and "KS_LIBRARY_MISSING" not in said
+        hold("package.kspkg" in seen["https"] and "KS_LIBRARY_MISSING" not in said
              and "KS_CATALOG" not in said and seen["http"] == [],
              f"with nothing held, kscript {' '.join(words[:2])} downloads its libraries", json.dumps(seen)[-4000:])
     nothing_held(computer, project)
