@@ -75,6 +75,7 @@ impl World {
         test_trust::TRUST.set(Some((key, self.0.join("home"))));
         // A release that has the lists and withdrew nothing.
         crate::listed::TESTED.set(Some(Box::leak(Box::new(crate::listed::Published {
+            tag: "catalog/1.1".into(),
             lists: crate::listed::Lists::default(),
             by_version: false,
             withdrawals: true,
@@ -613,6 +614,7 @@ fn publish(rights: Value, withdrawn: Value) {
     let withdrawn = json!({"schemaVersion":1,"withdrawn":withdrawn});
     let lists = Lists::read(Some(&text(&rights)), Some(&text(&withdrawn))).unwrap();
     TESTED.set(Some(Box::leak(Box::new(Published {
+        tag: "catalog/1.1".into(),
         lists,
         by_version: true,
         withdrawals: true,
@@ -745,6 +747,7 @@ fn lib_list_names_a_newer_version_the_listed_rights_and_a_withdrawal() {
         let lists = Lists::read(Some(rights.to_string().as_bytes()), None).unwrap();
         let packages = br#"{"packages":{"kscript/sql":{"1.0.0":{},"1.1.0":{}}}}"#;
         TESTED.set(Some(Box::leak(Box::new(Published {
+            tag: "catalog/1.1".into(),
             lists,
             by_version: true,
             withdrawals: true,
@@ -770,6 +773,7 @@ fn a_line_without_a_path_wants_the_list_of_withdrawn_versions() {
     for published in [None, Some(false)] {
         TESTED.set(published.map(|withdrawals| -> &'static Published {
             Box::leak(Box::new(Published {
+                tag: "catalog/1.1".into(),
                 lists: Lists::default(),
                 by_version: false,
                 withdrawals,
@@ -863,6 +867,7 @@ fn the_signed_list_vouches_for_a_package_that_another_key_signed() {
     let entry = json!({"digest":digest(&files("made")),"size":size(&files("made")),"file":hash});
     let list = json!({"packages":{"kscript/probe":{"1.0.0":entry}}});
     TESTED.set(Some(Box::leak(Box::new(Published {
+        tag: "catalog/1.1".into(),
         lists: Lists::default(),
         by_version: false,
         withdrawals: true,
@@ -1082,6 +1087,7 @@ mod vendoring {
         let listed = json!({"packages":{"kscript/probe":{"1.0.0":
             {"digest":digest(&made),"size":size(&made),"file":"x"}}}});
         crate::listed::TESTED.set(Some(Box::leak(Box::new(crate::listed::Published {
+            tag: "catalog/1.1".into(),
             lists: crate::listed::Lists::default(),
             by_version: false,
             withdrawals: true,
@@ -1175,6 +1181,7 @@ fn without_a_list_nothing_is_downloaded_first() {
     let world = World::new();
     serve(Some(package(&files("made"))));
     crate::listed::TESTED.set(Some(Box::leak(Box::new(crate::listed::Published {
+        tag: "catalog/1.1".into(),
         lists: crate::listed::Lists::default(),
         by_version: false,
         withdrawals: false,
@@ -1206,4 +1213,341 @@ fn lib_get_locked_refuses_a_withdrawn_version() {
     publish(json!({}), gone(&files("made")));
     let failed = fetch_libraries(&world.0.join("app"), &[], true).unwrap_err();
     assert_eq!(failed["code"], "KS_LIBRARY_WITHDRAWN", "{failed}");
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+mod updating {
+    use super::*;
+    use crate::listed::{Lists, Packages, Published, TESTED};
+    use crate::modules::commands::{update_in, vendor};
+
+    /// The files of one version of a library of the test.
+    fn made(name: &str, version: &str, more: &str) -> Texts {
+        let manifest = format!(
+            r#"{{"schemaVersion":1,"name":"{name}","kind":"library","version":"{version}",{more}"exports":{{".":"src/index.kscript"}}}}"#
+        );
+        [
+            ("kscript.json", manifest),
+            (
+                "src/index.kscript",
+                match version {
+                    // A version that the program of the test cannot use.
+                    "1.5.0" => "export fn other(): string => \"\"\n".to_owned(),
+                    _ => format!("export fn made(): string => \"{version}\"\n"),
+                },
+            ),
+        ]
+        .map(|(path, text)| (path.to_owned(), text))
+        .into()
+    }
+
+    fn signed(name: &str, version: &str, files: &Texts) -> Vec<u8> {
+        let body = encode(name, version, files);
+        let hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&body));
+        let claim = Claim {
+            pin: Pin {
+                name,
+                version,
+                digest: &digest(files),
+                size: size(files),
+            },
+            bytes: &hash,
+        };
+        let signature = key().sign(claim.signed_text().as_bytes());
+        format!("kscript-package-v1 {}\n{body}", hex(&signature.to_bytes())).into_bytes()
+    }
+
+    /// What the publisher has: each version in the signed list, and its file
+    /// on the network.
+    fn published(versions: &[(&str, &str, &str)], withdrawn: &[(&str, &str)]) {
+        let mut packages = json!({"packages": {}});
+        let mut served = vec![];
+        let mut gone = vec![];
+        for (name, version, more) in versions {
+            let files = made(name, version, more);
+            packages["packages"][*name][*version] =
+                json!({"digest": digest(&files), "size": size(&files), "file": "x"});
+            if withdrawn.contains(&(*name, *version)) {
+                gone.push(json!({"name": name, "version": version,
+                    "digest": digest(&files), "reason": "It leaks."}));
+            }
+            let at = ADDRESS.replace(
+                "kscript-probe/1.0.0",
+                &format!("{}/{version}", name.replace('/', "-")),
+            );
+            served.push((at, signed(name, version, &files)));
+        }
+        let list = json!({"schemaVersion": 1, "withdrawn": gone}).to_string();
+        TESTED.set(Some(Box::leak(Box::new(Published {
+            tag: "catalog/7.1".into(),
+            lists: Lists::read(None, Some(list.as_bytes())).unwrap(),
+            by_version: false,
+            withdrawals: true,
+            packages: Packages::new(Box::new(move || packages)),
+        }))));
+        SERVED.set(served);
+        ASKED.set(0);
+        test_trust::GET.set(Some(&network));
+    }
+
+    const OLD: (&str, &str, &str) = ("kscript/probe", "1.0.0", "");
+    const NEW: (&str, &str, &str) = ("kscript/probe", "1.1.0", "");
+
+    /// A project with `kscript/probe` 1.0.0 downloaded, and the store's copy.
+    fn old() -> World {
+        let world = World::new();
+        published(&[OLD], &[]);
+        world.pin(&made("kscript/probe", "1.0.0", ""));
+        world.load().unwrap();
+        world
+    }
+
+    fn manifest(world: &World) -> Value {
+        serde_json::from_str(&fs::read_to_string(world.app("kscript.json")).unwrap()).unwrap()
+    }
+
+    fn update(world: &World, names: &[&str], dry: bool) -> Result<Value> {
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        update_in(&world.0.join("app"), &names, dry, false)
+    }
+
+    #[test]
+    fn a_line_without_a_path_moves_to_the_newest_version_of_the_list() {
+        let world = old();
+        published(&[OLD, NEW], &[]);
+        let before = manifest(&world);
+        let dry = update(&world, &[], true).unwrap();
+        assert_eq!(dry["updated"][0]["to"], "1.1.0", "{dry}");
+        assert_eq!(manifest(&world), before);
+
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(
+            reply["updated"],
+            json!([{"package":"kscript/probe","from":"1.0.0","to":"1.1.0"}]),
+            "{reply}"
+        );
+        assert_eq!(reply["catalogue"], "catalog/7.1");
+        let files = made("kscript/probe", "1.1.0", "");
+        assert_eq!(
+            manifest(&world)["dependencies"]["kscript/probe"],
+            json!({"pin":{"version":"1.1.0","digest":digest(&files),"size":size(&files)}})
+        );
+        assert!(world.load().unwrap().contains("1.1.0"));
+        // Nothing of the form with a folder appears.
+        assert!(!world.app("libraries").exists());
+        assert!(!world.app(".gitattributes").exists());
+        let again = update(&world, &[], false).unwrap();
+        assert_eq!(again["kept"][0]["reason"], "current", "{again}");
+    }
+
+    #[test]
+    fn both_forms_of_a_mixed_project_move_and_keep_their_form() {
+        let world = World::new();
+        let other = ("kscript/other", "1.0.0", "");
+        published(&[OLD, other], &[]);
+        let line = |name: &str| {
+            let files = made(name, "1.0.0", "");
+            json!({"pin":{"version":"1.0.0","digest":digest(&files),"size":size(&files)}})
+        };
+        let both = json!({"schemaVersion":1,"dependencies":{
+            "kscript/other":line("kscript/other"),"kscript/probe":line("kscript/probe")}});
+        world.write("kscript.json", &both.to_string());
+        let app = world.0.join("app");
+        vendor(&app, &["kscript/other".into()]).unwrap();
+
+        published(&[OLD, NEW, other, ("kscript/other", "2.0.0", "")], &[]);
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["updated"].as_array().unwrap().len(), 2, "{reply}");
+        let lines = &manifest(&world)["dependencies"];
+        assert_eq!(lines["kscript/other"]["path"], "libraries/kscript-other");
+        assert_eq!(lines["kscript/other"]["pin"]["version"], "2.0.0");
+        assert!(lines["kscript/other"]["pin"]["sourceSha256"].is_string());
+        assert!(lines["kscript/probe"].get("path").is_none());
+        assert_eq!(lines["kscript/probe"]["pin"]["version"], "1.1.0");
+        let entry = world.app("libraries/kscript-other/src/index.kscript");
+        assert!(fs::read_to_string(entry).unwrap().contains("2.0.0"));
+    }
+
+    #[test]
+    fn without_network_what_the_store_has_moves_and_the_rest_stays() {
+        let world = old();
+        published(&[OLD, NEW], &[]);
+        test_trust::OFFLINE.set(true);
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["kept"][0]["reason"], "download", "{reply}");
+        assert_eq!(
+            manifest(&world)["dependencies"]["kscript/probe"]["pin"]["version"],
+            "1.0.0"
+        );
+        assert_eq!(ASKED.get(), 0);
+        let named = update(&world, &["kscript/probe"], false).unwrap_err();
+        assert_eq!(named["code"], "KS_PACKAGE_CONFLICT", "{named}");
+
+        let files = made("kscript/probe", "1.1.0", "");
+        let store = Store::at(None, &world.0.join("home")).unwrap();
+        let entry = Entry {
+            name: "kscript/probe",
+            version: "1.1.0",
+            digest: &digest(&files),
+        };
+        store
+            .put(entry, &signed("kscript/probe", "1.1.0", &files))
+            .unwrap();
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["updated"][0]["to"], "1.1.0", "{reply}");
+        assert_eq!(ASKED.get(), 0);
+        test_trust::OFFLINE.set(false);
+    }
+
+    #[test]
+    fn a_withdrawn_version_is_left_and_one_for_a_newer_kscript_is_not_taken() {
+        let world = old();
+        let later = ("kscript/probe", "2.0.0", r#""kscript":">=999.0.0","#);
+        published(&[OLD, NEW, later], &[("kscript/probe", "1.0.0")]);
+        let reply = update(&world, &[], false).unwrap();
+        // The newest is not for this KScript, so nothing moves and says why.
+        assert_eq!(reply["kept"][0]["reason"], "kscript", "{reply}");
+        published(&[OLD, NEW], &[("kscript/probe", "1.0.0")]);
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["updated"][0]["to"], "1.1.0", "{reply}");
+        // A withdrawn version is never what a line moves to.
+        published(
+            &[OLD, NEW, ("kscript/probe", "1.2.0", "")],
+            &[("kscript/probe", "1.2.0")],
+        );
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["kept"][0]["reason"], "current", "{reply}");
+    }
+
+    #[test]
+    fn a_program_that_would_not_compile_keeps_the_project_as_it_was() {
+        let world = old();
+        published(&[OLD, ("kscript/probe", "1.5.0", "")], &[]);
+        let before = manifest(&world);
+        let error = update(&world, &[], false).unwrap_err();
+        assert_eq!(manifest(&world), before, "{error}");
+        assert!(world.load().unwrap().contains("1.0.0"));
+    }
+
+    #[test]
+    fn a_stopped_update_of_a_mixed_project_is_all_or_nothing() {
+        use crate::modules::commands::STOP;
+        let other = ("kscript/other", "1.0.0", "");
+        for at in [1, 2] {
+            let world = World::new();
+            published(&[OLD, other], &[]);
+            let line = |name: &str| {
+                let files = made(name, "1.0.0", "");
+                json!({"pin":{"version":"1.0.0","digest":digest(&files),"size":size(&files)}})
+            };
+            let both = json!({"schemaVersion":1,"dependencies":{
+                "kscript/other":line("kscript/other"),"kscript/probe":line("kscript/probe")}});
+            world.write("kscript.json", &both.to_string());
+            let app = world.0.join("app");
+            vendor(&app, &["kscript/other".into()]).unwrap();
+            let before = manifest(&world);
+
+            published(&[OLD, NEW, other, ("kscript/other", "2.0.0", "")], &[]);
+            STOP.set(at);
+            update(&world, &[], false).unwrap_err();
+            STOP.set(0);
+            assert_eq!(manifest(&world) == before, at == 1, "{at}");
+
+            let reply = update(&world, &[], false).unwrap();
+            assert!(!world.app("libraries/.change").exists(), "{at}");
+            let lines = &manifest(&world)["dependencies"];
+            assert_eq!(lines["kscript/other"]["pin"]["version"], "2.0.0", "{reply}");
+            assert_eq!(lines["kscript/probe"]["pin"]["version"], "1.1.0", "{reply}");
+            let entry = world.app("libraries/kscript-other/src/index.kscript");
+            assert!(fs::read_to_string(entry).unwrap().contains("2.0.0"));
+            world.load().unwrap();
+        }
+    }
+
+    /// A project that keeps the library in `libraries/`, at 1.0.0.
+    fn kept(name: &str) -> World {
+        let world = World::new();
+        published(&[(name, "1.0.0", "")], &[]);
+        let files = made(name, "1.0.0", "");
+        let line = json!({"pin":{"version":"1.0.0","digest":digest(&files),"size":size(&files)}});
+        let project = json!({"schemaVersion":1,"dependencies":{name:line}});
+        world.write("kscript.json", &project.to_string());
+        world.write("main.kscript", "echo \"made\"\n");
+        vendor(&world.0.join("app"), &[]).unwrap();
+        world
+    }
+
+    #[test]
+    fn a_withdrawn_version_of_the_installed_release_is_not_taken() {
+        let libraries = crate::catalogue::Catalogue::load().unwrap();
+        let (manifest_text, source) = libraries.package("kscript/json").unwrap();
+        let info: Value = serde_json::from_str(manifest_text).unwrap();
+        let version = info["version"].as_str().unwrap();
+        let mut files: Texts = [
+            ("kscript.json".to_owned(), manifest_text.to_owned()),
+            ("src/index.kscript".to_owned(), source.to_owned()),
+        ]
+        .into();
+        for part in info["parts"].as_array().into_iter().flatten() {
+            let part = part.as_str().unwrap();
+            let text = libraries.file(&format!("kscript-json/{part}")).unwrap();
+            files.insert(part.to_owned(), text.to_owned());
+        }
+        let world = kept("kscript/json");
+        // Below the installed one, and the newest that may be taken.
+        published(
+            &[("kscript/json", "1.0.0", ""), ("kscript/json", "1.0.1", "")],
+            &[],
+        );
+        let mut held = TESTED.get().unwrap().packages.clone();
+        held["packages"]["kscript/json"][version] = json!({"digest": digest(&files), "size": 1});
+        let list = json!({"schemaVersion": 1, "withdrawn": [{"name": "kscript/json",
+            "version": version, "digest": digest(&files), "reason": "It leaks."}]});
+        TESTED.set(Some(Box::leak(Box::new(Published {
+            tag: "catalog/7.1".into(),
+            lists: Lists::read(None, Some(list.to_string().as_bytes())).unwrap(),
+            by_version: false,
+            withdrawals: true,
+            packages: Packages::new(Box::new(move || held)),
+        }))));
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["updated"][0]["to"], "1.0.1", "{reply}");
+    }
+
+    #[test]
+    fn a_new_shared_library_of_a_listed_version_comes_from_the_list() {
+        let needs = r#""dependencies":{"kscript/other":{"shared":true}},"#;
+        let world = kept("kscript/probe");
+        published(
+            &[
+                OLD,
+                ("kscript/probe", "1.1.0", needs),
+                ("kscript/other", "1.0.0", ""),
+            ],
+            &[],
+        );
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["added"][0]["package"], "kscript/other", "{reply}");
+        let line = &manifest(&world)["dependencies"]["kscript/other"];
+        assert_eq!(line["path"], "libraries/kscript-other", "{line}");
+    }
+
+    #[test]
+    fn other_bytes_than_the_list_has_are_an_error_and_not_a_lost_download() {
+        let world = old();
+        published(&[OLD, NEW], &[]);
+        let at = ADDRESS.replace("1.0.0", "1.1.0");
+        let other = signed(
+            "kscript/probe",
+            "1.1.0",
+            &made("kscript/probe", "9.9.9", ""),
+        );
+        SERVED.set(vec![(at, other)]);
+        let error = update(&world, &[], false).unwrap_err();
+        assert_ne!(error["code"], "KS_PACKAGE_CONFLICT", "{error}");
+        assert_eq!(
+            manifest(&world)["dependencies"]["kscript/probe"]["pin"]["version"],
+            "1.0.0"
+        );
+    }
 }

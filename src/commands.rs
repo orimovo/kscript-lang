@@ -42,6 +42,9 @@ mod change;
 mod global;
 #[path = "install.rs"]
 mod install;
+#[cfg(feature = "host")]
+#[path = "lib_newest.rs"]
+mod newest_libraries;
 #[path = "lib_update.rs"]
 mod update;
 #[cfg(feature = "host")]
@@ -60,6 +63,8 @@ pub(super) fn as_pinned(place: &Path, pin: &Value) -> bool {
 pub(crate) use global::update_global;
 pub(crate) use install::{remove, why};
 pub(crate) use update::update;
+#[cfg(test)]
+pub(crate) use update::update_in;
 
 #[cfg(feature = "host")]
 #[path = "auth_starter.rs"]

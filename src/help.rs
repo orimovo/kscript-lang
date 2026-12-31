@@ -235,7 +235,7 @@ Examples
         "lib" => {
             r#"kscript lib list [--global]
   kscript lib add PACKAGE[@VERSION] [--allow RIGHT,...] [--global]
-  kscript lib update [PACKAGE...] [--dry-run] [--anyway]
+  kscript lib update [PACKAGE...] [--dry-run] [--anyway] [--offline]
   kscript lib update [PACKAGE...] --global [--dry-run]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
@@ -259,10 +259,12 @@ Examples
   add       Add a package from the installed catalogue or a local directory,
             with the packages it needs. Lists the rights they need and gives
             none but those after --allow: service, listen, write, edit
-  update    Move libraries up to the versions of this KScript release. Changes
-            nothing when the main program would not compile, except with
-            --anyway. Needs no network and gives no rights. With --global it
-            moves your user-wide tools and leaves the project alone
+  update    Move libraries up to the newest signed list, which it fetches. With
+            --offline or no network, to the newest list this computer has.
+            Each line keeps its form. Changes nothing when the main program
+            would not compile, except with --anyway. Gives no rights. With
+            --global it moves your user-wide tools to the versions of this
+            KScript release and leaves the project alone
   remove    Take packages out of the project with their permissions
   why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest. Downloads every

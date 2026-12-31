@@ -123,7 +123,7 @@ The developer profile of a released `kscript` then takes the newest signed libra
 | Offline or refused | One line says why, the libraries stay as they are, and the status is 1 |
 | `kscript-services` | Where one is installed, the newest release's is added to `registry/` after the lists, checked against the signed index, and run from a private copy. `bin/` is not changed. A start takes that of the highest release that fits this `kscript` and has it, so a fetch of the lists alone steps nothing back. The newest two releases are kept, and the one whose program runs, about 15 MB each with it |
 
-Projects and their locks are not touched: `kscript lib update` moves a project. ⚠️ The libraries are those of the newest release, which may not have been tested with this exact `kscript`, only with its range.
+Projects and their locks are not touched: `kscript lib update` moves a project, and fetches the newest signed lists itself. ⚠️ The libraries are those of the newest release, which may not have been tested with this exact `kscript`, only with its range.
 
 "In use" is what `kscript version use` chose, else the installed release. A move up ends that choice and says so. Nothing newer keeps it. A project's pin or `KSCRIPT_USE` stays, and `update` says that the folder still runs that release. A project's files never decide what `update` does.
 
