@@ -46,6 +46,17 @@ fn copied(
     })
 }
 
+/// What the installed catalogue has of a library, unless the publisher
+/// withdrew it.
+fn installed_release(libraries: &Catalogue, id: &str) -> Option<Release> {
+    let release = Release::read(libraries, id).ok()?;
+    #[cfg(feature = "host")]
+    if super::newest_libraries::withdrawn(&release).unwrap_or(true) {
+        return None;
+    }
+    Some(release)
+}
+
 /// Whether `version` is after the one the project has, if it has one.
 pub(super) fn newer(version: &str, had: Option<&str>) -> bool {
     let read = |text: &str| Version::parse(text).ok();
@@ -350,7 +361,9 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
             newer(&offer.version, had).then(|| (id.clone(), offer))
         });
         let moving: Vec<_> = moving.collect();
-        super::newest_libraries::gather(&app.root, &moving);
+        if super::newest_libraries::fits() {
+            super::newest_libraries::gather(&app.root, &moving)?;
+        }
     }
     for (id, dep) in &app.dependencies {
         if !wanted(id) {
@@ -368,11 +381,12 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
                 Some(offer) => match release(&app.root, id, &offer) {
                     Ok(new) if new.compiler().is_ok() => {
                         updated.push(json!({"package": id, "from": had, "to": offer.version}));
-                        queue.push_back((new, Some(offer)));
+                        queue.push_back((new, Some(offer), true));
                         continue;
                     }
                     Ok(_) => "kscript",
-                    Err(_) => "download",
+                    Err(e) if super::newest_libraries::missed(&e) => "download",
+                    Err(e) => return Err(e),
                 },
             };
             if reason != "current" && !names.is_empty() {
@@ -400,23 +414,39 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
             _ => root.join(folder(id)),
         };
         #[cfg_attr(not(feature = "host"), allow(unused_mut))]
-        let mut release = Release::read(&libraries, id).ok();
+        let mut release = installed_release(&libraries, id);
         let pin = pins.get(id.as_str());
         let had = pin.and_then(|pin| pin["version"].as_str());
         // Why the newest version of the list cannot be taken, if it cannot.
         #[cfg_attr(not(feature = "host"), allow(unused_mut))]
         let mut held = None;
+        // The list has no newer version than the project's folder holds.
+        #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+        let mut current = false;
+        #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+        let mut listed = false;
         #[cfg(feature = "host")]
         if ours {
             use super::newest_libraries as list;
+            let latest = list::offered(id);
+            current = !missing(&place)
+                && latest
+                    .as_ref()
+                    .is_some_and(|offer| had == Some(offer.version.as_str()));
             let beyond = |offer: &list::Offer| {
                 let installed = release.as_ref().map(Release::version);
-                newer(&offer.version, had) && newer(&offer.version, installed)
+                !current
+                    && newer(&offer.version, installed)
+                    && !had.is_some_and(|had| newer(had, Some(&offer.version)))
             };
-            if let Some(offer) = list::offered(id).filter(beyond) {
+            if let Some(offer) = latest.filter(beyond) {
                 match list::fits().then(|| list::release(&app.root, id, &offer)) {
-                    Some(Ok(new)) if new.compiler().is_ok() => release = Some(new),
-                    Some(Err(_)) => held = Some("download"),
+                    Some(Ok(new)) if new.compiler().is_ok() => {
+                        release = Some(new);
+                        listed = true;
+                    }
+                    Some(Err(e)) if list::missed(&e) => held = Some("download"),
+                    Some(Err(e)) => return Err(e),
                     _ => held = Some("kscript"),
                 }
             }
@@ -425,6 +455,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
             _ if !ours => "elsewhere",
             (None, _) if !missing(&place) => "changed",
             (Some(pin), _) if !missing(&place) && !exact(&place, pin) => "changed",
+            _ if current && !release.as_ref().is_some_and(|r| newer(r.version(), had)) => "current",
             (_, None) => held.unwrap_or("absent"),
             (_, Some(release)) if newer(release.version(), had) => "",
             // The same bytes come back for a folder that is gone.
@@ -460,7 +491,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
         } else {
             added.push(json!({"package": id, "version": release.version()}));
         }
-        queue.push_back((release, None));
+        queue.push_back((release, None, listed));
     }
     if !edited.is_empty() {
         return Err(changed(&edited));
@@ -473,8 +504,8 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
         if !wanted(id) {
             continue;
         }
-        let release = match Release::read(&libraries, id) {
-            Ok(release) if newer(release.version(), had) => release,
+        let release = match installed_release(&libraries, id) {
+            Some(release) if newer(release.version(), had) => release,
             _ => {
                 kept.push(outcome(id, had, "current"));
                 continue;
@@ -498,7 +529,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
     let mut beside: Vec<(String, String)> = vec![];
     // A library comes with the version of the list when the line of what
     // brought it has no path: its own line has that form too.
-    while let Some((release, offer)) = queue.pop_front() {
+    while let Some((release, offer, listed)) = queue.pop_front() {
         for id in shares(&release.info) {
             beside.push((release.id.clone(), id.clone()));
             if data["dependencies"].get(id).is_some()
@@ -507,27 +538,52 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
             {
                 continue;
             }
+            // Where what brought it came from, and else the other place.
+            let installed = || installed_release(&libraries, id);
             #[cfg(feature = "host")]
-            if offer.is_some() {
-                use super::newest_libraries::{offered, release};
-                let offer = offered(id).ok_or_else(|| refused(id, "absent"))?;
-                let new = release(&app.root, id, &offer).map_err(|_| refused(id, "download"))?;
-                new.compiler()?;
-                added.push(json!({"package": id, "version": new.version()}));
-                let mut line = new.declaration();
+            let (new, from) = {
+                use super::newest_libraries as list;
+                let newest = |offer: list::Offer| match list::release(&app.root, id, &offer) {
+                    Ok(new) => Ok((new, Some(offer))),
+                    Err(e) if list::missed(&e) => Err(refused(id, "download")),
+                    Err(e) => Err(e),
+                };
+                match (listed, offer.is_some(), installed()) {
+                    (false, _, Some(new)) => (new, None),
+                    (_, stored, held) => match (list::offered(id), held) {
+                        (Some(offer), _) => newest(offer)?,
+                        (None, Some(new)) if !stored => (new, None),
+                        _ => return Err(refused(id, "absent")),
+                    },
+                }
+            };
+            #[cfg(not(feature = "host"))]
+            let (new, from): (Release, Option<()>) =
+                (installed().ok_or_else(|| refused(id, "absent"))?, None);
+            new.compiler()?;
+            added.push(json!({"package": id, "version": new.version()}));
+            let mut line = new.declaration();
+            // A line has the form of the one of what brought it.
+            #[cfg(feature = "host")]
+            let stored_line = from.as_ref().filter(|_| offer.is_some());
+            #[cfg(feature = "host")]
+            if let Some(from) = stored_line {
                 line.as_object_mut()
                     .ok_or_else(manifest_error)?
                     .remove("path");
-                line["pin"] = offer.pin();
-                data["dependencies"][id] = line;
-                queue.push_back((new, Some(offer)));
-                continue;
+                line["pin"] = from.pin();
             }
-            let new = Release::read(&libraries, id).map_err(|_| refused(id, "absent"))?;
-            new.compiler()?;
-            added.push(json!({"package": id, "version": new.version()}));
-            data["dependencies"][id] = new.declaration();
-            queue.push_back((new, None));
+            data["dependencies"][id] = line;
+            #[cfg(feature = "host")]
+            {
+                let listed = from.is_some();
+                queue.push_back((new, from.filter(|_| offer.is_some()), listed));
+            }
+            #[cfg(not(feature = "host"))]
+            {
+                let _ = (from, listed);
+                queue.push_back((new, None, false));
+            }
         }
         let had = app.dependencies.get(&release.id);
         // A line without a path has no folder: kscript.json alone moves.
@@ -540,7 +596,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
             continue;
         }
         #[cfg(not(feature = "host"))]
-        let _ = offer;
+        let _ = (offer, listed);
         let has = had.and_then(|dep| command_names(&root.join(dep.path.as_ref()?)));
         let has = has.unwrap_or_default();
         let new = release.commands()?.into_iter();
@@ -588,8 +644,8 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
             let behind = |other: &String| {
                 let pin = pins.get(other.as_str());
                 let had = pin.and_then(|pin| pin["version"].as_str());
-                let release = Release::read(&libraries, other);
-                !ids.contains(other) && release.is_ok_and(|r| newer(r.version(), had))
+                let release = installed_release(&libraries, other);
+                !ids.contains(other) && release.is_some_and(|r| newer(r.version(), had))
             };
             let needed = beside.iter().filter(|(user, _)| user == id);
             let needed = needed.map(|(_, other)| other).filter(|other| behind(other));

@@ -1463,4 +1463,91 @@ mod updating {
             world.load().unwrap();
         }
     }
+
+    /// A project that keeps the library in `libraries/`, at 1.0.0.
+    fn kept(name: &str) -> World {
+        let world = World::new();
+        published(&[(name, "1.0.0", "")], &[]);
+        let files = made(name, "1.0.0", "");
+        let line = json!({"pin":{"version":"1.0.0","digest":digest(&files),"size":size(&files)}});
+        let project = json!({"schemaVersion":1,"dependencies":{name:line}});
+        world.write("kscript.json", &project.to_string());
+        world.write("main.kscript", "echo \"made\"\n");
+        vendor(&world.0.join("app"), &[]).unwrap();
+        world
+    }
+
+    #[test]
+    fn a_withdrawn_version_of_the_installed_release_is_not_taken() {
+        let libraries = crate::catalogue::Catalogue::load().unwrap();
+        let (manifest_text, source) = libraries.package("kscript/json").unwrap();
+        let info: Value = serde_json::from_str(manifest_text).unwrap();
+        let version = info["version"].as_str().unwrap();
+        let mut files: Texts = [
+            ("kscript.json".to_owned(), manifest_text.to_owned()),
+            ("src/index.kscript".to_owned(), source.to_owned()),
+        ]
+        .into();
+        for part in info["parts"].as_array().into_iter().flatten() {
+            let part = part.as_str().unwrap();
+            let text = libraries.file(&format!("kscript-json/{part}")).unwrap();
+            files.insert(part.to_owned(), text.to_owned());
+        }
+        let world = kept("kscript/json");
+        // Below the installed one, and the newest that may be taken.
+        published(
+            &[("kscript/json", "1.0.0", ""), ("kscript/json", "1.0.1", "")],
+            &[],
+        );
+        let mut held = TESTED.get().unwrap().packages.clone();
+        held["packages"]["kscript/json"][version] = json!({"digest": digest(&files), "size": 1});
+        let list = json!({"schemaVersion": 1, "withdrawn": [{"name": "kscript/json",
+            "version": version, "digest": digest(&files), "reason": "It leaks."}]});
+        TESTED.set(Some(Box::leak(Box::new(Published {
+            tag: "catalog/7.1".into(),
+            lists: Lists::read(None, Some(list.to_string().as_bytes())).unwrap(),
+            by_version: false,
+            withdrawals: true,
+            packages: Packages::new(Box::new(move || held)),
+        }))));
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["updated"][0]["to"], "1.0.1", "{reply}");
+    }
+
+    #[test]
+    fn a_new_shared_library_of_a_listed_version_comes_from_the_list() {
+        let needs = r#""dependencies":{"kscript/other":{"shared":true}},"#;
+        let world = kept("kscript/probe");
+        published(
+            &[
+                OLD,
+                ("kscript/probe", "1.1.0", needs),
+                ("kscript/other", "1.0.0", ""),
+            ],
+            &[],
+        );
+        let reply = update(&world, &[], false).unwrap();
+        assert_eq!(reply["added"][0]["package"], "kscript/other", "{reply}");
+        let line = &manifest(&world)["dependencies"]["kscript/other"];
+        assert_eq!(line["path"], "libraries/kscript-other", "{line}");
+    }
+
+    #[test]
+    fn other_bytes_than_the_list_has_are_an_error_and_not_a_lost_download() {
+        let world = old();
+        published(&[OLD, NEW], &[]);
+        let at = ADDRESS.replace("1.0.0", "1.1.0");
+        let other = signed(
+            "kscript/probe",
+            "1.1.0",
+            &made("kscript/probe", "9.9.9", ""),
+        );
+        SERVED.set(vec![(at, other)]);
+        let error = update(&world, &[], false).unwrap_err();
+        assert_ne!(error["code"], "KS_PACKAGE_CONFLICT", "{error}");
+        assert_eq!(
+            manifest(&world)["dependencies"]["kscript/probe"]["pin"]["version"],
+            "1.0.0"
+        );
+    }
 }

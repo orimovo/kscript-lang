@@ -396,6 +396,8 @@ $ kscript lib update
 
 | Rule | Detail |
 | --- | --- |
+| What it writes apart from the project | The store and `.kscript/libraries`, which also `--dry-run` and a refused update may fill |
+| Withdrawn versions | Never taken, from the list or from the installed release |
 | Where the versions come from | ⚠️ The newest signed list, which the command fetches with the checks of `kscript update`: signature, never older than the one this computer took, and the minimum. `kscript update` is for the tool, `lib update` for the project: it fetches no services and no editor extension |
 | No network, or `--offline` | The newest list this computer has taken is used, and one line names it. A version that only the network has stays where it is, with `reason` `download` |
 | A version that needs a newer KScript | Stays, `reason` `kscript`. Run `kscript update`, then update again |

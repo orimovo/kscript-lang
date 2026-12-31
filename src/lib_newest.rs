@@ -37,6 +37,13 @@ pub(super) fn refresh() -> Result<Option<String>> {
     let Some(published) = crate::listed::published()? else {
         return Ok(None);
     };
+    // Without it every library would read as one that nobody publishes.
+    if published.packages["packages"].is_null() {
+        return Err(crate::diagnostic(
+            "KS_CATALOG",
+            "The list of library versions on this computer cannot be read: run kscript update",
+        ));
+    }
     if !fetched {
         eprintln!(
             "kscript: using the library lists of {}, the newest on this computer",
@@ -84,17 +91,46 @@ pub(super) fn fits() -> bool {
 }
 
 /// Brings every package of `wanted` into the store at once, so that one line
-/// says it. After a failure nothing more is asked of the network.
-pub(super) fn gather(root: &Path, wanted: &[(String, Offer)]) {
+/// says it. After one that cannot be had, nothing more is asked of the network.
+/// Anything else that stops it is an error of its own.
+pub(super) fn gather(root: &Path, wanted: &[(String, Offer)]) -> Result<()> {
     let lines: Vec<_> = wanted
         .iter()
         .map(|(id, offer)| (id.as_str(), offer.stored(id)))
         .collect();
     let lines: Vec<_> = lines.iter().map(|(id, stored)| (*id, stored)).collect();
-    if !lines.is_empty() && library_copy::open(root, &lines).is_err() {
-        #[cfg(feature = "ide")]
-        library_copy::allow(false);
+    if lines.is_empty() {
+        return Ok(());
     }
+    match library_copy::open(root, &lines) {
+        Err(e) if missed(&e) => {
+            #[cfg(feature = "ide")]
+            library_copy::allow(false);
+            Ok(())
+        }
+        opened => opened.map(drop),
+    }
+}
+
+/// Whether the package is one that could not be had, and nothing worse.
+pub(super) fn missed(e: &Value) -> bool {
+    e["code"] == "KS_LIBRARY_MISSING"
+}
+
+/// Whether the publisher withdrew what the installed catalogue has.
+pub(super) fn withdrawn(release: &Release) -> Result<bool> {
+    let Some(published) = crate::listed::published()? else {
+        return Ok(false);
+    };
+    let files = release.files()?.into_iter();
+    let files = files.map(|(path, text)| (path.to_owned(), text.to_owned()));
+    let digest = crate::package_file::digest(&files.collect());
+    let loaded = crate::listed::Loaded {
+        name: &release.id,
+        version: release.version(),
+        digest: &digest,
+    };
+    Ok(published.lists.refusal(loaded).is_some())
 }
 
 /// The package of an offer, checked as a load checks it.
