@@ -7,3 +7,5 @@ A command that may download now fetches the signed lists first when the computer
 Check: `python3 -B tests/signed_catalogue.py ListsOnFirstUse`.
 
 Not checked: an image of `server.recipe`, which takes a released `kscript`, so it can be tried only after a release.
+
+For the release notes: on the release candidate, build the image of `server.recipe` for a `make app` project. Only the download of the released `kscript` is new in that step.
