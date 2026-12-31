@@ -727,9 +727,19 @@ fn an_address_that_was_not_checked_is_said_to_be() {
     let told = plan();
     let note = told["notes"][0].as_str().unwrap();
     assert!(note.contains("was not checked for live"), "{told}");
-    data["environments"]["live"]["origin"] = json!("https://shop.example");
-    let locked = relock(&data);
-    let said = String::from_utf8_lossy(&locked.stderr).into_owned();
-    assert!(!said.contains("was not checked"), "{said}");
-    assert!(plan()["notes"].is_null());
+    // Either place of the address ends the note.
+    let without = data.clone();
+    for place in ["/environments/live", "/http"] {
+        data = without.clone();
+        let (table, name) = place.rsplit_once('/').unwrap();
+        let found = match table.is_empty() {
+            true => &mut data[name],
+            false => &mut data["environments"][name],
+        };
+        found["origin"] = json!("https://shop.example");
+        let locked = relock(&data);
+        let said = String::from_utf8_lossy(&locked.stderr).into_owned();
+        assert!(!said.contains("was not checked"), "{place}: {said}");
+        assert!(plan()["notes"].is_null(), "{place}");
+    }
 }

@@ -235,8 +235,9 @@ fn address(
     target: &registry::Target,
 ) -> Result<Address> {
     let manifest = app.manifest.as_deref();
+    // The loader has moved `http.origin` into the policy.
     let named = manifest.is_some_and(|m| {
-        !m["http"]["origin"].is_null() || !m["environments"][selector]["origin"].is_null()
+        !m["httpPolicy"]["origin"].is_null() || !m["environments"][selector]["origin"].is_null()
     });
     let unchecked = |why: String| match named || !app.dependencies.contains_key("kscript/auth") {
         true => Address::Fine,
