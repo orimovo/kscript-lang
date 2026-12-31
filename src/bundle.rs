@@ -27,10 +27,15 @@ pub(super) fn declared(root: &Path) -> Result<Vec<(String, Value)>> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let mut found = vec![];
     for (id, dep) in &app.dependencies {
-        let Some(path) = &dep.path else { continue };
-        // A folder that is not there, or cannot be read, holds no bundle.
-        let folder = resolve_path(&app, &app.root, path, true);
-        let text = folder.and_then(|folder| read(&folder.join(MANIFEST), &mut 65536));
+        // A line without a path, or a folder that is not there or cannot be
+        // read, which holds no bundle.
+        let text = match &dep.path {
+            Some(path) => resolve_path(&app, &app.root, path, true)
+                .and_then(|folder| read(&folder.join(MANIFEST), &mut 65536)),
+            None => app
+                .line_manifest(id)
+                .and_then(|line| line.ok_or_else(manifest_error)),
+        };
         let Ok(text) = text else {
             continue;
         };

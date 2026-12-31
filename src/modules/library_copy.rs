@@ -399,7 +399,16 @@ fn ask_lists() -> bool {
 /// folder is checked against them too.
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(super) fn fetch_lacking() {
-    if downloader().is_some() && crate::listed::lacking() {
+    // Every import asks, and reading the lists means checking them: a command
+    // that has found them does not look again. Tests change them as they run.
+    static THERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::Relaxed;
+    if downloader().is_none() || THERE.load(Relaxed) {
+        return;
+    }
+    if !crate::listed::lacking() {
+        THERE.store(cfg!(not(test)), Relaxed);
+    } else {
         eprintln!("kscript: fetching the library lists, which this computer does not have");
         refresh_lists();
     }

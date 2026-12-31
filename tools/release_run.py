@@ -140,9 +140,11 @@ def git(computer, *arguments, cwd):
 def clean_computer(first, work, install):
     print("\n== A: a new project without libraries in git, then a clean computer", flush=True)
     project = new_project(first, "app")
-    reply = first.result("lib", "vendor", "--undo", cwd=project)
-    hold(sorted(reply["downloaded"]) == sorted(LIBRARIES),
-         "lib vendor --undo takes both libraries out: the publisher has exactly their files")
+    # An earlier release writes the folders, a later one the lines alone.
+    if any("path" in line for line in lines(project).values()):
+        reply = first.result("lib", "vendor", "--undo", cwd=project)
+        hold(sorted(reply["downloaded"]) == sorted(LIBRARIES),
+             "lib vendor --undo takes both libraries out: the publisher has exactly their files")
     hold(all("path" not in line and "digest" in line["pin"] for line in lines(project).values())
          and not digests(project / "libraries"), "kscript.json pins them without a path, and libraries/ holds no file")
     shutil.rmtree(first.root / "store")
@@ -176,6 +178,7 @@ def clean_computer(first, work, install):
 def paths(computer):
     print("\n== B: a project with paths, and lib vendor there and back", flush=True)
     project = new_project(computer, "paths")
+    computer.kscript("lib", "vendor", cwd=project)
     ran(computer, project)
     before = contents(project)
     files = digests(project / "libraries")

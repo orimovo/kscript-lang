@@ -45,6 +45,13 @@ mod install;
 #[cfg(feature = "host")]
 #[path = "lib_newest.rs"]
 mod newest_libraries;
+/// The pin of a line without `path` for a library of a new project, or none
+/// where this computer's lists name no versions.
+#[cfg(feature = "host")]
+pub(crate) fn stored_pin(id: &str, version: &str) -> Option<Value> {
+    newest_libraries::of(id, version).map(|offer| offer.pin())
+}
+
 #[path = "lib_update.rs"]
 mod update;
 #[cfg(feature = "host")]
@@ -62,9 +69,19 @@ pub(super) fn as_pinned(place: &Path, pin: &Value) -> bool {
 }
 pub(crate) use global::update_global;
 pub(crate) use install::{remove, why};
+#[cfg(test)]
+pub(crate) use install::{remove_in, why_in};
 pub(crate) use update::update;
 #[cfg(test)]
 pub(crate) use update::update_in;
+
+/// `lib add` of a `kscript/` library in the project at `root`.
+#[cfg(test)]
+pub(crate) fn add_in(root: &Path, id: &str) -> Result<Value> {
+    let catalogue = Catalogue::load()?;
+    let release = install::Release::read(&catalogue, id)?;
+    install::install(root, release, Some(&catalogue), &[])
+}
 
 #[cfg(feature = "host")]
 #[path = "auth_starter.rs"]
