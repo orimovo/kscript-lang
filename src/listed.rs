@@ -176,6 +176,22 @@ pub(crate) fn no_list() -> Value {
     e
 }
 
+/// Whether this computer has no list of withdrawn versions, so that a command
+/// that may download has to fetch the lists before `published` reads them. A
+/// damaged list is not a missing one: it stops the command.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn lacking() -> bool {
+    #[cfg(test)]
+    if let Some(tested) = TESTED.get() {
+        return !tested.withdrawals;
+    }
+    match accepted() {
+        Ok(Some(published)) => !published.withdrawals,
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
 /// The lists that count, read once. None without a publisher's key or release.
 pub(crate) fn published() -> Result<Option<&'static Published>> {
     static LISTS: std::sync::OnceLock<Result<Option<Published>>> = std::sync::OnceLock::new();

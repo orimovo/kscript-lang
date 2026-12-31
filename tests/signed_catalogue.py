@@ -132,5 +132,156 @@ class SignedCatalogue(unittest.TestCase):
         self.refused(KSCRIPT_CATALOG=str(other / CATALOG))
 
 
+class ListsOnFirstUse(unittest.TestCase):
+    """A computer with the binary and a clone, as a CI runner or an image is: the
+    command that downloads a library fetches the signed lists first."""
+
+    @classmethod
+    def setUpClass(cls):
+        SignedCatalogue.setUpClass.__func__(cls)
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(dir=self.root))
+        self.served = self.folder / "served"
+        libraries = self.served / "libraries"
+        libraries.mkdir(parents=True)
+        files = {"kscript.json": '{"schemaVersion":1,"name":"kscript/probe","kind":"library","version":"1.0.0",'
+                                 '"exports":{".":"src/index.kscript"}}',
+                 "src/index.kscript": 'export fn made(): string => "made"\n'}
+        lines = "".join(f"{sha256(t.encode()).hexdigest()}  {len(t.encode())}  {p}\n" for p, t in sorted(files.items()))
+        digest, size = "k1:" + sha256(lines.encode()).hexdigest(), sum(len(t.encode()) for t in files.values())
+        body = json.dumps({"files": files, "format": 1, "name": "kscript/probe", "version": "1.0.0"},
+                          separators=(",", ":"), sort_keys=True).encode()
+        claim = self.folder / "claim"
+        claim.write_text(f"kscript-package-v1\nkscript/probe\n1.0.0\n{digest}\n{size}\n{sha256(body).hexdigest()}\n")
+        signature = self.signature(claim).hex()
+        (libraries / "package.kspkg").write_bytes(f"kscript-package-v1 {signature}\n".encode() + body)
+        entry = {"digest": digest, "size": size, "file": sha256(body).hexdigest()}
+        self.lists = {
+            "kscript-packages-v1.json": {"schemaVersion": 1, "kscript": ">=0.1.0",
+                                         "packages": {"kscript/probe": {"1.0.0": entry}}},
+            "kscript-withdrawn-v1.json": {"schemaVersion": 1, "withdrawn": []},
+        }
+        self.publish()
+        self.project = self.folder / "project"
+        self.project.mkdir()
+        line = {"pin": {"version": "1.0.0", "digest": digest, "size": size}}
+        (self.project / "kscript.json").write_text(
+            json.dumps({"schemaVersion": 1, "dependencies": {"kscript/probe": line}}))
+        (self.project / "main.kscript").write_text('import "kscript/probe" as _p\necho _p.made()\n')
+        shutil.copy(self.cli, self.folder / "kscript")
+
+    def signature(self, file):
+        return self.publisher.openssl("pkeyutl", "-sign", "-inkey", self.publisher.key, "-rawin", "-in", file)
+
+    def publish(self, publisher=None):
+        libraries = self.served / "libraries"
+        for name, data in self.lists.items():
+            (libraries / name).write_text(json.dumps(data))
+        index = json.dumps(dict(
+            schemaVersion=1, registry=REGISTRY, channel="prerelease", tag="catalog/9000.1",
+            sha256={name: sha256((libraries / name).read_bytes()).hexdigest() for name in self.lists}),
+            separators=(",", ":"))
+        signed = self.folder / "index"
+        signed.write_text(index)
+        key = (publisher or self.publisher).key
+        signature = self.publisher.openssl("pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", signed)
+        (libraries / "kscript-newest-v1").write_bytes(f"{signature.hex()}\n{index}".encode())
+
+    def run_cli(self, *args):
+        """In an empty store each time, against the stand-in releases."""
+        home = self.folder / "home"
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(self.project / ".kscript", ignore_errors=True)
+        home.mkdir()
+        plan = {"command": [str(self.folder / "kscript"), *args], "folder": str(self.served / "libraries"), "cwd": str(self.project),
+                "downgrade": False, "redirect": False, "env": {"HOME": str(home), "KSCRIPT_HOME": str(home / "kscript")}}
+        done = subprocess.run([sys.executable, "-B", ROOT / "tests/support/releases.py", json.dumps(plan)],
+                              check=True, capture_output=True, timeout=90,
+                              env={k: v for k, v in os.environ.items() if not k.startswith("KSCRIPT_")})
+        return json.loads(done.stdout)
+
+    def test_a_command_that_downloads_fetches_the_lists_it_lacks(self):
+        for command in (["run", "main.kscript"], ["check", "main.kscript"], ["lock", "main.kscript"]):
+            seen = self.run_cli(*command)
+            self.assertEqual(seen["code"], 0, seen)
+            self.assertIn("kscript-newest-v1", seen["https"], seen)
+            self.assertIn("fetching the library lists", seen["output"])
+        seen = self.run_cli("build", "main.kscript", "--out", "program", "--locked")
+        self.assertEqual(seen["code"], 0, seen)
+        self.assertIn("package.kspkg", seen["https"])
+
+    def mixed(self, withdrawn=False):
+        """Adds a library that the project keeps in a folder, imported first."""
+        manifest = ('{"schemaVersion":1,"name":"kscript/first","kind":"library","version":"1.0.0",'
+                    '"exports":{".":"src/index.kscript"}}')
+        source = 'export fn first(): string => "first"\n'
+        folder = self.project / "libraries/kscript-first"
+        (folder / "src").mkdir(parents=True)
+        (folder / "kscript.json").write_text(manifest, newline="\n")
+        (folder / "src/index.kscript").write_text(source, newline="\n")
+        data = json.loads((self.project / "kscript.json").read_text())
+        data["dependencies"]["kscript/first"] = {"path": "libraries/kscript-first", "pin": {
+            "version": "1.0.0", "sourceSha256": sha256(source.encode()).hexdigest(),
+            "manifestSha256": sha256(manifest.encode()).hexdigest()}}
+        (self.project / "kscript.json").write_text(json.dumps(data))
+        (self.project / "main.kscript").write_text(
+            'import "kscript/first" as _f\nimport "kscript/probe" as _p\necho _f.first() + _p.made()\n')
+        if withdrawn:
+            files = {"kscript.json": manifest, "src/index.kscript": source}
+            lines = "".join(f"{sha256(t.encode()).hexdigest()}  {len(t.encode())}  {p}\n"
+                            for p, t in sorted(files.items()))
+            self.lists["kscript-withdrawn-v1.json"]["withdrawn"] = [{
+                "name": "kscript/first", "version": "1.0.0",
+                "digest": "k1:" + sha256(lines.encode()).hexdigest(), "reason": "It leaks."}]
+            self.publish()
+
+    def test_the_first_run_of_a_mixed_project_has_the_lists_for_both(self):
+        self.mixed()
+        for command in (["check", "main.kscript"], ["run", "main.kscript"]):
+            seen = self.run_cli(*command)
+            self.assertEqual(seen["code"], 0, seen)
+
+    def test_a_withdrawn_library_in_a_folder_is_refused_on_the_first_run(self):
+        self.mixed(withdrawn=True)
+        for command in (["check", "main.kscript"], ["run", "main.kscript"]):
+            seen = self.run_cli(*command)
+            self.assertNotEqual(seen["code"], 0, seen)
+            self.assertIn("KS_LIBRARY_WITHDRAWN", seen["output"], seen)
+
+    def test_lists_that_cannot_be_had_are_asked_for_once(self):
+        (self.served / "libraries/kscript-newest-v1").unlink()
+        for name in ("a", "b", "c"):
+            (self.project / f"{name}.test.kscript").write_text(
+                f'import "kscript/probe" as _p\nfn test{name.upper()}() {{\n    assert(_p.made() == "made")\n}}\n')
+        for command in (["test"], ["test", "--parallel"], ["lib", "get"]):
+            seen = self.run_cli(*command)
+            self.assertNotEqual(seen["code"], 0, seen)
+            self.assertEqual(seen["https"].count("kscript-newest-v1"), 1, (command, seen))
+
+    def test_a_program_that_loads_no_library_asks_nothing(self):
+        (self.project / "plain.kscript").write_text("echo 1\n")
+        (self.project / "plain.test.kscript").write_text('fn testOne() {\n    assert(1 == 1)\n}\n')
+        for command in (["run", "plain.kscript"], ["check", "plain.kscript"], ["test", "plain.test.kscript"],
+                        ["test", "plain.test.kscript", "--parallel"]):
+            seen = self.run_cli(*command)
+            self.assertEqual(seen["code"], 0, (command, seen))
+            self.assertEqual((seen["https"], seen["http"]), ([], []), (command, seen))
+
+    def test_offline_asks_nothing_and_names_lib_get(self):
+        seen = self.run_cli("check", "main.kscript", "--offline")
+        self.assertNotEqual(seen["code"], 0, seen)
+        self.assertEqual((seen["https"], seen["http"]), ([], []), seen)
+        self.assertIn("kscript lib get", seen["output"])
+
+    def test_a_list_that_fails_its_check_stops_the_command(self):
+        self.publish(self.stranger)
+        for command in (["run", "main.kscript"], ["check", "main.kscript"]):
+            seen = self.run_cli(*command)
+            self.assertNotEqual(seen["code"], 0, seen)
+            self.assertIn("KS_CATALOG", seen["output"])
+            self.assertNotIn("package.kspkg", seen["https"], seen)
+
+
 if __name__ == "__main__":
     unittest.main()

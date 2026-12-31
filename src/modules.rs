@@ -2768,6 +2768,29 @@ pub(crate) fn allow_download(fetch: bool) {
     library_copy::allow(fetch);
 }
 
+/// Fetches the lists where the program at `path` needs them, before programs
+/// that each would ask for themselves are started.
+#[cfg(all(feature = "host", feature = "ide", feature = "testing"))]
+pub(crate) fn fetch_lists(path: &Path) {
+    let Ok((app, _)) = application(path) else {
+        return;
+    };
+    // Only a load says whether the program uses such a library, and asks then.
+    if may_fetch()
+        && app.dependencies.values().any(|dep| dep.stored.is_some())
+        && crate::listed::lacking()
+    {
+        let _ = load(path, true);
+    }
+}
+
+/// Whether this command may still use the network for libraries, which a
+/// program that it starts is told.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn may_fetch() -> bool {
+    library_copy::may_fetch()
+}
+
 /// `lib get`: every library of a line without `path`, of the tests too and
 /// whether a program loads it or not, then the check of the whole selection.
 /// The newest signed lists come first, where the network gives them.
@@ -3116,6 +3139,19 @@ impl<'a> Graph<'a> {
             )
         };
         let dep = package.dependencies.get(spec).ok_or_else(unavailable)?;
+        // Before the first `kscript/` library of a project that has one without
+        // a path: the lists are read once, and each such library is checked
+        // against them.
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if spec.starts_with("kscript/")
+            && self
+                .app
+                .dependencies
+                .values()
+                .any(|line| line.stored.is_some())
+        {
+            library_copy::fetch_lacking();
+        }
         if self.omitted(spec, dep) {
             return Err(error(
                 "KS_IMPORT",

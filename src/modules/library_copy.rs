@@ -364,8 +364,22 @@ impl Line<'_> {
 const ALL_DOWNLOADS: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Asks for the newest signed lists, where this command may use the network.
+/// A computer that still has none afterwards is not asked again by this
+/// command, nor by a program that it starts for a test.
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(super) fn refresh_lists() -> bool {
+    let fetched = ask_lists();
+    if !fetched && downloader().is_some() && crate::listed::lacking() {
+        allow(false);
+        // A test's network answers whatever `allow` says.
+        #[cfg(test)]
+        test_trust::OFFLINE.set(true);
+    }
+    fetched
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+fn ask_lists() -> bool {
     let Some(get) = downloader() else {
         return false;
     };
@@ -379,11 +393,35 @@ pub(super) fn refresh_lists() -> bool {
     false
 }
 
+/// A computer that has no lists gets them as part of what is missing, where the
+/// command may download. It never looks for newer ones. This comes before any
+/// library of the project is loaded: the lists are read once, and one in a
+/// folder is checked against them too.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(super) fn fetch_lacking() {
+    if downloader().is_some() && crate::listed::lacking() {
+        eprintln!("kscript: fetching the library lists, which this computer does not have");
+        refresh_lists();
+    }
+}
+
+/// Whether this command may still use the network for libraries.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(super) fn may_fetch() -> bool {
+    FETCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Every file of every library of a line without `path`, by the place that it
 /// has in the project. What is not on the computer is downloaded, where the
 /// command may. One error names all that are not there.
 pub(super) fn open(root: &Path, lines: &[(&str, &Stored)]) -> Result<BTreeMap<PathBuf, String>> {
     let trust = trust()?;
+    // A computer that never fetched the lists gets them as part of what is
+    // missing, where the command may download. It never looks for newer ones.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if !lines.is_empty() {
+        fetch_lacking();
+    }
     // Said before anything is downloaded: without it none of them would load.
     if !lines.is_empty() && !crate::listed::published()?.is_some_and(|p| p.withdrawals) {
         return Err(crate::listed::no_list());
