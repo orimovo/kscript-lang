@@ -3,7 +3,8 @@
 The one argument is JSON: `command`, `folder` with the files to serve, `env` and
 `downgrade`. The command gets this program as its proxy, on loopback, and a
 certificate made for this run, so nothing leaves the machine. A file of
-kscript-libraries is taken from `folder`/libraries when that is there, and
+kscript-libraries is taken from `folder`/libraries when that is there, the
+package.kspkg of a library from NAME-VERSION.kspkg if that is there, and
 `timeout` gives a command more than a minute. With `redirect` false nothing is
 redirected, for a command that takes no other host than GitHub's. Otherwise
 every file is
@@ -64,6 +65,11 @@ def serve(stream):
         asked[kind].append(name)
         of = folder / "libraries" if "/kscript-libraries/" in target else folder
         of = of if of.is_dir() else folder
+        # One package of many has the name that the bundle has for it.
+        _, pkg, rest = target.partition("/kscript-libraries/releases/download/pkg/")
+        if pkg and name == "package.kspkg":
+            whose = "-".join(rest.split("/")[:2]) + ".kspkg"
+            name = whose if (of / whose).is_file() else name
         if first and plan.get("redirect", True):
             scheme = "http" if plan["downgrade"] else "https"
             # The whole path, which says whose release the file is of.

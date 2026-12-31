@@ -2,11 +2,15 @@
 //! environment but what it cannot work without.
 use std::process::Command;
 
+/// The one curl that is used where the system is not Windows.
+#[cfg(unix)]
+pub(crate) const UNIX: &str = "/usr/bin/curl";
+
 /// None on a Windows that does not say where it is.
 pub(crate) fn system() -> Option<Command> {
     #[cfg(unix)]
     {
-        let mut curl = Command::new("/usr/bin/curl");
+        let mut curl = Command::new(UNIX);
         curl.env_clear();
         Some(curl)
     }

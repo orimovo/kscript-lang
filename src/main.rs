@@ -1559,6 +1559,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         let at = args.len() - 3;
         args[at..].rotate_left(1);
     }
+    // Said before anything reads the project: reading its environments loads
+    // libraries. `--offline` forbids the network for this command, wherever it
+    // stands before the words of a script.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    modules::allow_download(downloads(&args));
     // What a test starts with its own words is never a command of production.
     #[cfg(all(feature = "host", feature = "ide"))]
     if test_child() && modules::environment::heads_for_production(&args)? {
@@ -1695,19 +1700,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         Some("serve") => docs_beside(&mut args)?,
         _ => None,
     };
-    // `--offline` forbids the network for this command, wherever it stands
-    // before the words of a script.
     #[cfg(all(feature = "host", feature = "ide"))]
     {
-        let mut offline = false;
         let mut words = false;
         args.retain(|arg| {
             words |= arg == "--";
-            let taken = !words && arg == "--offline";
-            offline |= taken;
-            !taken
+            words || arg != "--offline"
         });
-        modules::allow_download(!offline && downloads(&args));
     }
     // Each command looks for `--locked` at the end, and it counts wherever it stands.
     if let Some("run" | "serve" | "build" | "deploy") = args.first().map(String::as_str)
@@ -2362,7 +2361,16 @@ fn misfit(problem: words::Problem) -> Value {
 /// assistant, or only shows it, does not.
 #[cfg(all(feature = "host", feature = "ide"))]
 fn downloads(args: &[String]) -> bool {
-    let first = args.first().map_or("", String::as_str);
+    let mut options = args.iter().take_while(|arg| *arg != "--");
+    if options.any(|arg| arg == "--offline") {
+        return false;
+    }
+    // No word, a script or `--env` first is a run.
+    let first = match args.first().map(String::as_str) {
+        None | Some("--env") => "run",
+        Some(script) if script.ends_with(".kscript") && !script.starts_with('-') => "run",
+        Some(word) => word,
+    };
     let may = [
         "run", "serve", "check", "build", "test", "deploy", "lock", "tree", "env", "worker",
         "schedule",
