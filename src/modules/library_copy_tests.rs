@@ -1288,7 +1288,7 @@ fn lib_get_locked_refuses_a_withdrawn_version() {
 mod updating {
     use super::*;
     use crate::listed::{Lists, Packages, Published, TESTED};
-    use crate::modules::commands::{update_in, vendor};
+    use crate::modules::commands::{add_in, remove_in, update_in, vendor};
 
     /// The files of one version of a library of the test.
     fn made(name: &str, version: &str, more: &str) -> Texts {
@@ -1618,5 +1618,98 @@ mod updating {
             manifest(&world)["dependencies"]["kscript/probe"]["pin"]["version"],
             "1.0.0"
         );
+    }
+
+    /// The files of a library of the installed catalogue, as its package has them.
+    fn released(id: &str) -> (String, Texts) {
+        let libraries = crate::catalogue::Catalogue::load().unwrap();
+        let (manifest_text, source) = libraries.package(id).unwrap();
+        let info: Value = serde_json::from_str(manifest_text).unwrap();
+        let mut files: Texts = [
+            ("kscript.json".to_owned(), manifest_text.to_owned()),
+            ("src/index.kscript".to_owned(), source.to_owned()),
+        ]
+        .into();
+        for part in info["parts"].as_array().into_iter().flatten() {
+            let part = part.as_str().unwrap();
+            let file = format!("{}/{part}", id.replace('/', "-"));
+            files.insert(part.to_owned(), libraries.file(&file).unwrap().to_owned());
+        }
+        (info["version"].as_str().unwrap().to_owned(), files)
+    }
+
+    /// The signed lists name the installed catalogue's version of `id`.
+    fn lists_of(id: &str) -> (String, Texts) {
+        let (version, files) = released(id);
+        let mut packages = json!({"packages": {}});
+        packages["packages"][id][&version] =
+            json!({"digest": digest(&files), "size": size(&files), "file": "x"});
+        TESTED.set(Some(Box::leak(Box::new(Published {
+            tag: "catalog/7.1".into(),
+            lists: Lists::default(),
+            by_version: false,
+            withdrawals: true,
+            packages: Packages::new(Box::new(move || packages)),
+        }))));
+        (version, files)
+    }
+
+    #[test]
+    fn lib_add_writes_the_form_of_the_project_from_the_store() {
+        let world = World::new();
+        let (version, files) = lists_of("kscript/json");
+        let app = world.0.join("app");
+        world.write("kscript.json", r#"{"schemaVersion":1}"#);
+        world.write("main.kscript", "echo 1\n");
+        test_trust::OFFLINE.set(true);
+        // The store lacks it, and lib add downloads nothing.
+        let error = add_in(&app, "kscript/json").unwrap_err();
+        assert_eq!(error["code"], "KS_LIBRARY_MISSING", "{error}");
+        let help = error["help"].as_str().unwrap();
+        assert!(
+            help.contains("kscript update") && help.contains("kscript lib get"),
+            "{help}"
+        );
+        assert_eq!(
+            fs::read_to_string(world.app("kscript.json")).unwrap(),
+            r#"{"schemaVersion":1}"#
+        );
+
+        let store = Store::at(None, &world.0.join("home")).unwrap();
+        let entry = Entry {
+            name: "kscript/json",
+            version: &version,
+            digest: &digest(&files),
+        };
+        store
+            .put(entry, &signed("kscript/json", &version, &files))
+            .unwrap();
+        add_in(&app, "kscript/json").unwrap();
+        assert_eq!(
+            manifest(&world)["dependencies"]["kscript/json"],
+            json!({"pin":{"version":version,"digest":digest(&files),"size":size(&files)}})
+        );
+        assert!(!world.app("libraries").exists());
+        // Named again, it is there already.
+        let again = add_in(&app, "kscript/json").unwrap();
+        assert_eq!(again["installed"][0]["status"], "present", "{again}");
+        remove_in(&app, &["kscript/json".to_owned()]).unwrap();
+        assert_eq!(manifest(&world)["dependencies"], json!({}));
+
+        // A project that keeps a library in a folder keeps that form.
+        fs::remove_file(world.app("kscript.libs.lock")).unwrap();
+        world.write(
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{"kscript/probe":{"path":"libraries/kscript-probe"}}}"#,
+        );
+        world.write("libraries/kscript-probe/kscript.json", r#"{"schemaVersion":1,"name":"kscript/probe","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"}}"#);
+        world.write(
+            "libraries/kscript-probe/src/index.kscript",
+            "export fn made(): string => \"\"\n",
+        );
+        add_in(&app, "kscript/json").unwrap();
+        let line = &manifest(&world)["dependencies"]["kscript/json"];
+        assert_eq!(line["path"], "libraries/kscript-json", "{line}");
+        test_trust::OFFLINE.set(false);
     }
 }

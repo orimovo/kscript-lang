@@ -47,6 +47,10 @@ def served(folder, setup, services):
     shutil.copy(services, libraries / catalogue.services_asset())
 
 
+def lines_of(project):
+    return json.loads((project / "kscript.json").read_text(encoding="utf-8"))["dependencies"]
+
+
 def installed(files):
     """What Computer calls: the script that the install page names."""
     def install(computer):
@@ -97,6 +101,14 @@ def main():
         computer.kscript("check", "main.kscript", cwd=project)
         ran(computer, project)
         hold(not (project / "libraries").exists(), "lines without a path need nothing in the project")
+        added = computer.home / "added"
+        added.mkdir()
+        (added / "main.kscript").write_text(PROGRAM, encoding="utf-8", newline="\n")
+        for library in LIBRARIES:
+            computer.kscript("lib", "add", library, cwd=added)
+        hold(all("path" not in line for line in lines_of(added).values()) and not (added / "libraries").exists(),
+             "lib add takes both libraries from the store and writes no folder")
+        ran(computer, added)
     print("\nEvery step held.", flush=True)
 
 

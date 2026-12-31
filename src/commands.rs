@@ -61,10 +61,20 @@ pub(super) fn as_pinned(place: &Path, pin: &Value) -> bool {
     change::exact(place, pin)
 }
 pub(crate) use global::update_global;
+#[cfg(test)]
+pub(crate) use install::remove_in;
 pub(crate) use install::{remove, why};
 pub(crate) use update::update;
 #[cfg(test)]
 pub(crate) use update::update_in;
+
+/// `lib add` of a `kscript/` library in the project at `root`.
+#[cfg(test)]
+pub(crate) fn add_in(root: &Path, id: &str) -> Result<Value> {
+    let catalogue = Catalogue::load()?;
+    let release = install::Release::read(&catalogue, id)?;
+    install::install(root, release, Some(&catalogue), &[])
+}
 
 #[cfg(feature = "host")]
 #[path = "auth_starter.rs"]
