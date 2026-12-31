@@ -8,8 +8,9 @@ against its SHA256SUMS. Its starters are made with the libraries beside it.
 
 With --signed, KSCRIPT was built with the publisher's key, so both it and the
 released kscript read the signed list of rights, as two installations would,
-and a project has to keep its rights. A build without the key reads no list, so
-then neither gets one.
+and a project has to keep its rights. The release also gets its libraries in the
+store, as its installer puts them there. A build without the key reads no list,
+so then neither gets one.
 
 Each starter is checked and tested with the released kscript first. After
 `lib update`, what passed there must pass, and a test that failed there, such
@@ -34,9 +35,10 @@ import tempfile
 import urllib.request
 from zipfile import ZipFile
 
-from catalogue import INDEX, LISTS, RIGHTS, checksums
+from catalogue import BUNDLE, INDEX, LIMITS, LISTS, RIGHTS, checksums
 
 REPOSITORY = "https://github.com/orimovo/kscript-lang"
+LIBRARIES = "https://github.com/orimovo/kscript-libraries"
 CATALOG = "kscript-libraries-v1.json"
 TAG = re.compile(r"refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 # And, of a signed release, each list that its index names.
@@ -131,6 +133,33 @@ def released(folder, signed=False):
     if sha256(data).hexdigest() != sums.get(name):
         raise ValueError(f"{name} of v{version} does not match SHA256SUMS")
     return unpack(data, folder, signed), version
+
+
+def fill_store(kscript, home):
+    """The last step of an installation: the libraries of the release go into the
+    store. The released kscript checks the bundle against its signed index."""
+    index = kscript.with_name(INDEX)
+    # A release from before the store has no bundle.
+    if not index.is_file() or BUNDLE not in json.loads(index.read_bytes()).get("sha256", {}):
+        return False
+    env = {key: value for key, value in os.environ.items() if not key.startswith("KSCRIPT_")}
+    env.update(KSCRIPT_ENV="dev", KSCRIPT_HOME=str(home))
+
+    def run(option, **more):
+        done = subprocess.run([str(kscript), option], env=env, capture_output=True, timeout=120, **more)
+        said = done.stdout.decode()
+        if done.returncode:
+            raise ValueError(f"kscript {option} ended with {done.returncode}: {said[-2000:]}")
+        return said
+
+    tag = run("--verify-libraries").split()[0]
+    if not re.fullmatch(r"catalog/[0-9]+\.[0-9]+", tag):
+        raise ValueError(f"The release names no catalogue: {tag!r}")
+    url = f"{LIBRARIES}/releases/download/{tag.replace('/', '%2F')}/{BUNDLE}"
+    said = run("--fill-store", input=fetch(url, LIMITS[BUNDLE]))
+    if not re.match(r"Put [1-9][0-9]* libraries in the store\s*$", said):
+        raise ValueError(f"The store of the release is not filled: {said!r}")
+    return True
 
 
 def named_lists(index):
@@ -290,6 +319,8 @@ def main(argv=None):
             version = subprocess.check_output([str(old), "--version"], text=True).split()[-1]
         else:
             old, version = released(work / "release", args.signed)
+        if args.signed:
+            fill_store(old, work / "home")
         by_hand = hand_changes(ROOT, version)
         failed = listed = 0
         for name, flags in STARTERS.items():
