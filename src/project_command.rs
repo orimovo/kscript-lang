@@ -44,7 +44,8 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         return Err(tools_registry::conflict(&conflicts));
     }
     let option = spec["option"].as_str().ok_or_else(manifest_error)?;
-    let opts = Options::parse(args, option)?;
+    let new_project = args == ["--lock", super::site::NEW_PROJECT];
+    let opts = Options::parse(if new_project { &args[..1] } else { args }, option)?;
     #[cfg_attr(not(feature = "host"), allow(unused_mut))]
     let mut registry = registry::Registry::discover(&app, &omit, &selected)?;
     if opts.list {
@@ -57,6 +58,10 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         #[cfg(feature = "host")]
         let check = || crate::system::with_plan_deadline(check);
         check()?;
+        #[cfg(feature = "host")]
+        if command == "deploy" && !new_project {
+            crate::system::with_plan_deadline(|| addressed(&app, &registry))?;
+        }
         registry.verify(command, true, false)?;
         return Ok(Some(json!({"command":command,"locked":true})));
     }
@@ -87,7 +92,19 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         result = result["then"].take();
     }
     let first = programs_first(&deploying)?;
+    #[cfg(feature = "host")]
+    let refusal = match command {
+        "deploy" => {
+            let (name, target) = registry.select(Some(selector), option)?;
+            unaddressed(&app, &registry, name, target)?
+        }
+        _ => None,
+    };
     if !opts.executables.is_empty() {
+        #[cfg(feature = "host")]
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
         return execute(&opts.executables, &opts.pass, &result, &opts.steps, &first).map(Some);
     }
     #[cfg(feature = "host")]
@@ -122,6 +139,10 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     if !settings.is_null() {
         result["settings"] = settings;
     }
+    #[cfg(feature = "host")]
+    if let Some(refusal) = refusal {
+        result["blockers"] = json!([refusal]);
+    }
     Ok(Some(result))
 }
 
@@ -135,16 +156,36 @@ fn deployed(
     selector: &str,
     target: &registry::Target,
 ) -> Result<Value> {
-    if target.provider != "kscript/run" {
-        return Ok(Value::Null);
-    }
-    let setup = registry.evaluate(selector, target, false)?;
-    let entry = setup["entry"].as_str().unwrap_or_default();
     // Only the settings library, or a stand-in with its rights, has a block.
     let settings =
         |(name, dep): (&String, &Dependency)| name == "kscript/settings" || dep.grants.settings();
-    if entry.is_empty() || !local_path(entry) || !app.dependencies.iter().any(settings) {
+    if !app.dependencies.iter().any(settings) {
         return Ok(Value::Null);
+    }
+    // An entry that is not in this checkout, such as one of a finished image,
+    // cannot be asked. The plan says so and not nothing.
+    match deployed_program(app, registry, selector, target)? {
+        None => Ok(Value::Null),
+        Some(Ok(graph)) => compiler::settings_plan(&graph),
+        Some(Err(error)) => Ok(json!({"unread": error["code"]})),
+    }
+}
+
+/// The program that a run environment names, loaded as a deployment builds it.
+#[cfg(feature = "host")]
+fn deployed_program(
+    app: &Rc<Package>,
+    registry: &registry::Registry,
+    selector: &str,
+    target: &registry::Target,
+) -> Result<Option<Result<Vec<Module>>>> {
+    if target.provider != "kscript/run" {
+        return Ok(None);
+    }
+    let setup = registry.evaluate(selector, target, false)?;
+    let entry = setup["entry"].as_str().unwrap_or_default();
+    if entry.is_empty() || !local_path(entry) {
+        return Ok(None);
     }
     let set = setup["variables"].as_object().into_iter().flatten();
     // The program is built elsewhere. No file of this machine is part of it.
@@ -162,13 +203,26 @@ fn deployed(
             file: None,
         },
     );
-    // An entry that is not in this checkout, such as one of a finished image,
-    // cannot be asked. The plan says so and not nothing.
     let graph = resolve_path(app, &app.root, entry, false).and_then(|path| load(&path, false));
-    match graph {
-        Ok(graph) => compiler::settings_plan(&graph),
-        Err(error) => Ok(json!({"unread": error["code"]})),
-    }
+    Ok(Some(graph))
+}
+
+/// Why a deployment of this environment would only serve pages that fail. A
+/// program that cannot be read or compiled here says so itself when it builds.
+#[cfg(feature = "host")]
+fn unaddressed(
+    app: &Rc<Package>,
+    registry: &registry::Registry,
+    selector: &str,
+    target: &registry::Target,
+) -> Result<Option<Value>> {
+    let Some(Ok(graph)) = deployed_program(app, registry, selector, target)? else {
+        return Ok(None);
+    };
+    let missing = compiler::compile(&graph)
+        .is_ok_and(|compiled| super::site::missing(&graph, &compiled.program));
+    let after = "then kscript lock, then kscript deploy --lock";
+    Ok(missing.then(|| super::site::refusal(Some(selector), after)))
 }
 
 /// The commands that the libraries of this project run as programs, with their
@@ -400,6 +454,32 @@ fn programs_first(listed: &Value) -> Result<Vec<Vec<String>>> {
         programs.push(words);
     }
     Ok(programs)
+}
+
+/// Stops the lock when every environment that can be deployed would only serve
+/// pages that fail. One that has its address is not held back by another: the
+/// lock is of them all, and each deployment is refused for itself. Only a run
+/// environment names a program, and only one that a plan can be made of is
+/// deployed. They share one time limit.
+#[cfg(feature = "host")]
+fn addressed(app: &Rc<Package>, registry: &registry::Registry) -> Result<()> {
+    let (mut lacking, mut served) = (Vec::new(), false);
+    for (name, target) in &registry.targets {
+        if target.provider == "kscript/run" && registry.evaluate(name, target, true).is_ok() {
+            match unaddressed(app, registry, name, target)? {
+                Some(refusal) => lacking.push(refusal),
+                None => served = true,
+            }
+        }
+    }
+    if !served && !lacking.is_empty() {
+        return Err(lacking.swap_remove(0));
+    }
+    for refusal in lacking {
+        let told = refusal["message"].as_str().unwrap_or_default();
+        crate::runtime::report(format_args!("NOTE {told}. It is not deployed until then"));
+    }
+    Ok(())
 }
 
 #[cfg(not(feature = "host"))]

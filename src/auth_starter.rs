@@ -433,7 +433,7 @@ pub(crate) fn display(result: &Value) {
     }
     if result["origin"] != true {
         println!(
-            "\nBefore the first build, set the address of your site in kscript.json\n  http.origin: \"https://shop.example\"\nAfter a change in kscript.json, run\n  kscript lib get"
+            "\nBefore the first build, set the address of your site in kscript.json\n  http.origin: \"https://shop.example\"\nAfter a change in kscript.json, run\n  kscript lib get\n  kscript lock"
         );
     }
 }
