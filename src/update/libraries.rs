@@ -3,6 +3,7 @@
 use crate::{
     Result,
     catalogue::{self, Catalogue},
+    download,
     json::json,
     newest::{self, Newest, Taken},
     rights::MINIMUM,
@@ -39,14 +40,20 @@ pub(super) fn update() -> Result<Option<Value>> {
         return Ok(None);
     };
     let installed = here.installed.as_deref();
-    newest::fetch(&here.home, installed, Some(here.key), MINIMUM, &newest::get)?;
+    newest::fetch(
+        &here.home,
+        installed,
+        Some(here.key),
+        MINIMUM,
+        &download::get,
+    )?;
     let home = Some(here.home.as_path());
     let Some(accepted) = Newest::accepted(home, installed, Some(here.key), MINIMUM)? else {
         return Ok(None);
     };
     let store = Store::at(env::var_os(store::VARIABLE), &here.home)?;
     let version = env!("CARGO_PKG_VERSION");
-    let taken = newest::take(&accepted, &store, here.key, version, &newest::get)?;
+    let taken = newest::take(&accepted, &store, here.key, version, &download::get)?;
     let mut said = reply(accepted.tag(), taken);
     // The lists are in place already: they never wait for the program.
     let installed_services =
@@ -55,7 +62,7 @@ pub(super) fn update() -> Result<Option<Value>> {
         && accepted.fetched(installed)
         && accepted.tested_with(version)?
     {
-        match accepted.add_program(&crate::local_service::asset(), &newest::get) {
+        match accepted.add_program(&crate::local_service::asset(), &download::get) {
             Ok(added) => said["services"] = json!(added),
             Err(error) => said["error"] = error,
         }
@@ -74,7 +81,7 @@ pub(super) fn offered() -> Result<Option<String>> {
         here.installed.as_deref(),
         here.key,
         MINIMUM,
-        &newest::get,
+        &download::get,
     )
 }
 

@@ -76,7 +76,7 @@ fn downloader() -> Option<&'static Get> {
         return None;
     }
     #[cfg(all(feature = "host", feature = "ide"))]
-    return Some(&crate::newest::get);
+    return Some(&crate::download::get);
     #[cfg(not(all(feature = "host", feature = "ide")))]
     None
 }
