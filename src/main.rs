@@ -50,6 +50,8 @@ mod docs;
 #[cfg(feature = "docs")]
 mod docs_guide;
 mod domain;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod download;
 mod editor;
 mod email;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
