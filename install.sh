@@ -88,7 +88,7 @@ install_kscript() (
     command -v curl >/dev/null 2>&1 ||
         fail "Install curl, or use the standalone $asset from $base"
     download() {
-        curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1"
+        curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1" || return
         [ "$(wc -c < "$temp/$1")" -le "$2" ] || fail "Oversized $1"
     }
     verified() {
@@ -150,8 +150,7 @@ install_kscript() (
         unset KSCRIPT_SETUP_BUNDLE
         bundle=kscript-bundle-v1.zip
         if [ -f "$temp/kscript-registry-v1.json" ] && grep -q "\"$bundle\"" "$temp/kscript-registry-v1.json"; then
-            if curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 300 --max-filesize 33554432 \
-                -o "$temp/$bundle" "$base/$bundle" && [ "$(wc -c < "$temp/$bundle")" -le 33554432 ]; then
+            if download "$bundle" 33554432; then
                 export KSCRIPT_SETUP_BUNDLE="$temp/$bundle"
             else
                 echo "The libraries could not be downloaded. They come on first use or with kscript update."
