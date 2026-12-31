@@ -25,10 +25,10 @@
       "version": "0.5.6"
     },
     "kscript-markdown/src/index.kscript": {
-      "manifestSha256": "d3a2da5f301fcbfc2f73e0a1d8dd8332c41d207ff36464df651782757fa64dc0",
+      "manifestSha256": "249061df000eef0770e1bbcefecfc37078755fcb7546d5c44a04bfe1c5f481cf",
       "name": "kscript/markdown",
-      "sha256": "2c7b72e73733d526fe3043133a7347dc3eef168914e8cf60da2eb557daa1392c",
-      "version": "0.1.0-rc.14"
+      "sha256": "e8e386b4fac7eadfe01266ed843ba321e79d1fa90feddd31945b09af6db15a3b",
+      "version": "0.1.0-rc.15"
     },
     "kscript-view/src/index.kscript": {
       "manifestSha256": "8e50e369a3d7b4593f828e6c943c0e447784467536cc2a49f6697b3d5e687688",
