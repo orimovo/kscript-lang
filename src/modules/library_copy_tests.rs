@@ -1251,7 +1251,15 @@ fn without_a_list_nothing_is_downloaded_first() {
     let failed = world.load().unwrap_err();
     assert_eq!(failed["code"], "KS_CATALOG", "{failed}");
     assert_eq!(failed["help"], "Run, with a network: kscript lib get");
-    assert_eq!(ASKED.get(), 0);
+    // The lists are asked for, once, and no library. Only a build that can
+    // fetch lists asks.
+    let asked = usize::from(cfg!(feature = "ide"));
+    assert_eq!(ASKED.get(), asked);
+    // Offline nothing at all is.
+    test_trust::OFFLINE.set(true);
+    assert_eq!(world.load().unwrap_err()["code"], "KS_CATALOG");
+    assert_eq!(ASKED.get(), asked);
+    test_trust::OFFLINE.set(false);
 }
 
 #[test]
