@@ -316,6 +316,27 @@ impl Change {
         fs::write(&path, text).map_err(|_| unfit())
     }
 
+    /// Takes back the lines of `keep_line_ends` for folders that are gone, and
+    /// the file when nothing else is in it. A file it cannot read or write
+    /// stays, which changes no library.
+    #[cfg(feature = "host")]
+    pub(super) fn drop_line_ends(root: &Path, lines: &[String]) {
+        let path = root.join(".gitattributes");
+        let Ok(old) = read(&path, &mut (64 * 1024)) else {
+            return;
+        };
+        let rest = old.split_inclusive('\n');
+        let rest = rest.filter(|held| !lines.iter().any(|line| held.trim() == line));
+        let text: String = rest.collect();
+        if text == old {
+            return;
+        }
+        let _ = match text.is_empty() {
+            true => fs::remove_file(&path),
+            false => fs::write(&path, text),
+        };
+    }
+
     /// Lets `app` find the packages that wait, in memory only.
     pub(super) fn show(&self, app: &mut Package) {
         for Ready { id, at, .. } in &self.ready {

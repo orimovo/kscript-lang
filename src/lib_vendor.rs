@@ -7,12 +7,13 @@ use super::change::{Change, exact, folder, slug, untouched};
 use super::install::{conflict, declared, manifest};
 use super::*;
 use crate::package_file;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn vendor(root: &Path, names: &[String]) -> Result<Value> {
     let mut change = Change::begin(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(true)?.into_iter().collect();
+    let selection = Selection::of(root, &omit);
     let mut data = manifest(root, &app)?;
     let renewal = renewal(root)?;
     let chosen = chosen(&app, names, |_, dep| dep.stored.is_some())?;
@@ -60,6 +61,7 @@ pub(crate) fn vendor(root: &Path, names: &[String]) -> Result<Value> {
         change.keep_line_ends(root)?;
         change.commit(&data, &omit)?;
         locks = renewal.renew(&chosen.iter().cloned().collect(), None);
+        selection.leave();
     }
     let left = app.dependencies.iter();
     let left = left.filter(|(id, dep)| dep.stored.is_some() && !chosen.contains(*id));
@@ -75,6 +77,7 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
     let mut change = Change::begin(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(true)?.into_iter().collect();
+    let selection = Selection::of(root, &omit);
     let mut data = manifest(root, &app)?;
     let renewal = renewal(root)?;
     // It is the one call that loses somebody's work, so it says of which.
@@ -152,7 +155,9 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
         change.commit(&data, &omit)?;
         // Only where nothing is left in it: the project's own packages stay.
         let _ = fs::remove_dir(app.root.join("libraries"));
+        Change::drop_line_ends(root, &unneeded(&app, &chosen));
         locks = renewal.renew(&chosen.iter().cloned().collect(), None);
+        selection.leave();
     }
     let left = app.dependencies.iter();
     let left = left.filter(|(id, dep)| in_project(id, dep) && !chosen.contains(*id));
@@ -160,6 +165,41 @@ pub(crate) fn undo(root: &Path, names: &[String], discard: bool) -> Result<Value
     let there = |_: &str, dep: &Dependency| dep.stored.is_some();
     let skipped = skipped(&app, names, &chosen, there, "is not in the project");
     Ok(json!({"downloaded": chosen, "vendored": left, "skipped": skipped, "locks": locks}))
+}
+
+/// The selection file, which every change of the manifest writes. A project
+/// that had none, and leaves no library out, gets none: nothing reads it.
+struct Selection(Option<PathBuf>);
+
+impl Selection {
+    fn of(root: &Path, omit: &[String]) -> Self {
+        let path = root.join("kscript.libs.lock");
+        Selection((omit.is_empty() && super::change::missing(&path)).then_some(path))
+    }
+
+    fn leave(self) {
+        if let Some(path) = self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// The lines of .gitattributes that no copy needs once `gone` moved out.
+fn unneeded(app: &Package, gone: &[String]) -> Vec<String> {
+    let copies = app.dependencies.iter();
+    let copies = copies.filter(|(id, dep)| in_project(id, dep));
+    let (moved, left): (Vec<_>, Vec<_>) = copies.partition(|(id, _)| gone.contains(id));
+    // A web starter has its copies beside kscript.json, each with its line.
+    let folders = |of: Vec<(&String, &Dependency)>| {
+        let folders = of.into_iter().filter_map(|(_, dep)| dep.path.clone());
+        let folders = folders.map(|at| match at.starts_with("libraries/") {
+            true => "libraries/** -text".to_owned(),
+            false => format!("{at}/** -text"),
+        });
+        folders.collect::<BTreeSet<_>>()
+    };
+    let left = folders(left);
+    folders(moved).difference(&left).cloned().collect()
 }
 
 /// What a library of the store is checked against. A computer that never ran

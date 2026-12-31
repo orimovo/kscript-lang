@@ -1010,6 +1010,52 @@ mod vendoring {
     }
 
     #[test]
+    fn vendor_and_undo_leave_a_clean_project_as_it_was() {
+        let world = World::new();
+        world.keep(&files("made"));
+        let app = world.0.join("app");
+        // Every file of the project but the cache, with its bytes.
+        let held = || {
+            let mut files = vec![];
+            let mut folders = vec![app.clone()];
+            while let Some(folder) = folders.pop() {
+                for item in fs::read_dir(folder).unwrap().flatten() {
+                    let path = item.path();
+                    match path.is_dir() {
+                        true if item.file_name() == ".kscript" => {}
+                        true => folders.push(path),
+                        false => files.push((path.clone(), fs::read(path).unwrap())),
+                    }
+                }
+            }
+            files.sort();
+            files
+        };
+        // As KScript writes it.
+        let manifest = fs::read_to_string(world.app("kscript.json")).unwrap();
+        vendor(&app, &[]).unwrap();
+        serve(Some(package(&files("made"))));
+        undo(&app, &[], false).unwrap();
+        let written = held();
+
+        for attributes in [None, Some("*.png binary\n")] {
+            if let Some(text) = attributes {
+                fs::write(world.app(".gitattributes"), text).unwrap();
+            }
+            let before = held();
+            vendor(&app, &[]).unwrap();
+            assert!(!world.app("kscript.libs.lock").exists());
+            undo(&app, &[], false).unwrap();
+            assert_eq!(held(), before, "{manifest}");
+        }
+        assert!(
+            written
+                .iter()
+                .all(|(path, _)| !path.ends_with(".gitattributes"))
+        );
+    }
+
+    #[test]
     fn an_undo_that_was_stopped_is_taken_back_or_finished() {
         use crate::modules::commands::STOP;
         for at in [1, 2] {
