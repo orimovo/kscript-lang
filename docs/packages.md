@@ -280,14 +280,33 @@ RUN kscript build main.kscript --out app --locked
 
 A cached layer of `lib get` keeps the lists of the day it was made, so a build in it does not learn of a later withdrawal. Build without the cache to take the newest ones.
 
+### Which command for what
+
+| To | Run |
+| --- | --- |
+| Get what `kscript.json` pins, in a fresh checkout | `kscript lib get` |
+| Move the libraries of a project up | `kscript lib update` |
+| Get a newer `kscript` itself | `kscript update` |
+| Commit the libraries with the project | `kscript lib vendor`, and `--undo` to take them out again |
+
+```yaml
+# A build: the pinned bytes, and no file of the project changes.
+- run: kscript lib get --locked
+- run: kscript build main.kscript --out app --locked
+
+# A daily bump, which a later step proposes as a change.
+- run: kscript lib update
+- run: kscript check main.kscript --locked
+```
+
 ### Keep a library in the project
 
 `kscript lib vendor [PACKAGE...]` writes libraries of lines without `path` into `libraries/`, as `lib add` writes one, to commit with the project. Without names it moves every one. One project may have both kinds. A production build needs every library in the project.
 
 | Command | Does |
 | --- | --- |
-| `lib vendor` | Writes the checked files, gives the line its `path` and pin, keeps the rest of the line, and renews the locks. Adds `libraries/** -text` to `.gitattributes`, so that git changes no line end |
-| `lib vendor --undo [PACKAGE...]` | Takes a library out of `libraries/` again, and the folder too when nothing is left in it. Only a first-party version whose files the publisher has a package of, which is on the computer afterwards |
+| `lib vendor` | Writes the checked files, gives the line its `path` and pin, keeps the rest of the line, and renews the locks. Adds `libraries/** -text` to `.gitattributes`, so that git changes no line end. A project without `kscript.libs.lock` gets none |
+| `lib vendor --undo [PACKAGE...]` | Takes a library out of `libraries/` again, and the folder too when nothing is left in it. ⚠️ When the folder `libraries/` goes, its `.gitattributes` line goes too, and the file if nothing else is in it, even one that was there empty. A `--undo` that is killed right at its end can leave the line, and a new `kscript.libs.lock`. Both are harmless and yours to delete. Only a first-party version whose files the publisher has a package of, which is on the computer afterwards |
 | A folder of your own | Never written over: `KS_PACKAGE_CONFLICT` |
 | A changed copy | `--undo` changes nothing and names the files. The line pins the code as one, so each code file is named where one changed. `--discard-changes` with `--undo` and the names throws them away and keeps the version of the line |
 | `lib list` | `where` is `project` or `downloaded`, and `changed` says whether a copy in the project differs from its pin |
