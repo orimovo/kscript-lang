@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 from zipfile import ZipFile
 
 import starter_upgrade
@@ -49,6 +50,30 @@ class StarterUpgradeTest(unittest.TestCase):
                 self.assertEqual((Path(folder) / starter_upgrade.RIGHTS).exists(), signed)
         with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "no kscript-rights"):
             starter_upgrade.unpack(archive(*names[:2]), Path(folder), True)
+
+    def test_the_store_gets_the_bundle_of_the_catalogue_that_the_release_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            kscript = Path(folder) / "kscript"
+            named = kscript.with_name(starter_upgrade.INDEX)
+            # A release from before the store.
+            named.write_text(index(starter_upgrade.RIGHTS), encoding="utf-8")
+            self.assertFalse(starter_upgrade.fill_store(kscript, Path(folder) / "home"))
+            named.write_text(index(starter_upgrade.BUNDLE), encoding="utf-8")
+            for said, tag in (("Put 3 libraries in the store", "catalog/7.1"),
+                              ("Put 3 libraries in the store. It lacks: a", "catalog/7.1"),
+                              ("Put 3 libraries in the store", "../7.1")):
+                run = mock.Mock(side_effect=[mock.Mock(returncode=0, stdout=f"{tag} is signed\n".encode()),
+                                             mock.Mock(returncode=0, stdout=f"{said}\n".encode())])
+                with mock.patch.object(starter_upgrade.subprocess, "run", run), \
+                        mock.patch.object(starter_upgrade, "fetch", return_value=b"bundle") as fetch:
+                    if "lacks" in said or ".." in tag:
+                        with self.assertRaises(ValueError):
+                            starter_upgrade.fill_store(kscript, Path(folder) / "home")
+                        continue
+                    self.assertTrue(starter_upgrade.fill_store(kscript, Path(folder) / "home"))
+                    self.assertEqual(fetch.call_args.args[0], "https://github.com/orimovo/kscript-libraries/"
+                                     "releases/download/catalog%2F7.1/kscript-bundle-v1.zip")
+                    self.assertEqual(run.call_args.kwargs["input"], b"bundle")
 
     def test_a_signed_release_gives_each_list_that_its_index_names(self):
         names = ("kscript", starter_upgrade.CATALOG, starter_upgrade.INDEX)
