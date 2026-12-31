@@ -144,6 +144,19 @@ install_kscript() (
             verified "$services" 33554432
             export KSCRIPT_SETUP_SERVICES="$temp/$services"
         fi
+        # The libraries, which setup puts in the store. The installed kscript
+        # checks them against the signed index, so a lost download only means
+        # that they come on first use.
+        unset KSCRIPT_SETUP_BUNDLE
+        bundle=kscript-bundle-v1.zip
+        if [ -f "$temp/kscript-registry-v1.json" ] && grep -q "\"$bundle\"" "$temp/kscript-registry-v1.json"; then
+            if curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 300 --max-filesize 33554432 \
+                -o "$temp/$bundle" "$base/$bundle" && [ "$(wc -c < "$temp/$bundle")" -le 33554432 ]; then
+                export KSCRIPT_SETUP_BUNDLE="$temp/$bundle"
+            else
+                echo "The libraries could not be downloaded. They come on first use or with kscript update."
+            fi
+        fi
         set -- --catalog "$temp/kscript-libraries-v1.json" --editor "$temp/kscript-ide.vsix"
         if [ -n "$developer" ]; then set -- "$@" --developer; fi
     fi

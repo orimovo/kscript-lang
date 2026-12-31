@@ -52,6 +52,19 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/vX.Y.Z/install
 
 Omit the developer flag to skip VS Code setup. The CLI still installs the catalogue and extension file for [FlowIDE](#flowide-desktop).
 
+## Libraries in the store
+
+⚠️ A developer install puts the libraries of its catalogue into the [store](packages.md#libraries-without-a-path), so a line without `path` for one of them works without a network. The installed `kscript` checks the bundle against the signed index of that catalogue, as `kscript update` checks a newer one. A production install has no store.
+
+| When | The install |
+| --- | --- |
+| The bundle does not pass the check | Stops with `KS_CATALOG_SIGNATURE`. Run the installer again |
+| The bundle cannot be downloaded, or the store cannot be written | Finishes and says so. The libraries come on first use or with `kscript update` |
+| The store has a version already | Leaves it. Nothing is removed |
+| `kscript update` installs a newer release | Takes the libraries itself, as before |
+
+A setup program run by itself carries the bundle, about 3 MB of it.
+
 ## Chrome syntax highlighting
 
 The developer installer registers `kscript/chrome` globally when the catalogue contains it. Setup does not download browser files. With a developer CLI built from this revision, run

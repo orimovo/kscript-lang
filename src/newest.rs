@@ -17,11 +17,15 @@ mod download;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod fetch;
 #[cfg(all(feature = "host", feature = "ide"))]
+mod fill;
+#[cfg(all(feature = "host", feature = "ide"))]
 mod take;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use download::get;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use fetch::{fetch, offered};
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use fill::fill;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use take::{Taken, take};
 

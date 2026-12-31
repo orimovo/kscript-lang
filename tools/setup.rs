@@ -650,6 +650,57 @@ fn install_with(
     install_over(root, developer, assets, modify_path, upgrade_from, false)
 }
 
+/// The last step of a developer setup: the store gets the libraries of the
+/// installed catalogue, from the bundle that the bootstrap downloaded, or else
+/// from the one this setup carries beside its own catalogue. An upgrade leaves
+/// that to `kscript update`.
+#[cfg(not(production))]
+fn fill_store(root: &Path, downloaded: Option<PathBuf>, carried: bool) -> Result<()> {
+    let mut written = None;
+    let bundle = match downloaded {
+        Some(path) => Some(path),
+        #[cfg(signed_bundle)]
+        None if carried => {
+            let work = Work::create(root)?;
+            let path = work.0.join("output");
+            let mut options = fs::OpenOptions::new();
+            let options = options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
+            options
+                .open(&path)?
+                .write_all(include_bytes!(env!("KSCRIPT_RELEASE_BUNDLE")))?;
+            written = Some(work);
+            Some(path)
+        }
+        None => {
+            let _ = carried;
+            None
+        }
+    };
+    let Some(bundle) = bundle else {
+        return Ok(());
+    };
+    let status = Command::new(root.join("bin").join(CLI))
+        .arg("--fill-store")
+        .arg(&bundle)
+        .current_dir(root)
+        .env("KSCRIPT_HOME", root)
+        .env("KSCRIPT_ENV", "dev")
+        .env("KSCRIPT_USE", VERSION)
+        .env_remove("KSCRIPT_CATALOG")
+        .status();
+    drop(written.take());
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(format!(
+            "KScript is installed in {}, but the libraries of this release did not pass the check. Run the installer again.",
+            root.join("bin").display()
+        )
+        .into()),
+    }
+}
+
 /// `again` lets an upgrade put the installed release back. Nothing else is
 /// different: an older setup is refused with or without it.
 fn install_over(
@@ -892,14 +943,23 @@ fn run() -> Result<()> {
         (None, None) => None,
         _ => return Err("Catalogue and editor must be provided together".into()),
     };
+    let root = std::path::absolute(root)?;
+    #[cfg(not(production))]
+    let (upgrade, carried) = (upgrade_from.is_some(), assets.is_none());
     install_over(
-        &std::path::absolute(root)?,
+        &root,
         developer,
         assets,
         modify_path,
         upgrade_from.as_deref(),
         again,
-    )
+    )?;
+    #[cfg(not(production))]
+    if !upgrade {
+        let downloaded = env::var_os("KSCRIPT_SETUP_BUNDLE").map(PathBuf::from);
+        fill_store(&root, downloaded, carried)?;
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

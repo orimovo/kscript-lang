@@ -618,7 +618,7 @@ pub(crate) fn switch() -> Result<Option<ExitCode>> {
     // The installed command manages the versions, and setup checks itself.
     if matches!(
         word(0),
-        "version" | "update" | "--verify-libraries" | "--install-default-tools"
+        "version" | "update" | "--verify-libraries" | "--install-default-tools" | "--fill-store"
     ) || word(0) == "help" && matches!(word(1), "version" | "update")
         || word(0) == "explain" && word(1).starts_with("KS")
     {

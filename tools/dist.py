@@ -30,6 +30,9 @@ INDEX = ROOT / "target" / "kscript-registry-v1.json"
 SIGNATURE = ROOT / "target" / "kscript-registry-v1.sig"
 # The rights of the first-party libraries, when the index names them.
 RIGHTS = ROOT / "target" / "kscript-rights-v1.json"
+# The libraries, which a developer setup puts in the store.
+BUNDLE = ROOT / "target" / "kscript-bundle-v1.zip"
+MOST_SETUP = 32 * 1024 * 1024
 # The lists of the library versions, with the variable that setup reads each by.
 # A release has all of them or none.
 LISTS = {name: ROOT / "target" / name for name in (
@@ -84,6 +87,18 @@ def signed_lists():
         if path.is_symlink() or not path.is_file() or sha256(path.read_bytes()).hexdigest() != listed.get(name):
             raise ValueError(f"{name} is not the file that the signed index names")
     return tuple(LISTS)
+
+
+def signed_bundle():
+    """Whether the setup program carries the libraries that the signed index names."""
+    if not signed_catalogue():
+        return False
+    named = json.loads(INDEX.read_bytes())["sha256"].get(BUNDLE.name)
+    if named is None:
+        return False
+    if BUNDLE.is_symlink() or not BUNDLE.is_file() or sha256(BUNDLE.read_bytes()).hexdigest() != named:
+        raise ValueError(f"{BUNDLE.name} is not the file that the signed index names")
+    return True
 
 
 def check_release_catalogue():
@@ -226,6 +241,9 @@ def setup(bin_dir, dest, production, target=None):
     if not production and signed_rights():
         flags.extend(["--cfg", "signed_rights"])
         env.update(KSCRIPT_RELEASE_RIGHTS=str(RIGHTS))
+    if not production and signed_bundle():
+        flags.extend(["--cfg", "signed_bundle"])
+        env.update(KSCRIPT_RELEASE_BUNDLE=str(BUNDLE))
     if not production and signed_lists():
         flags.extend(["--cfg", "signed_lists"])
         env.update(zip(LIST_VARIABLES, map(str, LISTS.values())))
@@ -244,6 +262,9 @@ def setup(bin_dir, dest, production, target=None):
         installer = Path(directory) / dest.name
         subprocess.run([*flags, "-Copt-level=s", "-Cstrip=symbols", "-o", installer],
                        env=env, check=True)
+        # `kscript update` of the releases so far refuses a larger setup.
+        if installer.stat().st_size > MOST_SETUP:
+            raise ValueError(f"{dest.name} is larger than {MOST_SETUP} bytes")
         installer.replace(dest)
     print(f"{sha256(dest.read_bytes()).hexdigest()}  {dest.name}")
 
