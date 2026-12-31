@@ -686,3 +686,60 @@ fn a_code_of_other_words_is_not_printed() {
     assert!(said.contains(line), "{said}");
     assert!(!said.contains("zq9marker"), "{said}");
 }
+
+// A deployment that another provider builds names no program to ask. It says so
+// only where an address may be needed and nothing names one.
+#[test]
+fn an_address_that_was_not_checked_is_said_to_be() {
+    let p = Project::new(
+        "unaddressed",
+        "{program: \"remote\", args: [], input: \"\", required: []}",
+    );
+    let plan = || p.reply(p.run(&["deploy", "--env", "live", "--plan"], &[]));
+    p.reply(p.run(&["deploy", "--lock"], &[]));
+    assert!(plan()["notes"].is_null());
+    // A stand-in for the accounts of a site.
+    fs::create_dir_all(p.0.join("auth/src")).unwrap();
+    fs::write(
+        p.0.join("auth/kscript.json"),
+        json!({"schemaVersion":1,"name":"kscript/auth","kind":"library","version":"0.1.0",
+            "exports":{".":"src/index.kscript"},"dependencies":{}})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        p.0.join("auth/src/index.kscript"),
+        "export fn name(): string => \"a\"\n",
+    )
+    .unwrap();
+    let manifest = p.0.join("kscript.json");
+    let mut data: Value = serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+    data["dependencies"]["kscript/auth"] = json!({"path":"auth"});
+    let relock = |data: &Value| {
+        fs::write(&manifest, data.to_string()).unwrap();
+        p.reply(p.run(&["lib", "get"], &[]));
+        p.run(&["deploy", "--lock"], &[])
+    };
+    let locked = relock(&data);
+    let said = String::from_utf8_lossy(&locked.stderr).into_owned();
+    assert!(locked.status.success(), "{locked:?}");
+    assert!(said.contains("was not checked for live"), "{said}");
+    let told = plan();
+    let note = told["notes"][0].as_str().unwrap();
+    assert!(note.contains("was not checked for live"), "{told}");
+    // Either place of the address ends the note.
+    let without = data.clone();
+    for place in ["/environments/live", "/http"] {
+        data = without.clone();
+        let (table, name) = place.rsplit_once('/').unwrap();
+        let found = match table.is_empty() {
+            true => &mut data[name],
+            false => &mut data["environments"][name],
+        };
+        found["origin"] = json!("https://shop.example");
+        let locked = relock(&data);
+        let said = String::from_utf8_lossy(&locked.stderr).into_owned();
+        assert!(!said.contains("was not checked"), "{place}: {said}");
+        assert!(plan()["notes"].is_null(), "{place}");
+    }
+}
