@@ -91,14 +91,31 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
                     "The installed libraries have no windows yet. Run kscript update",
                 ));
             }
-            library(
-                &catalogue,
-                "desktop",
-                "libraries/kscript-desktop",
-                &mut files,
-            )?;
-            manifest["dependencies"]["kscript/desktop"] =
-                json!({"path":"libraries/kscript-desktop"});
+            // A new project takes it from the store, where this computer's
+            // lists name the version.
+            #[cfg(all(feature = "host", feature = "ide"))]
+            let pin = catalogue
+                .file("kscript-desktop/kscript.json")
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                .and_then(|info| {
+                    let version = info["version"].as_str()?;
+                    modules::commands::stored_pin("kscript/desktop", version)
+                });
+            #[cfg(not(all(feature = "host", feature = "ide")))]
+            let pin: Option<Value> = None;
+            manifest["dependencies"]["kscript/desktop"] = match pin {
+                Some(pin) => json!({ "pin": pin }),
+                None => {
+                    library(
+                        &catalogue,
+                        "desktop",
+                        "libraries/kscript-desktop",
+                        &mut files,
+                    )?;
+                    json!({"path":"libraries/kscript-desktop"})
+                }
+            };
             let (name, id) = named(root);
             manifest["app"] =
                 json!({"name":name,"version":"1.0.0","id":format!("app.kscript.{id}")});

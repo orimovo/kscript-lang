@@ -45,6 +45,13 @@ mod install;
 #[cfg(feature = "host")]
 #[path = "lib_newest.rs"]
 mod newest_libraries;
+/// The pin of a line without `path` for a library of a new project, or none
+/// where this computer's lists name no versions.
+#[cfg(feature = "host")]
+pub(crate) fn stored_pin(id: &str, version: &str) -> Option<Value> {
+    newest_libraries::of(id, version).map(|offer| offer.pin())
+}
+
 #[path = "lib_update.rs"]
 mod update;
 #[cfg(feature = "host")]

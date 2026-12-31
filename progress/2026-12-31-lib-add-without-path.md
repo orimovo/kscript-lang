@@ -10,4 +10,6 @@
 
 Checks: `lib_add_writes_the_form_of_the_project_from_the_store`; the Fresh install workflow adds two libraries with the network cut.
 
-Not done: `make app` and `make auth` still write folders.
+`make app --api`, `--fullstack`, `--desktop` and `make auth` write the same form.
+
+Not done: `make app --web` and `--issues` copy a reviewed project with its manifest, and `--issues` its lock, from kscript-libraries. They still write folders.

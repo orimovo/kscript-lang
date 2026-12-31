@@ -109,6 +109,12 @@ def main():
         hold(all("path" not in line for line in lines_of(added).values()) and not (added / "libraries").exists(),
              "lib add takes both libraries from the store and writes no folder")
         ran(computer, added)
+        computer.kscript("make", "app", "shop", "--api")
+        shop = computer.home / "shop"
+        stored = [line for name, line in lines_of(shop).items() if name.startswith("kscript/") and "pin" in line]
+        hold(all("path" not in line for line in stored) and stored and not (shop / "libraries").exists(),
+             "make app takes its libraries from the store and writes no folder")
+        computer.kscript("check", "main.kscript", "--locked", cwd=shop)
     print("\nEvery step held.", flush=True)
 
 
