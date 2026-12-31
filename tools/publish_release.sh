@@ -14,11 +14,21 @@ if [[ -n ${CANDIDATE:-} ]]; then
     test "$(git show -s --format=%P "$CANDIDATE")" = "$GITHUB_SHA"
     test "$(gh api "$repo/git/ref/heads/$BRANCH" --jq .object.sha)" = "$CANDIDATE"
     # Reproduce the entire tree from main so only the version pins, the catalogue
-    # pin and the site lock can differ. The catalogue never goes back.
+    # pin, the site lock and the deployment's kscript/server can differ. The
+    # catalogue never goes back.
     git show "$GITHUB_SHA:catalogue.json" > "${RUNNER_TEMP}/main-catalogue.json"
     git show "$CANDIDATE:catalogue.json" > catalogue.json
     python3 -B tools/catalogue.py check --not-older-than "${RUNNER_TEMP}/main-catalogue.json"
     git show "$CANDIDATE:site/kscript.lock" > site/kscript.lock
+    if ! git diff --quiet "$GITHUB_SHA" "$CANDIDATE" -- site/deploy; then
+        old=$(mktemp -d "$RUNNER_TEMP/deploy.XXXXXXXX")
+        for name in kscript.json kscript.command-deploy.lock; do
+            cp "site/deploy/$name" "$old/$name"
+            git show "$CANDIDATE:site/deploy/$name" > "site/deploy/$name"
+        done
+        python3 -B tools/cut_release.py --renews "$old"
+        git add -- site/deploy/kscript.json site/deploy/kscript.command-deploy.lock
+    fi
     version=$(git show "$CANDIDATE:Cargo.toml" | python3 -c 'import sys,tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
     python3 -B tools/cut_release.py --version="$version" --write
     git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock

@@ -1,4 +1,5 @@
 """Run the release transaction against an isolated Git repo and a fake GitHub CLI."""
+import json
 import os
 import re
 from pathlib import Path
@@ -121,7 +122,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("contents: write", job)
         self.assertIn("    needs: catalogue\n", cut.split("\n  plan:\n")[1])
         self.assertIn("    needs: [catalogue, plan]\n", cut.split("\n  stage:\n")[1])
-        self.assertIn("install.ps1 catalogue.json site/kscript.lock\n", cut.split("\n  stage:\n")[1])
+        self.assertIn("install.ps1 catalogue.json site/kscript.lock site/deploy\n", cut.split("\n  stage:\n")[1])
         release = (workflows / "release.yml").read_text(encoding="utf-8")
         tested = release.split("\n  compatibility:\n")[1].split("\n  package:\n")[0]
         self.assertIn("ref: ${{ inputs.candidate || github.sha }}", tested)
@@ -237,7 +238,7 @@ class PublishReleaseTests(unittest.TestCase):
         return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=t@example.org",
                                         *args], cwd=self.root, env=self.env, text=True).strip()
 
-    def publish(self, fault="", manual=False):
+    def publish(self, fault="", manual=False, renew=None):
         self.env.update(FAULT=fault, CANDIDATE="", BRANCH="")
         if not manual:
             branch = "release/kscript-41-1"
@@ -246,6 +247,8 @@ class PublishReleaseTests(unittest.TestCase):
                 (self.root / path).write_text(value)
             if fault == "unrelated":
                 (self.root / "install.sh").write_text("echo injected\n    version=1.9.9\n")
+            if renew:
+                renew()
             self.git("commit", "-am", "version")
             self.env.update(CANDIDATE=self.git("rev-parse", "HEAD"), BRANCH=branch)
             self.git("switch", "--quiet", "main")
@@ -333,6 +336,50 @@ class PublishReleaseTests(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "main")
         self.assertTrue(release("catalog/2.1"))
         self.assertFalse(release("catalog/0.9"))
+
+    def deployment(self):
+        """A main with a deployment lock, and a way to write it again."""
+        folder = self.root / "site/deploy"
+        folder.mkdir()
+        entry = lambda name, sum_: {"manifest": {"name": name, "sha256": sum_, "version": None}, "sha256": sum_}
+        def write(version, sum_, project, network):
+            (folder / "kscript.json").write_text(json.dumps(
+                {"dependencies": {"kscript/server": {"pin": {"version": version, "sourceSha256": sum_}}}}))
+            (folder / "kscript.command-deploy.lock").write_text(json.dumps(
+                {"files": {"environments.kscript": entry(None, project),
+                           "libraries/kscript-server/src/index.kscript": entry("kscript/server", sum_)},
+                 "registry": {"targets": [network]}}))
+        write("0.7.3", "a", "a", "edge")
+        self.git("add", "site/deploy")
+        self.git("commit", "--quiet", "-m", "deploy")
+        self.env["GITHUB_SHA"] = self.git("rev-parse", "HEAD")
+        return write
+
+    def test_publish_takes_a_renewed_server_of_the_deployment(self):
+        write = self.deployment()
+        self.publish(renew=lambda: write("0.7.4", "b", "a", "edge"))
+
+    def test_publish_refuses_another_change_of_the_deployment(self):
+        write = self.deployment()
+        self.publish("unrelated-deploy", renew=lambda: write("0.7.4", "b", "a", "another"))
+
+    def test_a_release_commit_may_renew_the_server_of_the_deployment_and_nothing_else_there(self):
+        write = self.deployment()
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        def released(sum_, project, network):
+            self.git("switch", "--quiet", "--detach", "main")
+            write("0.7.4", sum_, project, network)
+            files = subprocess.run([sys.executable, "-B", "tools/cut_release.py", "--version=1.9.9", "--write"],
+                                   cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(files.returncode, 0, files.stderr)
+            self.git("commit", "--quiet", "-am", "Release v1.9.9")
+            self.git("tag", "--force", "v1.9.9", "HEAD")
+            return subprocess.run(["bash", TOOLS / "require_released_commit.sh", "v1.9.9"], cwd=self.root,
+                                  env=self.env, capture_output=True).returncode == 0
+        self.assertTrue(released("b", "a", "edge"))
+        # The environments are not the cut's to change, and neither is what they name.
+        self.assertFalse(released("b", "c", "edge"))
+        self.assertFalse(released("b", "a", "another"))
 
     def test_next_cut_waits_until_the_release_tag_is_on_main(self):
         self.publish()
