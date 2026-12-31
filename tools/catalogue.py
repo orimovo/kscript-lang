@@ -35,11 +35,13 @@ CATALOG = "kscript-libraries-v1.json"
 EDITOR = "kscript-ide.vsix"
 INDEX = "kscript-registry-v1.json"
 SIGNATURE = "kscript-registry-v1.sig"
+# Every library of the release, which a developer setup carries.
+BUNDLE = "kscript-bundle-v1.zip"
 RIGHTS = "kscript-rights-v1.json"
 # What a signed index can name beside the catalogue.
 LISTS = (RIGHTS, "kscript-packages-v1.json", "kscript-withdrawn-v1.json", "kscript-rights-v2.json")
 LIMITS = {"SHA256SUMS": 65536, CATALOG: 16 * 1024 * 1024, EDITOR: 131072, INDEX: 16384, SIGNATURE: 64,
-          **dict.fromkeys(LISTS, 262144), "kscript-packages-v1.json": 4 * 1024 * 1024}
+          **dict.fromkeys(LISTS, 262144), "kscript-packages-v1.json": 4 * 1024 * 1024, BUNDLE: 32 * 1024 * 1024}
 SERVICES_LIMIT = 32 * 1024 * 1024
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 TAG = re.compile(r"catalog/([1-9][0-9]*)[.]([1-9][0-9]*)")
@@ -236,22 +238,30 @@ def fetch(pin, output, opener=urllib.request.urlopen, with_services=False, *, ca
     # The pin alone does not cover the registry index and signature.
     sums = download(pin["tag"], "SHA256SUMS", opener)
     files = {"SHA256SUMS": sums}
+    from ci_downloads import asset
     names = [CATALOG, EDITOR]
     if INDEX in checksums(sums):
         names.extend((INDEX, SIGNATURE))
     for name in names:
         if cache and not with_services:
-            from ci_downloads import asset
             files[name] = asset(cache, name, LIMITS[name], lambda: download(pin["tag"], name, opener))
         else:
             files[name] = download(pin["tag"], name, opener)
     add_lists(pin["tag"], files, opener)
     keep = verify(pin, files)
+    named = json.loads(keep[INDEX])["sha256"].get(BUNDLE) if INDEX in keep else None
+    if named:
+        if cache and not with_services:
+            keep[BUNDLE] = asset(cache, BUNDLE, LIMITS[BUNDLE], lambda: download(pin["tag"], BUNDLE, opener))
+        else:
+            keep[BUNDLE] = download(pin["tag"], BUNDLE, opener)
+        if sha256(keep[BUNDLE]).hexdigest() != named:
+            raise ValueError(f"{BUNDLE} does not match the signed index")
     program = services(pin, keep, opener) if with_services else None
     if program:
         keep[SERVICES] = program
     output.mkdir(parents=True, exist_ok=True)
-    for name in (CATALOG, EDITOR, INDEX, SIGNATURE, *LISTS, SERVICES):
+    for name in (CATALOG, EDITOR, INDEX, SIGNATURE, *LISTS, BUNDLE, SERVICES):
         path = output / name
         if path.is_symlink():
             raise ValueError(f"Refusing linked {path}")

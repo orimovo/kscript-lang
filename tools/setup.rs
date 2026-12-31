@@ -221,6 +221,16 @@ impl Drop for Work {
     }
 }
 
+/// The root, which only its owner may write, whatever the umask: the store
+/// below it refuses a folder that a group can write.
+fn create_root(root: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o755);
+    builder.create(root)
+}
+
 fn executable(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = fs::File::create_new(path)?;
     file.write_all(bytes)?;
@@ -650,6 +660,56 @@ fn install_with(
     install_over(root, developer, assets, modify_path, upgrade_from, false)
 }
 
+/// The last step of a developer setup: the store gets the libraries of the
+/// installed catalogue, from the bundle that the bootstrap downloaded, or else
+/// from the one this setup carries beside its own catalogue. The bundle goes to
+/// the installed `kscript` on its standard input, so that a stop here leaves
+/// nothing behind. An upgrade leaves this to `kscript update`.
+#[cfg(not(production))]
+fn fill_store(root: &Path, downloaded: Option<PathBuf>, carried: bool) -> Result<()> {
+    let bundle: std::borrow::Cow<'_, [u8]> = match downloaded {
+        Some(path) => {
+            let plain = path.symlink_metadata().is_ok_and(|m| {
+                m.is_file() && !linked(&m) && m.len() <= 32 * 1024 * 1024
+            });
+            match plain.then(|| fs::read(&path)) {
+                Some(Ok(bytes)) => bytes.into(),
+                _ => {
+                    println!("The libraries could not be read. They come on first use or with kscript update.");
+                    return Ok(());
+                }
+            }
+        }
+        #[cfg(signed_bundle)]
+        None if carried => include_bytes!(env!("KSCRIPT_RELEASE_BUNDLE"))[..].into(),
+        None => {
+            let _ = carried;
+            return Ok(());
+        }
+    };
+    let mut child = Command::new(root.join("bin").join(CLI))
+        .arg("--fill-store")
+        .current_dir(root)
+        .env("KSCRIPT_HOME", root)
+        .env("KSCRIPT_ENV", "dev")
+        .env("KSCRIPT_USE", VERSION)
+        .env_remove("KSCRIPT_CATALOG")
+        .stdin(Stdio::piped())
+        .spawn()?;
+    // One that stops before it has read all says why itself.
+    if let Some(mut input) = child.stdin.take() {
+        let _ = input.write_all(&bundle);
+    }
+    match child.wait() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(format!(
+            "KScript is installed in {}, but its libraries were not put in the store: see the message above.",
+            root.join("bin").display()
+        )
+        .into()),
+    }
+}
+
 /// `again` lets an upgrade put the installed release back. Nothing else is
 /// different: an older setup is refused with or without it.
 fn install_over(
@@ -666,7 +726,7 @@ fn install_over(
     let bin = root.join("bin");
     check_destination(&bin)?;
     if upgrade_from.is_none() {
-        fs::create_dir_all(root)?;
+        create_root(root)?;
     }
     let work = Work::create(root)?;
     // Check again under the install lock. An older updater must never
@@ -892,14 +952,23 @@ fn run() -> Result<()> {
         (None, None) => None,
         _ => return Err("Catalogue and editor must be provided together".into()),
     };
+    let root = std::path::absolute(root)?;
+    #[cfg(not(production))]
+    let (upgrade, carried) = (upgrade_from.is_some(), assets.is_none());
     install_over(
-        &std::path::absolute(root)?,
+        &root,
         developer,
         assets,
         modify_path,
         upgrade_from.as_deref(),
         again,
-    )
+    )?;
+    #[cfg(not(production))]
+    if !upgrade {
+        let downloaded = env::var_os("KSCRIPT_SETUP_BUNDLE").map(PathBuf::from);
+        fill_store(&root, downloaded, carried)?;
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {
@@ -944,6 +1013,27 @@ mod tests {
             && probe(bin, CLI, &["--verify-libraries"], "dev").is_ok_and(|tag| !tag.trim().is_empty())
     }
 
+    /// A stop while the store is filled must leave nothing that the next setup
+    /// refuses: the step writes no file of its own.
+    #[cfg(all(unix, not(production)))]
+    #[test]
+    fn the_last_step_writes_nothing_that_a_stop_would_leave() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        fs::create_dir_all(&bin)?;
+        let bundle = root.0.join("bundle");
+        fs::write(&bundle, "libraries")?;
+        // It gets the bytes, finds no work folder, and ends as if stopped.
+        let stand_in = "#!/bin/sh\nread -r all; test \"$all\" = libraries && test ! -e .kscript-setup && echo seen > seen; kill -INT $$\n";
+        fs::write(bin.join(CLI), stand_in)?;
+        fs::set_permissions(bin.join(CLI), fs::Permissions::from_mode(0o755))?;
+        assert!(fill_store(&root.0, Some(bundle), false).is_err());
+        assert!(root.0.join("seen").exists());
+        assert!(!root.0.join(".kscript-setup").exists());
+        Ok(())
+    }
+
     #[test]
     fn repeat_install_replaces_binaries_and_preserves_settings() -> Result<()> {
         let root = Root::new();
@@ -970,6 +1060,8 @@ mod tests {
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
         assert_eq!(bin.join(CATALOG).exists(), !PRODUCTION);
         assert!(!root.0.join(".kscript-setup").exists());
+        // These installs fetch nothing into a store, and production has none.
+        assert!(!root.0.join("store").exists());
         Ok(())
     }
 
