@@ -1,0 +1,26 @@
+import "kscript/auth" as auth
+import "kscript/http" as http
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/web" as web
+import "../controllers/notes.kscript" as notes
+
+// A deployment counts this answer, so it fails when no page can be served.
+// `site` is missing only without "http": {"origin": ..} in kscript.json, and not
+// while you develop. The reason goes to the log, and the answer does not say it.
+fn health(request: http.Request): string {
+    if request.site == null {
+        echo 'No page can be served without the address of the site. Add "http": {"origin": "https://shop.example"} to kscript.json, run kscript lib get and then kscript lock.'
+        throw NoSiteAddress "no http.origin"
+    }
+    return "ok"
+}
+
+routes {
+    get("/health", health)->name(health)
+    get("/notes", notes.index)
+    get("/notes/:note", notes.show)
+    post("/notes", notes.store)
+    put("/notes/:note", notes.update)
+    delete("/notes/:note", notes.destroy)
+}

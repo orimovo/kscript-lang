@@ -93,17 +93,11 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
             }
             // A new project takes it from the store, where this computer's
             // lists name the version.
-            #[cfg(all(feature = "host", feature = "ide"))]
             let pin = catalogue
                 .file("kscript-desktop/kscript.json")
                 .ok()
                 .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                .and_then(|info| {
-                    let version = info["version"].as_str()?;
-                    modules::commands::stored_pin("kscript/desktop", version)
-                });
-            #[cfg(not(all(feature = "host", feature = "ide")))]
-            let pin: Option<Value> = None;
+                .and_then(|info| stored("kscript/desktop", info["version"].as_str()?));
             manifest["dependencies"]["kscript/desktop"] = match pin {
                 Some(pin) => json!({ "pin": pin }),
                 None => {
@@ -135,15 +129,7 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
     files.extend(assistant(&manifest));
     let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     files.push(("kscript.json".into(), manifest.into()));
-    write(root, files, entry).map_err(|mut e| {
-        // Nothing was made, so no line is there that `lib get` could fetch.
-        if e["code"] == "KS_LIBRARY_MISSING" {
-            e["help"] = json!(
-                "Nothing was made. Run kscript update, which puts the libraries of the newest release in the store, then run this again."
-            );
-        }
-        e
-    })
+    write_stored(root, files, entry)
 }
 
 /// What the app is called, and the last part of its id: from its folder.
@@ -161,6 +147,67 @@ fn named(root: &Path) -> (String, String) {
     let id = words.join("-").to_ascii_lowercase();
     name[..1].make_ascii_uppercase();
     (name, id)
+}
+
+/// Writes each `kscript/` line of `manifest` that names a folder as a line
+/// without a path, as `make app --api` does: all of them or none, so that the
+/// project has one form. None where this computer's lists do not name a
+/// version, such as in a build without the publisher's key, and then the caller
+/// copies the folders. True when the lines are written.
+pub(crate) fn without_paths(catalogue: &Catalogue, manifest: &mut Value) -> bool {
+    let Some(lines) = manifest["dependencies"].as_object() else {
+        return false;
+    };
+    let pin = |name: &str| -> Option<Value> {
+        let slug = name.strip_prefix("kscript/")?;
+        let info = catalogue
+            .file(&format!("kscript-{slug}/kscript.json"))
+            .ok()?;
+        let info: Value = serde_json::from_str(info).ok()?;
+        stored(name, info["version"].as_str()?)
+    };
+    let mut pinned = Vec::new();
+    for (name, line) in lines {
+        if line.get("path").is_none() {
+            continue;
+        }
+        let Some(pin) = pin(name) else {
+            return false;
+        };
+        pinned.push((name.clone(), pin));
+    }
+    for (name, pin) in &pinned {
+        if let Some(line) = manifest["dependencies"][name].as_object_mut() {
+            line.remove("path");
+            line.insert("pin".into(), pin.clone());
+        }
+    }
+    !pinned.is_empty()
+}
+
+/// The pin of a version that this computer's lists name.
+fn stored(id: &str, version: &str) -> Option<Value> {
+    #[cfg(all(feature = "host", feature = "ide"))]
+    return modules::commands::stored_pin(id, version);
+    #[cfg(not(all(feature = "host", feature = "ide")))]
+    {
+        let _ = (id, version);
+        None
+    }
+}
+
+/// `write`, for a starter whose lines may be without a path: what is missing
+/// from the store is then fetched by `kscript update`.
+pub(crate) fn write_stored(root: &Path, files: Files<'_>, entry: &str) -> Result<Value> {
+    write(root, files, entry).map_err(|mut e| {
+        // Nothing was made, so no line is there that `lib get` could fetch.
+        if e["code"] == "KS_LIBRARY_MISSING" {
+            e["help"] = json!(
+                "Nothing was made. Run kscript update, which puts the libraries of the newest release in the store, then run this again."
+            );
+        }
+        e
+    })
 }
 
 // Package names and destinations are fixed by the starter. Only the

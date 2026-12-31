@@ -317,6 +317,23 @@ fn a_choice_that_does_not_exist_writes_nothing() {
     assert_eq!(found["values"], targets);
 }
 
+/// Without the address of the site every page of sign-in answers 500, so the
+/// health answer of a project with pages must not say 200 then. The reason is
+/// for the log: the answer of a thrown failure says nothing.
+#[cfg(feature = "ide")]
+#[test]
+fn the_health_answer_of_a_site_with_sign_in_fails_without_its_address() {
+    crate::support::needs_released_catalogue!();
+    let work = Work::new();
+    for (kind, asks) in [("--fullstack", true), ("--api", false)] {
+        work.make(&["app", &kind[2..], kind], true);
+        let route = work.0.join(&kind[2..]).join("routes/api.kscript");
+        let route = fs::read_to_string(route).unwrap();
+        assert_eq!(route.contains("if request.site == null"), asks, "{route}");
+        assert_eq!(route.contains("throw NoSiteAddress"), asks, "{route}");
+    }
+}
+
 #[cfg(feature = "ide")]
 #[test]
 fn a_deployment_is_one_new_file_with_names_only() {
