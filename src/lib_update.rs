@@ -460,6 +460,10 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
             (_, Some(release)) if newer(release.version(), had) => "",
             // The same bytes come back for a folder that is gone.
             (_, Some(release)) if missing(&place) && release.pinned(dep) => "",
+            // A folder that is gone and that no published version brings back.
+            (_, Some(release)) if had == Some(release.version()) && missing(&place) => {
+                held.unwrap_or("absent")
+            }
             (_, Some(release)) if had == Some(release.version()) => held.unwrap_or("current"),
             _ => held.unwrap_or("newer"),
         };

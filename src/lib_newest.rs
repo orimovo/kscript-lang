@@ -29,6 +29,41 @@ impl Offer {
     }
 }
 
+/// Whether `lib add` writes lines without `path`: the lists name versions, and
+/// the project keeps no `kscript/` library in a folder.
+pub(super) fn without_path(app: &Package) -> bool {
+    let published = crate::listed::published().ok().flatten();
+    published.is_some_and(|published| published.packages["packages"].is_object())
+        && !app.dependencies.iter().any(|(id, dep)| {
+            let folders = [super::change::folder(id), super::change::slug(id)];
+            id.starts_with("kscript/") && dep.path.as_ref().is_some_and(|at| folders.contains(at))
+        })
+}
+
+/// What the list says of one version.
+pub(super) fn of(id: &str, version: &str) -> Option<Offer> {
+    let published = crate::listed::published().ok()??;
+    let entry = &published.packages["packages"][id][version];
+    Some(Offer {
+        version: version.to_owned(),
+        digest: entry["digest"].as_str()?.to_owned(),
+        size: entry["size"].as_u64()?,
+    })
+}
+
+/// The package of `offer` for a command that installs it, which downloads
+/// nothing.
+pub(super) fn installable(root: &Path, id: &str, offer: &Offer) -> Result<Release> {
+    release(root, id, offer).map_err(|mut e| {
+        if missed(&e) {
+            e["help"] = json!(
+                "Nothing was changed. Run kscript update, which puts the libraries of the newest release in the store, or kscript lib get for the lines that the project has, then run this again."
+            );
+        }
+        e
+    })
+}
+
 /// Fetches the newest lists, as `kscript update` does, where this command may
 /// use the network, and answers which release the lists are of. Without the
 /// fetch, one line says which are used.

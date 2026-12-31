@@ -47,6 +47,10 @@ def served(folder, setup, services):
     shutil.copy(services, libraries / catalogue.services_asset())
 
 
+def lines_of(project):
+    return json.loads((project / "kscript.json").read_text(encoding="utf-8"))["dependencies"]
+
+
 def installed(files):
     """What Computer calls: the script that the install page names."""
     def install(computer):
@@ -97,6 +101,20 @@ def main():
         computer.kscript("check", "main.kscript", cwd=project)
         ran(computer, project)
         hold(not (project / "libraries").exists(), "lines without a path need nothing in the project")
+        added = computer.home / "added"
+        added.mkdir()
+        (added / "main.kscript").write_text(PROGRAM, encoding="utf-8", newline="\n")
+        for library in LIBRARIES:
+            computer.kscript("lib", "add", library, cwd=added)
+        hold(all("path" not in line for line in lines_of(added).values()) and not (added / "libraries").exists(),
+             "lib add takes both libraries from the store and writes no folder")
+        ran(computer, added)
+        computer.kscript("make", "app", "shop", "--api")
+        shop = computer.home / "shop"
+        stored = [line for name, line in lines_of(shop).items() if name.startswith("kscript/") and "pin" in line]
+        hold(all("path" not in line for line in stored) and stored and not (shop / "libraries").exists(),
+             "make app takes its libraries from the store and writes no folder")
+        computer.kscript("check", "main.kscript", "--locked", cwd=shop)
     print("\nEvery step held.", flush=True)
 
 

@@ -232,7 +232,7 @@ The package gets no right: read the code, then write the rights beside the line 
 
 ## Libraries without a path
 
-**In progress.** Agreed 30 December 2026. Only `lib vendor --undo` writes such a line. The releases of kscript-libraries publish a package for each version.
+**In progress.** Agreed 30 December 2026. `lib add` writes such a line, unless the project keeps a `kscript/` library in a folder; `lib vendor --undo` writes it too. ⚠️ `make app --api`, `--fullstack` and `--desktop` and `make auth` write such lines too; `make app --web` and `--issues` still bring their libraries as folders, which `kscript lib vendor --undo` moves out of git. The releases of kscript-libraries publish a package for each version.
 
 A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", "digest": "k1:…", "size": 512}`.
 
@@ -669,7 +669,7 @@ Port `integer-math` as a pure library, `app-cache` with a narrow cache interface
 
 ## Library commands and imported methods
 
-Developer installs include a separate offline catalogue. Run `kscript lib add kscript/test` or `kscript lib add kscript/http@^0.2.0` in your project. Application dependencies are local paths. The command preserves existing user files and reports the manifest and source digests. An add that fails removes only the files it made. When the package shares one the project lacks, `missing` names it: add that one first. A copy that `kscript.json` lists already stays, so a project that lost its `libraries` folder gets each one back with its own `lib add`. Run `kscript lock main.kscript` after reviewing new imports and require `--locked` for deployment. The included version must match your selector.
+Developer installs include a separate offline catalogue. Run `kscript lib add kscript/test` or `kscript lib add kscript/http@^0.2.0` in your project. ⚠️ A `kscript/` library becomes a line without `path`, taken from the [store](#libraries-without-a-path) with no network, unless the project keeps one in a folder; then it is a folder too. A library that the store lacks is `KS_LIBRARY_MISSING`, and nothing changes: `kscript update` fills the store. Other dependencies are local paths. The command preserves existing user files and reports the manifest and source digests. An add that fails removes only the files it made. When the package shares one the project lacks, `missing` names it: add that one first. A copy that `kscript.json` lists already stays, so a project that lost its `libraries` folder gets each one back with its own `lib add`. Run `kscript lock main.kscript` after reviewing new imports and require `--locked` for deployment. The included version must match your selector.
 
 A self-contained library can register a command by adding `"commands": {"greet": "run"}` to its library manifest. Its exported entry point can be as simple as
 

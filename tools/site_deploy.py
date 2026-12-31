@@ -76,6 +76,8 @@ def refresh_lock(root, cli, catalogue):
         env = dict(os.environ, KSCRIPT_CATALOG=str(catalogue), KSCRIPT_ENV="ci")
         (project / PINNED[0]).write_text('{"schemaVersion":1,"dependencies":{}}', encoding="utf-8")
         subprocess.run([cli, "lib", "add", "kscript/server"], cwd=project, env=env, check=True, timeout=90)
+        # The site keeps its libraries in folders, whatever form lib add wrote.
+        subprocess.run([cli, "lib", "vendor"], cwd=project, env=env, check=True, timeout=90)
         for name in INPUTS:
             shutil.copyfile(checked_file(root, root / "site/deploy" / name), project / name)
         subprocess.run([cli, "deploy", "--lock"], cwd=project, env=env, check=True, timeout=90)

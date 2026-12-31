@@ -218,6 +218,13 @@ pub(super) fn install(
     let mut items: Vec<Value> = vec![];
     let mut new = vec![];
     let mut listed = vec![];
+    // A project keeps one form: a new one, and one without such folders, takes
+    // its libraries from the store.
+    #[cfg(feature = "host")]
+    let stored_form = super::newest_libraries::without_path(&app);
+    // What a line without a path brings, which no folder holds.
+    #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+    let mut held: Vec<Release> = vec![];
     while let Some(id) = queue.pop_front() {
         if items.iter().any(|item| item["package"] == id) {
             continue;
@@ -231,6 +238,31 @@ pub(super) fn install(
             }
             _ => None,
         };
+        #[cfg(feature = "host")]
+        if let Some(dep) = app.dependencies.get(&id)
+            && let Some(stored) = &dep.stored
+        {
+            let line = app.line_manifest(&id)?.ok_or_else(manifest_error)?;
+            let info: Value = serde_json::from_str(&line).map_err(|_| manifest_error())?;
+            let new = release.as_ref().map(Release::version);
+            let mut item = json!({"package": id, "version": stored.version, "status": "present"});
+            if new.is_some_and(|new| new != stored.version) {
+                if is_named {
+                    let mut e = conflict(&id, CHANGED);
+                    if new.is_some_and(|new| update::newer(new, Some(&stored.version))) {
+                        e["help"] = json!(format!(
+                            "Run kscript lib update {id} to move to the version of this release."
+                        ));
+                    }
+                    return Err(e);
+                }
+                item["status"] = json!("kept");
+                item["catalogue"] = json!(new);
+            }
+            items.push(item);
+            queue.extend(shares(&info).cloned());
+            continue;
+        }
         if let Some(dep) = app.dependencies.get(&id) {
             let ours = dep.path.as_ref() == Some(&folder(&id));
             // A copy that the project lost comes back, the same bytes only.
@@ -288,10 +320,28 @@ pub(super) fn install(
         release.compiler()?;
         items.push(json!({"package": id, "version": release.version(), "status": "added"}));
         queue.extend(shares(&release.info).cloned());
+        #[cfg(feature = "host")]
+        if stored_form
+            && id.starts_with("kscript/")
+            && let Some(offer) = super::newest_libraries::of(&id, release.version())
+        {
+            let release = super::newest_libraries::installable(&app.root, &id, &offer)?;
+            let mut line = release.declaration();
+            line.as_object_mut()
+                .ok_or_else(manifest_error)?
+                .remove("path");
+            line["pin"] = offer.pin();
+            data["dependencies"][&id] = line;
+            held.push(release);
+            continue;
+        }
         data["dependencies"][&id] = release.declaration();
         new.push(release);
     }
     let mut commands = BTreeSet::new();
+    for release in &held {
+        commands.extend(release.commands()?);
+    }
     for release in &new {
         commands.extend(release.commands()?);
         let place = root.join(folder(&release.id));
@@ -618,6 +668,21 @@ struct Installed {
 }
 
 impl Installed {
+    /// A library of a line without `path`, from its checked bytes: those of
+    /// the line's own pin, whatever version this computer's lists name.
+    #[cfg(feature = "host")]
+    fn held(app: &Package, id: &str) -> Result<Self> {
+        let files = Held::of(app, id)?;
+        let info = serde_json::from_str(&files.text(MANIFEST).ok_or_else(manifest_error)?)
+            .map_err(|_| manifest_error())?;
+        let source = files.text("src/index.kscript").ok_or_else(manifest_error)?;
+        Ok(Self {
+            id: id.to_owned(),
+            offers: offers(&source),
+            info,
+        })
+    }
+
     fn read(id: &str, folder: &Path) -> Result<Self> {
         let library = Package::load(folder.to_owned(), Some(id), PathBuf::new())?;
         let source = read(&library.entry, &mut (4 * 1024 * 1024))?;
@@ -629,11 +694,39 @@ impl Installed {
     }
 }
 
+/// The checked files of the library of a line without `path`.
+#[cfg(feature = "host")]
+struct Held(PathBuf, BTreeMap<PathBuf, String>);
+
+#[cfg(feature = "host")]
+impl Held {
+    fn of(app: &Package, id: &str) -> Result<Self> {
+        let pin = app.dependencies.get(id).and_then(|dep| dep.stored.as_ref());
+        let pin = pin.ok_or_else(manifest_error)?;
+        let files = super::super::library_copy::open(&app.root, &[(id, pin)])?;
+        Ok(Self(app.root.join(&pin.folder), files))
+    }
+
+    fn text(&self, name: &str) -> Option<String> {
+        self.1.get(&self.0.join(name)).cloned()
+    }
+}
+
 /// The packages of the project. One of `broken` may be unreadable, and is then
 /// left out.
 fn installed(root: &Path, app: &Package, broken: &[String]) -> Result<Vec<Installed>> {
     let mut found = vec![];
     for (id, dep) in &app.dependencies {
+        #[cfg(feature = "host")]
+        if dep.stored.is_some() {
+            match Installed::held(app, id) {
+                Ok(package) => found.push(package),
+                Err(_) if broken.contains(id) => {}
+                Err(e) if super::newest_libraries::missed(&e) => {}
+                Err(e) => return Err(of(id, e)),
+            }
+            continue;
+        }
         let Some(path) = &dep.path else { continue };
         let folder = root.join(path);
         // An omitted package need not be there.
@@ -684,9 +777,16 @@ fn required_by<'a>(id: &str, all: &'a [Installed]) -> Vec<&'a str> {
 
 /// The rights that the signed list adds to the line of an installed package.
 #[cfg(feature = "host")]
-fn listed(root: &Path, id: &str, dep: &Dependency) -> Option<Vec<&'static str>> {
-    let folder = root.join(dep.path.as_ref()?);
-    let read = |file: &str| fs::read_to_string(folder.join(file)).ok();
+fn listed(app: &Package, id: &str, dep: &Dependency) -> Option<Vec<&'static str>> {
+    let held = match dep.stored {
+        Some(_) => Some(Held::of(app, id).ok()?),
+        None => None,
+    };
+    let folder = dep.path.as_ref().map(|path| app.root.join(path));
+    let read = |file: &str| match &held {
+        Some(held) => held.text(file),
+        None => fs::read_to_string(folder.as_ref()?.join(file)).ok(),
+    };
     let manifest = read("kscript.json")?;
     let data: Value = serde_json::from_str(&manifest).ok()?;
     let mut parts = std::collections::BTreeMap::new();
@@ -707,7 +807,10 @@ fn listed(root: &Path, id: &str, dep: &Dependency) -> Option<Vec<&'static str>> 
 
 /// Reads why the project has a package. Compiles and changes nothing.
 pub(crate) fn why(id: &str) -> Result<Value> {
-    let root = Path::new(".");
+    why_in(Path::new("."), id)
+}
+
+pub(crate) fn why_in(root: &Path, id: &str) -> Result<Value> {
     Change::recover(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let dep = app.dependencies.get(id).ok_or_else(|| undeclared(id))?;
@@ -728,7 +831,7 @@ pub(crate) fn why(id: &str) -> Result<Value> {
     });
     // Those that no line of kscript.json gives.
     #[cfg(feature = "host")]
-    if let Some(listed) = listed(root, id, dep).filter(|rights| !rights.is_empty()) {
+    if let Some(listed) = listed(&app, id, dep).filter(|rights| !rights.is_empty()) {
         reply["listedRights"] = json!(listed);
     }
     Ok(reply)
@@ -737,7 +840,10 @@ pub(crate) fn why(id: &str) -> Result<Value> {
 /// Takes packages out of the project: the declaration with its permissions,
 /// the pin, and the folder while it still holds what was installed.
 pub(crate) fn remove(ids: &[String]) -> Result<Value> {
-    let root = Path::new(".");
+    remove_in(Path::new("."), ids)
+}
+
+pub(crate) fn remove_in(root: &Path, ids: &[String]) -> Result<Value> {
     let _change = match missing(&root.join("libraries")) {
         true => None,
         false => Some(Change::begin(root)?),

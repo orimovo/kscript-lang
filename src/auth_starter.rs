@@ -255,6 +255,8 @@ pub(crate) fn make(args: &[String], human: bool) -> Result<Value> {
     let mut kept = vec![];
     let mut bytes = vec![];
     let mut queue = imports(&files);
+    // As `lib add` would: in the form that the project uses.
+    let without_path = super::newest_libraries::without_path(&app);
     let mut seen = BTreeSet::new();
     while let Some(id) = queue.pop_front() {
         if !seen.insert(id.clone()) {
@@ -266,14 +268,27 @@ pub(crate) fn make(args: &[String], human: bool) -> Result<Value> {
             continue;
         }
         release.compiler()?;
-        let declaration = release.declaration();
+        packages.push(json!({"package": id, "version": release.info["version"]}));
+        queue.extend(install::shares(&release.info).cloned());
+        let mut declaration = release.declaration();
+        if without_path
+            && id.starts_with("kscript/")
+            && let Some(offer) = super::newest_libraries::of(&id, release.version())
+        {
+            super::newest_libraries::installable(&app.root, &id, &offer)?;
+            declaration
+                .as_object_mut()
+                .ok_or_else(manifest_error)?
+                .remove("path");
+            declaration["pin"] = offer.pin();
+            settings.data["dependencies"][&id] = declaration;
+            continue;
+        }
         let place = declaration["path"].as_str().ok_or_else(manifest_error)?;
         free(&root, place)?;
         for (name, text) in release.files()? {
             bytes.push((format!("{place}/{name}"), text.to_owned()));
         }
-        packages.push(json!({"package": id, "version": release.info["version"]}));
-        queue.extend(install::shares(&release.info).cloned());
         settings.data["dependencies"][&id] = declaration;
     }
     settings.allow("kscript/auth", "service");
