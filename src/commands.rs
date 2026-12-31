@@ -68,9 +68,9 @@ pub(super) fn as_pinned(place: &Path, pin: &Value) -> bool {
     change::exact(place, pin)
 }
 pub(crate) use global::update_global;
-#[cfg(test)]
-pub(crate) use install::remove_in;
 pub(crate) use install::{remove, why};
+#[cfg(test)]
+pub(crate) use install::{remove_in, why_in};
 pub(crate) use update::update;
 #[cfg(test)]
 pub(crate) use update::update_in;

@@ -1288,7 +1288,7 @@ fn lib_get_locked_refuses_a_withdrawn_version() {
 mod updating {
     use super::*;
     use crate::listed::{Lists, Packages, Published, TESTED};
-    use crate::modules::commands::{add_in, remove_in, update_in, vendor};
+    use crate::modules::commands::{add_in, remove_in, update_in, vendor, why_in};
 
     /// The files of one version of a library of the test.
     fn made(name: &str, version: &str, more: &str) -> Texts {
@@ -1767,5 +1767,24 @@ mod updating {
                 assert!(folder, "{starter}: {id}: {line}");
             }
         }
+    }
+
+    /// A colleague's update can name a version that this computer's list does
+    /// not have: the line's own pin still says which bytes.
+    #[test]
+    fn why_and_remove_take_the_line_when_the_list_does_not_name_it() {
+        let world = old();
+        TESTED.set(Some(Box::leak(Box::new(Published {
+            tag: "catalog/7.1".into(),
+            lists: Lists::default(),
+            by_version: false,
+            withdrawals: true,
+            packages: Packages::new(Box::new(|| json!({"packages": {}}))),
+        }))));
+        let app = world.0.join("app");
+        let why = why_in(&app, "kscript/probe").unwrap();
+        assert_eq!(why["version"], "1.0.0", "{why}");
+        remove_in(&app, &["kscript/probe".to_owned()]).unwrap();
+        assert_eq!(manifest(&world)["dependencies"], json!({}));
     }
 }

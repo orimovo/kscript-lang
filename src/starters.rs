@@ -135,7 +135,15 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
     files.extend(assistant(&manifest));
     let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     files.push(("kscript.json".into(), manifest.into()));
-    write(root, files, entry)
+    write(root, files, entry).map_err(|mut e| {
+        // Nothing was made, so no line is there that `lib get` could fetch.
+        if e["code"] == "KS_LIBRARY_MISSING" {
+            e["help"] = json!(
+                "Nothing was made. Run kscript update, which puts the libraries of the newest release in the store, then run this again."
+            );
+        }
+        e
+    })
 }
 
 /// What the app is called, and the last part of its id: from its folder.

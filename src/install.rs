@@ -668,17 +668,18 @@ struct Installed {
 }
 
 impl Installed {
-    /// A library of a line without `path`, from its checked bytes.
+    /// A library of a line without `path`, from its checked bytes: those of
+    /// the line's own pin, whatever version this computer's lists name.
     #[cfg(feature = "host")]
     fn held(app: &Package, id: &str) -> Result<Self> {
-        let version = app.dependencies.get(id).and_then(|dep| dep.stored.as_ref());
-        let offer = version.and_then(|pin| super::newest_libraries::of(id, &pin.version));
-        let offer = offer.ok_or_else(manifest_error)?;
-        let release = super::newest_libraries::release(&app.root, id, &offer)?;
+        let files = Held::of(app, id)?;
+        let info = serde_json::from_str(&files.text(MANIFEST).ok_or_else(manifest_error)?)
+            .map_err(|_| manifest_error())?;
+        let source = files.text("src/index.kscript").ok_or_else(manifest_error)?;
         Ok(Self {
             id: id.to_owned(),
-            offers: offers(&release.source),
-            info: release.info,
+            offers: offers(&source),
+            info,
         })
     }
 
@@ -690,6 +691,24 @@ impl Installed {
             info: info(folder)?,
             offers: offers(&source),
         })
+    }
+}
+
+/// The checked files of the library of a line without `path`.
+#[cfg(feature = "host")]
+struct Held(PathBuf, BTreeMap<PathBuf, String>);
+
+#[cfg(feature = "host")]
+impl Held {
+    fn of(app: &Package, id: &str) -> Result<Self> {
+        let pin = app.dependencies.get(id).and_then(|dep| dep.stored.as_ref());
+        let pin = pin.ok_or_else(manifest_error)?;
+        let files = super::super::library_copy::open(&app.root, &[(id, pin)])?;
+        Ok(Self(app.root.join(&pin.folder), files))
+    }
+
+    fn text(&self, name: &str) -> Option<String> {
+        self.1.get(&self.0.join(name)).cloned()
     }
 }
 
@@ -758,9 +777,16 @@ fn required_by<'a>(id: &str, all: &'a [Installed]) -> Vec<&'a str> {
 
 /// The rights that the signed list adds to the line of an installed package.
 #[cfg(feature = "host")]
-fn listed(root: &Path, id: &str, dep: &Dependency) -> Option<Vec<&'static str>> {
-    let folder = root.join(dep.path.as_ref()?);
-    let read = |file: &str| fs::read_to_string(folder.join(file)).ok();
+fn listed(app: &Package, id: &str, dep: &Dependency) -> Option<Vec<&'static str>> {
+    let held = match dep.stored {
+        Some(_) => Some(Held::of(app, id).ok()?),
+        None => None,
+    };
+    let folder = dep.path.as_ref().map(|path| app.root.join(path));
+    let read = |file: &str| match &held {
+        Some(held) => held.text(file),
+        None => fs::read_to_string(folder.as_ref()?.join(file)).ok(),
+    };
     let manifest = read("kscript.json")?;
     let data: Value = serde_json::from_str(&manifest).ok()?;
     let mut parts = std::collections::BTreeMap::new();
@@ -781,7 +807,10 @@ fn listed(root: &Path, id: &str, dep: &Dependency) -> Option<Vec<&'static str>> 
 
 /// Reads why the project has a package. Compiles and changes nothing.
 pub(crate) fn why(id: &str) -> Result<Value> {
-    let root = Path::new(".");
+    why_in(Path::new("."), id)
+}
+
+pub(crate) fn why_in(root: &Path, id: &str) -> Result<Value> {
     Change::recover(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let dep = app.dependencies.get(id).ok_or_else(|| undeclared(id))?;
@@ -802,7 +831,7 @@ pub(crate) fn why(id: &str) -> Result<Value> {
     });
     // Those that no line of kscript.json gives.
     #[cfg(feature = "host")]
-    if let Some(listed) = listed(root, id, dep).filter(|rights| !rights.is_empty()) {
+    if let Some(listed) = listed(&app, id, dep).filter(|rights| !rights.is_empty()) {
         reply["listedRights"] = json!(listed);
     }
     Ok(reply)
