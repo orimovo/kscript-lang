@@ -13,3 +13,5 @@ Checks: `lib_add_writes_the_form_of_the_project_from_the_store`; the Fresh insta
 `make app --api`, `--fullstack`, `--desktop` and `make auth` write the same form.
 
 Not done: `make app --web` and `--issues` copy a reviewed project with its manifest, and `--issues` its lock, from kscript-libraries. They still write folders.
+
+The steps of the `server.recipe` image, by hand on 31 December, without a container: a copy of a new `make app --fullstack` project without its cache, `kscript` alone, an empty home and store. `build main.kscript --env prod --locked` fetched the lists and 18 libraries and wrote the program. Not tried: the image itself, and the download of a released `kscript` in it.
