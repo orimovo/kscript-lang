@@ -1,0 +1,55 @@
+name: Fresh install
+# A developer setup built from the branch, installed by install.sh or
+# install.ps1 as they are, and then used with no network
+# (tools/fresh_install.py). It has no secret and publishes nothing.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/fresh-install.yml
+      - catalogue.json
+      - install.sh
+      - install.ps1
+      - src/newest.rs
+      - src/newest/**
+      - src/store.rs
+      - tests/support/releases.py
+      - tools/catalogue.py
+      - tools/dist.py
+      - tools/fresh_install.py
+      - tools/setup.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh-install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    # A fork has no publisher key to build with.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require the publisher key
+        shell: bash
+        run: '[[ "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]'
+      - name: Build the developer tools
+        run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
+      - name: Fetch and verify the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
+      - name: Package the installer
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+      - name: Install, cut the network and run a project
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/fresh_install.py --dist dist --services target/kscript-services${{ runner.os == 'Windows' && '.exe' || '' }}

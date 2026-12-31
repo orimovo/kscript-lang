@@ -142,6 +142,21 @@ class CatalogueTest(unittest.TestCase):
                         c.fetch(pin, Path(d), opener, with_services=True)
                     self.assertEqual(list(Path(d).iterdir()), [])
 
+    def test_fetch_takes_the_bundle_that_the_signed_index_names(self):
+        pin, files = release(signed=True, listed=((c.BUNDLE, b"libraries"),))
+        for data, wanted in ((b"libraries", True), (b"another", False)):
+            def opener(request, **_):
+                asset = request.full_url.rsplit("/", 1)[1]
+                return Response({**files, c.BUNDLE: data}[asset])
+            with tempfile.TemporaryDirectory() as d:
+                if wanted:
+                    c.fetch(pin, Path(d), opener)
+                    self.assertEqual((Path(d) / c.BUNDLE).read_bytes(), b"libraries")
+                else:
+                    with self.assertRaisesRegex(ValueError, "does not match"):
+                        c.fetch(pin, Path(d), opener)
+                    self.assertEqual(list(Path(d).iterdir()), [])
+
     def test_pin_takes_a_release_that_names_a_list_of_rights(self):
         pin, files = release(signed=True, listed=((c.RIGHTS, b"rights"),))
         files[c.RIGHTS] = b"rights"

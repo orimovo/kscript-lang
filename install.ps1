@@ -191,12 +191,25 @@ try {
             Get-VerifiedAsset $services 33554432
             $env:KSCRIPT_SETUP_SERVICES = Join-Path $temp $services
         }
+        # The libraries, which setup puts in the store. The installed kscript
+        # checks them against the signed index, so a lost download only means
+        # that they come on first use.
+        Remove-Item Env:KSCRIPT_SETUP_BUNDLE -ErrorAction SilentlyContinue
+        $index = Join-Path $temp 'kscript-registry-v1.json'
+        if ((Test-Path -LiteralPath $index) -and (Select-String -LiteralPath $index -SimpleMatch '"kscript-bundle-v1.zip"' -Quiet)) {
+            try {
+                Get-KScriptAsset kscript-bundle-v1.zip 33554432
+                $env:KSCRIPT_SETUP_BUNDLE = Join-Path $temp 'kscript-bundle-v1.zip'
+            } catch {
+                Write-Host 'The libraries could not be downloaded. They come on first use or with kscript update.'
+            }
+        }
         $options += @('--catalog', (Join-Path $temp 'kscript-libraries-v1.json'),
                       '--editor', (Join-Path $temp 'kscript-ide.vsix'))
         if ($Developer) { $options += '--developer' }
     }
     try { & $exe @options }
-    finally { Remove-Item Env:KSCRIPT_SETUP_SERVICES -ErrorAction SilentlyContinue }
+    finally { Remove-Item Env:KSCRIPT_SETUP_SERVICES, Env:KSCRIPT_SETUP_BUNDLE -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -ne 0) { throw "KScript installer exited with $LASTEXITCODE" }
     if (-not $Root -and -not $NoModifyPath) {
         $bin = Join-Path $env:USERPROFILE '.kscript\bin'

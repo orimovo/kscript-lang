@@ -1499,11 +1499,47 @@ fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
     }
 }
 
+/// The last step of a developer setup, which hands the bundle over on the
+/// standard input. A store that cannot be written, as in
+/// some sandboxes, leaves the install as it is: the libraries come on first use.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn fill_store() -> Result<ExitCode> {
+    use std::io::Read;
+    let Some(key) = catalogue::PUBLISHER else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    let folder = catalogue::Catalogue::path()?;
+    let folder = folder.parent().unwrap_or(&folder);
+    let named = env::var_os(store::VARIABLE);
+    let store = store::Store::at(named, &global_root()?)?;
+    let version = env!("CARGO_PKG_VERSION");
+    let mut bundle = Vec::new();
+    // One byte more than a bundle may have, which the check then refuses.
+    std::io::stdin()
+        .lock()
+        .take(newest::BUNDLE_MOST + 1)
+        .read_to_end(&mut bundle)
+        .map_err(|_| failure("KS_USAGE"))?;
+    match newest::fill(folder, &bundle, &store, key, version) {
+        Ok(said) => println!("{said}"),
+        Err(e) if e["code"] == "KS_UPDATE_WRITE" => println!(
+            "Libraries come on first use or with kscript update: {}",
+            e["message"].as_str().unwrap_or_default()
+        ),
+        Err(e) => return Err(e),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "ide")]
     if args == ["--install-default-tools"] && env::var("KSCRIPT_ENV").as_deref() == Ok("dev") {
         modules::commands::add("kscript/chrome", true, &[])?;
         return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if args == ["--fill-store"] && env::var("KSCRIPT_ENV").as_deref() == Ok("dev") {
+        return fill_store();
     }
     #[cfg(feature = "ide")]
     if args == ["--verify-libraries"] {

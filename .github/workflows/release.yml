@@ -133,6 +133,9 @@ jobs:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - name: Package developer tools
+        env:
+          # dist.py then holds the setup to the size that kscript update takes.
+          KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install and run both archives
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
@@ -246,6 +249,8 @@ jobs:
       - name: Package production
         run: python3 -B tools/dist.py --bin-dir macos/prod --output dist --production
       - name: Package developer tools
+        env:
+          KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: python3 -B tools/dist.py --bin-dir macos/dev --output dist
       - name: Install and run both archives
         run: python3 -B tests/installer/smoke.py --dist dist
