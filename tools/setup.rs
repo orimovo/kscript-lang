@@ -1030,6 +1030,8 @@ mod tests {
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
         assert_eq!(bin.join(CATALOG).exists(), !PRODUCTION);
         assert!(!root.0.join(".kscript-setup").exists());
+        // These installs fetch nothing into a store, and production has none.
+        assert!(!root.0.join("store").exists());
         Ok(())
     }
 

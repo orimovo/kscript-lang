@@ -11,4 +11,6 @@ Checks: `newest::take::tests::a_setup_fills_the_store_from_its_bundle_once_and_r
 
 By hand on 31 December, Linux x64, `catalog/1391.1`, with the proxy pointing nowhere: setup put 111 libraries in the store, then a line without `path` passed `check --offline` and `lib get --offline`. A changed bundle stopped setup.
 
-Not checked: macOS and Windows, and the two bootstrap scripts against a published release.
+The [Fresh install](../.github/workflows/fresh-install.yml) workflow runs `tools/fresh_install.py` on Linux, macOS and Windows: the real install scripts against a setup of the branch, then a project with every proxy closed. `lib add` and `make app` are not in it yet.
+
+Not checked: the install scripts against a published release.
