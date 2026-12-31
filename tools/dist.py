@@ -282,8 +282,10 @@ def main():
     print(f"{sha256(data).hexdigest()}  {name}")
     installer = name.replace("kscript-", "kscript-setup-").removesuffix(".zip") + EXE
     setup(args.bin_dir, args.output / installer, args.production, args.target)
-    # `kscript update` of the releases so far refuses a larger setup.
-    if (args.output / installer).stat().st_size > MOST_SETUP:
+    # `kscript update` of the releases so far refuses a larger setup. Only a
+    # build with the publisher's key is one that a release offers.
+    published = os.environ.get("KSCRIPT_CATALOGUE_PUBLIC_KEY")
+    if published and (args.output / installer).stat().st_size > MOST_SETUP:
         raise ValueError(f"{installer} is larger than {MOST_SETUP} bytes")
 
 
