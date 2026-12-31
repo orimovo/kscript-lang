@@ -384,6 +384,13 @@ pub(super) fn refresh_lists() -> bool {
 /// command may. One error names all that are not there.
 pub(super) fn open(root: &Path, lines: &[(&str, &Stored)]) -> Result<BTreeMap<PathBuf, String>> {
     let trust = trust()?;
+    // A computer that never fetched the lists gets them as part of what is
+    // missing, where the command may download. It never looks for newer ones.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if !lines.is_empty() && downloader().is_some() && crate::listed::lacking() {
+        eprintln!("kscript: fetching the library lists, which this computer does not have");
+        refresh_lists();
+    }
     // Said before anything is downloaded: without it none of them would load.
     if !lines.is_empty() && !crate::listed::published()?.is_some_and(|p| p.withdrawals) {
         return Err(crate::listed::no_list());
