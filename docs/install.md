@@ -59,7 +59,8 @@ Omit the developer flag to skip VS Code setup. The CLI still installs the catalo
 | When | The install |
 | --- | --- |
 | The bundle does not pass the check | Stops with `KS_CATALOG_SIGNATURE`. Run the installer again |
-| The bundle cannot be downloaded, or the store cannot be written | Finishes and says so. The libraries come on first use or with `kscript update` |
+| The bundle cannot be downloaded or read, or the store cannot be written | Finishes and says so. The libraries come on first use or with `kscript update` |
+| Stopped during this step | KScript is installed. Run the installer again for the libraries, or `kscript update` |
 | The store has a version already | Leaves it. Nothing is removed |
 | `kscript update` installs a newer release | Takes the libraries itself, as before |
 

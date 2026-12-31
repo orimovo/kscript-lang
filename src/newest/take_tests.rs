@@ -267,25 +267,22 @@ fn a_setup_fills_the_store_from_its_bundle_once_and_refuses_another() {
     let (folder, home) = (Folder::new(), Folder::new());
     let release = release(&folder, json!([]), &[1, 2]);
     install(&folder, &release);
-    let file = folder.0.join("bundle");
-    fs::write(&file, &release.bundle).unwrap();
     let store = Store::at(None, &home.0).unwrap();
-    let fill = |file: &std::path::Path| {
-        super::super::fill::fill(&folder.0, file, &store, &key(), "0.22.1")
-    };
+    let fill =
+        |bundle: &[u8]| super::super::fill::fill(&folder.0, bundle, &store, &key(), "0.22.1");
 
     let mut other = release.bundle.clone();
     other.push(0);
-    fs::write(folder.0.join("other"), other).unwrap();
-    let error = fill(&folder.0.join("other")).unwrap_err();
+    let error = fill(&other).unwrap_err();
     assert_eq!(error["code"], "KS_CATALOG_SIGNATURE", "{error}");
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&file, folder.0.join("link")).unwrap();
-        fill(&folder.0.join("link")).unwrap_err();
-    }
     assert!(!home.0.join("store").exists());
 
-    assert_eq!(fill(&file).unwrap(), "Put 2 libraries in the store");
-    assert_eq!(fill(&file).unwrap(), "The store has the libraries");
+    assert_eq!(
+        fill(&release.bundle).unwrap(),
+        "Put 2 libraries in the store"
+    );
+    assert_eq!(
+        fill(&release.bundle).unwrap(),
+        "The store has the libraries"
+    );
 }

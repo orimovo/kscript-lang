@@ -25,7 +25,7 @@ pub(crate) use download::get;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use fetch::{fetch, offered};
 #[cfg(all(feature = "host", feature = "ide"))]
-pub(crate) use fill::fill;
+pub(crate) use fill::{MOST as BUNDLE_MOST, fill};
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use take::{Taken, take};
 
