@@ -211,6 +211,54 @@ class ListsOnFirstUse(unittest.TestCase):
         self.assertEqual(seen["code"], 0, seen)
         self.assertIn("package.kspkg", seen["https"])
 
+    def mixed(self, withdrawn=False):
+        """Adds a library that the project keeps in a folder, imported first."""
+        manifest = ('{"schemaVersion":1,"name":"kscript/first","kind":"library","version":"1.0.0",'
+                    '"exports":{".":"src/index.kscript"}}')
+        source = 'export fn first(): string => "first"\n'
+        folder = self.project / "libraries/kscript-first"
+        (folder / "src").mkdir(parents=True)
+        (folder / "kscript.json").write_text(manifest, newline="\n")
+        (folder / "src/index.kscript").write_text(source, newline="\n")
+        data = json.loads((self.project / "kscript.json").read_text())
+        data["dependencies"]["kscript/first"] = {"path": "libraries/kscript-first", "pin": {
+            "version": "1.0.0", "sourceSha256": sha256(source.encode()).hexdigest(),
+            "manifestSha256": sha256(manifest.encode()).hexdigest()}}
+        (self.project / "kscript.json").write_text(json.dumps(data))
+        (self.project / "main.kscript").write_text(
+            'import "kscript/first" as _f\nimport "kscript/probe" as _p\necho _f.first() + _p.made()\n')
+        if withdrawn:
+            files = {"kscript.json": manifest, "src/index.kscript": source}
+            lines = "".join(f"{sha256(t.encode()).hexdigest()}  {len(t.encode())}  {p}\n"
+                            for p, t in sorted(files.items()))
+            self.lists["kscript-withdrawn-v1.json"]["withdrawn"] = [{
+                "name": "kscript/first", "version": "1.0.0",
+                "digest": "k1:" + sha256(lines.encode()).hexdigest(), "reason": "It leaks."}]
+            self.publish()
+
+    def test_the_first_run_of_a_mixed_project_has_the_lists_for_both(self):
+        self.mixed()
+        for command in (["check", "main.kscript"], ["run", "main.kscript"]):
+            seen = self.run_cli(*command)
+            self.assertEqual(seen["code"], 0, seen)
+
+    def test_a_withdrawn_library_in_a_folder_is_refused_on_the_first_run(self):
+        self.mixed(withdrawn=True)
+        for command in (["check", "main.kscript"], ["run", "main.kscript"]):
+            seen = self.run_cli(*command)
+            self.assertNotEqual(seen["code"], 0, seen)
+            self.assertIn("KS_LIBRARY_WITHDRAWN", seen["output"], seen)
+
+    def test_lists_that_cannot_be_had_are_asked_for_once(self):
+        (self.served / "libraries/kscript-newest-v1").unlink()
+        for name in ("a", "b", "c"):
+            (self.project / f"{name}.test.kscript").write_text(
+                f'import "kscript/probe" as _p\ntest "{name}" {{ expect(_p.made()) == "made" }}\n')
+        for command in (["test"], ["test", "--parallel"], ["lib", "get"]):
+            seen = self.run_cli(*command)
+            self.assertNotEqual(seen["code"], 0, seen)
+            self.assertEqual(seen["https"].count("kscript-newest-v1"), 1, (command, seen))
+
     def test_offline_asks_nothing_and_names_lib_get(self):
         seen = self.run_cli("check", "main.kscript", "--offline")
         self.assertNotEqual(seen["code"], 0, seen)

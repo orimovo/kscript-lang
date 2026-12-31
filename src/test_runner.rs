@@ -1506,6 +1506,11 @@ fn in_parallel(
     environment: &str,
     exact: bool,
 ) -> Vec<Result<Vec<Value>>> {
+    // Once for them all, so that no worker waits for lists that cannot be had.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    for (file, _) in picked {
+        crate::modules::fetch_lists(file);
+    }
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let workers = settings().workers.unwrap_or(cores);
     // A worker sees only its file, so the run says what encloses it.

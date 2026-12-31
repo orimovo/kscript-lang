@@ -2768,6 +2768,25 @@ pub(crate) fn allow_download(fetch: bool) {
     library_copy::allow(fetch);
 }
 
+/// Fetches what a program at `path` will need of the lists, before programs
+/// that each would ask for themselves are started.
+#[cfg(all(feature = "host", feature = "ide", feature = "testing"))]
+pub(crate) fn fetch_lists(path: &Path) {
+    let Ok((app, _)) = application(path) else {
+        return;
+    };
+    if app.dependencies.values().any(|dep| dep.stored.is_some()) {
+        library_copy::fetch_lacking();
+    }
+}
+
+/// Whether this command may still use the network for libraries, which a
+/// program that it starts is told.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn may_fetch() -> bool {
+    library_copy::may_fetch()
+}
+
 /// `lib get`: every library of a line without `path`, of the tests too and
 /// whether a program loads it or not, then the check of the whole selection.
 /// The newest signed lists come first, where the network gives them.
@@ -2985,6 +3004,10 @@ struct Graph<'a> {
 
 impl<'a> Graph<'a> {
     fn new(app: &'a Rc<Package>, omit: Labels, dev: bool, partial: Option<Vec<Stmt>>) -> Self {
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if app.dependencies.values().any(|dep| dep.stored.is_some()) {
+            library_copy::fetch_lacking();
+        }
         let mut packages = BTreeMap::new();
         if let Some(name) = &app.name {
             packages.insert(name.clone(), Rc::clone(app));

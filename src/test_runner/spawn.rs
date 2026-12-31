@@ -26,6 +26,11 @@ fn again(args: &[String], environment: &str, human: bool) -> Result<Command> {
         command = own()?;
         command.arg("test").args(all);
     }
+    // `--offline` of this run, or lists that it could not fetch.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if !crate::modules::may_fetch() {
+        command.arg("--offline");
+    }
     if !human {
         command.arg("--json");
     }
