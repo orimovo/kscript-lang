@@ -71,7 +71,7 @@ try {
         [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None,
         4096, [IO.FileOptions]::DeleteOnClose)
 } catch {
-    throw "Cannot acquire setup lock $lockPath. After an interrupted setup it can hold your own files: look inside and move them out before you delete it. ($($_.Exception.Message))"
+    throw "Cannot acquire setup lock $lockPath. After an interrupted setup it can hold your own files: look inside and move them out before you delete it. Running the installer again can end such a setup. ($($_.Exception.Message))"
 }
 try {
     $bin = [IO.Path]::Combine($Root, 'bin')
