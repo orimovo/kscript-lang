@@ -2,15 +2,25 @@
 
 `stage` writes a folder with site/deploy, site/nginx/nginx.conf, the built pages and kscript/server
 from the verified catalogue. `--refresh-lock` selects kscript/server again and writes the manifest and the command
-lock in site/deploy, to review with the change."""
+lock in site/deploy, to review with the change. A KSCRIPT_CLI with the publisher's key takes libraries from the store, so it is
+filled first from the bundle beside the catalogue (`tools/catalogue.py fetch` puts it there); without one that
+CLI stops with KS_LIBRARY_MISSING and changes nothing.
+
+A cut stops (`--check-server`) when the catalogue has another kscript/server than the lock: a person reads each new
+one. `--raise TAG`, with KSCRIPT_CATALOGUE_PUBLIC_KEY set, writes what that pull request holds: catalogue.json, the
+manifest and lock in site/deploy and site/kscript.lock."""
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
+from catalogue import BUNDLE
+import docs_site
 from docs_site import checked_file
 import site_versions
 
@@ -69,11 +79,53 @@ def stage(root, output, catalogue, pages, native=False):
     return output
 
 
+def check_server(root, catalogue):
+    """Refuses a catalogue with another kscript/server than the one that was reviewed."""
+    pin = json.loads((root / "site/deploy" / PINNED[0]).read_bytes())["dependencies"]["kscript/server"]["pin"]
+    files = package(catalogue)
+    found = [sha256(text.encode("utf-8")).hexdigest() for text in files.values()]
+    if found == [pin["manifestSha256"], pin["sourceSha256"]]:
+        return
+    tag = json.loads((root / "catalogue.json").read_bytes())["tag"]
+    version = json.loads(files[PACKAGE[0]])["version"]
+    raise ValueError(
+        f"{tag} has kscript/server {version}, and site/deploy locks {pin['version']}. A person reads each new "
+        f"server first: run `python3 -B tools/site_deploy.py --raise {tag}`, open a pull request with what it "
+        "wrote, have it reviewed, and cut again.")
+
+
+def raise_pin(root, tag):
+    """Everything that a pull request for a new catalogue holds."""
+    def run(*command, **options):
+        subprocess.run(command, cwd=root, check=True, **options)
+
+    tool = str(root / "tools/catalogue.py")
+    run(sys.executable, "-B", tool, "release", tag)
+    run(sys.executable, "-B", tool, "fetch", "--output", "target")
+    run("cargo", "build", "--locked", "--features", "ide", "--bin", "kscript")
+    catalogue = root / "target/kscript-libraries-v1.json"
+    cli = root / "target/debug" / ("kscript.exe" if os.name == "nt" else "kscript")
+    refresh_lock(root, cli, catalogue)
+    os.environ["KSCRIPT_CATALOG"] = str(catalogue)
+    docs_site.refresh_lock(root)
+
+
+def fill_store(cli, catalogue, env):
+    """As the last step of an installation does. A CLI without a key takes nothing and says nothing."""
+    bundle = Path(catalogue).with_name(BUNDLE)
+    if bundle.is_file():
+        subprocess.run([cli, "--fill-store"], env=dict(env, KSCRIPT_ENV="dev"), input=bundle.read_bytes(),
+                       check=True, timeout=120)
+
+
 def refresh_lock(root, cli, catalogue):
     package(catalogue)
     with TemporaryDirectory() as temp:
-        project = Path(temp).resolve()
-        env = dict(os.environ, KSCRIPT_CATALOG=str(catalogue), KSCRIPT_ENV="ci")
+        project = Path(temp).resolve() / "project"
+        project.mkdir()
+        env = dict(os.environ, KSCRIPT_CATALOG=str(catalogue), KSCRIPT_ENV="ci",
+                   KSCRIPT_HOME=str(Path(temp).resolve() / "home"))
+        fill_store(cli, catalogue, env)
         (project / PINNED[0]).write_text('{"schemaVersion":1,"dependencies":{}}', encoding="utf-8")
         subprocess.run([cli, "lib", "add", "kscript/server"], cwd=project, env=env, check=True, timeout=90)
         # The site keeps its libraries in folders, whatever form lib add wrote.
@@ -90,10 +142,20 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=ROOT / "target/site-deploy")
     parser.add_argument("--pages", type=Path, default=ROOT / "target/site")
     parser.add_argument("--native", action="store_true", help="refuse a site whose latest release files are not native")
-    parser.add_argument("--refresh-lock", action="store_true")
+    parser.add_argument("--refresh-lock", action="store_true", help="a keyed KSCRIPT_CLI needs the bundle beside "
+                        "the catalogue to fill its store")
+    parser.add_argument("--check-server", action="store_true", help="refuse a kscript/server that the lock does not name")
+    parser.add_argument("--raise", dest="tag", metavar="TAG", help="pin the catalogue of TAG and lock the site again")
     options = parser.parse_args()
     catalogue = os.environ.get("KSCRIPT_CATALOG", ROOT / "target/kscript-libraries-v1.json")
-    if options.refresh_lock:
+    if options.tag:
+        raise_pin(ROOT, options.tag)
+    elif options.check_server:
+        try:
+            check_server(ROOT, catalogue)
+        except ValueError as error:
+            sys.exit(f"::error::{error}")
+    elif options.refresh_lock:
         cli = Path(os.environ.get("KSCRIPT_CLI", ROOT / "target/debug/kscript")).resolve()
         refresh_lock(ROOT, cli, catalogue)
     else:

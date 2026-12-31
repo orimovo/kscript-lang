@@ -151,6 +151,14 @@ class StarterUpgradeTest(unittest.TestCase):
         self.assertEqual(starter_upgrade.lost_rights(held, {}), ["kscript/sql service"])
         self.assertEqual(starter_upgrade.lost_rights(held, {"kscript/sql": ["write"]}), ["kscript/sql service"])
 
+    def test_a_release_candidate_is_checked_as_the_last_release_too(self):
+        steps = (Path(starter_upgrade.__file__).resolve().parents[1] / ".github/workflows/tests.yml").read_text(
+            encoding="utf-8")
+        step = steps.split("name: Move the starters of the last release to this build")[1].split("\n      - ")[0]
+        self.assertIn("CANDIDATE: ${{ inputs.candidate }}", step)
+        self.assertIn('if [[ -n "$CANDIDATE" ]]', step)
+        self.assertIn('--old "$old/kscript" --new target/debug/kscript --signed', step)
+
     def test_an_update_owes_only_what_worked_before(self):
         before = {"check": None, "test": None, "a": None, "b": "KS_GRANT"}
         self.assertEqual(starter_upgrade.worse(before, dict(before)), [])
