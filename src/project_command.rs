@@ -743,11 +743,15 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
     let root = &app.root;
     let mut selected = BTreeMap::new();
     let mut budget = MAX_BYTES;
-    for (name, dep) in &app.dependencies {
-        if !dep.labels.is_disjoint(omit) || command.contains('/') && command != name {
-            continue;
-        }
-        let checked = app.line_manifest(name)?;
+    let asked = || {
+        app.dependencies.iter().filter(|(name, dep)| {
+            dep.labels.is_disjoint(omit) && (!command.contains('/') || command == *name)
+        })
+    };
+    let names: Vec<&str> = asked().map(|(name, _)| name.as_str()).collect();
+    let mut held = app.line_manifests(&names)?;
+    for (name, dep) in asked() {
+        let checked = held.remove(name.as_str());
         // One of the store is installed, as one with a pin in a folder is.
         let installed = dep.pin.is_some() || checked.is_some();
         let manifest = match checked {

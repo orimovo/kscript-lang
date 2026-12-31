@@ -173,6 +173,12 @@ pub(crate) fn no_list() -> Value {
         "This computer has no list of withdrawn versions, so it loads no library without a path",
     );
     e["help"] = json!("Run, with a network: kscript lib get");
+    // No command fetches anything without it, so that advice would not help.
+    #[cfg(unix)]
+    if !std::path::Path::new(crate::curl::UNIX).exists() {
+        let help = "Downloads use /usr/bin/curl, which is not on this computer. Install curl, then run the command again";
+        e["help"] = json!(help);
+    }
     e
 }
 

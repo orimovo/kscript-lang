@@ -93,3 +93,29 @@ fn what_is_refused() {
     assert!(!allowed("https://github.com.example.com/x"));
     assert!(!allowed("https://user@github.com/x"));
 }
+
+#[test]
+fn the_certificate_file_that_is_named_is_taken_or_refused() {
+    use std::ffi::OsString;
+    let here = OsString::from(file!());
+    let gone = OsString::from("no-such-certificates.pem");
+    let named = |curl: Option<&OsString>, ssl: Option<&OsString>| {
+        certificates(|name| match name {
+            "CURL_CA_BUNDLE" => curl.cloned(),
+            "SSL_CERT_FILE" => ssl.cloned(),
+            _ => None,
+        })
+    };
+    let whole = std::path::absolute(&here).unwrap();
+    let none = OsString::new();
+    assert_eq!(named(None, None), Ok(None));
+    assert_eq!(named(Some(&none), None), Ok(None));
+    assert_eq!(named(None, Some(&here)), Ok(Some(whole.clone())));
+    // As curl has it: the first name decides, also when the second is good.
+    assert_eq!(named(Some(&here), Some(&gone)), Ok(Some(whole)));
+    let refused = named(Some(&gone), Some(&here)).unwrap_err();
+    assert!(refused.starts_with("CURL_CA_BUNDLE"), "{refused}");
+    let folder = OsString::from(".");
+    let refused = named(None, Some(&folder)).unwrap_err();
+    assert!(refused.starts_with("SSL_CERT_FILE"), "{refused}");
+}
