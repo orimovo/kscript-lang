@@ -2706,15 +2706,31 @@ impl Package {
     /// load of it, or none for another line. Whatever reads such a library
     /// beside the compiler takes it from here, never from the folder.
     fn line_manifest(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.line_manifests(&[id])?.remove(id))
+    }
+
+    /// The same for several lines. What the computer lacks of them is
+    /// downloaded together, and one error names all that is not there.
+    fn line_manifests(&self, ids: &[&str]) -> Result<BTreeMap<String, String>> {
         #[cfg(any(feature = "host", feature = "lsp"))]
-        if let Some(stored) = self.dependencies.get(id).and_then(|d| d.stored.as_ref()) {
-            let files = library_copy::open(&self.root, &[(id, stored)])?;
-            let manifest = files.get(&self.root.join(&stored.folder).join(MANIFEST));
-            let manifest = manifest.ok_or_else(manifest_error)?.clone();
-            return Ok(Some(crate::jsonc::plain(manifest)));
+        {
+            let stored = |id: &&str| {
+                let (id, dep) = self.dependencies.get_key_value(*id)?;
+                Some((id.as_str(), dep.stored.as_ref()?))
+            };
+            let lines: Vec<_> = ids.iter().filter_map(stored).collect();
+            if !lines.is_empty() {
+                let files = library_copy::open(&self.root, &lines)?;
+                let manifest = |&(id, stored): &(&str, &library_copy::Stored)| {
+                    let manifest = files.get(&self.root.join(&stored.folder).join(MANIFEST));
+                    let manifest = manifest.ok_or_else(manifest_error)?.clone();
+                    Ok((id.to_owned(), crate::jsonc::plain(manifest)))
+                };
+                return lines.iter().map(manifest).collect();
+            }
         }
-        let _ = id;
-        Ok(None)
+        let _ = ids;
+        Ok(BTreeMap::new())
     }
 
     // Only a deliberate lib get may replace a stale selection. Always check
