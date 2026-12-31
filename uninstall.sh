@@ -59,7 +59,7 @@ uninstall_kscript() (
     if [ "$root" -ef / ] || [ "$root" -ef "${HOME:-/}" ]; then fail "Unsafe root $root"; fi
     bin=$root/bin
     lock=$root/.kscript-setup
-    mkdir "$lock" || fail "Cannot acquire setup lock $lock. After an interrupted setup it can hold your own files: look inside and move them out before you delete it."
+    mkdir "$lock" || fail "Cannot acquire setup lock $lock. After an interrupted setup it can hold your own files: look inside and move them out before you delete it. Running the installer again can end such a setup."
     temp=
     trap 'if [ -n "$temp" ]; then rm -f "$temp"; fi; rmdir "$lock"' EXIT
     trap 'exit 1' HUP INT TERM
