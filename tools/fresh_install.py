@@ -84,6 +84,13 @@ def addressed(computer, project):
          "a deployment plan names it as a blocker", json.dumps(plan)[:4000])
     locked = computer.kscript("deploy", "--lock", cwd=project, ok=False)
     hold(locked.returncode != 0 and "KS_ORIGIN" in locked.stdout, "deploy --lock stops too", locked.stdout[-4000:])
+    main = project / "main.kscript"
+    source = main.read_bytes()
+    main.write_bytes(source + b"\nfn (\n")
+    plan = computer.result("deploy", "--env", "server", "--plan", cwd=project)
+    main.write_bytes(source)
+    hold("blockers" not in plan and "was not checked for server" in " ".join(plan.get("notes", [])),
+         "a program that cannot be read is said to be unchecked", json.dumps(plan)[:4000])
     # One of the two environments gets its own address: it is not held back by the other.
     manifest = json.loads((project / "kscript.json").read_text(encoding="utf-8"))
     manifest.setdefault("environments", {}).setdefault("production", {})["origin"] = "https://shop.example"

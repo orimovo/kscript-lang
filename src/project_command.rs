@@ -93,12 +93,16 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     }
     let first = programs_first(&deploying)?;
     #[cfg(feature = "host")]
-    let refusal = match command {
+    let (refusal, unchecked) = match command {
         "deploy" => {
             let (name, target) = registry.select(Some(selector), option)?;
-            unaddressed(&app, &registry, name, target)?
+            match address(&app, &registry, name, target)? {
+                Address::Missing(refusal) => (Some(refusal), None),
+                Address::Unchecked(told) => (None, Some(told)),
+                Address::Fine => (None, None),
+            }
         }
-        _ => None,
+        _ => (None, None),
     };
     if !opts.executables.is_empty() {
         #[cfg(feature = "host")]
@@ -142,6 +146,10 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     #[cfg(feature = "host")]
     if let Some(refusal) = refusal {
         result["blockers"] = json!([refusal]);
+    }
+    #[cfg(feature = "host")]
+    if let Some(told) = unchecked {
+        result["notes"] = json!([told]);
     }
     Ok(Some(result))
 }
@@ -207,22 +215,53 @@ fn deployed_program(
     Ok(Some(graph))
 }
 
-/// Why a deployment of this environment would only serve pages that fail. A
-/// program that cannot be read or compiled here says so itself when it builds.
+/// What a deployment knows of the site's address.
 #[cfg(feature = "host")]
-fn unaddressed(
+enum Address {
+    Fine,
+    /// Its pages would only fail: the refusal.
+    Missing(Value),
+    /// Nobody can say from here: what to tell.
+    Unchecked(String),
+}
+
+/// A program that is asked here is compiled. One that cannot be, and may need
+/// an address that nothing names, is said to be unchecked.
+#[cfg(feature = "host")]
+fn address(
     app: &Rc<Package>,
     registry: &registry::Registry,
     selector: &str,
     target: &registry::Target,
-) -> Result<Option<Value>> {
-    let Some(Ok(graph)) = deployed_program(app, registry, selector, target)? else {
-        return Ok(None);
+) -> Result<Address> {
+    let manifest = app.manifest.as_deref();
+    // The loader has moved `http.origin` into the policy.
+    let named = manifest.is_some_and(|m| {
+        !m["httpPolicy"]["origin"].is_null() || !m["environments"][selector]["origin"].is_null()
+    });
+    let unchecked = |why: String| match named || !app.dependencies.contains_key("kscript/auth") {
+        true => Address::Fine,
+        false => Address::Unchecked(format!(
+            "The address of the site was not checked for {selector}: {why}. Without http.origin, or an origin under that environment, sign-in fails"
+        )),
     };
-    let missing = compiler::compile(&graph)
-        .is_ok_and(|compiled| super::site::missing(&graph, &compiled.program));
-    let after = "then kscript lock, then kscript deploy --lock";
-    Ok(missing.then(|| super::site::refusal(Some(selector), after)))
+    let cannot = |error: Value| {
+        let code = error["code"].as_str().unwrap_or_default();
+        unchecked(format!("its program cannot be read here ({code})"))
+    };
+    let graph = match deployed_program(app, registry, selector, target)? {
+        None => return Ok(unchecked("no program of it is named here".to_owned())),
+        Some(Err(error)) => return Ok(cannot(error)),
+        Some(Ok(graph)) => graph,
+    };
+    Ok(match compiler::compile(&graph) {
+        Err(error) => cannot(error),
+        Ok(compiled) if super::site::missing(&graph, &compiled.program) => {
+            let after = "then kscript lock, then kscript deploy --lock";
+            Address::Missing(super::site::refusal(Some(selector), after))
+        }
+        Ok(_) => Address::Fine,
+    })
 }
 
 /// The commands that the libraries of this project run as programs, with their
@@ -459,16 +498,20 @@ fn programs_first(listed: &Value) -> Result<Vec<Vec<String>>> {
 /// Stops the lock when every environment that can be deployed would only serve
 /// pages that fail. One that has its address is not held back by another: the
 /// lock is of them all, and each deployment is refused for itself. Only a run
-/// environment names a program, and only one that a plan can be made of is
-/// deployed. They share one time limit.
+/// environment names a program, so no other provider holds the lock open. Only
+/// one that a plan can be made of is deployed. They share one time limit.
 #[cfg(feature = "host")]
 fn addressed(app: &Rc<Package>, registry: &registry::Registry) -> Result<()> {
     let (mut lacking, mut served) = (Vec::new(), false);
     for (name, target) in &registry.targets {
-        if target.provider == "kscript/run" && registry.evaluate(name, target, true).is_ok() {
-            match unaddressed(app, registry, name, target)? {
-                Some(refusal) => lacking.push(refusal),
-                None => served = true,
+        if registry.evaluate(name, target, true).is_ok() {
+            match address(app, registry, name, target)? {
+                Address::Missing(refusal) => lacking.push(refusal),
+                Address::Unchecked(told) => {
+                    crate::runtime::report(format_args!("NOTE {told}"));
+                    served |= target.provider == "kscript/run";
+                }
+                Address::Fine => served |= target.provider == "kscript/run",
             }
         }
     }
