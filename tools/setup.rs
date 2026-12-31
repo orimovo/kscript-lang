@@ -300,7 +300,7 @@ fn recover(root: &Path, work: &Path) -> Result<()> {
     if present(&running) {
         let from = if present(&previous) { &previous } else { &bin };
         match present(&from.join(CLI)) {
-            true => fs::remove_file(&running)?,
+            true => discard(&running, || fs::remove_file(&running))?,
             false => rename(&running, &from.join(CLI))?,
         }
     }
@@ -308,7 +308,7 @@ fn recover(root: &Path, work: &Path) -> Result<()> {
         // Stopped between the two renames, or before anything reached the new
         // folder: the old installation returns.
         if present(&bin) && fs::read_dir(&bin)?.next().is_none() {
-            fs::remove_dir(&bin)?;
+            discard(&bin, || fs::remove_dir(&bin))?;
         }
         if !present(&bin) {
             rename(&previous, &bin)?;
@@ -324,7 +324,8 @@ fn recover(root: &Path, work: &Path) -> Result<()> {
             for entry in fs::read_dir(&previous)? {
                 let name = entry?.file_name();
                 if one_file(&previous.join(&name), &bin.join(&name)) {
-                    fs::remove_file(previous.join(&name))?;
+                    let twice = previous.join(&name);
+                    discard(&twice, || fs::remove_file(&twice))?;
                 }
             }
             carry(&previous, &bin, ours, &mut Vec::new())?;
@@ -333,11 +334,12 @@ fn recover(root: &Path, work: &Path) -> Result<()> {
             return Err("bin is not what setup installs".into());
         }
     }
-    if present(&work.join("bin")) {
-        fs::remove_dir_all(work.join("bin"))?;
+    let (stage, output) = (work.join("bin"), work.join("output"));
+    if present(&stage) {
+        discard(&stage, || fs::remove_dir_all(&stage))?;
     }
-    if present(&work.join("output")) {
-        fs::remove_file(work.join("output"))?;
+    if present(&output) {
+        discard(&output, || fs::remove_file(&output))?;
     }
     Ok(())
 }
@@ -527,6 +529,15 @@ fn waiting(path: &Path, mut step: impl FnMut() -> io::Result<()>) -> io::Result<
             }
             result => return result,
         }
+    }
+}
+
+/// Remove what is there, waiting as above. A deletion that was pending can
+/// end while we wait, and then there is nothing left to do.
+fn discard(path: &Path, step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    match waiting(path, step) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }
 
@@ -1486,7 +1497,8 @@ mod tests {
             fs::create_dir(work.join("bin"))?;
             fs::write(work.join("bin").join(CLI), "half")?;
             if step > 0 {
-                fs::rename(&bin, &previous)?;
+                // Windows can still hold a file that the install has just used.
+                rename(&bin, &previous)?;
             }
             if step > 1 {
                 fs::create_dir(&bin)?;
@@ -1503,6 +1515,52 @@ mod tests {
             install(&root.0, false)?;
             assert_eq!(fs::read_to_string(bin.join("notes.txt"))?, "mine", "{step}");
             assert!(!root.0.join(".kscript-setup").exists(), "{step}");
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn taking_over_waits_for_a_held_file_and_fails_if_it_stays() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        // A file that never lets go costs the whole wait, so one stands for all.
+        let cases = [
+            ("bin", false),
+            ("output", false),
+            ("running.exe", false),
+            ("bin", true),
+        ];
+        for (name, stays) in cases {
+            let root = Root::new();
+            install(&root.0, false)?;
+            let work = stopped(&root.0);
+            let file = match name {
+                "bin" => {
+                    fs::create_dir(work.join(name))?;
+                    work.join(name).join(CLI)
+                }
+                _ => work.join(name),
+            };
+            fs::write(&file, "half")?;
+            // As a scanner does: others may read it, and not delete it.
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&file)?;
+            if stays {
+                assert!(install(&root.0, false).is_err(), "{name}");
+                assert!(file.is_file() && root.0.join("bin").join(CLI).is_file());
+                drop(held);
+                install(&root.0, false)?;
+            } else {
+                let release = std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(1));
+                    drop(held);
+                });
+                install(&root.0, false)?;
+                release.join().unwrap();
+            }
+            assert!(!root.0.join(".kscript-setup").exists(), "{name}");
         }
         Ok(())
     }
