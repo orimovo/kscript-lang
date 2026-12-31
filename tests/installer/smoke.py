@@ -21,10 +21,21 @@ import dist
 DIST = REPO / "target/dist"
 
 
+def wait_for_windows(remove):
+    """Windows can hold a program's file for a moment after the program was
+    written or has ended. A file that stays held still fails."""
+    for _ in range(50):
+        try:
+            return remove()
+        except PermissionError:
+            time.sleep(0.2)
+    return remove()
+
+
 class InstallSmoke(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="kscript test ")
-        self.addCleanup(temp.cleanup)
+        self.addCleanup(wait_for_windows, temp.cleanup)
         self.home = Path(temp.name).resolve()
         self.root = self.home / "my installation"
         self.bin = self.root / "bin"
@@ -232,17 +243,8 @@ class InstallSmoke(unittest.TestCase):
             finally:
                 server.kill()
                 server.communicate()
-                self.remove_ended_program(app)
+                wait_for_windows(app.unlink)
         self.assertLess(*sizes)
-
-    def remove_ended_program(self, program):
-        # Windows can hold a program's file for a moment after the program ends.
-        for _ in range(50):
-            try:
-                return program.unlink()
-            except PermissionError:
-                time.sleep(0.2)
-        program.unlink()
 
     def test_readme_quick_start(self):
         # Run the checked-in snippets with the actual installed developer CLI.
