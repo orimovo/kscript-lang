@@ -4,7 +4,7 @@
     python3 -B tools/fresh_install.py --dist DIST --services FILE
 
 install.sh, or install.ps1 on Windows, of this checkout runs as it is, with the
-real curl. tests/support/releases.py stands in for GitHub and serves the setup
+real curl, asking for the release candidate if this checkout is one. tests/support/releases.py stands in for GitHub and serves the setup
 in DIST that tools/dist.py made from this checkout, and the pinned catalogue in
 target/ (tools/catalogue.py fetch --services). Then every proxy points at a
 closed port, and a project whose lines have no path checks and runs from the
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import catalogue  # noqa: E402
 import dist  # noqa: E402
-from release_run import LIBRARIES, PROGRAM, WINDOWS, Computer, checked, hold, ran  # noqa: E402
+from release_run import LIBRARIES, PROGRAM, Computer, checked, hold, ran, script  # noqa: E402
 
 TARGET = ROOT / "target"
 # Nothing listens here.
@@ -54,11 +54,7 @@ def lines_of(project):
 def installed(files):
     """What Computer calls: the script that the install page names."""
     def install(computer):
-        if WINDOWS:
-            command = [shutil.which("powershell"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                       "-File", str(ROOT / "install.ps1"), "-Root", str(computer.root), "-NoModifyPath"]
-        else:
-            command = ["/bin/sh", str(ROOT / "install.sh"), "--root", str(computer.root), "--no-modify-path"]
+        command = script(computer.root)
         env = {"HOME": str(computer.home), "USERPROFILE": str(computer.home)}
         plan = {"command": command, "folder": str(files), "downgrade": False, "env": env, "timeout": 600}
         done = subprocess.run([sys.executable, "-B", str(ROOT / "tests/support/releases.py"), json.dumps(plan)],
