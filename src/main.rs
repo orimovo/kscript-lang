@@ -1166,6 +1166,8 @@ fn build_session(
         } else {
             let mut compiled = compiler::compile(&modules).map_err(all)?;
             #[cfg(feature = "host")]
+            modules::site::check(&modules, &compiled.program)?;
+            #[cfg(feature = "host")]
             compiled.program.arm_reads();
             compiled.trace(&modules[0].path, false);
             let (image, entry) = native::split(&compiled.program)?;
@@ -1214,6 +1216,8 @@ fn image(
         }
     } else {
         let mut compiled = compiler::compile(modules).map_err(all)?;
+        #[cfg(feature = "host")]
+        modules::site::check(modules, &compiled.program)?;
         #[cfg(all(feature = "host", feature = "ide"))]
         if worker::made(modules) {
             repeat(&mut compiled.program.rules);
@@ -1802,6 +1806,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         });
         #[cfg(feature = "host")]
         modules::environment::mode(modules::environment::Mode::Build);
+        #[cfg(feature = "host")]
+        if environment == "prod" {
+            modules::site::require();
+        }
         #[cfg(all(feature = "host", feature = "fast-build"))]
         if options.iter().any(|option| option == "--app") {
             app_build::run(file, &options, environment != "prod", human)?;
@@ -1820,6 +1828,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             // The runtime reads one form of a program, and no shortcut of it.
             let mut compiled = compiler::compile(&loaded).map_err(all)?;
             compiled.trace(&loaded[0].path, true);
+            modules::site::check(&loaded, &compiled.program)?;
             let mut program = compiled.program;
             program.prune();
             program.arm_reads();
@@ -1905,6 +1914,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                     if made {
                         repeat(&mut compiled.program.rules);
                     }
+                    #[cfg(feature = "host")]
+                    modules::site::check(&loaded, &compiled.program)?;
                     #[cfg(feature = "host")]
                     compiled.program.arm_reads();
                     compiled.trace(&loaded[0].path, false);

@@ -8,6 +8,7 @@ use crate::{
     vm::{Op, Program},
 };
 use serde_json::{Map, Value};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const KEY: &str = "origin";
 /// What `kscript/auth` asks its service for a new visitor.
@@ -89,6 +90,39 @@ pub(crate) fn missing(modules: &[Module], program: &Program) -> bool {
         && (program.reachable().iter())
             .zip(&program.bodies)
             .any(|(kept, body)| *kept && body.ops.iter().any(begins))
+}
+
+/// Set for the commands that `make app` runs on the files it writes. Nobody
+/// has had the chance to name the address of that site yet.
+pub(crate) const NEW_PROJECT: &str = "KSCRIPT_NEW_PROJECT";
+
+/// Set by `kscript build` for production.
+static REQUIRED: AtomicBool = AtomicBool::new(false);
+
+/// From here on a program that `missing` names is not built.
+pub(crate) fn require() {
+    REQUIRED.store(true, Relaxed);
+}
+
+/// Refuses what would only fail once a visitor finds it.
+pub(crate) fn check(modules: &[Module], program: &Program) -> super::Result<()> {
+    if REQUIRED.load(Relaxed) && missing(modules, program) {
+        return Err(refusal("then kscript lock"));
+    }
+    Ok(())
+}
+
+/// Said by `kscript build` for production and by `kscript deploy`. `after` ends
+/// the commands that follow the change of kscript.json.
+pub(crate) fn refusal(after: &str) -> Value {
+    let mut e = crate::diagnostic(
+        "KS_ORIGIN",
+        "Sign-in needs the address of the site: without http.origin every page of this program fails",
+    );
+    e["help"] = json!(format!(
+        "Add \"origin\": \"https://shop.example\", with your address, under \"http\" in kscript.json. Then run kscript lib get, {after}"
+    ));
+    e
 }
 
 #[cfg(test)]

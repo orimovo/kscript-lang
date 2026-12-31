@@ -72,6 +72,26 @@ def downloading(computer, files, project, *arguments, **named):
     return json.loads(done.stdout)
 
 
+def addressed(computer, project):
+    """A new application with accounts is not built or deployed for production
+    without its address, and the commands that the refusal names end well."""
+    build = ["build", "main.kscript", "--out", str(computer.home / f"unaddressed{dist.EXE}"), "--locked"]
+    refused = computer.kscript(*build, cwd=project, ok=False)
+    hold(refused.returncode != 0 and "KS_ORIGIN" in refused.stdout, "a production build asks for http.origin",
+         refused.stdout[-4000:])
+    plan = computer.result("deploy", "--env", "server", "--plan", cwd=project)
+    hold([blocker["code"] for blocker in plan.get("blockers", [])] == ["KS_ORIGIN"],
+         "a deployment plan names it as a blocker", json.dumps(plan)[:4000])
+    locked = computer.kscript("deploy", "--lock", cwd=project, ok=False)
+    hold(locked.returncode != 0 and "KS_ORIGIN" in locked.stdout, "deploy --lock stops too", locked.stdout[-4000:])
+    manifest = json.loads((project / "kscript.json").read_text(encoding="utf-8"))
+    manifest.setdefault("http", {})["origin"] = "https://shop.example"
+    (project / "kscript.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    for words in (["lib", "get"], ["lock"], ["deploy", "--lock"]):
+        computer.kscript(*words, cwd=project)
+    computer.kscript(*build, cwd=project)
+
+
 def environments(computer, files):
     """Every command that reads the environments of a project downloads what the
     computer lacks. Reading them loads libraries, before anything else does."""
@@ -80,6 +100,7 @@ def environments(computer, files):
     computer.kscript("make", "app", "server", "--fullstack", "--docker", "--deploy", "server", "--database", "sqlite")
     project = computer.home / "server"
     (project / "hello.kscript").write_text("echo 1\n", encoding="utf-8", newline="\n")
+    addressed(computer, project)
     computer.kscript("make", "schedule", cwd=project)
     computer.kscript("lib", "add", "kscript/schedule", cwd=project)
     out = iter(range(100))
