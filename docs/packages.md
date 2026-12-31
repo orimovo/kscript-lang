@@ -232,7 +232,7 @@ The package gets no right: read the code, then write the rights beside the line 
 
 ## Libraries without a path
 
-**In progress.** Agreed 30 December 2026. `lib add` writes such a line, unless the project keeps a `kscript/` library in a folder; `lib vendor --undo` writes it too. ⚠️ `make app --api`, `--fullstack` and `--desktop` and `make auth` write such lines too; `make app --web` and `--issues` still write folders. The releases of kscript-libraries publish a package for each version.
+**In progress.** Agreed 30 December 2026. `lib add` writes such a line, unless the project keeps a `kscript/` library in a folder; `lib vendor --undo` writes it too. ⚠️ `make app --api`, `--fullstack` and `--desktop` and `make auth` write such lines too; `make app --web` and `--issues` still bring their libraries as folders, which `kscript lib vendor --undo` moves out of git. The releases of kscript-libraries publish a package for each version.
 
 A line of a `kscript/` library may have no `path`: `"pin": {"version": "1.0.0", "digest": "k1:…", "size": 512}`.
 

@@ -1712,4 +1712,60 @@ mod updating {
         assert_eq!(line["path"], "libraries/kscript-json", "{line}");
         test_trust::OFFLINE.set(false);
     }
+
+    /// `--web` and `--issues` copy a reviewed project with its folders: it
+    /// keeps that form, in `lib add` and in `lib update`.
+    #[test]
+    fn the_copied_starters_keep_their_folders_in_add_and_update() {
+        for starter in ["web", "issues"] {
+            let world = World::new();
+            let app = world.0.join(starter);
+            match starter {
+                "web" => crate::web_starter::create(&app).map(drop),
+                _ => crate::issues_starter::create(&app, false).map(drop),
+            }
+            .unwrap();
+            // The list has a newer html, and the version of color to add.
+            let (_, mut html) = released("kscript/html");
+            let manifest_of: Value = serde_json::from_str(&html["kscript.json"]).unwrap();
+            let had = manifest_of["version"].as_str().unwrap().to_owned();
+            let newer = html["kscript.json"].replace(&format!("\"{had}\""), "\"99.0.0\"");
+            html.insert("kscript.json".to_owned(), newer);
+            let (json_version, json_files) = released("kscript/color");
+            let mut packages = json!({"packages": {}});
+            for (id, version, files) in [
+                ("kscript/html", "99.0.0", &html),
+                ("kscript/color", json_version.as_str(), &json_files),
+            ] {
+                packages["packages"][id][version] =
+                    json!({"digest": digest(files), "size": size(files), "file": "x"});
+            }
+            TESTED.set(Some(Box::leak(Box::new(Published {
+                tag: "catalog/7.1".into(),
+                lists: Lists::default(),
+                by_version: false,
+                withdrawals: true,
+                packages: Packages::new(Box::new(move || packages)),
+            }))));
+            let at = ADDRESS.replace("kscript-probe/1.0.0", "kscript-html/99.0.0");
+            SERVED.set(vec![(at, signed("kscript/html", "99.0.0", &html))]);
+            test_trust::GET.set(Some(&network));
+
+            add_in(&app, "kscript/color").unwrap();
+            let lines = |app: &std::path::Path| -> Value {
+                let text = fs::read_to_string(app.join("kscript.json")).unwrap();
+                serde_json::from_str::<Value>(&text).unwrap()["dependencies"].clone()
+            };
+            let added = lines(&app)["kscript/color"]["path"].clone();
+            assert!(added.is_string(), "{starter}: {}", lines(&app));
+            let reply = update_in(&app, &[], false, false).unwrap();
+            let line = lines(&app)["kscript/html"].clone();
+            assert_eq!(line["pin"]["version"], "99.0.0", "{starter}: {reply}");
+            assert_eq!(line["path"], "kscript-html", "{starter}: {line}");
+            for (id, line) in lines(&app).as_object().unwrap() {
+                let folder = !id.starts_with("kscript/") || line["pin"]["digest"].is_null();
+                assert!(folder, "{starter}: {id}: {line}");
+            }
+        }
+    }
 }
