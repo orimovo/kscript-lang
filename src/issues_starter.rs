@@ -42,10 +42,22 @@ pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
         ("test", "kscript test"),
     ]));
     let public = files.iter().any(|(name, _)| name.starts_with("public/"));
-    let manifest: Value = serde_json::from_str(libs.file(&format!("{PREFIX}kscript.json"))?)
+    let mut manifest: Value = serde_json::from_str(libs.file(&format!("{PREFIX}kscript.json"))?)
         .map_err(|_| invalid())?;
+    let stored = starters::without_paths(&libs, &mut manifest);
+    if stored {
+        let text = serde_json::to_string_pretty(&manifest).map_err(|_| invalid())? + "\n";
+        for (name, file) in &mut files {
+            if name == "kscript.json" {
+                *file = text.clone().into();
+            }
+        }
+    }
     let packages = manifest["dependencies"].as_object().ok_or_else(invalid)?;
     for (name, dependency) in packages {
+        if stored {
+            break;
+        }
         // A developer tool comes with the CLI, not as source.
         if dependency.get("path").is_none() && dependency["labels"].is_array() {
             continue;
@@ -88,7 +100,7 @@ pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
         }
         json!({"directory":root,"entry":"main.kscript"})
     } else {
-        starters::write(root, files, "main.kscript")?
+        starters::write_stored(root, files, "main.kscript")?
     };
     result["files"] = json!(names);
     result["grants"] = json!(grants);
