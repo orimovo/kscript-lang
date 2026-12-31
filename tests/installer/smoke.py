@@ -463,7 +463,8 @@ function Get-KScriptAsset($Name, $Limit) {
         shutil.copyfile(dist.PROGRAM, services)
         rights = (dist.RIGHTS,) if dist.signed_rights() else ()
         lists = tuple(dist.LISTS[name] for name in dist.signed_lists())
-        return (dist.CATALOG, dist.EXTENSION, dist.INDEX, dist.SIGNATURE, *rights, *lists, services)
+        bundle = (dist.BUNDLE,) if dist.signed_bundle() else ()
+        return (dist.CATALOG, dist.EXTENSION, dist.INDEX, dist.SIGNATURE, *rights, *lists, services, *bundle)
 
     def release(self, directory, *assets):
         folder = self.home / directory
@@ -733,7 +734,8 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
                      *((name, limit) for name, limit in (("kscript-rights-v2.json", 262144),
                        ("kscript-withdrawn-v1.json", 262144), ("kscript-packages-v1.json", 4194304))
                        if name in dist.signed_lists()),
-                     (dist.services_asset(), 33554432))
+                     (dist.services_asset(), 33554432),
+                     *(((dist.BUNDLE.name, 33554432),) if dist.signed_bundle() else ()))
             return [f"{base}/{channel}/{name} {limit}" for name, limit in
                     (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 16777216),
                      ("kscript-ide.vsix", 131072), *(index if signed else ()))]

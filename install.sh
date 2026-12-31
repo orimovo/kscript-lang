@@ -88,7 +88,7 @@ install_kscript() (
     command -v curl >/dev/null 2>&1 ||
         fail "Install curl, or use the standalone $asset from $base"
     download() {
-        curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1"
+        curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1" || return
         [ "$(wc -c < "$temp/$1")" -le "$2" ] || fail "Oversized $1"
     }
     verified() {
@@ -143,6 +143,18 @@ install_kscript() (
         if grep -q "  $services\$" "$temp/SHA256SUMS"; then
             verified "$services" 33554432
             export KSCRIPT_SETUP_SERVICES="$temp/$services"
+        fi
+        # The libraries, which setup puts in the store. The installed kscript
+        # checks them against the signed index, so a lost download only means
+        # that they come on first use.
+        unset KSCRIPT_SETUP_BUNDLE
+        bundle=kscript-bundle-v1.zip
+        if [ -f "$temp/kscript-registry-v1.json" ] && grep -q "\"$bundle\"" "$temp/kscript-registry-v1.json"; then
+            if download "$bundle" 33554432; then
+                export KSCRIPT_SETUP_BUNDLE="$temp/$bundle"
+            else
+                echo "The libraries could not be downloaded. They come on first use or with kscript update."
+            fi
         fi
         set -- --catalog "$temp/kscript-libraries-v1.json" --editor "$temp/kscript-ide.vsix"
         if [ -n "$developer" ]; then set -- "$@" --developer; fi

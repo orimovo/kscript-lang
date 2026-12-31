@@ -2,9 +2,11 @@
 
 The one argument is JSON: `command`, `folder` with the files to serve, `env` and
 `downgrade`. The command gets this program as its proxy, on loopback, and a
-certificate made for this run, so nothing leaves the machine. With `redirect`
-false nothing is redirected, for a command that takes no other host than
-GitHub's. Otherwise every file is
+certificate made for this run, so nothing leaves the machine. A file of
+kscript-libraries is taken from `folder`/libraries when that is there, and
+`timeout` gives a command more than a minute. With `redirect` false nothing is
+redirected, for a command that takes no other host than GitHub's. Otherwise
+every file is
 first redirected: to another HTTPS host, as GitHub does, or with `downgrade` to
 plain HTTP, where anyone on the way could answer. Prints how the command ended,
 its output, and the paths asked for over each protocol.
@@ -60,11 +62,15 @@ def serve(stream):
             kind, first = "https", host != HOSTS[-1]
         name = target.rsplit("/", 1)[-1]
         asked[kind].append(name)
+        of = folder / "libraries" if "/kscript-libraries/" in target else folder
+        of = of if of.is_dir() else folder
         if first and plan.get("redirect", True):
             scheme = "http" if plan["downgrade"] else "https"
-            reply(stream, "302 Found", extra=f"Location: {scheme}://{HOSTS[-1]}/{name}\r\n")
-        elif (folder / name).is_file():
-            reply(stream, "200 OK", (folder / name).read_bytes())
+            # The whole path, which says whose release the file is of.
+            path = "/" + target.split("://", 1)[-1].split("/", 1)[-1].lstrip("/")
+            reply(stream, "302 Found", extra=f"Location: {scheme}://{HOSTS[-1]}{path}\r\n")
+        elif (of / name).is_file():
+            reply(stream, "200 OK", (of / name).read_bytes())
         else:
             reply(stream, "404 Not Found")
     except OSError:
@@ -97,5 +103,6 @@ with tempfile.TemporaryDirectory() as work:
     env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
     env.update(https_proxy=proxy, http_proxy=proxy, CURL_CA_BUNDLE=str(work / "certificate"))
     env.update(plan["env"])
-    done = subprocess.run(plan["command"], env=env, stdin=subprocess.DEVNULL, cwd=plan.get("cwd"), capture_output=True, timeout=60)
+    done = subprocess.run(plan["command"], env=env, stdin=subprocess.DEVNULL, cwd=plan.get("cwd"), capture_output=True,
+                          timeout=plan.get("timeout", 60))
 print(json.dumps({"code": done.returncode, "output": (done.stdout + done.stderr).decode(errors="replace"), **asked}))
