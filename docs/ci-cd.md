@@ -35,6 +35,7 @@ Push the branch and read its run. The full suite is not needed on your own machi
 | Branch tests, some tests | By hand, with names | Only the Linux tests whose name holds one of the words | 2 | 2 | 2 min |
 | [PR checks](../.github/workflows/quick.yml) | Each PR update | Repository checks, formatting, Clippy, meter, binary unit tests, CLI, diagnostics and directly matched test modules | 3 | pending | target 3 min |
 | Full CI | Queue commit, main, merge group, queue policy PR or manual run | All platforms, packages, budgets and soak. The queue also checks the site and [library tests](#the-library-tests-before-a-merge) | varies | pending | pending |
+| [Fresh install](../.github/workflows/fresh-install.yml) | A PR that changes the installers, setup or the store fill, or by hand | `install.sh` and `install.ps1` with a setup built from the branch, then a project with no network (Linux, macOS, Windows) | 3 | pending | pending |
 
 ```sh
 gh workflow run branch.yml --ref BRANCH                                    # the quick run

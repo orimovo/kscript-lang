@@ -1,5 +1,9 @@
 # Performance suggestions for KScript contributors and agents
 
+## Not now: the libraries twice in an install
+
+A developer install holds the libraries twice: as text in `kscript-libraries-v1.json`, which `lib add` writes from, and as packages in the store. About 3 MB. Once `lib add` and `make` read the store, the catalogue can drop the text.
+
 ## Implementation status
 
 Updated 24 December 2026. **6 of 10 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
