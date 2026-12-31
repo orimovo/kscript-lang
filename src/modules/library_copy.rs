@@ -365,17 +365,18 @@ const ALL_DOWNLOADS: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Asks for the newest signed lists, where this command may use the network.
 #[cfg(all(feature = "host", feature = "ide"))]
-pub(super) fn refresh_lists() {
+pub(super) fn refresh_lists() -> bool {
     let Some(get) = downloader() else {
-        return;
+        return false;
     };
     #[cfg(test)]
     if let Some((key, home)) = test_trust::TRUST.with_borrow(Clone::clone) {
         return crate::listed::refresh(&key, &home, get);
     }
     if let (Some(key), Ok(home)) = (crate::catalogue::PUBLISHER, crate::global_root()) {
-        crate::listed::refresh(key, &home, get);
+        return crate::listed::refresh(key, &home, get);
     }
+    false
 }
 
 /// Every file of every library of a line without `path`, by the place that it

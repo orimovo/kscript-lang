@@ -371,14 +371,14 @@ Neither list command creates a directory, modifies a lock or executes a command.
 | `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing. `commands` lists those of every package that came. A package with a command name that `lib add` refuses is refused also when another one brings it |
 | `kscript lib add ./FOLDER` | Takes a library of your own, inside the project, by its path. It stays where it is and gets no right |
 | `kscript lib add PACKAGE --allow service` | Also gives the rights you type (`service`, `listen`, `write`, `edit`, with commas between them) to the packages that ask for them, and prints which. A right that none of them asks for is refused |
-| `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release. With `--global`, [your user-wide tools](#your-user-wide-tools) |
+| `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the newest signed list. With `--global`, [your user-wide tools](#your-user-wide-tools) |
 | `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A package from git takes its `LICENSE` with it. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib repo add\|list\|remove` | The [repositories](#a-package-from-git) whose packages `lib add` finds by name |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
 
-In a fresh copy of a project without `libraries/`, `kscript lib update` puts them all back at once, at the versions that `kscript.json` pins. A newer KScript release moves them up instead. A command that needs a library whose folder is not there fails with `KS_LIBRARY_MISSING`, which names every such library and that command. A library of your own comes back from git.
+In a fresh copy of a project without `libraries/`, `kscript lib update` puts them all back at once: at the versions that `kscript.json` pins, or newer ones where the list has them. A command that needs a library whose folder is not there fails with `KS_LIBRARY_MISSING`, which names every such library and that command. A library of your own comes back from git.
 
 A copy that your project keeps can be too old for a new library. Then `lib add` changes nothing, shows what does not compile, and names the command that helps: `kscript lib update kscript/sql`.
 
@@ -396,8 +396,11 @@ $ kscript lib update
 
 | Rule | Detail |
 | --- | --- |
-| Where the versions come from | The installed release. The command uses no network. `kscript update` installs a newer release |
-| What it changes | Folders of `kscript/` libraries that hold exactly what they were installed with, and their pins. A version goes up, never down |
+| Where the versions come from | ⚠️ The newest signed list, which the command fetches with the checks of `kscript update`: signature, never older than the one this computer took, and the minimum. `kscript update` is for the tool, `lib update` for the project: it fetches no services and no editor extension |
+| No network, or `--offline` | The newest list this computer has taken is used, and one line names it. A version that only the network has stays where it is, with `reason` `download` |
+| A version that needs a newer KScript | Stays, `reason` `kscript`. Run `kscript update`, then update again |
+| A line without `path` | Gets the new `version`, `digest` and `size`, and the package goes into the [store](#libraries-without-a-path). No folder appears in the project |
+| What it changes | Each `kscript/` line in the form it has: a pin without `path`, or a pin and a folder that holds exactly what it was installed with. A version goes up, never down. `elsewhere` is only a `path` you chose |
 | Copies that `kscript make app` made | The same, though they have no pin: while a copy holds exactly the bytes of a release. It gets a pin, and stays where it is |
 | Shared packages that are new | Come along, and are listed |
 | Commands that are new | `commands` in the reply lists them |
@@ -412,11 +415,11 @@ $ kscript lib update
 | Your program | The main program and each moved library are compiled with the new versions first. If that fails, nothing changes and you see the errors. A library that does not compile alone passes if a program or test that compiles uses it, or if it failed in the same way before. `--anyway` takes the versions, so that you can change your code after it |
 | `compiles` in the reply | Also said when nothing moved. `false` when the main program does not compile, or lacks a right. `null` without a main program |
 | `kscript.lock` and `kscript.dev.lock` | Both are renewed from the main program, and the development one from the tests too, or neither is. What only another program loads from a moved library is left out until that program runs or is locked. A lock that the project does not have is not made. `locks` in the reply says which happened |
-| All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
+| All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders. Ctrl+C is such a kill |
 
 #### Your user-wide tools
 
-`kscript lib update [PACKAGE...] --global [--dry-run]` moves the tools that `kscript lib list --global` shows. It reads and writes nothing of the project you stand in, and a version that the project pins does not choose the release. The reply has the same shape, with `scope` `Global`.
+`kscript lib update [PACKAGE...] --global [--dry-run]` moves the tools that `kscript lib list --global` shows to the versions of your KScript release, without the network. It reads and writes nothing of the project you stand in, and a version that the project pins does not choose the release. The reply has the same shape, with `scope` `Global`.
 
 | Tool | What happens |
 | --- | --- |

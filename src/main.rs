@@ -2331,7 +2331,9 @@ fn downloads(args: &[String]) -> bool {
         "run", "serve", "check", "build", "test", "deploy", "lock", "tree", "env", "worker",
         "schedule",
     ];
-    let fetches = |verb: &String| verb == "get" || verb == "vendor";
+    // `lib update --global` moves the tools of this computer to what it has.
+    let global = args.iter().any(|arg| arg == "--global");
+    let fetches = |verb: &String| verb == "get" || verb == "vendor" || verb == "update" && !global;
     may.contains(&first) || first == "lib" && args.get(1).is_some_and(fetches)
 }
 
