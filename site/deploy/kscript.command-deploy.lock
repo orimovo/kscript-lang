@@ -6,7 +6,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "863c3542546bb07bc9c4418b70e63184da91b0c184b49a96a4482cf1a3c2809d",
+        "sha256": "cfed2ff7372b6d3bae8831805ca748bb6e4b137bf3a517a8f28ad4259101dd27",
         "version": null
       },
       "sha256": "3b6a74a3ecf6f263aef17da3995fa1550e32b911f4892cabebee1b79664455e6"
@@ -15,10 +15,10 @@
       "imports": {},
       "manifest": {
         "name": "kscript/server",
-        "sha256": "411c2820d81296846c3060c2017fd2189a13285fecc61e8b2a62fd2b14778e43",
-        "version": "0.7.3"
+        "sha256": "7ecedce15e62cee38843b81f3ab381543afb158c20b4ef77a833e9e4cd0bae40",
+        "version": "0.7.4"
       },
-      "sha256": "a6d6df7bbfcb4bd7f1ec9b7ede9de618ea341325618c1efac4cd1e5c3aac0bf5"
+      "sha256": "fd36ace09c0accb9eb11881870d511186c924b3b0f3e8e4befe868197bc265b9"
     }
   },
   "registry": {
