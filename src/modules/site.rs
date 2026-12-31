@@ -120,7 +120,7 @@ pub(crate) fn refusal(after: &str) -> Value {
         "Sign-in needs the address of the site: without http.origin every page of this program fails",
     );
     e["help"] = json!(format!(
-        "Add \"origin\": \"https://shop.example\", with your address, under \"http\" in kscript.json. Then run kscript lib get, {after}"
+        "Add \"origin\": \"https://shop.example\", with your address, under \"http\" in kscript.json. Then run kscript lib get, {after}. An address of this computer, such as http://127.0.0.1, cannot be one: to try the site here, run kscript serve --service local"
     ));
     e
 }
