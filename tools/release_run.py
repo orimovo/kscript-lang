@@ -167,6 +167,8 @@ def clean_computer(first, work, install):
     options = ["-c", "core.autocrlf=true"] if WINDOWS else []
     git(second, *options, "clone", "-q", project, clone, cwd=second.home)
     before = contents(clone)
+    # A setup fills the store, and this computer is to have nothing to build from.
+    shutil.rmtree(second.root / "store", ignore_errors=True)
     if WINDOWS:
         hold(b"\r\n" in (clone / "kscript.json").read_bytes(), "the clone has kscript.json with CRLF line ends")
     done = second.kscript("lib", "get", "--locked", cwd=clone)
