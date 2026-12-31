@@ -258,3 +258,32 @@ fn a_link_is_never_followed() {
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{name}");
     }
 }
+
+// Advice that leads back to the same message is none, so it is followed here.
+#[test]
+fn the_commands_named_after_a_change_of_kscript_json_end_well() {
+    let work = Work::new("changed");
+    work.put("kscript.json", "{\"schemaVersion\": 1}\n");
+    work.run(&["make", "auth", "--add"]).unwrap();
+    work.run(&["lib", "get"]).unwrap();
+    work.run(&["lock"]).unwrap();
+    let mut manifest = work.manifest();
+    manifest["http"]["origin"] = json!("https://shop.example");
+    work.put("kscript.json", &manifest.to_string());
+    let told = work.run(&["lock"]).unwrap_err();
+    assert_eq!(told["code"], "KS_LOCK_DRIFT", "{told}");
+    let help = told["help"].as_str().unwrap();
+    let named: Vec<Vec<&str>> = help
+        .split("kscript ")
+        .skip(1)
+        .map(|command| {
+            let command = command.split(',').next().unwrap();
+            command.split_whitespace().collect()
+        })
+        .collect();
+    assert_eq!(named, [vec!["lib", "get"], vec!["lock"]], "{help}");
+    for command in named {
+        work.run(&command).unwrap();
+    }
+    work.run(&["check", "main.kscript", "--locked"]).unwrap();
+}

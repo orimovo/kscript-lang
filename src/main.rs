@@ -783,7 +783,7 @@ fn command(
     #[cfg(feature = "host")]
     if (serves || action == "serve") && modules::site::missing(&modules, &compiled.program) {
         runtime::report(format_args!(
-            "NOTE Sign-in needs the address of the site. Start with --env local to use http://localhost, or add \"http\": {{\"origin\": \"https://shop.example\"}} to kscript.json"
+            "NOTE Sign-in needs the address of the site. Start with --env local to use http://localhost, or add \"http\": {{\"origin\": \"https://shop.example\"}} to kscript.json, then run kscript lib get and kscript lock"
         ));
     }
     if live {
