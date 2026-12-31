@@ -656,7 +656,7 @@ fn install_with(
 /// that to `kscript update`.
 #[cfg(not(production))]
 fn fill_store(root: &Path, downloaded: Option<PathBuf>, carried: bool) -> Result<()> {
-    let mut written = None;
+    let mut written: Option<Work> = None;
     let bundle = match downloaded {
         Some(path) => Some(path),
         #[cfg(signed_bundle)]
