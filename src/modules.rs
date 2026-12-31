@@ -7661,6 +7661,7 @@ mod tests {
         let rights = json!({"schemaVersion":1,"packages":{"kscript/client":{"1.0.0": entry}}});
         let lists = Lists::read(Some(rights.to_string().as_bytes()), None).unwrap();
         TESTED.set(Some(Box::leak(Box::new(Published {
+            tag: "catalog/1.1".into(),
             lists,
             by_version: true,
             withdrawals: true,

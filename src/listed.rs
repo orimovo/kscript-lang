@@ -59,6 +59,9 @@ fn line(text: &str) -> Option<String> {
 
 /// The lists of the newest release that this computer has accepted.
 pub(crate) struct Published {
+    /// The release that the lists are of.
+    #[cfg_attr(not(feature = "ide"), allow(dead_code))]
+    pub tag: String,
     pub lists: Lists,
     /// The release names rights by version. An older one has them for one
     /// version of each library only: see `rights`.
@@ -100,6 +103,7 @@ fn published_by(newest: crate::newest::Newest) -> Result<Published> {
     let rights = newest.list("kscript-rights-v2.json")?;
     let withdrawn = newest.list("kscript-withdrawn-v1.json")?;
     Ok(Published {
+        tag: newest.tag().to_owned(),
         lists: Lists::read(rights.as_deref(), withdrawn.as_deref())?,
         by_version: rights.is_some(),
         withdrawals: withdrawn.is_some(),
@@ -147,14 +151,18 @@ pub(crate) fn refresh(
     key: &str,
     home: &std::path::Path,
     get: &dyn Fn(&str, u64) -> Result<Vec<u8>>,
-) {
+) -> bool {
     let installed = crate::catalogue::Catalogue::path().ok();
     let installed = installed.as_deref().and_then(std::path::Path::parent);
     let minimum = crate::rights::MINIMUM;
     let fetched = crate::newest::fetch(home, installed, Some(key), minimum, get);
-    if let Err(e) = fetched {
-        let why = e["message"].as_str().unwrap_or_default();
-        eprintln!("kscript: the newest library lists were not fetched: {why}");
+    match fetched {
+        Ok(_) => true,
+        Err(e) => {
+            let why = e["message"].as_str().unwrap_or_default();
+            eprintln!("kscript: the newest library lists were not fetched: {why}");
+            false
+        }
     }
 }
 
