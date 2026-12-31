@@ -456,18 +456,28 @@ fn programs_first(listed: &Value) -> Result<Vec<Vec<String>>> {
     Ok(programs)
 }
 
-/// Stops the lock for a site that would only serve pages that fail. Only a
-/// run environment names a program, and only one that a plan can be made of is
+/// Stops the lock when every environment that can be deployed would only serve
+/// pages that fail. One that has its address is not held back by another: the
+/// lock is of them all, and each deployment is refused for itself. Only a run
+/// environment names a program, and only one that a plan can be made of is
 /// deployed. They share one time limit.
 #[cfg(feature = "host")]
 fn addressed(app: &Rc<Package>, registry: &registry::Registry) -> Result<()> {
+    let (mut lacking, mut served) = (Vec::new(), false);
     for (name, target) in &registry.targets {
-        if target.provider == "kscript/run"
-            && registry.evaluate(name, target, true).is_ok()
-            && let Some(refusal) = unaddressed(app, registry, name, target)?
-        {
-            return Err(refusal);
+        if target.provider == "kscript/run" && registry.evaluate(name, target, true).is_ok() {
+            match unaddressed(app, registry, name, target)? {
+                Some(refusal) => lacking.push(refusal),
+                None => served = true,
+            }
         }
+    }
+    if !served && !lacking.is_empty() {
+        return Err(lacking.swap_remove(0));
+    }
+    for refusal in lacking {
+        let told = refusal["message"].as_str().unwrap_or_default();
+        crate::runtime::report(format_args!("NOTE {told}. It is not deployed until then"));
     }
     Ok(())
 }

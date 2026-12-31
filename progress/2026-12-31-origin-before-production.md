@@ -8,7 +8,8 @@ stops with `KS_LOCK_DRIFT`.
   `kscript lock`.
 - `kscript build` for production and `kscript deploy` refuse a program that
   starts browser sessions and has no address (`KS_ORIGIN`). `deploy --plan`
-  names it under `blockers`; `--lock` and `--exec` stop. The check is the one
+  names it under `blockers`; `--exec` stops. `--lock` locks every environment at
+  once, so it stops only when none that can be deployed has an address. The check is the one
   that already wrote the note at `serve` (`src/modules/site.rs`). An origin of
   the environment counts.
 - `make app` locks the new project without this early word, because nobody has
