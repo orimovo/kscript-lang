@@ -638,11 +638,17 @@ pub(super) fn plan(
     }
     if built && facts.accounts {
         plan.notes.push(if facts.stores.contains(&"identity") {
-            "Sign-in works only with the address of your site in http.origin of kscript.json".to_owned()
+            "Sign-in needs the address of your site. Before you deploy, add it as \"origin\" under \"http\" in kscript.json, then run kscript lib get and kscript lock".to_owned()
         } else {
             "The server library keeps no accounts yet, so sign-in does not work in the image. Update kscript and the server library"
                 .to_owned()
         });
+    }
+    if target == "docker" && facts.accounts {
+        plan.notes.push(
+            "Sign-in cannot be tried in the local container, because a built program takes only an https address. Try it with kscript serve --service local, and the image with a real address"
+                .to_owned(),
+        );
     }
     if facts.health.is_none() {
         plan.notes

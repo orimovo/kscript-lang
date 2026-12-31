@@ -8,6 +8,7 @@ use crate::{
     vm::{Op, Program},
 };
 use serde_json::{Map, Value};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const KEY: &str = "origin";
 /// What `kscript/auth` asks its service for a new visitor.
@@ -91,6 +92,52 @@ pub(crate) fn missing(modules: &[Module], program: &Program) -> bool {
             .any(|(kept, body)| *kept && body.ops.iter().any(begins))
 }
 
+/// What `make app` puts behind the `deploy --lock` of the files it writes.
+/// Nobody has had the chance to name the address of that site yet. It leaves
+/// out this early word only: a build and a deployment still refuse.
+pub(crate) const NEW_PROJECT: &str = "--new-project";
+
+/// Set by `kscript build` for production.
+static REQUIRED: AtomicBool = AtomicBool::new(false);
+
+/// From here on a program that `missing` names is not built.
+pub(crate) fn require() {
+    REQUIRED.store(true, Relaxed);
+}
+
+/// Refuses what would only fail once a visitor finds it.
+pub(crate) fn check(modules: &[Module], program: &Program) -> super::Result<()> {
+    if REQUIRED.load(Relaxed) && missing(modules, program) {
+        let name = environment::current();
+        return Err(refusal(name.as_deref(), "then kscript lock"));
+    }
+    Ok(())
+}
+
+/// Said by `kscript build` for production and by `kscript deploy`, with the
+/// environment that has no address, where one is named. `after` ends the
+/// commands that follow the change of kscript.json.
+pub(crate) fn refusal(environment: Option<&str>, after: &str) -> Value {
+    let lacks = match environment {
+        Some(name) => format!("the environment {name} has no address, so"),
+        None => "without http.origin".to_owned(),
+    };
+    let message =
+        format!("Sign-in needs the address of the site: {lacks} every page of this program fails");
+    let mut e = crate::diagnostic("KS_ORIGIN", &message);
+    let own = match environment {
+        Some(name) => format!("\"environments\".\"{name}\""),
+        None => "the environment that runs".to_owned(),
+    };
+    e["help"] = json!(format!(
+        "Add \"origin\": \"https://shop.example\", with your address, to kscript.json: under \"http\" for every environment, or under {own} for that one. Then run kscript lib get, {after}. Sign-in cannot be tried in a container on this computer, because a built program takes only an https address: try sign-in with kscript serve --service local, and the image with a real address"
+    ));
+    if let Some(name) = environment {
+        e["environment"] = json!(name);
+    }
+    e
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +160,25 @@ mod tests {
                 let expected = mode == Mode::Run && matches!(name, "dev" | "local");
                 assert_eq!(local(), expected, "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn the_refusal_names_the_way_to_try_sign_in_and_the_image() {
+        let e = refusal(Some("srv"), "then kscript lock");
+        assert_eq!(e["environment"], "srv");
+        assert!(
+            e["message"].as_str().unwrap().contains("environment srv"),
+            "{e}"
+        );
+        let help = e["help"].as_str().unwrap();
+        for way in [
+            "under \"http\"",
+            "under \"environments\".\"srv\"",
+            "sign-in with kscript serve --service local",
+            "the image with a real address",
+        ] {
+            assert!(help.contains(way), "{help}");
         }
     }
 

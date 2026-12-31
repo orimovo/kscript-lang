@@ -708,7 +708,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         called(&["lock", super::deploy::MIGRATE])?;
     }
     if !targets.is_empty() || choices.beside().is_some() {
-        called(&["deploy", "--lock"])?;
+        called(&["deploy", "--lock", crate::modules::site::NEW_PROJECT])?;
     }
     let mut files = BTreeMap::new();
     plan::gather(&dir, &dir, &mut files)?;
