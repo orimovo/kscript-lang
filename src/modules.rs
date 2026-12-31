@@ -2768,15 +2768,19 @@ pub(crate) fn allow_download(fetch: bool) {
     library_copy::allow(fetch);
 }
 
-/// Fetches what a program at `path` will need of the lists, before programs
+/// Fetches the lists where the program at `path` needs them, before programs
 /// that each would ask for themselves are started.
 #[cfg(all(feature = "host", feature = "ide", feature = "testing"))]
 pub(crate) fn fetch_lists(path: &Path) {
     let Ok((app, _)) = application(path) else {
         return;
     };
-    if app.dependencies.values().any(|dep| dep.stored.is_some()) {
-        library_copy::fetch_lacking();
+    // Only a load says whether the program uses such a library, and asks then.
+    if may_fetch()
+        && app.dependencies.values().any(|dep| dep.stored.is_some())
+        && crate::listed::lacking()
+    {
+        let _ = load(path, true);
     }
 }
 
@@ -3004,10 +3008,6 @@ struct Graph<'a> {
 
 impl<'a> Graph<'a> {
     fn new(app: &'a Rc<Package>, omit: Labels, dev: bool, partial: Option<Vec<Stmt>>) -> Self {
-        #[cfg(all(feature = "host", feature = "ide"))]
-        if app.dependencies.values().any(|dep| dep.stored.is_some()) {
-            library_copy::fetch_lacking();
-        }
         let mut packages = BTreeMap::new();
         if let Some(name) = &app.name {
             packages.insert(name.clone(), Rc::clone(app));
@@ -3139,6 +3139,19 @@ impl<'a> Graph<'a> {
             )
         };
         let dep = package.dependencies.get(spec).ok_or_else(unavailable)?;
+        // Before the first `kscript/` library of a project that has one without
+        // a path: the lists are read once, and each such library is checked
+        // against them.
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if spec.starts_with("kscript/")
+            && self
+                .app
+                .dependencies
+                .values()
+                .any(|line| line.stored.is_some())
+        {
+            library_copy::fetch_lacking();
+        }
         if self.omitted(spec, dep) {
             return Err(error(
                 "KS_IMPORT",

@@ -253,11 +253,20 @@ class ListsOnFirstUse(unittest.TestCase):
         (self.served / "libraries/kscript-newest-v1").unlink()
         for name in ("a", "b", "c"):
             (self.project / f"{name}.test.kscript").write_text(
-                f'import "kscript/probe" as _p\ntest "{name}" {{ expect(_p.made()) == "made" }}\n')
+                f'import "kscript/probe" as _p\nfn test{name.upper()}() {{\n    assert(_p.made() == "made")\n}}\n')
         for command in (["test"], ["test", "--parallel"], ["lib", "get"]):
             seen = self.run_cli(*command)
             self.assertNotEqual(seen["code"], 0, seen)
             self.assertEqual(seen["https"].count("kscript-newest-v1"), 1, (command, seen))
+
+    def test_a_program_that_loads_no_library_asks_nothing(self):
+        (self.project / "plain.kscript").write_text("echo 1\n")
+        (self.project / "plain.test.kscript").write_text('fn testOne() {\n    assert(1 == 1)\n}\n')
+        for command in (["run", "plain.kscript"], ["check", "plain.kscript"], ["test", "plain.test.kscript"],
+                        ["test", "plain.test.kscript", "--parallel"]):
+            seen = self.run_cli(*command)
+            self.assertEqual(seen["code"], 0, (command, seen))
+            self.assertEqual((seen["https"], seen["http"]), ([], []), (command, seen))
 
     def test_offline_asks_nothing_and_names_lib_get(self):
         seen = self.run_cli("check", "main.kscript", "--offline")
