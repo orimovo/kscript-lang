@@ -3,7 +3,10 @@
 use crate::Result;
 use std::{
     env,
+    ffi::OsString,
+    fs::File,
     io::Read,
+    path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -26,6 +29,37 @@ const PASSED: [&str; 6] = [
     "CURL_CA_BUNDLE",
 ];
 const HEADERS: u64 = 64 << 10;
+
+/// The certificate file that the person named, taken in curl's own order. An
+/// empty value names none. One that cannot be read stops the download: curl
+/// must not fall back to another set.
+fn certificates(
+    value: impl Fn(&str) -> Option<OsString>,
+) -> std::result::Result<Option<PathBuf>, &'static str> {
+    let names = [
+        (
+            "CURL_CA_BUNDLE",
+            "CURL_CA_BUNDLE names a file that is missing or cannot be read",
+        ),
+        (
+            "SSL_CERT_FILE",
+            "SSL_CERT_FILE names a file that is missing or cannot be read",
+        ),
+    ];
+    for (name, unreadable) in names {
+        let Some(file) = value(name).filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        let read = File::open(&file).and_then(|file| file.metadata());
+        if !read.is_ok_and(|found| found.is_file()) {
+            return Err(unreadable);
+        }
+        // Windows starts curl in another folder.
+        let whole = std::path::absolute(file).map_err(|_| unreadable)?;
+        return Ok(Some(whole));
+    }
+    Ok(None)
+}
 
 enum Failure {
     /// Another try can help.
@@ -56,6 +90,7 @@ fn once(
     exit: &mut Option<i32>,
 ) -> std::result::Result<Answer, Failure> {
     *exit = None;
+    let certificates = certificates(|name| env::var_os(name)).map_err(Final)?;
     for name in PASSED {
         if let Some(value) = env::var_os(name) {
             curl.env(name, value);
@@ -74,8 +109,14 @@ fn once(
             "--speed-time",
             "30",
         ])
-        .args(["--max-filesize", &limit.to_string()])
-        .arg(url)
+        .args(["--max-filesize", &limit.to_string()]);
+    // The curl of Windows reads neither name, so it is told the file.
+    if cfg!(windows)
+        && let Some(file) = certificates
+    {
+        curl.arg("--cacert").arg(file);
+    }
+    curl.arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

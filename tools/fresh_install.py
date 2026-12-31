@@ -61,11 +61,11 @@ def nothing_held(computer, project):
             shutil.rmtree(folder)
 
 
-def downloading(computer, files, project, *arguments):
+def downloading(computer, files, project, *arguments, **named):
     """Runs one command where GitHub is a stand-in: how it ended, and what it asked for."""
     env = {key: value for key, value in computer.env.items() if not key.lower().endswith("_proxy")}
     plan = {"command": [str(computer.cli), *arguments], "folder": str(files), "cwd": str(project),
-            "redirect": False, "downgrade": False, "env": {}, "timeout": 300}
+            "redirect": False, "downgrade": False, "env": named, "timeout": 300}
     print("$ kscript " + " ".join(arguments), flush=True)
     done = subprocess.run([sys.executable, "-B", str(ROOT / "tests/support/releases.py"), json.dumps(plan)],
                           env=env, check=True, capture_output=True, text=True, timeout=360)
@@ -113,6 +113,19 @@ def environments(computer, files):
     seen = downloading(computer, files, project, "env")
     del computer.env["KSCRIPT_NO_DOWNLOADS"]
     hold(seen["https"] == [] and seen["code"] != 0, "KSCRIPT_NO_DOWNLOADS asks for nothing", json.dumps(seen)[-4000:])
+    # A certificate file of the person counts, on every system.
+    other, key = computer.home / "other.pem", computer.home / "other.key"
+    request = computer.home / "other.request"
+    request.write_text("[req]\ndistinguished_name=name\nprompt=no\n[name]\nCN=other\n", encoding="utf-8")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                    "-config", request, "-keyout", key, "-out", other], check=True, capture_output=True)
+    nothing_held(computer, project)
+    seen = downloading(computer, files, project, "env", CURL_CA_BUNDLE=str(other))
+    hold(seen["https"] == [] and seen["code"] != 0 and "certificate is not trusted" in seen["output"],
+         "a certificate file that does not vouch for the server refuses it", json.dumps(seen)[-4000:])
+    seen = downloading(computer, files, project, "env", CURL_CA_BUNDLE=str(computer.home / "none.pem"))
+    hold(seen["https"] == [] and seen["code"] != 0 and "CURL_CA_BUNDLE names a file" in seen["output"],
+         "a certificate file that is not there is named", json.dumps(seen)[-4000:])
     plain = computer.home / "plain"
     plain.mkdir()
     (plain / "main.kscript").write_text("echo 1\n", encoding="utf-8", newline="\n")
