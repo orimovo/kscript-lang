@@ -486,6 +486,7 @@ jobs:
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
           FORK: ${{ github.event.pull_request.head.repo.fork }}
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
           if [[ "$FORK" == true ]]; then
             python3 -B tools/starter_upgrade.py --new target/debug/kscript
@@ -494,6 +495,14 @@ jobs:
             # again. No later step of this shard uses the program.
             cargo build --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript
             python3 -B tools/starter_upgrade.py --new target/debug/kscript --signed
+            # A release candidate is also the last release of the next one, so
+            # it is checked as that too, laid out as an installation is.
+            if [[ -n "$CANDIDATE" ]]; then
+              old="$RUNNER_TEMP/as-released"
+              mkdir "$old"
+              cp target/debug/kscript target/kscript-* "$old/"
+              python3 -B tools/starter_upgrade.py --old "$old/kscript" --new target/debug/kscript --signed
+            fi
           fi
       - if: matrix.suite == 'default' && matrix.shard == env.PARTITIONS
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
