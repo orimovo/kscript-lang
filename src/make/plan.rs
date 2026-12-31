@@ -261,7 +261,6 @@ impl Stage {
             .map_err(|_| conflict())?
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
-            .env(crate::modules::site::NEW_PROJECT, "1")
             .args(args)
             .arg("--json")
             .stdin(Stdio::null())

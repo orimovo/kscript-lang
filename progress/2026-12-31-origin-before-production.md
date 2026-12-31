@@ -11,8 +11,8 @@ stops with `KS_LOCK_DRIFT`.
   names it under `blockers`; `--lock` and `--exec` stop. The check is the one
   that already wrote the note at `serve` (`src/modules/site.rs`). An origin of
   the environment counts.
-- `make app` locks the new project without the check, because nobody has named
-  the address yet.
+- `make app` locks the new project without this early word, because nobody has
+  named the address yet (`deploy --lock --new-project`, which only it passes).
 
 Only run environments are asked at `deploy`, as only they name a program. A
 target of another provider is stopped when its program is built.

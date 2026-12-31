@@ -44,7 +44,8 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         return Err(tools_registry::conflict(&conflicts));
     }
     let option = spec["option"].as_str().ok_or_else(manifest_error)?;
-    let opts = Options::parse(args, option)?;
+    let new_project = args == ["--lock", super::site::NEW_PROJECT];
+    let opts = Options::parse(if new_project { &args[..1] } else { args }, option)?;
     #[cfg_attr(not(feature = "host"), allow(unused_mut))]
     let mut registry = registry::Registry::discover(&app, &omit, &selected)?;
     if opts.list {
@@ -58,7 +59,7 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         let check = || crate::system::with_plan_deadline(check);
         check()?;
         #[cfg(feature = "host")]
-        if command == "deploy" && env::var_os(super::site::NEW_PROJECT).is_none() {
+        if command == "deploy" && !new_project {
             crate::system::with_plan_deadline(|| addressed(&app, &registry))?;
         }
         registry.verify(command, true, false)?;

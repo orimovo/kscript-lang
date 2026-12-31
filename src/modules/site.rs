@@ -92,9 +92,10 @@ pub(crate) fn missing(modules: &[Module], program: &Program) -> bool {
             .any(|(kept, body)| *kept && body.ops.iter().any(begins))
 }
 
-/// Set for the commands that `make app` runs on the files it writes. Nobody
-/// has had the chance to name the address of that site yet.
-pub(crate) const NEW_PROJECT: &str = "KSCRIPT_NEW_PROJECT";
+/// What `make app` puts behind the `deploy --lock` of the files it writes.
+/// Nobody has had the chance to name the address of that site yet. It leaves
+/// out this early word only: a build and a deployment still refuse.
+pub(crate) const NEW_PROJECT: &str = "--new-project";
 
 /// Set by `kscript build` for production.
 static REQUIRED: AtomicBool = AtomicBool::new(false);
