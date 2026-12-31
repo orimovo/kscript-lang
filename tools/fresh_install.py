@@ -84,7 +84,16 @@ def addressed(computer, project):
          "a deployment plan names it as a blocker", json.dumps(plan)[:4000])
     locked = computer.kscript("deploy", "--lock", cwd=project, ok=False)
     hold(locked.returncode != 0 and "KS_ORIGIN" in locked.stdout, "deploy --lock stops too", locked.stdout[-4000:])
+    # One of the two environments gets its own address: the refusal names the other.
     manifest = json.loads((project / "kscript.json").read_text(encoding="utf-8"))
+    manifest.setdefault("environments", {}).setdefault("production", {})["origin"] = "https://shop.example"
+    (project / "kscript.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    for words in (["lib", "get"], ["lock"]):
+        computer.kscript(*words, cwd=project)
+    locked = computer.kscript("deploy", "--lock", cwd=project, ok=False)
+    told = json.loads(locked.stdout)["diagnostics"][0]
+    hold(told["code"] == "KS_ORIGIN" and told.get("environment") == "server",
+         "deploy --lock names the environment that has no address", locked.stdout[-4000:])
     manifest.setdefault("http", {})["origin"] = "https://shop.example"
     (project / "kscript.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     for words in (["lib", "get"], ["lock"], ["deploy", "--lock"]):

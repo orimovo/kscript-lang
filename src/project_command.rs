@@ -221,7 +221,8 @@ fn unaddressed(
     };
     let missing = compiler::compile(&graph)
         .is_ok_and(|compiled| super::site::missing(&graph, &compiled.program));
-    Ok(missing.then(|| super::site::refusal("then kscript lock, then kscript deploy --lock")))
+    let after = "then kscript lock, then kscript deploy --lock";
+    Ok(missing.then(|| super::site::refusal(Some(selector), after)))
 }
 
 /// The commands that the libraries of this project run as programs, with their

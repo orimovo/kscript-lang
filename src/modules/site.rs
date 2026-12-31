@@ -108,21 +108,33 @@ pub(crate) fn require() {
 /// Refuses what would only fail once a visitor finds it.
 pub(crate) fn check(modules: &[Module], program: &Program) -> super::Result<()> {
     if REQUIRED.load(Relaxed) && missing(modules, program) {
-        return Err(refusal("then kscript lock"));
+        let name = environment::current();
+        return Err(refusal(name.as_deref(), "then kscript lock"));
     }
     Ok(())
 }
 
-/// Said by `kscript build` for production and by `kscript deploy`. `after` ends
-/// the commands that follow the change of kscript.json.
-pub(crate) fn refusal(after: &str) -> Value {
-    let mut e = crate::diagnostic(
-        "KS_ORIGIN",
-        "Sign-in needs the address of the site: without http.origin every page of this program fails",
-    );
+/// Said by `kscript build` for production and by `kscript deploy`, with the
+/// environment that has no address, where one is named. `after` ends the
+/// commands that follow the change of kscript.json.
+pub(crate) fn refusal(environment: Option<&str>, after: &str) -> Value {
+    let lacks = match environment {
+        Some(name) => format!("the environment {name} has no address, so"),
+        None => "without http.origin".to_owned(),
+    };
+    let message =
+        format!("Sign-in needs the address of the site: {lacks} every page of this program fails");
+    let mut e = crate::diagnostic("KS_ORIGIN", &message);
+    let own = match environment {
+        Some(name) => format!("\"environments\".\"{name}\""),
+        None => "the environment that runs".to_owned(),
+    };
     e["help"] = json!(format!(
-        "Add \"origin\": \"https://shop.example\", with your address, under \"http\" in kscript.json. Then run kscript lib get, {after}. Sign-in cannot be tried in a container on this computer, because a built program takes only an https address: try sign-in with kscript serve --service local, and the image with a real address"
+        "Add \"origin\": \"https://shop.example\", with your address, to kscript.json: under \"http\" for every environment, or under {own} for that one. Then run kscript lib get, {after}. Sign-in cannot be tried in a container on this computer, because a built program takes only an https address: try sign-in with kscript serve --service local, and the image with a real address"
     ));
+    if let Some(name) = environment {
+        e["environment"] = json!(name);
+    }
     e
 }
 
@@ -153,9 +165,16 @@ mod tests {
 
     #[test]
     fn the_refusal_names_the_way_to_try_sign_in_and_the_image() {
-        let e = refusal("then kscript lock");
+        let e = refusal(Some("srv"), "then kscript lock");
+        assert_eq!(e["environment"], "srv");
+        assert!(
+            e["message"].as_str().unwrap().contains("environment srv"),
+            "{e}"
+        );
         let help = e["help"].as_str().unwrap();
         for way in [
+            "under \"http\"",
+            "under \"environments\".\"srv\"",
             "sign-in with kscript serve --service local",
             "the image with a real address",
         ] {
