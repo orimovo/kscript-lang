@@ -36,7 +36,7 @@ The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override i
 | A file with a name that the installer uses | Replaced | Removed |
 | A link, junction or folder of your own | Refused, with its name. Move it out | Left and named |
 
-Setup deletes only the files that it installs, never a folder with something else in it. After an interrupted or failed upgrade, `.kscript-setup` in the root can hold your files. Move them out before you delete it.
+Setup deletes only the files that it installs, never a folder with something else in it. A setup that was stopped, such as with Ctrl+C, leaves `.kscript-setup` in the root. The next setup takes it over: it puts the previous installation back, or finishes moving your files to the new one. It still refuses, and says why, a folder that holds something else, that an earlier release left, or that a failed upgrade could not put back. Your files can be in it: move them out before you delete it.
 
 ## Pin a release and library catalogue
 

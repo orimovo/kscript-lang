@@ -190,13 +190,20 @@ fn remove_previous(previous: &Path, ours: &[&str]) -> io::Result<()> {
     waiting(previous, || fs::remove_dir(previous))
 }
 
-// An exclusive directory under the install root keeps renames on one volume
-// and prevents concurrent installers from racing during a profile change.
-struct Work(PathBuf);
+// A directory under the install root that one setup holds by a lock on a file
+// in it. It keeps renames on one volume and prevents concurrent installers from
+// racing during a profile change. A stopped setup leaves it, and the next one
+// puts back what was under way.
+struct Work(PathBuf, Option<fs::File>);
+
+const LOCK: &str = "lock";
 
 impl Work {
     fn create(root: &Path) -> Result<Self> {
         let path = root.join(".kscript-setup");
+        let refused = |why: &dyn std::fmt::Display| {
+            format!("Cannot create {} ({why}). After an interrupted setup it can hold your own files beside the previous installation. Look inside and move them out before you delete it.", path.display())
+        };
         let builder = fs::DirBuilder::new();
         #[cfg(unix)]
         let builder = {
@@ -205,18 +212,99 @@ impl Work {
             builder.mode(0o700);
             builder
         };
-        builder.create(&path).map_err(|e| {
-            format!("Cannot create {} ({e}). After an interrupted setup it can hold your own files beside the previous installation. Look inside and move them out before you delete it.", path.display())
-        })?;
-        Ok(Self(path))
+        let lock = path.join(LOCK);
+        let left = match builder.create(&path) {
+            Ok(()) => false,
+            // Only a folder that a setup held by a lock can be taken over. One
+            // without may be in use by the setup of an earlier release.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let plain = |at: &Path| at.symlink_metadata().is_ok_and(|m| !linked(&m));
+                if !plain(&path) || !plain(&lock) || !lock.is_file() {
+                    return Err(refused(&e).into());
+                }
+                true
+            }
+            Err(e) => return Err(refused(&e).into()),
+        };
+        let open = || {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create(true).truncate(false).open(&lock)
+        };
+        let file = open().map_err(|e| refused(&e))?;
+        // The one before may have removed this file while we opened it. Then
+        // the file at the path is another one, and nobody holds it.
+        if file.try_lock().is_err() || open().map_err(|e| refused(&e))?.try_lock().is_ok() {
+            return Err(format!("Another setup is working in {}", root.display()).into());
+        }
+        if left {
+            recover(root, &path).map_err(|e| refused(&e))?;
+        }
+        Ok(Self(path, Some(file)))
     }
+}
+
+/// Ends or takes back what a setup that is no longer alive left in `work`. The
+/// steps are those of `replace`, so a stop during them is recovered the same way.
+fn recover(root: &Path, work: &Path) -> Result<()> {
+    let known = [LOCK, "bin", "previous", "output", "running.exe"];
+    for entry in fs::read_dir(work)? {
+        let name = entry?.file_name();
+        if !known.iter().any(|known| name == *known) {
+            return Err(format!("it holds {}", name.to_string_lossy()).into());
+        }
+    }
+    let (bin, previous) = (root.join("bin"), work.join("previous"));
+    let present = |at: &Path| at.symlink_metadata().is_ok();
+    // Windows: the program that ran the update was moved aside first.
+    let running = work.join("running.exe");
+    if present(&running) {
+        let from = if present(&previous) { &previous } else { &bin };
+        match present(&from.join(CLI)) {
+            true => fs::remove_file(&running)?,
+            false => rename(&running, &from.join(CLI))?,
+        }
+    }
+    if present(&previous) {
+        if previous.symlink_metadata().is_ok_and(|m| linked(&m) || !m.is_dir()) {
+            return Err("previous is no folder".into());
+        }
+        if !present(&bin) {
+            // Stopped between the two renames: the old installation returns.
+            rename(&previous, &bin)?;
+        } else {
+            // Stopped after them: the files of others still have to follow.
+            #[cfg(not(production))]
+            let ours = match present(&bin.join(SERVICES)) {
+                true => WITH_SERVICES,
+                false => OURS,
+            };
+            #[cfg(production)]
+            let ours = OURS;
+            carry(&previous, &bin, ours, &mut Vec::new())?;
+            remove_previous(&previous, ours)?;
+        }
+    }
+    if present(&work.join("bin")) {
+        fs::remove_dir_all(work.join("bin"))?;
+    }
+    if present(&work.join("output")) {
+        fs::remove_file(work.join("output"))?;
+    }
+    Ok(())
 }
 
 impl Drop for Work {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(self.0.join("bin"));
         let _ = fs::remove_file(self.0.join("output"));
-        // A failed rollback must leave the previous installation recoverable.
+        let alone = fs::read_dir(&self.0)
+            .is_ok_and(|all| all.flatten().all(|entry| entry.file_name() == LOCK));
+        // A failed rollback must leave the previous installation recoverable,
+        // and then the lock stays too, so that the next setup can take over.
+        self.1.take();
+        if alone {
+            let _ = fs::remove_file(self.0.join(LOCK));
+        }
         let _ = fs::remove_dir(&self.0);
     }
 }
@@ -1228,10 +1316,63 @@ mod tests {
         let work = Work::create(&root.0)?;
         let previous = work.0.join("previous");
         fs::create_dir(&previous)?;
+        // While it is alive, nothing is taken over.
         assert!(install(&root.0, false).is_err());
         drop(work);
         assert!(previous.is_dir());
         assert!(!root.0.join("bin").exists());
+        Ok(())
+    }
+
+    /// The work folder as a setup that was stopped leaves it: nobody holds it.
+    fn stopped(root: &Path) -> PathBuf {
+        let work = root.join(".kscript-setup");
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join(LOCK), "").unwrap();
+        work
+    }
+
+    #[test]
+    fn a_stopped_setup_is_taken_over_at_every_step() -> Result<()> {
+        // Stopped while staging, between the two renames, and after them.
+        for step in 0..3 {
+            let root = Root::new();
+            let bin = root.0.join("bin");
+            install(&root.0, false)?;
+            fs::write(bin.join("notes.txt"), "mine")?;
+            let work = stopped(&root.0);
+            fs::create_dir(work.join("bin"))?;
+            fs::write(work.join("bin").join(CLI), "half")?;
+            if step > 0 {
+                fs::rename(&bin, work.join("previous"))?;
+            }
+            if step > 1 {
+                // The new one stands, and the old one still has the file.
+                fs::create_dir(&bin)?;
+                fs::write(bin.join(MARKER), format!("{VERSION}\n"))?;
+            }
+            install(&root.0, false)?;
+            assert_eq!(fs::read_to_string(bin.join("notes.txt"))?, "mine", "{step}");
+            assert!(!root.0.join(".kscript-setup").exists(), "{step}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_work_folder_that_may_be_in_use_or_holds_more_is_left() -> Result<()> {
+        // Without a lock file, as an earlier release leaves it, and with
+        // something that no step of a setup leaves.
+        for extra in [None, Some("failed")] {
+            let root = Root::new();
+            let work = stopped(&root.0);
+            match extra {
+                None => fs::remove_file(work.join(LOCK))?,
+                Some(name) => fs::create_dir(work.join(name))?,
+            }
+            assert!(install(&root.0, false).is_err());
+            assert!(work.is_dir());
+            assert!(!root.0.join("bin").exists());
+        }
         Ok(())
     }
 
