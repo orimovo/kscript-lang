@@ -18,10 +18,13 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 
 | Id | Kind | What | Files |
 | --- | --- | --- | ---: |
-| S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 12 |
+| S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 11 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 8 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 5 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
+| R-1 | worked around, gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not | A top-level const holding a list or a fenced block is `Unknown name` inside a fn | 1 |
+| R-2 | worked around, on purpose, with a better message, ruled by the design owner: language.md:24 | A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them | 0 |
+| R-3 | worked around, no format on date is on purpose (native-types.md:176); that the calendar takes no date is a gap of kscript-libraries | kscript/calendar does not take a native date, and a date has no format of its own | 1 |
 
 ## Every sample
 
@@ -99,7 +102,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/diff/types/change.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/parcel.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/ledger.kscript` | file | yes | yes | same |
-| `samples/programs/ledger/main.kscript` | program | yes | yes | gap (P-2, S-1) |
+| `samples/programs/ledger/main.kscript` | program | yes | yes | gap (P-2, R-1, R-3, S-1) |
 | `samples/programs/ledger/types/category.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/types/payment.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/types/summary.kscript` | file | yes | yes | same |

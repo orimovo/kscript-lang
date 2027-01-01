@@ -43,8 +43,7 @@ fn main() {
   var machines = Groups()
   var joined = 0
   for link in links {
-    if machines->root(link[0]) != machines->root(link[1]) => joined += 1
-    machines->join(link[0], link[1])
+    if machines->join(link[0], link[1]) => joined += 1
   }
   let names = links->flatten()->unique()->sortBy(fn(name) => name)
   var grouped = {}

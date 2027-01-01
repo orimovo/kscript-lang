@@ -1,4 +1,6 @@
+import json
 from pathlib import Path
+import tempfile
 import unittest
 
 import samples
@@ -15,9 +17,19 @@ class Samples(unittest.TestCase):
     def test_a_difference_says_what_it_is(self):
         item = {"id": "X", "kind": "on purpose", "what": "differs", "decision": "", "files": ["a::one"]}
         with self.assertRaises(ValueError):
-            samples.gaps({"differences": [item]})
+            samples.gaps([item])
         item["decision"] = "02-021"
-        self.assertEqual(samples.gaps({"differences": [item]})["a"][0]["case"], "one")
+        self.assertEqual(samples.gaps([item])["a"][0]["case"], "one")
+
+    def test_a_batch_adds_files_to_a_difference_it_does_not_define(self):
+        with tempfile.TemporaryDirectory() as folder:
+            one = {"differences": [{"id": "X", "kind": "gap", "what": "w", "files": ["a"]}]}
+            Path(folder, "1.json").write_text(json.dumps(one))
+            Path(folder, "2.json").write_text(json.dumps({"differences": [{"id": "X", "files": ["b"]}]}))
+            self.assertEqual(samples.differences_of(Path(folder))[0]["files"], ["a", "b"])
+            Path(folder, "3.json").write_text(json.dumps(one))
+            with self.assertRaises(ValueError):
+                samples.differences_of(Path(folder))
 
     def test_checks_in_text_and_comments_do_not_count(self):
         written = "assert(a) // assert(b)\nlet t = 'assert(c)'\ntest.fails(f, 'Type')\n"

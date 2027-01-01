@@ -6,7 +6,8 @@ changed and never copied here. A converted sample keeps its path below
 examples/samples/. tests/samples/ holds the rest:
 
   csharp.json  what C# VERSION does with each file: `baseline` writes it
-  gaps.json    each difference, and the files it keeps from being the same
+  gaps/*.json  each difference and the files it touches, one file for each
+               batch of conversions, so that batches do not meet
 
 `inventory` writes plans/samples.md from those and the converted files, so no
 row is counted by hand. `native` runs the converted samples and compares with
@@ -163,15 +164,35 @@ def baseline(original, reference):
     return {"revision": REVISION, "version": VERSION, "samples": found}
 
 
-def gaps(record):
-    """The gaps and decisions of each file that has one. An entry is a file, or
-    for a test file `file::test name`."""
+def differences_of(folder):
+    """The differences of every batch, each defined once. Another batch adds its
+    files to a difference with only its id and files."""
+    entries = [entry for file in sorted(folder.glob("*.json"))
+               for entry in json.loads(file.read_text(encoding="utf-8"))["differences"]]
+    found = {}
+    for entry in entries:
+        if "what" in entry:
+            if entry["id"] in found:
+                raise ValueError(f"{entry['id']} is defined twice")
+            found[entry["id"]] = dict(entry, files=list(entry["files"]))
+    for entry in entries:
+        if "what" not in entry:
+            if entry["id"] not in found or set(entry) != {"id", "files"}:
+                raise ValueError(f"{entry['id']}: add only files to a difference that is defined")
+            found[entry["id"]]["files"] += entry["files"]
+    return list(found.values())
+
+
+def gaps(differences):
+    """What touches each file. An entry is a file, or for a test file
+    `file::test name`. A gap keeps native from doing the same; a file that is
+    `worked around` does the same, written around what the row says."""
     of = {}
-    for item in record["differences"]:
-        if not re.fullmatch(r"gap|on purpose", item["kind"]) or not item["what"]:
-            raise ValueError(f"{item['id']}: a difference is a gap or on purpose, and says what")
-        if item["kind"] == "on purpose" and not re.search(r"\b\d\d-\d\d\d\b", item["decision"]):
-            raise ValueError(f"{item['id']}: on purpose names its plans/parity row")
+    for item in differences:
+        if item["kind"] not in ("gap", "on purpose", "worked around") or not item["what"]:
+            raise ValueError(f"{item['id']}: a difference is a gap, on purpose or worked around, and says what")
+        if item["kind"] == "on purpose" and not re.search(r"\b\d\d-\d\d\d\b|\.md:\d+", item.get("decision", "")):
+            raise ValueError(f"{item['id']}: on purpose names its plans/parity row or the line that decides it")
         for entry in item["files"]:
             path, _, case = entry.partition("::")
             of.setdefault(path, []).append(dict(item, case=case))
@@ -183,7 +204,8 @@ def state_of(path, converted, differences):
         return "gap"
     if not converted:
         return "not yet converted"
-    return "different on purpose" if differences.get(path) else "same"
+    on_purpose = any(item["kind"] == "on purpose" for item in differences.get(path, []))
+    return "different on purpose" if on_purpose else "same"
 
 
 def kept_mistake(path, sample):
@@ -193,7 +215,7 @@ def kept_mistake(path, sample):
 
 def inventory(root=ROOT):
     csharp = load("csharp.json", root / "tests/samples")
-    record = load("gaps.json", root / "tests/samples")
+    record = differences_of(root / "tests/samples/gaps")
     differences = gaps(record)
     samples = csharp["samples"]
     unknown = set(differences) - set(samples)
@@ -243,7 +265,7 @@ def inventory(root=ROOT):
         "| Id | Kind | What | Files |",
         "| --- | --- | --- | ---: |",
         *[f"| {item['id']} | {item['kind']}{', ' + item['decision'] if item.get('decision') else ''} | "
-          f"{item['what']} | {len(item['files'])} |" for item in record["differences"]],
+          f"{item['what']} | {len(item['files'])} |" for item in record],
         "",
         "## Every sample",
         "",
@@ -285,7 +307,7 @@ def test_problems(kscript, work, path, sample, known, env):
         problems.append(f"{written} checks, C# has {sample['checks']}")
     recorded = {item["case"] for item in known if item["kind"] == "gap"}
     problems += [f"{name}: failed" for name in sorted(failing - recorded)]
-    problems += [f"{name}: passes now. Close its gap in tests/samples/gaps.json" for name in sorted(recorded - failing)]
+    problems += [f"{name}: passes now. Close its gap in tests/samples/gaps/" for name in sorted(recorded - failing)]
     return problems, len(cases)
 
 
@@ -311,11 +333,32 @@ def look_past(copy, known):
             file.write_text(PAST[past](file.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
 
 
+def unneeded(kscript, work, path, sample, known, env):
+    """The gaps that are looked past but no longer differ: with every other one
+    set aside, what is listed under a gap still has to fail."""
+    pasts = {item["past"] for item in known if item.get("past")}
+    found = []
+    for past in sorted(pasts) if len(pasts) > 1 else []:
+        with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
+            copy = Path(again).resolve() / "samples"
+            shutil.copytree(work, copy)
+            look_past(copy, [item for item in known if item.get("past") != past])
+            listed = [item for item in known if item.get("past") == past]
+            if sample["kind"] == "test":
+                problems, _ = test_problems(kscript, copy, path, sample, listed, env)
+                stale = any("passes now" in problem for problem in problems)
+            else:
+                stale = not program_problems(kscript, copy, path, sample, env)
+            if stale:
+                found.append(f"{listed[0]['id']} is not needed any more: take this file off its list")
+    return found
+
+
 def native(kscript, root=ROOT):
     """Runs every converted sample and compares. What has a gap has to fail or
     differ: when it no longer does, its gap is to be closed."""
     csharp = load("csharp.json", root / "tests/samples")["samples"]
-    differences = gaps(load("gaps.json", root / "tests/samples"))
+    differences = gaps(differences_of(root / "tests/samples/gaps"))
     failed, counted = [], {"tests": 0, "programs": 0}
     env = dict(os.environ, NO_COLOR="1")
     with tempfile.TemporaryDirectory(prefix="kscript samples ") as temporary:
@@ -337,7 +380,7 @@ def native(kscript, root=ROOT):
                 counted["programs"] += 1
                 problems = program_problems(kscript, work, path, sample, env)
                 if any(item["kind"] == "gap" for item in known):
-                    problems = [] if problems else ["is the same now. Close its gap in tests/samples/gaps.json"]
+                    problems = [] if problems else ["is the same now. Close its gap in tests/samples/gaps/"]
             if any(item.get("past") for item in known):
                 with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
                     copy = Path(again).resolve() / "samples"
@@ -351,6 +394,7 @@ def native(kscript, root=ROOT):
                         if any(item["kind"] == "gap" for item in unmarked):
                             more = []
                     problems += [f"past its gap: {problem}" for problem in more]
+            problems += unneeded(kscript, work, path, sample, known, env)
             if problems:
                 failed.append(f"{path}:\n  " + "\n  ".join(problems))
     for line in failed:

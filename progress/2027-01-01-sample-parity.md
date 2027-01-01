@@ -6,22 +6,23 @@ The 579 `.kscript` files of `samples/` in orimovo/kscript at `86248ad2` are the 
 | --- | --- |
 | [tools/samples.py](../tools/samples.py) | `baseline` records what C# does, `inventory` writes the table, `native` compares the converted samples on the VM and built |
 | [plans/samples.md](../plans/samples.md) | One row for each sample, counted by the tool |
-| [gaps.json](../tests/samples/gaps.json), `csharp.json` beside it | Each difference with its files, and what C# did |
+| [gaps](../tests/samples/gaps/batch-1.json), one file a batch, `csharp.json` beside them | Each difference with its files, and what C# did |
 | [examples/samples](../examples/samples/README.md) | The converted samples |
 | `tests/sample_parity.rs` | Runs `native` in CI, where the released catalogue is |
 
-C# passes all 127 test files (1,378 tests). The 207 files it refuses are mistakes kept on purpose under `mistakes/`.
+C# passes all 127 `.kscript` test files (1,378 tests). The 5 XML test files beside them (`samples/xml/tests/*.test.ks.xml`, 20 tests) pass on C# too and are left out, since native has no XML script dialect. The 207 files it refuses are mistakes kept on purpose under `mistakes/`.
 
-Converted: the `diff`, `ledger` and `planner` programs and their tests.
+Converted: the `diff`, `ledger`, `planner`, `sudoku` and `warehouse` programs and their tests.
 
 ## Found
 
 | Id | Difference |
 | --- | --- |
 | S-1 | Gap: a fenced text block keeps the indentation of its lines. C# takes off that of the closing fence. The runner also looks past it in a scratch copy, where everything converted so far agrees with C# |
+| S-2 | Gap: an imported interface cannot use `set<T>`, as a field or inside a method |
 | 02-021, 15-115 | Decided: money prints as `GBP12.50`, and a test limits steps, not milliseconds |
 
-Spelled differently, with the same behaviour: operators are `plus` on a struct (02-095), a method that changes its record works on a `var` and on its own line (17-003), several sort keys take one stable `sortBy` each, and `scan`, `group_by` and `to_map` are loops.
+Spelled differently, with the same behaviour: operators are `plus` on a struct (02-095), several sort keys take one stable `sortBy` each, and `scan`, `group_by` and `to_map` are loops. The rows `R-1` to `R-3` in [gaps](../tests/samples/gaps/batch-1.json) are what a conversion had to write around.
 
 ## Checked
 

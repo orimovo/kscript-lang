@@ -4,25 +4,27 @@ export interface Groups {
   parent: map = {}
   size: map = {}
 
-  /// The name that stands for the group `name` is in. Union by size keeps
-  /// the paths short.
+  /// The name that stands for the group `name` is in.
   fn root(name: string): string {
     var at = name
     while this.parent->get(at, at) != at {
-      at = this.parent->get(at, at)
+      let up = this.parent->get(at)
+      this = this->set("parent", this.parent->set(at, this.parent->get(up, up)))
+      at = this.parent->get(at)
     }
     return at
   }
 
-  /// Puts two names in one group, when they were apart.
-  fn join(first: string, second: string) {
+  /// Puts two names in one group. True when they were apart.
+  fn join(first: string, second: string): bool {
     let a = this->root(first)
     let b = this->root(second)
-    if a == b => return
+    if a == b => return false
     // The smaller group goes under the bigger one, so paths stay short.
     let big = this.size->get(a, 1) >= this.size->get(b, 1) ? a : b
     let small = big == a ? b : a
     this = this->set("parent", this.parent->set(small, big))
       ->set("size", this.size->set(big, this.size->get(big, 1) + this.size->get(small, 1)))
+    return true
   }
 }

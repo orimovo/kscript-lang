@@ -15,8 +15,7 @@
     "samples/programs/tests/sudoku.test.kscript::Sudoku solver › solves the boards and turns down a broken one",
     "samples/programs/tests/sudoku.test.kscript::Sudoku solver › stays quick solving a gentle board",
     "samples/programs/warehouse/main.kscript",
-    "samples/programs/tests/warehouse.test.kscript::Warehouse › drives the robots and spreads the spill",
-    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick driving a long script"
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › drives the robots and spreads the spill"
    ],
    "past": "fence-indent"
   },
@@ -58,6 +57,34 @@
    "files": [
     "samples/programs/ledger/main.kscript",
     "samples/programs/tests/ledger.test.kscript"
+   ]
+  },
+  {
+   "id": "R-1",
+   "kind": "worked around",
+   "what": "A top-level const holding a list or a fenced block is `Unknown name` inside a fn",
+   "decision": "gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not",
+   "example": "const a = [1, 2]\nfn main() { echo a }",
+   "files": [
+    "samples/programs/ledger/main.kscript"
+   ]
+  },
+  {
+   "id": "R-2",
+   "kind": "worked around",
+   "what": "A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them",
+   "decision": "on purpose, with a better message, ruled by the design owner: language.md:24",
+   "example": "struct M { a: int\n fn plus(o: M): M => M(a: this.a + o.a) }\nfn main() {\n var m = {}\n m = m->set('k', M(a: 1))\n echo m->get('k') + M(a: 2)\n}",
+   "files": []
+  },
+  {
+   "id": "R-3",
+   "kind": "worked around",
+   "what": "kscript/calendar does not take a native date, and a date has no format of its own",
+   "decision": "no format on date is on purpose (native-types.md:176); that the calendar takes no date is a gap of kscript-libraries",
+   "example": "import \"kscript/calendar\" as calendar\nfn main() { echo calendar.addMonths(\"2026-01-05\"->toDate(), 1) }",
+   "files": [
+    "samples/programs/ledger/main.kscript"
    ]
   }
  ]

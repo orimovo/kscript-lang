@@ -9,4 +9,4 @@ kscript lib add kscript/test
 kscript test programs/tests/planner.test.kscript
 ```
 
-A sample is not rewritten to hide a difference. Where native still differs, the sample stays as it should work and [gaps.json](../../tests/samples/gaps.json) names the gap.
+A sample is not rewritten to hide a difference. Where native still differs, the sample stays as it should work and the files in [tests/samples/gaps](../../tests/samples/gaps/batch-1.json) name it.

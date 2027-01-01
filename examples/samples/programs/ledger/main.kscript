@@ -5,6 +5,7 @@ import "./types/category.kscript" { Category }
 import "kscript/convert" as formats
 
 fn main() {
+  // Inside main because of R-1 (tests/samples/gaps).
   let statement = ```csv
   on,account,category,amount,memo
   2026-01-01,current,rent,GBP-950.00,Flat rent
@@ -61,6 +62,7 @@ fn main() {
     "P{ longest_gap(payments->filter(fn(payment) => payment.account == 'card')).days->floor() }D"
 
   let rent = payments->filter(fn(payment) => payment.category == Category.rent)->last()
+  // The calendar takes no date: R-3 (tests/samples/gaps).
   echo "Next rent due { calendar.formatDate(calendar.addMonths(calendar.parseDate(rent.on->toString()), 1)) }, split three ways: " +
     "{ (-rent.amount)->split(3)->join(' + ') }"
 }
