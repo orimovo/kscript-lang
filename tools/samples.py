@@ -470,7 +470,9 @@ def libraries_of(root, others=(), refused=()):
 
 def run_cases(kscript, work, path, env, flags):
     """The tests of a file as native reports them, each with its name."""
-    done = run([kscript, "test", path, *flags, "--json"], work.parent, env)
+    # One file can hold many slow tests, and CI runs it beside the other suites:
+    # language/sets takes 20 s alone and passed 120 s in the merge queue.
+    done = run([kscript, "test", path, *flags, "--json"], work.parent, env, 600)
     try:
         cases = native_cases(done["out"])
     except (ValueError, KeyError):
