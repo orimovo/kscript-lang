@@ -3106,6 +3106,8 @@ struct Compiler<'a, 'b> {
     /// Whether a `catch` that takes `Type` follows the expression, so a
     /// record that fails its check goes to it.
     catching: bool,
+    /// Inside a part that may never run, such as the right side of `and`.
+    unsure: usize,
     result_model: Option<queries::Model>,
     /// The model of a call whose function returns `Book.Query`, with where the
     /// call stands. Only that call takes it.
@@ -3199,6 +3201,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             receiver_model: None,
             self_checks: vec![],
             catching: false,
+            unsure: 0,
             result_model: None,
             query_result: None,
             leaned: vec![],
@@ -5746,10 +5749,13 @@ impl Compiler<'_, '_> {
                 };
                 // A literal default for a record must be a whole record.
                 let record = (op == "??" && matches!(b.kind, E::Map(..))).then(|| non_null(&l));
+                self.unsure += 1;
                 let r = self.assume(facts, |c| match record {
                     Some(record) => c.expr_for(b, &record),
                     None => c.expr(b),
-                })?;
+                });
+                self.unsure -= 1;
+                let r = r?;
                 if op != "??" {
                     self.boolean(&r, b)?;
                     self.emit(Op::AssertBool);
@@ -5795,6 +5801,7 @@ impl Compiler<'_, '_> {
                 } else {
                     self.expr(b)?
                 };
+                self.always_fails(e)?;
                 return self.binary(&l, op, &r);
             }
             E::Ternary(cond, a, b) => {
@@ -5802,10 +5809,12 @@ impl Compiler<'_, '_> {
                 self.condition(cond)?;
                 let no = self.emit(Op::BranchFalse(0));
                 let otherwise = self.proves(cond, false, mark);
+                self.unsure += 1;
                 let l = self.assume(self.proves(cond, true, mark), |c| c.expr(a))?;
                 let end = self.emit(Op::Jump(0));
                 self.patch(no);
                 let r = self.assume(otherwise, |c| c.expr(b))?;
+                self.unsure -= 1;
                 self.patch(end);
                 if l == r {
                     return Ok(l);
@@ -5826,6 +5835,7 @@ impl Compiler<'_, '_> {
                     self.private_key(&t, name, false, span(key))?;
                 }
                 self.operand(key, true)?;
+                self.always_fails(e)?;
                 self.emit(Op::Index);
                 // `split` gives text, so an item is text too. An item of a list
                 // of a contract keeps it, so its methods can be called.

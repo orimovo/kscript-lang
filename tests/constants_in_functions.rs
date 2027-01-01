@@ -243,3 +243,35 @@ echo own()
         "[a, b, z]\n[a, b] [a, b, c] [a, b]\n{one: [a, b, d], two: [a, b, e], three: [a, b]}\n[a, b, f]\n[a, b]\n[a, b]",
     );
 }
+
+#[test]
+fn an_operation_on_constants_that_always_fails_is_told_by_check() {
+    for (source, code) in [
+        ("echo 1 / 0", "KS_DIV_ZERO"),
+        ("echo 1 % 0", "KS_DIV_ZERO"),
+        ("const z = 0\nfn f() { echo 1 / z }\nf()", "KS_DIV_ZERO"),
+        ("echo 9223372036854775807 + 1", "KS_OVERFLOW"),
+        ("echo GBP1 + USD1", "KS_CURRENCY"),
+        ("echo [1][5]", "KS_INDEX"),
+        ("const xs = [1]\necho xs[1]", "KS_INDEX"),
+        ("const xs = [1]\nfn f() { echo xs[-1] }\nf()", "KS_INDEX"),
+        ("try { echo 1 / 0 } catch { echo 2 }", "KS_DIV_ZERO"),
+    ] {
+        let failed = Program::new(source).invoke("check", &[], 1);
+        assert_eq!(failed["code"], code, "{source}: {failed}");
+        let at = |key: &str| failed[key].as_u64().unwrap() as usize;
+        assert!(at("start") < at("end") && at("end") <= source.len());
+    }
+    // A `let` is no constant, and what may never run is not told.
+    for source in [
+        "let z = 0\necho 1 / z catch => 2",
+        "echo 1 / (1 - 1) catch => 2",
+        "echo false and 1 / 0 == 0",
+        "let on = false\necho on ? 1 / 0 : 2",
+        "let xs = [1]\necho xs[5] catch => 2",
+        "const xs = [1]\nfn f(xs: list<int>) { echo xs[1] catch => 2 }\nf(xs)",
+        "const m = {a: [1, 2]}\necho m[\"a\"][1]",
+    ] {
+        Program::new(source).invoke("check", &[], 0);
+    }
+}

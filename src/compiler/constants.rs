@@ -238,3 +238,79 @@ impl Compiler<'_, '_> {
         kind
     }
 }
+
+impl Compiler<'_, '_> {
+    /// An operation on constants that fails every time is told now, with the
+    /// code that running it would give.
+    pub(super) fn always_fails(&self, e: &Expr) -> Result<()> {
+        if self.unsure > 0 {
+            return Ok(());
+        }
+        let found = match &e.kind {
+            E::Binary(a, op, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => self
+                .written_value(a)
+                .zip(self.written_value(b))
+                .and_then(|(a, b)| a.binary(op, b).err()),
+            E::Index(of, key) => self
+                .written_value(of)
+                .zip(self.written_value(key))
+                .and_then(|(of, key)| of.index(&key).err()),
+            _ => None,
+        };
+        let said = match found.as_deref() {
+            Some("KS_DIV_ZERO") => "This divides by zero every time it runs",
+            Some("KS_OVERFLOW") => "This number is out of range every time it runs",
+            Some("KS_CURRENCY") => "These amounts have different currencies",
+            Some("KS_INDEX") => "This index is outside the list every time it runs",
+            Some("KS_KEY") => "The map has no such key, so this fails every time it runs",
+            _ => return Ok(()),
+        };
+        Err(err(found.as_deref().unwrap_or_default(), span(e), said))
+    }
+
+    /// The value of a constant as it is written, if `e` is one.
+    fn written_value(&self, e: &Expr) -> Option<Val> {
+        if let Some(entry) = self.inline_constant(e) {
+            let constant = &self.cx.constant_values[entry];
+            let value = constant.value.clone();
+            return (constant.kind == value.ty()).then_some(value);
+        }
+        let all = |parts: &mut dyn Iterator<Item = &Expr>| {
+            parts
+                .map(|e| self.written_value(e))
+                .collect::<Option<Vec<_>>>()
+        };
+        match &e.kind {
+            E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Money(_) | E::Duration(_) => {
+                literal(e, self.blocks())?.ok()
+            }
+            E::Unary(..) => rule_literal(e, self.blocks())?.ok(),
+            E::List(items) => {
+                let items = all(&mut items.iter())?;
+                Some(Val::List(crate::gc::Shared::new(items)))
+            }
+            E::Map(items, _) => {
+                let values = all(&mut items.iter().map(|(_, e)| e))?;
+                let keys = items.iter().map(|(key, _)| key.clone());
+                let map = crate::values::entries(keys.zip(values));
+                Some(Val::Map(crate::gc::Shared::new(map)))
+            }
+            E::Name(name) => {
+                // A list or map constant of this file, unless a local hides it.
+                // A function holds no constant in a scope. The script holds
+                // its own in the first one.
+                let outer = usize::from(self.function.is_none());
+                let local = self.scopes.iter().skip(outer).any(|s| s.contains_key(name));
+                let (id, _) = self.cx.hoisted.get(&(self.module, name.as_str()))?;
+                let f = self.cx.functions[*id - 1].1;
+                let (false, None, Some(S::Return(Some(value)))) =
+                    (local, f.result.as_deref(), f.body.first().map(|s| &s.kind))
+                else {
+                    return None;
+                };
+                self.written_value(value)
+            }
+            _ => None,
+        }
+    }
+}
