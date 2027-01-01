@@ -75,7 +75,8 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
 | [Text added to a typed value](native-types.md#text-beside-a-typed-value) is read as that type, or joins a path | `GBP9.50 + "GBP 0.50"` is `GBP10.00` |
 | `**` binds tighter than a minus before it, as in maths | `-2 ** 2` is `-4`, `(-2) ** 2` is `4` |
-| A minus before a number belongs to it before `->` or `.` | `-5->abs()` is `5`, `-x->abs()` is `-(x->abs())` |
+| A minus written directly before a number belongs to it before `->` or `.`. ⚠️ With a space it is the operator | `-5->abs()` is `5`, `- 5->abs()` is `-5`, `-x->abs()` is `-(x->abs())` |
+| `check` warns (`KS_MINUS`) where that reads as if the minus came last. With a value on its left a minus is always the operator, and a negative number as an argument, in a list or after `=` or an operator is that number | `-5->abs()` and `-2 ** 2` warn; `a - 5`, `a -5`, `3 - -5`, `[-5]` do not |
 | A missing map key fails with `KS_KEY` for `m.b` and `m["b"]`. `m->get("b")` returns null | A list position out of range stays `KS_INDEX` |
 | `take`, `skip` and `repeat` reject a negative count with `KS_ARGUMENT` | `[1, 2]->take(0)` is `[]` |
 | Core type names are those `kscript describe` lists. `text` and `number` are not aliases | Write `string`, and `float` or `int` |
@@ -1789,7 +1790,7 @@ fn reserve(count: Seats, available: int): int {
 }
 ```
 
-A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block.
+A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block. After `throw if` the condition is read as that of an `if`: the `{` that follows it opens the fields, also after a bare name or a call.
 
 ```kscript
 fn risky(): int { throw Custom "failed" }

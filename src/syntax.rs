@@ -1889,6 +1889,8 @@ struct Parser<'a> {
     height: usize,
     clause: bool,
     condition: bool,
+    // Where the condition of a `throw if` starts, while it is read.
+    fields_follow: Option<usize>,
     // The next `match` is a line of its own.
     alone: bool,
     allow_assert: bool,
@@ -1984,6 +1986,7 @@ impl<'a> Parser<'a> {
             height: 0,
             clause: false,
             condition: false,
+            fields_follow: None,
             alone: false,
             allow_assert: true,
             legacy: false,
@@ -3215,7 +3218,10 @@ impl<'a> Parser<'a> {
             "throw" if self.ahead(1) == "if" => {
                 self.bump();
                 self.bump();
-                let cond = self.condition()?;
+                let outer = self.fields_follow.replace(self.at);
+                let cond = self.condition();
+                self.fields_follow = outer;
+                let cond = cond?;
                 if self.text() != "{" {
                     return Err(self.peek().error("Expected error fields"));
                 }
@@ -5559,12 +5565,24 @@ impl<'a> Parser<'a> {
                 if t.text == "!" {
                     self.retired(t, "not")?;
                 }
-                self.tokens[self.at].right = !matches!(t.text, "not" | "!");
+                // A space between a minus and a number that a member or method
+                // follows means something, so the formatter keeps it.
+                let next = self.tokens.get(self.at + 1);
+                let apart = t.text == "-"
+                    && next.is_some_and(|n| {
+                        n.start > t.end && n.text.starts_with(|c: char| c.is_ascii_digit())
+                    })
+                    && self
+                        .tokens
+                        .get(self.at + 2)
+                        .is_some_and(|next| matches!(next.text, "." | "?." | "->"));
+                self.tokens[self.at].right = !matches!(t.text, "not" | "!") && !apart;
                 self.bump();
-                // A minus before a number belongs to it when a member or
-                // method follows: `-5->abs()` is 5. The formatter drops a space
-                // after the minus, so a space must not change the meaning.
+                // A minus written directly before a number belongs to it when a
+                // member or method follows: `-5->abs()` is 5, and `- 5->abs()`
+                // is -(5->abs()).
                 let onto = t.text == "-"
+                    && !apart
                     && self.text().starts_with(|c: char| c.is_ascii_digit())
                     && self
                         .tokens
@@ -5765,7 +5783,23 @@ impl<'a> Parser<'a> {
     }
 
     fn import_body(&self) -> bool {
-        self.text() == "{" && !self.peek().newline && (!self.condition || self.ahead(2) == ":")
+        self.text() == "{"
+            && !self.peek().newline
+            && (!self.condition || self.ahead(2) == ":")
+            && !self.opens_fields()
+    }
+
+    // Whether this brace is the one of `throw if cond {`: the condition of
+    // that form ends at the first brace outside its brackets.
+    fn opens_fields(&self) -> bool {
+        self.fields_follow.is_some_and(|from| {
+            let depth = self.tokens[from..self.at].iter().map(|t| match t.text {
+                "(" | "[" | "{" => 1,
+                ")" | "]" | "}" => -1,
+                _ => 0,
+            });
+            depth.sum::<i32>() == 0
+        })
     }
 
     fn import_block(&mut self, alias: Box<Expr>, mut args: Vec<Arg>) -> Result<E> {
