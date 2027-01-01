@@ -581,6 +581,8 @@ struct Context<'a> {
     nesting: usize,
     /// A model and the rule for one its library gives back.
     returned: Vec<(usize, usize)>,
+    // Each rule with the copy that takes a library's or code's own values.
+    opened: Vec<(usize, usize)>,
     /// Copies of a model's rule that check what its library is given.
     views: Vec<(usize, records::View, usize)>,
     /// The record each such copy checks.
@@ -1043,6 +1045,7 @@ impl<'a> Context<'a> {
             filling: Default::default(),
             nesting: 0,
             returned: vec![],
+            opened: vec![],
             views: vec![],
             copies: HashMap::new(),
             picked: Default::default(),
@@ -1159,6 +1162,20 @@ impl<'a> Context<'a> {
             let rule = if decl.params.is_empty() {
                 make_rule(&cx, owner, decl, at).and_then(|mut rule| {
                     cx.mark_private(id, at, &mut rule)?;
+                    if exposure::library(&modules[owner], &decl.name).is_some() {
+                        // A private field has a lock of its own.
+                        let hidden = rule
+                            .fields
+                            .iter()
+                            .filter(|(name, kind)| is_hidden(kind) && rule.private(name).is_none());
+                        let marks: Vec<_> = hidden.map(|(n, _)| format!("sealed {n}")).collect();
+                        if !marks.is_empty() {
+                            // A checked value of the record keeps this shape,
+                            // also through a write, and data has none.
+                            rule.shape = id as u32 + 1;
+                            rule.text.extend(marks);
+                        }
+                    }
                     Ok(rule)
                 })
             } else {
@@ -1174,6 +1191,7 @@ impl<'a> Context<'a> {
             }
             cx.program.rules.push(rule);
         }
+        cx.close_field_enums();
         cx.kept()?;
         cx.finish_instances()?;
         cx.finish_checks(first)?;
@@ -1670,6 +1688,24 @@ impl<'a> Context<'a> {
             Some(method) if self.self_only.contains(method) => None,
             Some(&method) => Some((module, method)),
             None => stamp,
+        }
+    }
+    /// A `Book.Field` value is any visible field. A hidden one is only named
+    /// as a word at a call, so data read into the type cannot choose it.
+    fn close_field_enums(&mut self) {
+        for id in 0..self.program.rules.len() {
+            let rule = &self.program.rules[id];
+            let closed = |text: &str| text.strip_prefix("sealed ").map(str::to_owned);
+            let hidden: Vec<String> = rule.text.iter().filter_map(|t| closed(t)).collect();
+            if hidden.is_empty() {
+                continue;
+            }
+            let owner = self.owner_of(id);
+            let name = format!("{}.Field", self.declarations[id].name);
+            if let Some(&fields) = self.type_ids[owner].get(name.as_str()) {
+                let variants = &mut self.program.rules[fields].variants;
+                variants.retain(|v| !hidden.iter().any(|h| h.as_str() == v.as_str()));
+            }
         }
     }
     /// What `Book.Query` names: the model `Book` and the type `Model` of the
@@ -3633,6 +3669,9 @@ impl Compiler<'_, '_> {
         value: Option<&Expr>,
         choice: bool,
     ) -> Result<()> {
+        if let Some(value) = value {
+            self.other_shape(actual, expected, span(value))?;
+        }
         let where_ = value.map_or(self.at, span);
         if let Some(value) = value {
             self.strict_literal(value, expected)?;
@@ -4701,9 +4740,14 @@ impl Compiler<'_, '_> {
             };
             let trusted = self.own_literal(id, items, keys)?;
             self.map(items, keys, Some(id), None, None)?;
-            // Each field is checked above. Cross-field rules need the value.
-            if trusted || !self.cx.program.rules[id].checks.is_empty() {
-                let checked = if trusted { self.own_rule(id) } else { id };
+            // Each field is checked above. Cross-field rules need the value,
+            // and a model with a hidden field marks what code writes.
+            let sealed = self.cx.closed(id);
+            if trusted || sealed || !self.cx.program.rules[id].checks.is_empty() {
+                let mut checked = if trusted { self.own_rule(id) } else { id };
+                if sealed {
+                    checked = self.cx.opened(checked);
+                }
                 let pc = self.emit(Op::Refine(checked, false, false));
                 self.spans[pc] = span(e);
             }
@@ -6256,6 +6300,9 @@ impl Compiler<'_, '_> {
                 if let Some(kind) = self.hidden_method(&base, name, args)? {
                     return Ok(kind);
                 }
+                if matches!(name.as_str(), "set" | "merge") {
+                    self.chosen_fields(&t, name, args, span(e))?;
+                }
                 if matches!(name.as_str(), "get" | "set")
                     && let Some(key) = args.first()
                     && let E::Str(field) = &key.value.kind
@@ -7424,10 +7471,12 @@ impl Compiler<'_, '_> {
                     expected.push('?');
                 }
                 let word = if p.ty.starts_with("Self.Field[]") {
-                    let fields = model.map(|(_, fields)| fields);
-                    self.field_words(&arg.value, fields)?
+                    self.field_words(&arg.value, model)?
                 } else if p.ty.starts_with("Self.Field") {
-                    self.field_word(&arg.value, &expected)?
+                    match model {
+                        Some((record, _)) => self.column(&arg.value, &expected, record)?,
+                        None => self.field_word(&arg.value, &expected)?,
+                    }
                 } else if p.ty.starts_with(queries::PATH) {
                     self.relation_paths(&arg.value, &p.ty, model)?
                 } else if filter == Some(i) {
@@ -7742,6 +7791,10 @@ impl Compiler<'_, '_> {
                     };
                     self.body.ops[at] = Op::Refine(id, null, choice);
                 }
+            }
+            // What the library returns is a value of the model.
+            if let Op::Refine(id, null, choice) = self.body.ops[at] {
+                self.body.ops[at] = Op::Refine(self.cx.opened(id), null, choice);
             }
             if self.catching {
                 self.catchable(at, result);
