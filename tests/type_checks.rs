@@ -191,6 +191,22 @@ fn an_exported_constant_cannot_have_a_type_with_a_check() {
     assert_eq!(found["code"], "KS_CHECK", "{found}");
 }
 
+// `import {..}` gives a name its alias, and a type has to get it too.
+#[test]
+fn a_type_can_name_a_listed_import_for_tidy_and_check() {
+    let project = Project::new(&[
+        (
+            "lib.kscript",
+            "export fn squish(text: string): string => text->trim()\nexport fn short(text: string): bool => text.length < 4\n",
+        ),
+        (
+            "main.kscript",
+            "import \"./lib.kscript\" { squish, short }\ntype Name with [string] { tidy: squish, check: short }\nfn show(name: Name) {\n    echo \"[{name}]\"\n}\nshow(\" ab \")\n",
+        ),
+    ]);
+    project.everywhere(&["[ab]"]);
+}
+
 #[test]
 fn a_written_value_of_a_script_is_checked_when_it_runs_and_not_before() {
     // A constant, a binding and a default that the check refuses all build.

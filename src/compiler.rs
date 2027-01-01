@@ -3774,8 +3774,14 @@ impl Compiler<'_, '_> {
                 // where the source literal has a different base type.
                 // An email or uuid has no constant of its own, so the check
                 // below converts the text when it runs.
+                // Written text whose value is not text, such as money or a
+                // duration, is converted by the check when it runs.
+                let text_to_value = matches!(lit, Val::Str(_))
+                    && checked
+                        .as_ref()
+                        .is_some_and(|c| !matches!(c, Val::Str(_) | Val::Handle(_)));
                 if let Some(checked) =
-                    checked.filter(|c| !matches!(c, Val::Email(_) | Val::Uuid(_)))
+                    checked.filter(|c| !text_to_value && !matches!(c, Val::Email(_) | Val::Uuid(_)))
                 {
                     let op = match checked {
                         Val::Handle(s) => Op::Handle(self.key(&s)),
@@ -3796,7 +3802,9 @@ impl Compiler<'_, '_> {
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
-                || (base == "string" && matches!(rule.base, "handle" | "email" | "uuid"))
+                // As the type it is made on, which reads text.
+                || (base == "string"
+                    && matches!(rule.base, "handle" | "email" | "uuid" | "money" | "duration"))
                 || (text_native(base) && rule.base == "string");
             if !compatible {
                 // An exported block of another file is a function that builds it.

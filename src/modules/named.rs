@@ -243,6 +243,9 @@ impl Walk<'_, '_> {
                 for e in &mut decl.choices {
                     self.expr(e);
                 }
+                for e in [&mut decl.tidy, &mut decl.check].into_iter().flatten() {
+                    self.expr(e);
+                }
             }
             S::AddOn(a) => {
                 self.declare(&a.name, start, end);
