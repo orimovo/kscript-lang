@@ -102,7 +102,7 @@ fn view(app: App): ui.Element {
   ])
 }
 
-echo ui.window(
+ui.window(
   'Life Lab',
   App(world: selectPattern('glider_gun', cols, rows)),
   view,
@@ -110,4 +110,4 @@ echo ui.window(
   height: 720,
   frame: {scheme: 'dark'},
   styles: { window: { background: '#0f172a' } }
-).pattern
+)

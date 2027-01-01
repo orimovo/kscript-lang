@@ -11,9 +11,9 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 27 |
-| Different on purpose | 0 |
-| Gap | 15 |
+| Same | 22 |
+| Different on purpose | 7 |
+| Gap | 13 |
 | Not yet converted | 537 |
 
 ## Differences
@@ -39,21 +39,26 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | R-12 | worked around, sent to the design owner | `cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let` | 1 |
 | R-13 | worked around, on purpose: parity 02-038 | No month literal `1mo`: `calendar.addMonths` | 1 |
 | R-14 | worked around, on purpose: parity 02-017 | `~/` is `->divFloor` | 1 |
-| C-1 | worked around, sent to the design owner | `%%` is `->modFloor` | 1 |
-| C-2 | worked around, sent to the design owner | Text has no `padEnd`, `trimEnd`, `count` or `capitalize`, a number no `clamp`, and `toInt` no default: kscript/collections, a regex, `chars()`, slices, comparisons and `catch` | 3 |
-| C-3 | worked around, sent to the design owner | `round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math | 1 |
-| C-4 | worked around, sent to the design owner | The rows of `@cases` all report the `///` name of the function, so a table of cases cannot name each row's test: one function for each row | 1 |
+| C-1 | on purpose, docs/language.md:28, ruled by the design owner | `%%` is `->modFloor` | 1 |
+| C-2 | worked around, ruled by the design owner: libraries. trimEnd and capitalize for kscript/collections, clamp for kscript/math; padEnd is there on purpose | Text has no `padEnd`, `trimEnd`, `count` or `capitalize`, a number no `clamp`, and `toInt` no default: kscript/collections, a regex, `chars()`, slices, comparisons and `catch` | 3 |
+| C-3 | worked around, gap, ruled by the design owner: float gets round(places) | `round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math | 1 |
+| C-4 | worked around, gap in the test report, ruled by the design owner. The runner of #989 fills {} in the sentence with the row | The rows of `@cases` all report the `///` name of the function, so a table of cases cannot name each row's test: one function for each row | 1 |
 | C-5 | gap, sent to the design owner | `log.error` writes to standard error. C# `$log->error` is in the output of the run, which the test reads | 2 |
-| C-6 | gap, sent to the design owner | A terminal cannot be cleared: no `clear`, and kscript/terminal removes control characters. The animation prints one board under the other | 1 |
-| C-7 | worked around, sent to the design owner | Styled text is a value and not a string: a line is `terminal.row` of parts, and a menu gives the chosen label, looked up in the map | 1 |
-| C-8 | worked around, sent to the design owner | A window is `ui.window(state, view)` with a handler for each change, not a block with its own variables, `bind:`, `toggle:` and `Timer`. A component is a function that returns an element | 2 |
-| C-9 | gap, sent to the design owner | kscript/cache is memory only, so nothing kept by `cache(file)` outlasts a run. The count of views is a file in the cache folder | 1 |
-| C-10 | gap, sent to the design owner | No `user_config`: a person's own config.json is not laid over the settings. The script reads it from the config folder itself | 1 |
-| C-11 | worked around, sent to the design owner | `storage(data)` is `io.app("data")` of kscript/io, and it keeps text: a value with a default is read with `readOrNull` and `parseJson` | 1 |
-| C-12 | worked around, sent to the design owner | A document is built by calls and saved by hand with kscript/pdf, kscript/word and kscript/io, which needs `--edit .`. There is no `Document(template:, to:) { .. }` block | 4 |
-| C-13 | gap, sent to the design owner | kscript/invoice prints the Markdown marks of a description or an address as they are | 1 |
-| C-14 | gap, sent to the design owner | kscript/invoice takes a date only as 2026-11-20, not as `20 November 2026` | 1 |
-| C-15 | gap, sent to the design owner | The abstract of a document is plain text: it takes no maths | 1 |
+| C-6 | gap, a gap of kscript-libraries, ruled by the design owner: terminal.clear() | A terminal cannot be cleared: no `clear`, and kscript/terminal removes control characters. The animation prints one board under the other | 1 |
+| C-7 | on purpose, docs/language.md:1493, ruled by the design owner: text is text | Styled text is a value and not a string: a line is `terminal.row` of parts, and a menu gives the chosen label, looked up in the map | 1 |
+| C-8 | on purpose, docs/desktop.md:28, ruled by the design owner | A window is `ui.window(state, view)` with a handler for each change, not a block with its own variables, `bind:`, `toggle:` and `Timer`. A component is a function that returns an element | 2 |
+| C-9 | on purpose, docs/cache.md:28, ruled by the design owner: a matter of the library | kscript/cache is memory only, so nothing kept by `cache(file)` outlasts a run. The count of views is a file in the cache folder | 1 |
+| C-10 | on purpose, docs/settings.md:99, ruled by the design owner: a matter of the library | No `user_config`: a person's own config.json is not laid over the settings. The script reads it from the config folder itself | 1 |
+| C-11 | on purpose, docs/storage.md:3, ruled by the design owner | `storage(data)` is `io.app("data")` of kscript/io, and it keeps text: a value with a default is read with `readOrNull` and `parseJson` | 1 |
+| C-12 | on purpose, docs/documents.md:3, ruled by the design owner | A document is built by calls and saved by hand with kscript/pdf, kscript/word and kscript/io, which needs `--edit .`. There is no `Document(template:, to:) { .. }` block | 4 |
+| C-13 | on purpose, docs/documents.md:3, ruled by the design owner: a field is text | kscript/invoice prints the Markdown marks of a description or an address: `**Life Lab Ltd**`, where C# prints Life Lab Ltd in bold | 1 |
+| C-14 | on purpose, docs/native-types.md:119, ruled by the design owner: the field is a date | kscript/invoice takes a date only as 2026-11-20, not as `20 November 2026` | 1 |
+| C-15 | gap, a gap of kscript-libraries, ruled by the design owner, low | The abstract of a document is plain text: it takes no maths | 1 |
+| C-16 | on purpose, docs/language.md:1493, ruled by the design owner | Single-quoted text keeps `\n` as two characters: such a text is double-quoted | 2 |
+| C-17 | worked around, sent to the design owner | A callback takes one value and a `for` over a list gives no index: `row at y` and `map(fn(r, i))` are loops over indexes | 2 |
+| C-18 | worked around, sent to the design owner | A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it | 1 |
+| C-19 | worked around, sent to the design owner | The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet | 1 |
+| C-20 | worked around, sent to the design owner | The question for a number shows its default as 30.0, where C# shows 30 | 1 |
 
 ## Every sample
 
@@ -102,10 +107,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/data/shop.kscript` | file | yes | no | not yet converted |
 | `samples/data/tests/product.test.kscript` | test | yes, 6 of 6 | no | not yet converted |
 | `samples/data/types/order-status.kscript` | file | yes | no | not yet converted |
-| `samples/documents/invoice.kscript` | file | yes | yes | gap (C-12, C-13, C-14) |
-| `samples/documents/letter.kscript` | file | yes | yes | same (C-12) |
+| `samples/documents/invoice.kscript` | file | yes | yes | different on purpose (C-12, C-13, C-14, C-16) |
+| `samples/documents/letter.kscript` | file | yes | yes | different on purpose (C-12, C-16) |
 | `samples/documents/paper.kscript` | file | yes | yes | gap (C-12, C-15) |
-| `samples/documents/report.kscript` | file | yes | yes | same (C-12) |
+| `samples/documents/report.kscript` | file | yes | yes | different on purpose (C-12) |
 | `samples/http-app/api.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/controllers/people.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/middleware/security.kscript` | file | yes | no | not yet converted |
@@ -113,10 +118,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/http-app/requests/people-query.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/routes.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/types/person.kscript` | file | yes | no | not yet converted |
-| `samples/life-lab/components/stat.kscript` | file | yes | yes | same (C-8) |
-| `samples/life-lab/desktop.kscript` | file | yes | yes | same (C-2, C-8) |
-| `samples/life-lab/lib/life.kscript` | file | yes | yes | same (C-1, C-2, C-3, R-1, R-10, R-7, R-8) |
-| `samples/life-lab/life.kscript` | file | yes | yes | gap (C-2, C-5, C-6, C-7, R-1, R-10, R-8) |
+| `samples/life-lab/components/stat.kscript` | file | yes | yes | different on purpose (C-8) |
+| `samples/life-lab/desktop.kscript` | file | yes | yes | different on purpose (C-17, C-2, C-8) |
+| `samples/life-lab/lib/life.kscript` | file | yes | yes | different on purpose (C-1, C-17, C-2, C-3, R-1, R-10, R-7, R-8) |
+| `samples/life-lab/life.kscript` | file | yes | yes | gap (C-18, C-2, C-20, C-5, C-6, C-7, R-1, R-10, R-8) |
 | `samples/life-lab/tests/life.test.kscript` | test | yes, 26 of 26 | yes | gap (C-4, C-5) |
 | `samples/programs/calculator/evaluator.kscript` | file | yes | no | not yet converted |
 | `samples/programs/calculator/main.kscript` | program | yes | no | not yet converted |
@@ -632,7 +637,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/search/database/migrations/2026_12_10_011517_create_books.kscript` | file | yes | no | not yet converted |
 | `samples/search/models/book.kscript` | file | yes | no | not yet converted |
 | `samples/search/tests/book.test.kscript` | test | yes, 7 of 7 | no | not yet converted |
-| `samples/storage/notes.kscript` | file | yes | yes | gap (C-10, C-11, C-9) |
+| `samples/storage/notes.kscript` | file | yes | yes | different on purpose (C-10, C-11, C-19, C-9) |
 | `samples/task-board/_components/finished-count.kscript` | file | yes | no | not yet converted |
 | `samples/task-board/_components/task-board.kscript` | file | yes | no | not yet converted |
 | `samples/task-board/tests/board.test.kscript` | test | yes, 15 of 15 | no | not yet converted |

@@ -29,9 +29,9 @@
   },
   {
    "id": "C-1",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`%%` is `->modFloor`",
-   "decision": "sent to the design owner",
+   "decision": "docs/language.md:28, ruled by the design owner",
    "files": [
     "samples/life-lab/lib/life.kscript"
    ],
@@ -41,7 +41,7 @@
    "id": "C-2",
    "kind": "worked around",
    "what": "Text has no `padEnd`, `trimEnd`, `count` or `capitalize`, a number no `clamp`, and `toInt` no default: kscript/collections, a regex, `chars()`, slices, comparisons and `catch`",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: libraries. trimEnd and capitalize for kscript/collections, clamp for kscript/math; padEnd is there on purpose",
    "files": [
     "samples/life-lab/lib/life.kscript",
     "samples/life-lab/life.kscript",
@@ -53,7 +53,7 @@
    "id": "C-3",
    "kind": "worked around",
    "what": "`round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math",
-   "decision": "sent to the design owner",
+   "decision": "gap, ruled by the design owner: float gets round(places)",
    "files": [
     "samples/life-lab/lib/life.kscript"
    ],
@@ -63,7 +63,7 @@
    "id": "C-4",
    "kind": "worked around",
    "what": "The rows of `@cases` all report the `///` name of the function, so a table of cases cannot name each row's test: one function for each row",
-   "decision": "sent to the design owner",
+   "decision": "gap in the test report, ruled by the design owner. The runner of #989 fills {} in the sentence with the row",
    "files": [
     "samples/life-lab/tests/life.test.kscript"
    ],
@@ -84,7 +84,7 @@
    "id": "C-6",
    "kind": "gap",
    "what": "A terminal cannot be cleared: no `clear`, and kscript/terminal removes control characters. The animation prints one board under the other",
-   "decision": "sent to the design owner",
+   "decision": "a gap of kscript-libraries, ruled by the design owner: terminal.clear()",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -92,9 +92,9 @@
   },
   {
    "id": "C-7",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Styled text is a value and not a string: a line is `terminal.row` of parts, and a menu gives the chosen label, looked up in the map",
-   "decision": "sent to the design owner",
+   "decision": "docs/language.md:1493, ruled by the design owner: text is text",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -102,9 +102,9 @@
   },
   {
    "id": "C-8",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A window is `ui.window(state, view)` with a handler for each change, not a block with its own variables, `bind:`, `toggle:` and `Timer`. A component is a function that returns an element",
-   "decision": "sent to the design owner",
+   "decision": "docs/desktop.md:28, ruled by the design owner",
    "files": [
     "samples/life-lab/desktop.kscript",
     "samples/life-lab/components/stat.kscript"
@@ -113,9 +113,9 @@
   },
   {
    "id": "C-9",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "kscript/cache is memory only, so nothing kept by `cache(file)` outlasts a run. The count of views is a file in the cache folder",
-   "decision": "sent to the design owner",
+   "decision": "docs/cache.md:28, ruled by the design owner: a matter of the library",
    "files": [
     "samples/storage/notes.kscript"
    ],
@@ -123,9 +123,9 @@
   },
   {
    "id": "C-10",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "No `user_config`: a person's own config.json is not laid over the settings. The script reads it from the config folder itself",
-   "decision": "sent to the design owner",
+   "decision": "docs/settings.md:99, ruled by the design owner: a matter of the library",
    "files": [
     "samples/storage/notes.kscript"
    ],
@@ -133,9 +133,9 @@
   },
   {
    "id": "C-11",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`storage(data)` is `io.app(\"data\")` of kscript/io, and it keeps text: a value with a default is read with `readOrNull` and `parseJson`",
-   "decision": "sent to the design owner",
+   "decision": "docs/storage.md:3, ruled by the design owner",
    "files": [
     "samples/storage/notes.kscript"
    ],
@@ -143,9 +143,9 @@
   },
   {
    "id": "C-12",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A document is built by calls and saved by hand with kscript/pdf, kscript/word and kscript/io, which needs `--edit .`. There is no `Document(template:, to:) { .. }` block",
-   "decision": "sent to the design owner",
+   "decision": "docs/documents.md:3, ruled by the design owner",
    "files": [
     "samples/documents/invoice.kscript",
     "samples/documents/letter.kscript",
@@ -156,9 +156,9 @@
   },
   {
    "id": "C-13",
-   "kind": "gap",
-   "what": "kscript/invoice prints the Markdown marks of a description or an address as they are",
-   "decision": "sent to the design owner",
+   "kind": "on purpose",
+   "what": "kscript/invoice prints the Markdown marks of a description or an address: `**Life Lab Ltd**`, where C# prints Life Lab Ltd in bold",
+   "decision": "docs/documents.md:3, ruled by the design owner: a field is text",
    "files": [
     "samples/documents/invoice.kscript"
    ],
@@ -166,9 +166,9 @@
   },
   {
    "id": "C-14",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "kscript/invoice takes a date only as 2026-11-20, not as `20 November 2026`",
-   "decision": "sent to the design owner",
+   "decision": "docs/native-types.md:119, ruled by the design owner: the field is a date",
    "files": [
     "samples/documents/invoice.kscript"
    ],
@@ -178,11 +178,63 @@
    "id": "C-15",
    "kind": "gap",
    "what": "The abstract of a document is plain text: it takes no maths",
-   "decision": "sent to the design owner",
+   "decision": "a gap of kscript-libraries, ruled by the design owner, low",
    "files": [
     "samples/documents/paper.kscript"
    ],
    "example": "import \"kscript/document\" as document\nfn main() {\n echo document.article(title: 'a', abstract: 'so $p = 4$')->toText()\n}\n"
+  },
+  {
+   "id": "C-16",
+   "kind": "on purpose",
+   "what": "Single-quoted text keeps `\\n` as two characters: such a text is double-quoted",
+   "decision": "docs/language.md:1493, ruled by the design owner",
+   "files": [
+    "samples/documents/invoice.kscript",
+    "samples/documents/letter.kscript"
+   ],
+   "example": "fn main() {\n echo 'a\\nb'\n}\n"
+  },
+  {
+   "id": "C-17",
+   "kind": "worked around",
+   "what": "A callback takes one value and a `for` over a list gives no index: `row at y` and `map(fn(r, i))` are loops over indexes",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/lib/life.kscript",
+    "samples/life-lab/desktop.kscript"
+   ],
+   "example": "fn main() {\n echo ['a']->map(fn(x, i) => i)\n}\n"
+  },
+  {
+   "id": "C-18",
+   "kind": "worked around",
+   "what": "A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/life.kscript"
+   ],
+   "example": "fn main(name?: string) {\n echo name\n}\n"
+  },
+  {
+   "id": "C-19",
+   "kind": "worked around",
+   "what": "The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/storage/notes.kscript"
+   ],
+   "example": "import \"kscript/io\" as io\nfn main() {\n echo io.app(\"data\").path\n}\n"
+  },
+  {
+   "id": "C-20",
+   "kind": "worked around",
+   "what": "The question for a number shows its default as 30.0, where C# shows 30",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/life.kscript"
+   ],
+   "example": "import \"kscript/terminal\" as terminal\nfn main() {\n echo terminal.askNumber(\"How full?\", default: 30.0)\n}\n"
   }
  ]
 }

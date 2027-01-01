@@ -121,12 +121,12 @@ fn interactiveLoop() {
         world = selectPattern(name, width: boardWidth(), height: boardHeight, wrap: world.wrap)
       }
       'random' => {
-        let density = terminal.askInt('How full, in percent? [30] ', default: 30)
+        let density = terminal.askNumber('How full, in percent?', default: 30.0)
         world = newWorld(
           randomGrid(
             width: boardWidth(),
             height: boardHeight,
-            density: density < 1 ? 1 : density > 100 ? 100 : density
+            density: density < 1 ? 1.0 : density > 100 ? 100.0 : density
           ),
           wrap: world.wrap,
           pattern: "random {density}%"

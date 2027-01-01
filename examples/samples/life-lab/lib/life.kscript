@@ -11,7 +11,7 @@ import "kscript/math" as math
 import "kscript/random" as random
 
 /// A pattern that can't be read or loaded.
-export error Pattern { }
+export error Pattern extends Validation { }
 
 export const aliveCell = 'O'
 export const deadCell = '.'
@@ -121,7 +121,7 @@ export fn place(grid: list<string>, rows: list<string>, left: int? = null, top: 
 }
 
 /// A grid where about density percent of the cells are alive.
-export fn randomGrid(width: int, height: int, density: int = 30): list<string> {
+export fn randomGrid(width: int, height: int, density: float = 30.0): list<string> {
   return (0..height)
     ->map(fn(_y) => (0..width)->map(fn(_x) => random.between(1, 100) <= density ? aliveCell : deadCell)->join(''))
 }

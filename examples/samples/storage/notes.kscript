@@ -1,6 +1,8 @@
 // A small notes app that keeps its files where this computer expects them
-// (kscript/io): ~/Library/Application Support/notes on macOS,
-// %LOCALAPPDATA%\notes on Windows, ~/.local/share/notes on Linux.
+// (kscript/io): ~/Library/Application Support/kscript/notes on macOS,
+// %LOCALAPPDATA%\kscript\notes on Windows, ~/.local/share/kscript/notes on
+// Linux. The C# app kept its files in Notes, Notes and notes, so its notes are
+// not found.
 //
 // kscript notes.kscript add Buy milk --app-data
 // kscript notes.kscript --app-data
