@@ -369,6 +369,22 @@ pub(crate) fn docblock_result<'a>(
     }
 }
 
+/// Whether both sides are written amounts, in two currencies. One side may be
+/// written as text, which is read as money beside an amount.
+fn two_currencies(a: &Expr, b: &Expr) -> bool {
+    if !matches!(a.kind, E::Money(_)) && !matches!(b.kind, E::Money(_)) {
+        return false;
+    }
+    let currency = |e: &Expr| match &e.kind {
+        E::Money(s) | E::Str(s) => match Val::literal(s) {
+            Ok(Val::Money(currency, _)) => Some(currency),
+            _ => None,
+        },
+        _ => None,
+    };
+    currency(a).zip(currency(b)).is_some_and(|(a, b)| a != b)
+}
+
 fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
     Some(match &e.kind {
         E::Int(i) => Ok(Val::Int(*i)),
@@ -5796,6 +5812,10 @@ impl Compiler<'_, '_> {
                 "bool"
             }
             E::Binary(a, op, b) => {
+                if matches!(op.as_str(), "+" | "-" | "/") && two_currencies(a, b) {
+                    let message = "These amounts are in two currencies";
+                    return Err(err("KS_CURRENCY", span(e), message));
+                }
                 let l = self.expr(a)?;
                 if let Some(kind) = self.struct_operator(&l, op, a, b)? {
                     return Ok(kind);

@@ -1228,11 +1228,16 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 ""
             };
-            // A mistake in a value becomes one only for a handler that names it.
-            let made = if body.ops.iter().any(|op| matches!(op, Op::Guard(_, true))) {
-                "if let Err(code)=&result && s.thrown.is_none() && guards.iter().any(|(_,all)|*all) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
-            } else {
-                ""
+            // A mistake in a value becomes one only for a handler that names
+            // it. Two currencies are caught by any handler.
+            let named = body.ops.iter().any(|op| matches!(op, Op::Guard(_, true)));
+            let made = match named {
+                true => {
+                    "if let Err(code)=&result && s.thrown.is_none() && (guards.iter().any(|(_,all)|*all) || !guards.is_empty() && faults::any_catch(code)) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
+                }
+                false => {
+                    "if let Err(code)=&result && s.thrown.is_none() && !guards.is_empty() && faults::any_catch(code) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
+                }
             };
             write!(source, "}})(); {made} if let Some(value)=s.thrown.take(){{if let Some((height,dest))=faults::landing(&mut guards,&value){{{reset}{caught}{spent}runtime::handled();s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
         }

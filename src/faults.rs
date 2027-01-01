@@ -43,7 +43,18 @@ pub fn said(code: &str) -> &'static str {
 /// Whether `caught` makes a value of this failure.
 #[allow(dead_code)]
 pub fn known(code: &str, null: bool) -> bool {
-    mistake(code, null).is_some() || code == STOPPED && crate::meter::tidy::pending()
+    mistake(code, null).is_some()
+        || code == CURRENCY
+        || code == STOPPED && crate::meter::tidy::pending()
+}
+
+/// Two amounts of different currencies, or a code that is no currency. The data
+/// of a run causes it, so any `catch` that takes `Type` does, without a name.
+const CURRENCY: &str = "KS_CURRENCY";
+
+/// Whether a handler that names no mistake takes this one too.
+pub fn any_catch(code: &str) -> bool {
+    code == CURRENCY
 }
 
 /// The code of a run that Ctrl+C stopped.
@@ -65,7 +76,9 @@ fn made(fields: Vec<(&str, Val)>, mark: u32) -> Val {
 #[cold]
 #[inline(never)]
 pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
+    let mark = if code == CURRENCY { OUTSIDE } else { MISTAKE };
     let (kind, said) = match code {
+        CURRENCY => ("Type", "Invalid or mismatched currency"),
         // No name catches it, so only a `finally` takes it on the way out.
         STOPPED if crate::meter::tidy::take() => ("#stop", "Stopped with Ctrl+C"),
         _ => mistake(code, null)?,
@@ -76,7 +89,7 @@ pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
             ("message", text(said)),
             ("code", text(code)),
         ],
-        MISTAKE,
+        mark,
     );
     runtime::first(&value, places.into_iter());
     Some(value)

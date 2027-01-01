@@ -138,7 +138,10 @@ fn checked_failures() {
         ("echo 9223372036854775807 + 1", "KS_OVERFLOW"),
         ("echo 1 / 0", "KS_DIV_ZERO"),
         ("echo [1][1]", "KS_INDEX"),
-        ("echo GBP1.50 + USD1.50", "KS_CURRENCY"),
+        (
+            "let a: money = \"GBP1.50\"\necho a + USD1.50",
+            "KS_CURRENCY",
+        ),
         ("assert(false)", "KS_ASSERT"),
         ("fn loop() => loop()\nloop()", "KS_RESOURCE_LIMIT"),
         ("let input = \"bad\"\nlet addr: email = input", "KS_EMAIL"),
@@ -418,7 +421,7 @@ echo total([1, "wrong"])"#,
 #[test]
 fn limits_and_type_errors() {
     for (program, code) in [
-        ("echo [1] + [2]", "KS_OPERATOR"),
+        ("echo [1] + 2", "KS_OPERATOR"),
         ("echo 1 and true", "KS_TYPE"),
         ("echo not 1", "KS_TYPE"),
         ("fn f(a: int) => a\necho f(false)", "KS_TYPE"),
@@ -1088,12 +1091,16 @@ fn only_throw_and_method_type_failures_are_catchable() {
         ("echo (1 / 0) catch => 5", "KS_DIV_ZERO"),
         ("echo [1][5] catch => 5", "KS_INDEX"),
         ("echo (9223372036854775807 + 1) catch => 5", "KS_OVERFLOW"),
-        ("echo (GBP1 + USD1) catch => 5", "KS_CURRENCY"),
         ("echo {a: 1}.b catch => 5", "KS_KEY"),
         ("echo (throw 5) catch => 5", "KS_THROW"),
     ] {
         Script::new(source).fails("run", code);
     }
+    // Data causes it, so every `catch` takes it. Written amounts fail `check`.
+    let two = "let a: money = \"GBP1\"\necho (a + USD1) catch => 5";
+    assert_eq!(Script::new(two).run(), "5");
+    Script::new("echo GBP1 - USD1").fails("check", "KS_CURRENCY");
+    Script::new("echo GBP1 + \"EUR1\"").fails("check", "KS_CURRENCY");
     assert_eq!(Script::new("echo \"x\"->toInt() catch => 5").run(), "5");
     assert_eq!(
         Script::new("echo \"x\"->toInt() catch Type => err.type").run(),

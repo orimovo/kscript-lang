@@ -958,7 +958,9 @@ impl Program {
             ($code:expr, $null:expr) => {{
                 let code: std::string::String = $code.into();
                 let said = crate::memory::mark().filter(|_| code == LIMIT);
-                if !guards.iter().any(|(_, all)| *all) {
+                let taken = guards.iter().any(|(_, all)| *all)
+                    || !guards.is_empty() && crate::faults::any_catch(&code);
+                if !taken {
                     return Err(code);
                 }
                 // A stop of the whole run comes before a limit of one call.

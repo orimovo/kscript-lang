@@ -273,6 +273,7 @@ echo parse({title: "Dune", pages: 0})
 | A typed binding with a `catch` | A right that was not given, `KS_GRANT` |
 | [A mistake in a value](#catch-a-mistake-in-a-value), by its name | A stream or a request that ended, `KS_STREAM`, `KS_CANCELLED` |
 | [A file or a program that failed](#catch-what-goes-wrong-outside) | |
+| Amounts of two currencies that the data of a run gave, `KS_CURRENCY`, as `Type` | |
 
 [Ctrl+C](language.md#ctrlc) runs `finally` and no `catch`. A fatal failure runs no `catch` and no `finally`. The full list is under [fatal failures](language.md#fatal-failures). Often a check says it better than a `catch`:
 

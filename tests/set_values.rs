@@ -250,3 +250,34 @@ echo small
         assert_eq!(data["diagnostics"][0]["code"], code, "{source}{data}");
     }
 }
+
+#[test]
+fn two_currencies_of_the_run_are_caught_as_type() {
+    let folder = Folder::new(
+        r#"fn add(a: money, b: money): money => a + b
+let a: money = "GBP1"
+let b: money = "EUR1"
+try { echo a + b } catch Type { echo "caught" }
+try { echo add(a, b) } catch err { echo "{err.type} {err.code}" }
+echo add(a, b) catch => "value form"
+"#,
+    );
+    assert_eq!(
+        folder.everywhere(&[]),
+        "caught\nType KS_CURRENCY\nvalue form"
+    );
+    // Uncaught, and under a `catch` that names another mistake, it stops.
+    let stops = Folder::new(
+        "let a: money = \"GBP1\"\nlet b: money = \"EUR1\"\ntry { echo a - b } catch Math { echo 1 }\n",
+    );
+    let (status, data) = stops.kscript(&["run", "main.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_CURRENCY", "{data}");
+    // A `finally` runs on the way out and the code stays.
+    let tidies = Folder::new(
+        "let a: money = \"GBP1\"\nlet b: money = \"EUR1\"\ntry { echo a + b } finally { echo \"tidied\" }\n",
+    );
+    let (status, data) = tidies.kscript(&["run", "main.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_CURRENCY", "{data}");
+}
