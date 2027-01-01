@@ -1,0 +1,53 @@
+/// A binary min-heap: `push` adds a value with a priority and `pop` takes
+/// the value with the lowest one, each in time that grows with the log of
+/// how many it holds.
+export interface Heap {
+  priorities: list<int> = []
+  values: list = []
+
+  fn count(): int => this.priorities.length
+
+  fn push(priority: int, value: any) {
+    this = this->set("priorities", this.priorities->push(priority))
+      ->set("values", this.values->push(value))
+    var at = this->count() - 1
+    while at > 0 {
+      let up = (at - 1)->divFloor(2)
+      if this.priorities[up] <= this.priorities[at] => break
+      this->swap(at, up)
+      at = up
+    }
+  }
+
+  /// The value with the lowest priority, taken out of the heap.
+  fn pop(): any {
+    let top = this.values[0]
+    let last = this->count() - 1
+    this->swap(0, last)
+    this = this->set("priorities", this.priorities->take(last))
+      ->set("values", this.values->take(last))
+    var at = 0
+    while true {
+      var smallest = at
+      for child in [at * 2 + 1, at * 2 + 2] {
+        if child < last and this.priorities[child] < this.priorities[smallest] {
+          smallest = child
+        }
+      }
+      if smallest == at => break
+      this->swap(at, smallest)
+      at = smallest
+    }
+    return top
+  }
+
+  fn swap(first: int, second: int) {
+    var priorities = this.priorities
+    priorities[first] = this.priorities[second]
+    priorities[second] = this.priorities[first]
+    var values = this.values
+    values[first] = this.values[second]
+    values[second] = this.values[first]
+    this = this->set("priorities", priorities)->set("values", values)
+  }
+}

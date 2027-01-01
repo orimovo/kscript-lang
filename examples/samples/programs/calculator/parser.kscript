@@ -1,0 +1,94 @@
+import "./types/node.kscript" { Node }
+import "./types/node-kind.kscript" { NodeKind }
+import "../natives/token.kscript" { Token, isNumber, isName, isOperator, binds, negates, rightFirst }
+
+/// Splits a program into its tokens. Spaces only separate them.
+export fn tokenize(source: string): list<Token> {
+  let found: list = source->findAll(/[0-9]+(\.[0-9]+)?|[a-z_][a-z0-9_]*|[-+*\/%^(),=;]|[^\s]/)
+    ->map(fn(match) => match.text)
+  let tokens: list<Token>? = found catch Type => throw Validation(message: err.message, errors: err.errors)
+  return tokens ?? []
+}
+
+/// Reads tokens into nodes, one statement at a time, by precedence climbing:
+/// each operator takes as much on its right as binds more tightly than it.
+export interface Parser {
+  tokens: list<Token>
+  at: int = 0
+
+  /// Every statement of the program, each ended by a ;.
+  fn statements(): list<Node> {
+    var all: list<Node> = []
+    while this.at < this.tokens.length {
+      all = all->push(this->statement())
+      this->expect(';')
+    }
+    return all
+  }
+
+  fn statement(): Node {
+    if this->peek(1) == '=' {
+      let name = this->next()
+      this->next()
+      return {kind: NodeKind.assign, name: "{ name }", parts: [this->expression(1)]}
+    }
+    return this->expression(1)
+  }
+
+  /// An expression whose operators all bind at least as tightly as `least`.
+  fn expression(least: int): Node {
+    var left = this->operand()
+    while this.at < this.tokens.length {
+      let token: Token = this.tokens[this.at]
+      if token->binds() < least => break
+      this = this->set("at", this.at + 1)
+      let next = token->rightFirst()
+        ? token->binds()
+        : token->binds() + 1
+      left = {
+        kind: NodeKind.binary,
+        name: "{ token }",
+        parts: [left, this->expression(next)]
+      }
+    }
+    return left
+  }
+
+  fn operand(): Node {
+    let token = this->next()
+    let behind: Token? = this.at > 1 ? this.tokens[this.at - 2] : null
+    if token->negates(behind) {
+      return {kind: NodeKind.negate, parts: [this->expression(3)]}
+    }
+    if token->isNumber() => return {kind: NodeKind.number, number: "{ token }"->toNumber()}
+    if "{ token }" == '(' {
+      let inside = this->expression(1)
+      this->expect(')')
+      return inside
+    }
+    if not token->isName() => throw Validation "Expected a value, but found '{ token }'"
+    if this->peek(0) != '(' => return {kind: NodeKind.name, name: "{ token }"}
+    this->next()
+    var arguments: list<Node> = []
+    while this->peek(0) != ')' {
+      arguments = arguments->push(this->expression(1))
+      if this->peek(0) == ',' => this->next()
+    }
+    this->expect(')')
+    return {kind: NodeKind.call, name: "{ token }", parts: arguments}
+  }
+
+  /// The token `ahead` places on, as text, or '' past the end.
+  fn peek(ahead: int): string => this.at + ahead < this.tokens.length ? "{ this.tokens[this.at + ahead] }" : ''
+
+  fn next(): Token {
+    if this.at >= this.tokens.length => throw Validation "The program ends too soon"
+    this = this->set("at", this.at + 1)
+    return this.tokens[this.at - 1]
+  }
+
+  fn expect(mark: string) {
+    let found = this->next()
+    if "{ found }" != mark => throw Validation "Expected '{ mark }', but found '{ found }'"
+  }
+}
