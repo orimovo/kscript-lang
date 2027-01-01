@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 5:13: Unclosed interpolation. Write \{ for a literal brace
+// expect run: KS_SYNTAX at 5:13: Unclosed interpolation. Write \{ for a literal brace
+
+let name = 'Joan'
+echo "Hello { name"

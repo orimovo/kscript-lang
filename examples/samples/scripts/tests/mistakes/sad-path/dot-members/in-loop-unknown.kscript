@@ -1,0 +1,11 @@
+// expect check: error KS_FIELD at 10:12: Unknown field idd. Did you mean id?
+// expect fix: id
+// expect run: ok
+
+struct Row {
+  id: int
+}
+let rows: list<Row> = [Row(id: 1)]
+for row in rows {
+  echo row.idd
+}

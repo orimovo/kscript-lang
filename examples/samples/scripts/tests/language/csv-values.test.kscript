@@ -1,0 +1,286 @@
+// There is no csv value: a block is text, and kscript/csv and kscript/convert
+// read it. Cells stay text unless a column is named, so numbers are converted.
+import "kscript/convert" { convert }
+import "kscript/csv" { decode, hasHeader, separatorOf }
+import "kscript/io" as io
+
+struct Price {
+    fruit: string
+    price: int
+}
+
+fn prices(): string {
+    return ```csv
+    fruit,price
+    apple,3
+    plum,5
+    ```
+}
+
+fn readings(): string {
+    return ```csv
+    387
+    942
+    945
+    ```
+}
+
+fn numbers(): string {
+    return ```csv
+    -903 -642 -518 -585 446
+    200 818 657 -55 -181
+    692 853
+    ```
+}
+
+fn codes(): string {
+    return ```csv
+    code,count
+    007,3
+    ```
+}
+
+fn tabbed(): string {
+    return ```csv
+    fruit	price
+    apple	3
+    ```
+}
+
+fn semicolons(): string {
+    return ```csv
+    fruit;price
+    plum;5
+    ```
+}
+
+fn names(): string {
+    return ```csv
+    Ada Lovelace
+    Alan Turing
+    ```
+}
+
+fn rowsOf(text: string): list<list<string>> => decode(
+    text,
+    separatorOf(text, spaces: true),
+    uneven: true
+).rows
+
+fn headersOf(text: string): list<string> {
+    let rows = rowsOf(text)
+    return hasHeader(rows) ? rows[0]: []
+}
+
+fn priceRows(): list<map> => prices()->convert(from: csv, numbers: ["price"])
+
+fn numberRows(text: string): list<list<int>> => rowsOf(text)->map(
+    fn(row) => row->map(fn(cell) => cell->toInt())
+)
+
+// Every column, the short rows left out of the columns they do not reach.
+fn columnsOf(rows: list<list<any>>): list<list<any>> {
+    var columns: list<list<any>> = []
+    for row in rows {
+        for at in 0 .. row.length {
+            if at == columns.length => columns->push([])
+            columns[at] = columns[at]->push(row[at])
+        }
+    }
+    return columns
+}
+
+fn columnAt(rows: list<list<any>>, at: int): list<any> => rows
+    ->filter(fn(row) => row.length > at)
+    ->map(fn(row) => row[at])
+
+fn numbersIn(value: any): list<int> {
+    if value->type() == "int" => return [value]
+    var found: list<int> = []
+    if value->type() == "string" {
+        let text: string = value
+        for number in text->numbers() {
+            found->push(number)
+        }
+        return found
+    }
+    let items: list<any> = value
+    for item in items {
+        for number in numbersIn(item) {
+            found->push(number)
+        }
+    }
+    return found
+}
+
+/// A ```csv block is a csv value › it has the csv type, and prints as its text
+fn testItHasTheCsvType() {
+    assert("{readings()}"->lines() == ["387", "942", "945"])
+    assert(prices()->type() == "csv")
+}
+
+/// A ```csv block is a csv value › quoted text given the csv type is one too
+fn testQuotedTextGivenTheCsvType() {
+    let totals = "month,total"
+    assert(headersOf(totals) == ["month", "total"])
+    assert(totals->type() == "csv")
+}
+
+/// A ```csv block is a csv value › two csv values are equal when their cells are
+fn testTwoCsvValuesAreEqualWhenTheirCellsAre() {
+    let tight = "a,b"
+    let quoted = '"a","b"'
+    assert((decode(tight).rows == decode(quoted).rows) == true)
+}
+
+/// Reading a csv › headers are the first line
+fn testHeadersAreTheFirstLine() {
+    assert(headersOf(prices()) == ["fruit", "price"])
+}
+
+/// Reading a csv › a first line of numbers is data, so there are no headers
+fn testAFirstLineOfNumbersIsData() {
+    assert(headersOf(readings()) == [])
+}
+
+/// Reading a csv › every row, as maps keyed by the header line
+fn testEveryRowAsMaps() {
+    assert(priceRows() == [{ fruit: "apple", price: 3 }, { fruit: "plum", price: 5 }])
+}
+
+/// Reading a csv › one row, counted from 0 or from -1 for the last
+fn testOneRow() {
+    assert(priceRows()[0].fruit == "apple")
+    assert(priceRows()->last().fruit == "plum")
+}
+
+/// Reading a csv › every column, keyed by the header line
+fn testEveryColumn() {
+    let rows = priceRows()
+    assert(
+        {
+            fruit: rows->map(.fruit),
+            price: rows->map(.price)
+        } == { fruit: ["apple", "plum"], price: [3, 5] }
+    )
+    assert(columnsOf(rowsOf(prices()))->first() == ["fruit", "apple", "plum"])
+}
+
+/// Reading a csv › a column by its header name
+fn testAColumnByItsHeaderName() {
+    assert(priceRows()->map(.fruit) == ["apple", "plum"])
+}
+
+/// Reading a csv › one cell, where a row meets a column
+fn testOneCell() {
+    assert(priceRows()[1].price == 5)
+    assert(rowsOf(prices())[1][0] == "apple")
+}
+
+/// Reading a csv › cells written as numbers are numbers
+fn testCellsWrittenAsNumbersAreNumbers() {
+    assert(priceRows()->map(.price)->sum() == 8)
+    let codeRows: list<map> = codes()->convert(from: csv, numbers: ["count"])
+    assert(codeRows[0].code == "007")
+}
+
+/// Reading a csv › not header makes the first line a row too
+fn testNotHeaderMakesTheFirstLineARow() {
+    assert(rowsOf(prices()).length == 3)
+    assert(rowsOf(prices())[0] == ["fruit", "price"])
+}
+
+/// Reading a csv › a column by its position, with no header line
+fn testAColumnByItsPosition() {
+    assert(columnAt(numberRows(readings()), 0) == [387, 942, 945])
+    assert(numberRows(readings()) == [[387], [942], [945]])
+}
+
+/// Reading a csv › as: a type turns each row into a record
+fn testAsATypeTurnsEachRowIntoARecord() {
+    let rows: list<Price> = priceRows()
+    assert(rows->last().price == 5)
+    let numbers: list<int> = columnAt(numberRows(readings()), 0)
+    assert(numbers->sum() == 2274)
+}
+
+/// Numbers split by spaces › each line is a row of numbers, whatever its length
+fn testEachLineIsARowOfNumbers() {
+    assert(numberRows(numbers())[0] == [-903, -642, -518, -585, 446])
+    assert(numberRows(numbers())[2] == [692, 853])
+    assert(numberRows(numbers()).length == 3)
+}
+
+/// Numbers split by spaces › the first row and the numbers in it
+fn testTheFirstRowAndTheNumbersInIt() {
+    assert(numbersIn(numberRows(numbers())->first()) == [-903, -642, -518, -585, 446])
+    assert(numberRows(numbers())[0]->sum() == -2202)
+}
+
+/// Numbers split by spaces › a column skips the rows too short to reach it
+fn testAColumnSkipsTheRowsTooShort() {
+    assert(columnAt(numberRows(numbers()), 1) == [-642, 818, 853])
+    assert(columnAt(numberRows(numbers()), 2) == [-518, 657])
+    var thrown = ""
+    var message = ""
+    try {
+        echo columnAt(numberRows(numbers()), 5)
+    } catch Format as e {
+        thrown = e.type
+        message = e.message
+    }
+    assert(thrown == "Format")
+    assert(
+        message->contains(
+            "No row of the csv reaches column 5: the longest has 5 cells, so columns go from 0 to 4."
+        )
+    )
+}
+
+/// Numbers split by spaces › every row, or every column, ragged rows and all
+fn testEveryRowOrEveryColumn() {
+    assert(numberRows(numbers()) == numberRows(numbers()))
+    assert(numberRows(numbers()).length == 3)
+    assert(columnsOf(numberRows(numbers())) == [
+        [-903, 200, 692],
+        [-642, 818, 853],
+        [-518, 657],
+        [-585, -55],
+        [446, -181],
+    ])
+}
+
+/// Numbers split by spaces › rows with a column is every row in that column
+fn testRowsWithAColumn() {
+    assert(columnAt(numberRows(numbers()), 0) == [-903, 200, 692])
+}
+
+/// Numbers split by spaces › tabs and semicolons split cells too
+fn testTabsAndSemicolonsSplitCellsToo() {
+    let tabs: list<map> = tabbed()->convert(from: csv, separator: tab, numbers: ["price"])
+    assert(tabs[0].price == 3)
+    let semis: list<map> = semicolons()->convert(
+        from: csv,
+        separator: semicolon,
+        numbers: ["price"]
+    )
+    assert(semis[0].fruit == "plum")
+}
+
+/// Numbers split by spaces › words split by spaces stay one cell
+fn testWordsSplitBySpacesStayOneCell() {
+    assert(rowsOf(names()) == [["Ada Lovelace"], ["Alan Turing"]])
+}
+
+/// Lists give the numbers in them › numbers stay, text gives its numbers, lists are read too
+fn testNumbersStay() {
+    assert(numbersIn(["-3 4", 5, [6, "x7"]]) == [-3, 4, 5, 6, 7])
+    assert(numbersIn(["tea"]) == [])
+}
+
+/// Saving a csv › save adds .csv and writes the text
+fn testSaveAddsCsvAndWritesTheText() {
+    io.writeText("prices.csv", prices())
+    let rows: list<map> = io.readText("prices.csv")->convert(from: csv)
+    assert(rows->first().fruit == "apple")
+}

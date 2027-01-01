@@ -1,0 +1,6 @@
+// expect check: error KS_ENUM at 6:11: Value does not satisfy the declared type
+// expect run: KS_ENUM at 6:11: Value does not satisfy the declared type
+
+enum Size { small, medium, large }
+fn pack(size: Size) => "Packing {size}"
+echo pack('huge')

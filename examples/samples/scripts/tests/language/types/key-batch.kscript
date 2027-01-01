@@ -1,0 +1,10 @@
+import "./prefixed-key.kscript" { PrefixedKey }
+
+export struct KeyBatch {
+    active: PrefixedKey
+    previous?: PrefixedKey
+    candidates: list<PrefixedKey>
+
+    // An exported struct with no method and no default has no constructor.
+    fn size(): int => this.candidates.length
+}

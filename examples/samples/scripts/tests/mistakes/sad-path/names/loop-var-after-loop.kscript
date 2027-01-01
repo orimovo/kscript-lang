@@ -1,0 +1,7 @@
+// expect check: error KS_NAME at 7:6: Unknown name i
+// expect run: KS_NAME at 7:6: Unknown name i
+
+for i in 0..3 {
+  echo i
+}
+echo i

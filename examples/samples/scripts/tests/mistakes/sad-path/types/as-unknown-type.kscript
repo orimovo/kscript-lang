@@ -1,0 +1,4 @@
+// expect check: error KS_TYPE at 4:1: Unknown or private type
+// expect run: KS_TYPE at 4:1: Unknown or private type
+
+let r: Rpo = '{}'->parseJson()

@@ -1,0 +1,4 @@
+// expect check: error KS_METHOD at 4:14: list has no method lenght
+// expect run: KS_METHOD at 4:14: list has no method lenght
+
+echo [1, 2]->lenght()

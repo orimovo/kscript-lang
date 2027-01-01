@@ -1,0 +1,11 @@
+// The top-level code runs first, then main runs by itself.
+echo "top-level code runs first"
+
+/// Greets the people named on the command line, or everyone.
+fn main(args?: list<string>): int {
+    let names = args ?? []
+    let who = names.length > 0 ? names->join(" and "): "everyone"
+    echo "Hello, {who}!"
+    // The whole number main returns is the script's exit code.
+    return names.length
+}

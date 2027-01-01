@@ -1,0 +1,84 @@
+// A variable hides a function of the same name, so a variable that has to be
+// beside the function takes a name of its own.
+
+fn run(): int => 7
+
+fn total(): int => 3
+
+fn label(): string => "from the function"
+
+/// Variables and functions with the same name › a variable set inside a block leaves the function
+/// alone
+fn testAVariableSetInsideABlockLeavesTheFunctionAlone() {
+    if true {
+        let run = 5
+        assert(run == 5)
+    }
+    // run() still calls fn run(), not the 5 above.
+    assert(run() == 7)
+}
+
+/// Variables and functions with the same name › the next test still calls the function
+fn testTheNextTestStillCallsTheFunction() {
+    // The test above set run; run() is untouched by it.
+    let doubledRun = run() * 2
+    assert(doubledRun == 14)
+    assert(run() == 7)
+}
+
+/// Variables and functions with the same name › both can be read side by side
+fn testBothCanBeReadSideBySide() {
+    var sum = 10
+    assert(sum + total() == 13)
+    sum += 5
+    assert(sum == 15)
+    assert(total() == 3)
+}
+
+/// Variables and functions with the same name › a loop that sets the variable keeps calling the
+/// function
+fn testALoopThatSetsTheVariableKeepsCallingTheFunction() {
+    var seen = []
+    for step in [1, 2, 3] {
+        let hundreds = step * 100
+        seen->push(hundreds + total())
+    }
+    assert(seen == [103, 203, 303])
+}
+
+/// Variables and functions with the same name › a counting loop that changes the variable keeps
+/// calling the function
+fn testACountingLoopThatChangesTheVariableKeepsCallingTheFunction() {
+    var sum = 0
+    for step in [1, 2, 3, 4] {
+        sum += total() * step
+    }
+    // 3 + 6 + 9 + 12
+    assert(sum == 30)
+}
+
+/// Variables and functions with the same name › a text variable named like a function
+fn testATextVariableNamedLikeAFunction() {
+    var text = "from the variable"
+    text += "!"
+    assert(text == "from the variable!")
+    assert(label() == "from the function")
+}
+
+/// Variables and functions with the same name › a function body can use a variable of its own name
+fn testAFunctionBodyCanUseAVariableOfItsOwnName() {
+    let result = doubled(4)
+    assert(result == 8)
+}
+
+/// Variables and functions with the same name › a variable holding a function is called with $
+fn testAVariableHoldingAFunctionIsCalled() {
+    let ran = fn() => 1
+    assert(ran() == 1)
+    assert(run() == 7)
+}
+
+fn doubled(n: int): int {
+    let doubled = n * 2
+    return doubled
+}

@@ -1,0 +1,7 @@
+// expect check: error KS_NAME at 6:9: Unknown name red
+// expect fix: Change to Color.red
+// expect run: ok
+
+enum Color { red, blue }
+let c = red
+echo c

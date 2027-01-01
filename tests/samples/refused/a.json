@@ -1,0 +1,18 @@
+{
+ "samples/scripts/tests/language/entry/renamed/start.kscript": [
+  {
+   "file": "samples/scripts/tests/language/entry/renamed/kscript.json",
+   "code": "KS_MANIFEST",
+   "line": 0,
+   "column": 0
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript",
+   "code": "KS_ENTRY_CALL",
+   "line": 8,
+   "column": 1
+  }
+ ]
+}

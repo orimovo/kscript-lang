@@ -1,0 +1,64 @@
+// A date pattern and its formats are kscript/calendar, which takes the text of
+// a native date, not the date.
+import "kscript/calendar" as calendar
+
+fn parseLayout(
+    layout: calendar.DatePattern,
+    text: string
+): calendar.Date => calendar.parseDateAs(
+    text,
+    layout
+) ?? throw Format "{text} is no date written as {layout}"
+
+fn asDateTime(value: datetime): calendar.DateTime? => calendar.parseDateTime(value->toString())
+
+/// Dates and durations › a date format reads and writes leap day and rejects an impossible date
+fn testADateFormatReadsAndWritesLeapDay() {
+    let layout: calendar.DatePattern = "dd-MM-yyyy"
+    let leapDay = parseLayout(layout, "29-02-2024")
+    assert(calendar.formatDateAs(leapDay, layout) == "29-02-2024")
+    var thrown = ""
+    try {
+        let _ = parseLayout(layout, "29-02-2023")
+    } catch Format as e {
+        thrown = e.type
+    }
+    assert(thrown == "Format")
+}
+
+/// Dates and durations › adding a duration crosses midnight and subtraction reverses it
+fn testAddingADurationCrossesMidnight() {
+    let start = "2024-12-31T23:45:00Z"->toDateTime()
+    let finish = start + 30m
+    assert(calendar.formatDateTimeAs(asDateTime(finish), "yyyy-MM-dd HH:mm") == "2025-01-01 00:15")
+    assert(finish - 30m == start)
+}
+
+/// Dates and durations › dividing by a duration counts slots while dividing by a number shortens a
+/// slot
+fn testDividingByADurationCountsSlots() {
+    let window: duration = 1h15m
+    assert(window / 15m == 5)
+    assert("PT{(window / 5).minutes->round()}M" == "PT15M")
+    assert((window % 30m)->toString() == "15m")
+    var thrown = ""
+    try {
+        let _ = window / 0s
+    } catch Math as e {
+        thrown = e.type
+    }
+    assert(thrown == "Math")
+}
+
+/// Dates and durations › a date range steps over leap day and stops before the end date
+fn testADateRangeStepsOverLeapDay() {
+    let start = "2024-02-28"->toDate()
+    let end = "2024-03-02"->toDate()
+    var days: list<string> = []
+    var day = start
+    while day < end {
+        days->push("{day}"->slice(5))
+        day = day + 1d
+    }
+    assert(days == ["02-28", "02-29", "03-01"])
+}

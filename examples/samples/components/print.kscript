@@ -1,0 +1,7 @@
+// The card in the terminal: its terminal look, printed.
+import "kscript/terminal" as terminal
+import "./_components/recipe-card.kscript" { RecipeCard }
+import "./lib/recipes.kscript" { pancakes, flapjacks }
+
+terminal.print(RecipeCard.terminal({recipe: pancakes(), servings: 4}))
+terminal.print(RecipeCard.terminal({recipe: flapjacks(), compact: true}))

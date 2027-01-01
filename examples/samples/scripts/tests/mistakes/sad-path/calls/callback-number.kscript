@@ -1,0 +1,6 @@
+// expect check: error KS_TYPE at 5:31: Expected fn(int): int
+// expect run: KS_TYPE at 5:31: Expected fn(int): int
+
+let rolls = [4, 6]
+echo mostCommon(rolls, 1, by: 3)
+fn mostCommon(self: list<int>, count: int, least: bool = false, by?: fn(int): int): list<int> => least or by != null ? self->take(count) : self->take(count)

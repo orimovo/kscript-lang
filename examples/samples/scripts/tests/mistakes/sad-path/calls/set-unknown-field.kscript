@@ -1,0 +1,9 @@
+// expect check: error KS5010 at 8:4: User has no field 'email'. Its fields are: login.
+// expect run: Name at 8:4: User has no field 'email'. Its fields are: login.
+
+struct User {
+  login: string
+}
+var u = User(login: 'k')
+u->set('email', 'x')
+echo u

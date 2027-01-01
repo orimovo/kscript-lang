@@ -1,0 +1,7 @@
+// expect check: error KS_NAME at 6:18: Unknown name drafty
+// expect fix: Change to draft
+// expect run: KS_NAME at 6:18: Unknown name drafty
+
+fn publish(as: State = live) => as
+echo publish(as: drafty)
+enum State { draft, live }

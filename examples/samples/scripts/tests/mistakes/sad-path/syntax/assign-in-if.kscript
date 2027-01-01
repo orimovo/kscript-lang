@@ -1,0 +1,7 @@
+// expect check: error KS_SYNTAX at 5:10: Expected {
+// expect run: KS_SYNTAX at 5:10: Expected {
+
+var count = 1
+if count = 1 {
+  echo 'one'
+}

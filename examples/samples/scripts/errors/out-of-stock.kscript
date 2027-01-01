@@ -1,0 +1,7 @@
+/// Not enough of something in stock. A default message cannot name a field, so
+/// the one who throws it writes it.
+export error OutOfStock(status: 409) {
+    item: string
+    left: int
+    wanted: int
+}

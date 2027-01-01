@@ -1,0 +1,5 @@
+// expect check: error KS_TYPE at 4:18: Value does not satisfy the declared type
+// expect run: KS_TYPE at 4:18: Value does not satisfy the declared type
+
+let count: int = 'abc'
+echo count

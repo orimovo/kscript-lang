@@ -1,0 +1,52 @@
+// A small notes app that keeps its files where this computer expects them
+// (kscript/io): ~/Library/Application Support/kscript/notes on macOS,
+// %LOCALAPPDATA%\kscript\notes on Windows, ~/.local/share/kscript/notes on
+// Linux. The C# app kept its files in Notes, Notes and notes, so its notes are
+// not found.
+//
+// kscript notes.kscript add Buy milk --app-data
+// kscript notes.kscript --app-data
+// kscript notes.kscript clear --app-data
+//
+// The person's own config.json in the app's config folder can change the
+// greeting without touching the project.
+import "kscript/clock" as clock
+import "kscript/io" as io
+
+struct Note { text: string, added: string }
+
+fn main(command?: string, words?: list<string>) {
+  let data = io.app("data")
+  let saved = data->readOrNull("notes.json")
+  var notes: list<Note> = []
+  if saved != null { notes = saved->parseJson() }
+
+  match command {
+    "add" => {
+      let text = (words ?? [])->join(" ")
+      data->replace("notes.json", notes->push(Note(text: text, added: "{clock.now()}"))->toJson())
+      echo "Added: {text}"
+    }
+    "clear" => {
+      if data->exists("notes.json") => data->delete("notes.json")
+      echo "All notes removed."
+    }
+    _ => {
+      // The count is kept in the cache folder between runs, so this says how
+      // often the notes were read.
+      let cache = io.app("cache")
+      let views = (cache->readOrNull("views.txt")?->toInt() ?? 0) + 1
+      cache->replace("views.txt", "{views}")
+      let own = io.app("config")->readOrNull("config.json")
+      var greeting = "Your notes"
+      if own != null {
+        let config: map = own->parseJson()
+        greeting = config->get("greeting", greeting)
+      }
+      echo "{greeting} ({views} views, in {data.path})"
+      for note in notes {
+        echo "- {note.text}"
+      }
+    }
+  }
+}

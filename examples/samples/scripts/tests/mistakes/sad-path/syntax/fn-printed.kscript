@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 5:42: Expected a newline or ;
+// expect fix: Change to (fn(width, height) => $width * $height)->call(6, 7)
+// expect run: ok
+
+echo fn(width, height) => width * height |> call(6, 7)

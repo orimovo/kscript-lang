@@ -1,0 +1,6 @@
+export type ReviewScore with [int] {
+    min: 0,
+    max: 100
+}
+
+export fn passes(self: ReviewScore): bool => self >= 60

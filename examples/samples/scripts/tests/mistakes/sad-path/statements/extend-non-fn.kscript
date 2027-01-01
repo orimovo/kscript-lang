@@ -1,0 +1,9 @@
+// expect check: error KS_IMPORT at 7:1: Import a block library directly
+// expect check: warning KS6003 at 8:4: The variable $x is never used.
+// expect fix: Remove $x
+// expect fix: Rename to _x (unused on purpose)
+// expect run: KS_IMPORT at 7:1: Import a block library directly
+
+extend string {
+  let x = 1
+}

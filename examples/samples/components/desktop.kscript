@@ -1,0 +1,14 @@
+// The card in a desktop window: each card is drawn with its window look and
+// keeps its own open state between draws.
+import "kscript/desktop" as ui
+import "./_components/recipe-card.kscript" { RecipeCard }
+import "./lib/recipes.kscript" { pancakes, flapjacks }
+
+struct Cards { first: RecipeCard, second: RecipeCard }
+
+fn view(cards: Cards): ui.Element => ui.column([
+  ui.nest(RecipeCard.ui(cards.first), fn(next: RecipeCard) => cards->set("first", next)),
+  ui.nest(RecipeCard.ui(cards.second), fn(next: RecipeCard) => cards->set("second", next))
+])
+
+ui.window('Recipes', Cards(first: {recipe: pancakes(), servings: 4}, second: {recipe: flapjacks()}), view, width: 420, height: 360)

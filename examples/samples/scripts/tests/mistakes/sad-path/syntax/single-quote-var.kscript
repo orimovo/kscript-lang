@@ -1,0 +1,6 @@
+// expect check: warning KS_PLAIN_BRACES at 6:13: Single quotes keep {name} as it is written. Use double quotes to put the value in
+// expect fix: Change to "Hello { $name }"
+// expect run: ok
+
+let name = 'Joan'
+echo 'Hello {name}'

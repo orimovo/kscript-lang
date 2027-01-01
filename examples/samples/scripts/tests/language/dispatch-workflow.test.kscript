@@ -1,0 +1,89 @@
+// JSON text is never converted to a number, so each order is read as a form
+// is: WorkOrder.fromForm takes "10" as the int 10 and leaves numbers alone.
+// Data is never filled with a default, so the priority is merged in first.
+import "./types/dispatch-policy.kscript" { DispatchPolicy }
+import "./types/work-order.kscript" { WorkOrder }
+
+/// Dispatching work orders › typed JSON is normalized before priority sorting and queue lookup
+fn testTypedJsonIsNormalizedBeforeSortingAndLookup() {
+    let body = ```json
+    [
+      { "id": "10", "team": " Ops " },
+      { "id": 11, "team": "QA", "priority": 5 },
+      { "id": 12, "team": "ops", "priority": 3 }
+    ]
+    ```
+    let data: list<map> = body->parseJson()
+    let orders: list<WorkOrder> = data->map(
+        fn(order) => WorkOrder.fromForm({ priority: 3 }->merge(order))
+    )
+    let policy = DispatchPolicy(
+        queues: { ops: "field", qa: "lab" },
+        fallback: "triage"
+    )
+    let tickets = policy->dispatch(orders)
+
+    assert(tickets->pluck("id") == [11, 10, 12])
+    assert(tickets->pluck("queue") == ["lab", "field", "field"])
+    assert(orders[0].team == "ops")
+    assert(orders->pluck("id") == [10, 11, 12])
+    assert(tickets[0]->type() == "DispatchTicket")
+}
+
+/// Dispatching work orders › unmapped teams share a fallback queue while known teams keep theirs
+fn testUnmappedTeamsShareAFallbackQueue() {
+    let orders: list<WorkOrder> = [
+        { id: 1, team: "ops" },
+        { id: 2, team: "sales" },
+        { id: 3, team: "legal" }
+    ]
+    let policy = DispatchPolicy(queues: { ops: "field" }, fallback: "triage")
+    var queues = { }
+    for ticket in policy->dispatch(orders) {
+        queues = queues->set(ticket.queue, queues->get(ticket.queue, [])->push(ticket))
+    }
+    assert(queues.field->pluck("id") == [1])
+    assert(queues.triage->pluck("id") == [2, 3])
+}
+
+/// Dispatching work orders › a strict policy propagates the lookup error for a normalized team
+fn testAStrictPolicyPropagatesTheLookupError() {
+    let orders: list<WorkOrder> = [{ id: 1, team: " Sales " }]
+    let policy = DispatchPolicy(queues: { }, fallback: "")
+    var thrown = ""
+    var message = ""
+    try {
+        let _ = policy->dispatch(orders)
+    } catch NotFound as e {
+        thrown = e.type
+        message = e.message
+    }
+    assert(thrown == "NotFound")
+    assert(message->contains("No queue for sales"))
+}
+
+/// Dispatching work orders › malformed data fails shape validation before a fallback is considered
+fn testMalformedDataFailsShapeValidation() {
+    let policy = DispatchPolicy(queues: { }, fallback: "triage")
+    let data: any = [{ id: 1, team: "ops", priority: 9 }]
+    var thrown = ""
+    var path = ""
+    try {
+        let orders: list<WorkOrder> = data catch Type => throw Type(
+            message: "shape",
+            path: err.path
+        )
+        let _ = policy->dispatch(orders)
+    } catch Type as e {
+        thrown = e.type
+        path = e.path
+    }
+    assert(thrown == "Type")
+    assert(path->contains("priority"))
+}
+
+/// Dispatching work orders › empty input succeeds even for a strict policy with no routes
+fn testEmptyInputSucceeds() {
+    let policy = DispatchPolicy(queues: { }, fallback: "")
+    assert(policy->dispatch([]) == [])
+}

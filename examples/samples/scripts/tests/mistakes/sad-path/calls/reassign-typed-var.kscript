@@ -1,0 +1,6 @@
+// expect check: error KS_TYPE at 5:9: Value does not satisfy the declared type
+// expect run: KS_TYPE at 5:9: Value does not satisfy the declared type
+
+var count: int = 1
+count = 'abc'
+echo count

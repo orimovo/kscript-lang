@@ -1,0 +1,8 @@
+// expect check: error KS2001 at 6:1: This match has no arms, so it never matches anything. Write one arm for each case: match $x { 1 => 'one', _ => 'other' }.
+// expect check: error KS_SYNTAX at 7:5: Expected =>
+// expect run: KS_SYNTAX at 7:5: Expected =>
+
+let x = 1
+match x {
+  1 echo 'one'
+}

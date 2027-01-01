@@ -1,0 +1,7 @@
+// expect check: error KS_IMPORT at 4:1: Import a block library directly
+// expect run: KS_IMPORT at 4:1: Import a block library directly
+
+struct Repo(extra: explode) {
+  name: string
+}
+echo Repo

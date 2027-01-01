@@ -1,0 +1,40 @@
+struct Point {
+    x: float
+    y: float
+    /// The two points added together.
+    fn plus(other: Point): Point => Point(x: this.x + other.x, y: this.y + other.y)
+    /// The point moved back by another.
+    fn minus(other: Point): Point => Point(x: this.x - other.x, y: this.y - other.y)
+    /// The point scaled.
+    fn times(factor: float): Point => Point(x: this.x * factor, y: this.y * factor)
+    /// The point turned round.
+    fn negated(): Point => Point(x: -this.x, y: -this.y)
+}
+
+/// Operators on your own types › a type says what + and * do for its records
+fn testATypeSaysWhatPlusAndTimesDo() {
+    let a = Point(x: 1, y: 2)
+    let b = Point(x: 3, y: 4)
+    assert(a + b == Point(x: 4, y: 6))
+    assert(a * 3 == Point(x: 3, y: 6))
+    assert((a + b) * 2 == Point(x: 8, y: 12))
+}
+
+/// Operators on your own types › unary minus runs operator -() and binary minus runs operator
+/// -(other)
+fn testUnaryAndBinaryMinus() {
+    let a = Point(x: 1, y: 2)
+    assert(a->negated() == Point(x: -1, y: -2))
+    assert(a - Point(x: 1, y: 1) == Point(x: 0, y: 1))
+}
+
+/// Operators on your own types › += and a fold use the operator too
+fn testPlusAssignAndAFoldUseTheOperator() {
+    var sum = Point(x: 0, y: 0)
+    for step in 1 ..= 3 {
+        sum += Point(x: step, y: 1)
+    }
+    assert(sum == Point(x: 6, y: 3))
+    let points: list<Point> = [Point(x: 1, y: 1), Point(x: 2, y: 2)]
+    assert(points->sum() == Point(x: 3, y: 3))
+}

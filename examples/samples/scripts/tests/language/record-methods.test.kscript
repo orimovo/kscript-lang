@@ -1,0 +1,59 @@
+import "kscript/test" as test
+
+struct Counter {
+    n: int = 0
+    label: string = "clicks"
+    fn shown(): string => "{this.label}: {this.n}"
+
+    fn add() {
+        this = this->set("n", this.n + 1)
+    }
+
+    fn addBy(step: int): int {
+        this = this->set("n", this.n + step)
+        return this.n
+    }
+
+    fn rename(to: any) {
+        this = this->set("label", to)
+    }
+
+    fn ahead(by: int, times: int = 1): int => this.n + by * times
+}
+
+/// a method that assigns a bare field changes the record
+fn testAMethodThatAssignsAFieldChangesTheRecord() {
+    var counter = Counter()
+    counter->add()
+    counter->add()
+    assert(counter.n == 2)
+    assert(counter->addBy(3) == 5)
+    assert(counter.n == 5)
+}
+
+/// a bare field write keeps the declared field type
+fn testAFieldWriteKeepsTheDeclaredType() {
+    var counter = Counter()
+    test.fails(fn() {
+        var copy = Counter()
+        copy->rename(["not", "text"])
+    }, "Type")
+    assert(counter.label == "clicks")
+}
+
+/// a computed field is worked out from the stored fields
+fn testAComputedFieldIsWorkedOut() {
+    let counter = Counter(n: 4)
+    assert(counter->shown() == "clicks: 4")
+}
+
+/// a method takes values in their places and by name, on each record its own fields
+fn testAMethodTakesValuesInPlacesAndByName() {
+    let few = Counter(n: 1)
+    let many = Counter(n: 100)
+    // The same method runs on both, each reading its own n.
+    assert(few->ahead(2, times: 3) == 7)
+    assert(many->ahead(2, times: 3) == 106)
+    assert(few->ahead(times: 2, by: 5) == 11)
+    assert(many->ahead(4) == 104)
+}

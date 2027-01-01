@@ -217,6 +217,7 @@ Start with the [implementation sequence](plans/plan-index.md) for the proposed c
 | [Editor](docs/editor.md) | How do I use editor? |
 | [Format and lint](docs/formatting.md) | How do I use format and lint? |
 | [Quickstart](docs/quickstart.md) | What is the syntax and call grammar in one screen, for people and coding agents? |
+| [Moving from C#](docs/moving-from-csharp.md) | Which forms of the C# KScript mean something else here, and what do I write instead? |
 | [Docs parity](docs/docs-parity.md) | Which C# documentation features does `kscript docs` cover, and which are open? |
 | [Development status](docs/status.md) | Which checks run, how does parity with the C# version stand and what gates a site migration? |
 | [Compiler and platforms](docs/compiler.md) | How do scripts and native executables share semantics? |
