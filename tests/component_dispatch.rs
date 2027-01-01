@@ -20,7 +20,7 @@ export fn escapeValue(value: any): string => "{value}"
 export fn control(action: string): string => 'value="' + action + '"'
 "#;
 
-const HEAD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: int = 0\n    label: string\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    action rename(label: string) => {label: label}\n    ```html\n<p>{count}</p><b>{label}</b><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, label: \"tea\"}\n";
+const HEAD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: int = 0\n    label: string\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    action rename(label: string) => {label: label}\n    ```html\n<p>{count}</p><b>{label}</b><button on={up}>+</button>\n```\n}\nlet s: Counter = {count: 1, label: \"tea\"}\n";
 
 const APP: &str = "let a = Counter.dispatch(s, Counter.Action.up, {})\nlet b = Counter.dispatch(s, Counter.Action.add, {by: 4})\nlet c = Counter.dispatch(s, Counter.Action.rename, {label: \"coffee\"})\nlet bad = Counter.dispatch(s, Counter.Action.add, {by: \"x\"}) catch => Counter.view(s)\necho a\necho b\necho c\necho bad\n";
 
@@ -144,7 +144,7 @@ fn without_a_view_library_a_component_has_no_markup() {
     assert_eq!(d["code"], "KS_VIEW");
 }
 
-const LIMITED: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: Small = 0\n    secret: string\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\n";
+const LIMITED: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: Small = 0\n    secret: string\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n```\n}\n";
 
 #[test]
 fn a_method_name_the_view_library_would_refuse_is_a_compile_error() {

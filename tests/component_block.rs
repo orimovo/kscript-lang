@@ -164,7 +164,7 @@ fn a_parameter_shadows_a_field_of_the_same_name() {
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "7");
 }
 
-const VIEW: &str = "import './comp.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: int\n    note: string?\n    action up() => {count: count + 1}\n    fn clear() => {note: null}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, note: \"x\"}\n";
+const VIEW: &str = "import './comp.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: int\n    note: string?\n    action up() => {count: count + 1}\n    fn clear() => {note: null}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n```\n}\nlet s: Counter = {count: 1, note: \"x\"}\n";
 
 #[test]
 fn a_view_reference_is_checked_at_its_source_span() {
@@ -223,7 +223,7 @@ fn a_fence_only_reaches_a_component_and_is_checked_once() {
     // Two views are one too many, and a method named html is no view.
     let two = VIEW.replace(
         "    ```html",
-        "    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n    ```html",
+        "    ```html\n<p>{count}</p><button on={up}>+</button>\n```\n    ```html",
     );
     assert_eq!(p.code(&two)["code"], "KS_VIEW");
     p.put(

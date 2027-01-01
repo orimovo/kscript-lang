@@ -2504,39 +2504,6 @@
    "files": [
     "samples/scripts/tests/language/collections.test.kscript"
    ]
-  },
-  {
-   "id": "S-1",
-   "files": [
-    "samples/scripts/tests/language/convert.test.kscript::->convert(from:) reads text › `not header` makes the first line a row of cells",
-    "samples/scripts/tests/language/convert.test.kscript::->convert(from:) reads text › a yaml block becomes a map",
-    "samples/scripts/tests/language/convert.test.kscript::->convert(from:) reads text › as: checks the data and turns it into records",
-    "samples/scripts/tests/language/convert.test.kscript::->convert(from:) reads text › csv rows are keyed by the header line",
-    "samples/scripts/tests/language/convert.test.kscript::from and to together, and the shortcuts › yaml straight to json",
-    "samples/scripts/tests/language/csv-values.test.kscript::A ```csv block is a csv value › it has the csv type, and prints as its text",
-    "samples/scripts/tests/language/csv-values.test.kscript::Numbers split by spaces › tabs and semicolons split cells too",
-    "samples/scripts/tests/language/csv-values.test.kscript::Numbers split by spaces › words split by spaces stay one cell",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › a column by its header name",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › as: a type turns each row into a record",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › cells written as numbers are numbers",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › every column, keyed by the header line",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › every row, as maps keyed by the header line",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › headers are the first line",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › not header makes the first line a row too",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › one cell, where a row meets a column",
-    "samples/scripts/tests/language/csv-values.test.kscript::Reading a csv › one row, counted from 0 or from -1 for the last",
-    "samples/scripts/tests/language/grid-cells.test.kscript::A grid read by rows and columns › a loop goes through the columns",
-    "samples/scripts/tests/language/grid-cells.test.kscript::A grid read by rows and columns › every column, top to bottom, skipping rows too short to reach it",
-    "samples/scripts/tests/language/grid-cells.test.kscript::A grid read by rows and columns › every row, with or without rows",
-    "samples/scripts/tests/language/grid-cells.test.kscript::A grid read by rows and columns › one row, one column, or the cell where they meet",
-    "samples/scripts/tests/language/grid-cells.test.kscript::A grid read by rows and columns › the cells are copies, so the grid stays as it was",
-    "samples/scripts/tests/language/grid-cells.test.kscript::Finding things in a grid › every place an item is, row by row and left to right",
-    "samples/scripts/tests/language/grid-cells.test.kscript::Finding things in a grid › points are looked up with contains",
-    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › a list of points needs no of:",
-    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › of: may be a regex, and points come back as cells",
-    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › squares, level and leaning",
-    "samples/scripts/tests/language/string-blocks.test.kscript::String interpolation and blocks › a fenced string retains indentation, blank lines and placeholder text"
-   ]
   }
  ]
 }

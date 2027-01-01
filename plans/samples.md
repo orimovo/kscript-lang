@@ -11,9 +11,9 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 128 |
-| Different on purpose | 8 |
-| Gap | 66 |
+| Same | 131 |
+| Different on purpose | 13 |
+| Gap | 58 |
 | Not yet converted | 377 |
 
 ## Differences
@@ -177,7 +177,6 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | A-155 | on purpose, language.md:1428 | `!x` and `x->!method()` are not written: `not` and `!=` | 1 |
 | A-156 | gap, to be catchable, ruled by the design owner | A rule broken by a value that is not a constant, at a constructor or `->set`, is fatal inside try/catch Type | 1 |
 | A-157 | worked around | So a refused result is tested with a typed `let` and its own catch | 2 |
-| S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 42 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 7 |
@@ -271,13 +270,13 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/calculator/types/node.kscript` | file | yes | yes | same |
 | `samples/programs/diff/distance.kscript` | file | yes | yes | same (R-8, R-9) |
 | `samples/programs/diff/lines.kscript` | file | yes | yes | same (R-8) |
-| `samples/programs/diff/main.kscript` | program | yes | yes | gap (R-10, S-1) |
+| `samples/programs/diff/main.kscript` | program | yes | yes | same (R-10) |
 | `samples/programs/diff/packing.kscript` | file | yes | yes | same (R-8) |
 | `samples/programs/diff/types/change-kind.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/change.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/parcel.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/ledger.kscript` | file | yes | yes | same (R-10, R-2, R-8) |
-| `samples/programs/ledger/main.kscript` | program | yes | yes | gap (P-2, R-1, R-10, R-12, R-13, R-3, R-4, R-7, R-8, S-1) |
+| `samples/programs/ledger/main.kscript` | program | yes | yes | different on purpose (P-2, R-1, R-10, R-12, R-13, R-3, R-4, R-7, R-8) |
 | `samples/programs/ledger/types/category.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/types/payment.kscript` | file | yes | yes | same (R-3) |
 | `samples/programs/ledger/types/summary.kscript` | file | yes | yes | same (R-11) |
@@ -297,11 +296,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/natives/range-cell.kscript` | file | yes | no | not yet converted |
 | `samples/programs/natives/sum-cell.kscript` | file | yes | no | not yet converted |
 | `samples/programs/natives/token.kscript` | file | yes | yes | same (R-16) |
-| `samples/programs/pathfinder/main.kscript` | program | yes | yes | gap (L-1, S-1) |
+| `samples/programs/pathfinder/main.kscript` | program | yes | yes | same (L-1) |
 | `samples/programs/pathfinder/search.kscript` | file | yes | yes | same (R-10, R-17) |
 | `samples/programs/pathfinder/types/heap.kscript` | file | yes | yes | same (L-1, R-14) |
 | `samples/programs/pathfinder/types/terrain.kscript` | file | yes | yes | same |
-| `samples/programs/planner/main.kscript` | program | yes | yes | gap (L-1, R-10, S-1) |
+| `samples/programs/planner/main.kscript` | program | yes | yes | same (L-1, R-10) |
 | `samples/programs/planner/order.kscript` | file | yes | yes | same (R-10, R-9) |
 | `samples/programs/planner/types/groups.kscript` | file | yes | yes | same (L-1) |
 | `samples/programs/planner/types/step.kscript` | file | yes | yes | same (R-6) |
@@ -315,22 +314,22 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/spreadsheet/sheet.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/address.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/tally.kscript` | file | yes | no | not yet converted |
-| `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-1, S-2) |
+| `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-2) |
 | `samples/programs/sudoku/reader.kscript` | file | yes | yes | gap (R-10, S-2) |
 | `samples/programs/sudoku/solver.kscript` | file | yes | yes | gap (S-2) |
 | `samples/programs/sudoku/types/board.kscript` | file | yes | yes | gap (R-10, R-14, S-2) |
 | `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | gap (S-2) |
-| `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-1, S-3) |
-| `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, S-1) |
-| `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, P-2, R-4, S-1) |
+| `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-3) |
+| `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (P-1) |
+| `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1, P-2, R-4) |
 | `samples/programs/tests/library.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-1) |
-| `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-1) |
+| `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
+| `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-1, S-2) |
-| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-1, S-2) |
-| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (L-1, R-10, R-5, S-1, S-2) |
+| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-2) |
+| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-2) |
+| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (L-1, R-10, R-5, S-2) |
 | `samples/programs/warehouse/types/floor.kscript` | file | yes | yes | same (R-10, R-5) |
 | `samples/programs/warehouse/types/heading.kscript` | file | yes | yes | same |
 | `samples/programs/warehouse/types/move.kscript` | file | yes | yes | same (R-6) |
@@ -378,8 +377,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/scripts/tests/language/computed-keys.test.kscript` | test | yes, 7 of 7 | yes | gap (A-16, A-82) |
 | `samples/scripts/tests/language/computed-values.test.kscript` | test | yes, 9 of 9 | yes | different on purpose (A-64, A-70, A-80) |
 | `samples/scripts/tests/language/control-flow.test.kscript` | test | yes, 8 of 8 | yes | same |
-| `samples/scripts/tests/language/convert.test.kscript` | test | yes, 11 of 11 | yes | gap (A-19, A-92, A-93, R-1, S-1) |
-| `samples/scripts/tests/language/csv-values.test.kscript` | test | yes, 23 of 23 | yes | gap (A-19, A-20, A-21, A-93, A-94, R-1, S-1) |
+| `samples/scripts/tests/language/convert.test.kscript` | test | yes, 11 of 11 | yes | gap (A-19, A-92, A-93, R-1) |
+| `samples/scripts/tests/language/csv-values.test.kscript` | test | yes, 23 of 23 | yes | gap (A-19, A-20, A-21, A-93, A-94, R-1) |
 | `samples/scripts/tests/language/dates-and-durations.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (A-71, A-95, A-96, R-3, R-4) |
 | `samples/scripts/tests/language/declaration-blocks.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (A-101, A-62, A-64, A-70) |
 | `samples/scripts/tests/language/declaration-catches.test.kscript` | test | yes, 8 of 8 | yes | same |
@@ -407,8 +406,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/scripts/tests/language/file-paths.test.kscript` | test | yes, 9 of 9 | yes | gap (A-110, A-111, A-112, A-113, A-5, A-63, A-7) |
 | `samples/scripts/tests/language/functions.test.kscript` | test | yes, 8 of 8 | yes | same (A-74, A-75, R-10) |
 | `samples/scripts/tests/language/graphs.test.kscript` | test | yes, 38 of 38 | yes | gap (A-122, A-123, A-124, A-125, A-17, A-34, A-35, A-36, A-37, A-6, R-1) |
-| `samples/scripts/tests/language/grid-cells.test.kscript` | test | yes, 16 of 16 | yes | gap (A-126, A-127, A-38, A-74, R-1, R-10, S-1) |
-| `samples/scripts/tests/language/grid-shapes.test.kscript` | test | yes, 13 of 13 | yes | gap (A-125, A-126, A-128, A-17, A-39, A-40, R-1, S-1) |
+| `samples/scripts/tests/language/grid-cells.test.kscript` | test | yes, 16 of 16 | yes | gap (A-126, A-127, A-38, A-74, R-1, R-10) |
+| `samples/scripts/tests/language/grid-shapes.test.kscript` | test | yes, 13 of 13 | yes | gap (A-125, A-126, A-128, A-17, A-39, A-40, R-1) |
 | `samples/scripts/tests/language/guarded-errors.test.kscript` | test | yes, 5 of 5 | yes | same (A-66, A-68) |
 | `samples/scripts/tests/language/guards-and-inline-catch.test.kscript` | test | yes, 7 of 7 | yes | gap (A-1, A-114) |
 | `samples/scripts/tests/language/imported-records.test.kscript` | test | yes, 2 of 2 | yes | same |
@@ -453,7 +452,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/scripts/tests/language/sets.test.kscript` | test | yes, 18 of 18 | yes | gap (A-10, A-129, A-14, A-16, A-62, A-9, R-10) |
 | `samples/scripts/tests/language/signing-keys.test.kscript` | test | yes, 9 of 9 | yes | gap (A-53) |
 | `samples/scripts/tests/language/size-limits.test.kscript` | test | yes, 5 of 5 | yes | gap (A-13, A-141) |
-| `samples/scripts/tests/language/string-blocks.test.kscript` | test | yes, 5 of 5 | yes | gap (A-143, A-15, S-1) |
+| `samples/scripts/tests/language/string-blocks.test.kscript` | test | yes, 5 of 5 | yes | gap (A-143, A-15) |
 | `samples/scripts/tests/language/test-checks-and-fakes.test.kscript` | test | yes, 6 of 6 | yes | gap (A-54, A-56, A-57, A-58, A-59) |
 | `samples/scripts/tests/language/text-and-collection-helpers.test.kscript` | test | yes, 12 of 12 | yes | gap (A-152, A-153, A-16, A-52, A-55, A-77, R-10) |
 | `samples/scripts/tests/language/throw-values.test.kscript` | test | yes, 10 of 10 | yes | different on purpose (A-4) |
