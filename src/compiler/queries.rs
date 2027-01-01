@@ -354,6 +354,102 @@ impl Compiler<'_, '_> {
         Ok(Some(format!("#{id}")))
     }
 
+    /// What a `Self.Field` parameter of a model takes: a field word, its
+    /// text, or a value of an enum whose members are all fields. Data never
+    /// names a column, and no hidden or private field is one.
+    #[inline(never)]
+    pub(super) fn column(
+        &mut self,
+        value: &Expr,
+        expected: &str,
+        record: usize,
+    ) -> Result<Option<String>> {
+        if matches!(value.kind, E::Null) {
+            return Ok(None);
+        }
+        let at = span(value);
+        if let Some(kind) = self.field_word(value, expected)? {
+            if let Some(words) = dotted_path(value) {
+                let (word, start) = words[0];
+                self.open_column(record, word, (start, start + word.len()))?;
+            }
+            return Ok(Some(kind));
+        }
+        // One field written in place: its text, its bare name or `Enum.member`.
+        let written = match &value.kind {
+            E::Str(word) => Some(word),
+            E::Name(word) if self.find(word).is_err() && self.inline_constant(value).is_none() => {
+                Some(word)
+            }
+            E::Property(_, word, false, _)
+                if self.cx.enum_member(self.module, value)?.is_some() =>
+            {
+                Some(word)
+            }
+            _ => None,
+        };
+        if let Some(word) = written {
+            if self.cx.program.rules[record].fields.contains_key(word) {
+                self.open_column(record, word, at)?;
+                // The type check below sees the member itself.
+                return match value.kind {
+                    E::Str(_) => Ok(None),
+                    _ => self.expr_for(value, expected).map(Some),
+                };
+            }
+        }
+        // The type check names an unknown member of the model.
+        if matches!(value.kind, E::Str(_)) {
+            return Ok(None);
+        }
+        let actual = self.expr_for(value, expected)?;
+        let kind = match expected.ends_with('?') {
+            true => actual.trim_end_matches('?'),
+            false => &actual,
+        };
+        present(kind, at)?;
+        let members = rule_id(kind)
+            .map(|id| &self.cx.program.rules[id])
+            .filter(|rule| rule.base != "tagged" && !rule.variants.is_empty())
+            .map(|rule| rule.variants.clone());
+        if kind != "null" {
+            let Some(members) = members else {
+                let text = "A column is a field word or a value of an enum of this model's fields, not text. For a sort chosen by the visitor declare an enum of the fields you allow";
+                return Err(err("KS_TYPE", at, text));
+            };
+            for member in &members {
+                if !self.cx.program.rules[record]
+                    .fields
+                    .contains_key(member.as_str())
+                {
+                    let model = &self.cx.declarations[record].name;
+                    let text = format!("{member} is not a field of {model}");
+                    return Err(err("KS_FIELD", at, &text));
+                }
+                self.open_column(record, member, at)?;
+            }
+        }
+        Ok(Some(actual))
+    }
+
+    /// A query's answer would tell what a hidden or private field holds.
+    fn open_column(&self, record: usize, name: &str, at: Span) -> Result<()> {
+        let kind = self.cx.program.rules[record].fields.get(name);
+        let private = self.cx.private_field(record, name);
+        let (code, mark) = if private.is_some_and(|(_, set)| !set) {
+            ("KS_PRIVATE", "private")
+        } else if kind.is_some_and(|kind| is_hidden(kind)) {
+            ("KS_HIDDEN", "hidden")
+        } else {
+            return Ok(());
+        };
+        let model = &self.cx.declarations[record].name;
+        let text = format!(
+            "{name} is {mark} in {model}, so it cannot be used as a column. A condition compares it, as in .{name} == value"
+        );
+        Err(err(code, at, &text))
+    }
+
     /// `[.books, .books.notes]` where a `list<Self.Path>` is expected, or one
     /// path for a `Self.Path`. The library gets each as its steps, `{name,
     /// relation}`, with the relation as its own model's field describes it.
@@ -484,9 +580,9 @@ impl Compiler<'_, '_> {
     pub(super) fn field_words(
         &mut self,
         value: &Expr,
-        fields: Option<usize>,
+        model: Option<Model>,
     ) -> Result<Option<String>> {
-        let Some(fields) = fields else {
+        let Some((record, fields)) = model else {
             return Ok(None);
         };
         if matches!(value.kind, E::Null) {
@@ -501,7 +597,7 @@ impl Compiler<'_, '_> {
         };
         let expected = format!("#{fields}");
         for item in items {
-            let actual = match self.field_word(item, &expected)? {
+            let actual = match self.column(item, &expected, record)? {
                 Some(kind) => kind,
                 None => self.expr_for(item, &expected)?,
             };

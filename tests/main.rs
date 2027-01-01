@@ -144,6 +144,7 @@ mod model_filters;
 mod model_paths;
 mod model_records;
 mod model_relations;
+mod model_visibility;
 mod named_databases;
 mod named_folders;
 mod named_imports;

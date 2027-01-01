@@ -386,6 +386,17 @@ impl Rule {
         mark != 0 && proof > 1 && (proof == mark || self.numbers[1..].contains(&i64::from(proof)))
     }
 
+    /// Whether data gives a plain value for a hidden field of a model. A
+    /// model's own value holds it covered.
+    fn unsealed(&self, key: &str, raw: &Val) -> bool {
+        !matches!(raw, Val::Hidden(_) | Val::Null)
+            && self.base == "map"
+            && self
+                .text
+                .iter()
+                .any(|entry| entry.strip_prefix("sealed ") == Some(key))
+    }
+
     /// `Some(true)` for a `private` field, `Some(false)` for `private set`.
     pub(crate) fn private(&self, key: &str) -> Option<bool> {
         if self.base != "map" {
@@ -755,6 +766,9 @@ impl Rule {
                     return Err("KS_FIELD".into());
                 };
                 present += 1;
+                if self.unsealed(key, raw) {
+                    return Err("KS_HIDDEN".into());
+                }
                 let sealed = mark != 0 && self.private(key) == Some(true);
                 // This type checked and covered it, and nothing has written
                 // to the value since, so it is never looked at again.
@@ -1205,6 +1219,20 @@ fn fault(
             "" => owned(key),
             _ => format!("{path}.{key}"),
         };
+        if items
+            .get(key.as_str())
+            .is_some_and(|raw| rule.unsealed(key, raw))
+        {
+            found.push(Failure {
+                path,
+                expected: name(kind, rules),
+                code: "KS_HIDDEN".into(),
+                fields: vec![],
+                rule: "",
+                message: String::new(),
+            });
+            continue;
+        }
         let (mark, own) = rule.mark();
         let supplied = items.contains_key(key.as_str()) && rule.private(key).is_some();
         if supplied && !own && !rule.vouched(&items) {

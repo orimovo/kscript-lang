@@ -7366,10 +7366,12 @@ impl Compiler<'_, '_> {
                     expected.push('?');
                 }
                 let word = if p.ty.starts_with("Self.Field[]") {
-                    let fields = model.map(|(_, fields)| fields);
-                    self.field_words(&arg.value, fields)?
+                    self.field_words(&arg.value, model)?
                 } else if p.ty.starts_with("Self.Field") {
-                    self.field_word(&arg.value, &expected)?
+                    match model {
+                        Some((record, _)) => self.column(&arg.value, &expected, record)?,
+                        None => self.field_word(&arg.value, &expected)?,
+                    }
                 } else if p.ty.starts_with(queries::PATH) {
                     self.relation_paths(&arg.value, &p.ty, model)?
                 } else if filter == Some(i) {

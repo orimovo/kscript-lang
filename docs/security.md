@@ -1129,7 +1129,9 @@ A verb that takes [`Self`](language.md#query-fields) gets a record the compiler 
 | --- | --- |
 | JSON or a `map` given whole to `add` | Extra keys are dropped and a `private` key is `KS_PRIVATE`. ⚠️ Every public field is taken, so a sender can set `role`. Name the fields, or check the data as a struct of the public ones first |
 | JSON or a `map` given to `where` or `update` (`Self.Partial`) | Refused while compiling: the sender would choose the columns |
-| Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
+| Another struct's value given to `Self`, `Self.New` or `Self.Partial` | A field that is `private`, `private set` or `hidden` in the model is `KS_PRIVATE` or `KS_HIDDEN` while compiling, also in the file that declares it: that struct may hold data |
+| A `map` or `any` given whole to `add` or `create` | A plain value for a `hidden` field is `KS_HIDDEN` when it runs |
+| A column, `Self.Field` | ⚠️ A field word or an enum of the model's fields. Text and `any` are `KS_TYPE`, a `hidden` or `private` field is refused |
 | ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
 | `catch Type` | `err` names declared fields and types, never a value |
 | JSON or a `map` given whole to `create` (`Self.New`) | As `Self`, and the fields the library fills in are taken out: a sender cannot choose an ID |
@@ -1137,7 +1139,7 @@ A verb that takes [`Self`](language.md#query-fields) gets a record the compiler 
 | A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
 | A change that names one side of a rule | ⚠️ Not checked against the stored row |
 
-Regressions: [`tests/model_records.rs`](../tests/model_records.rs), [`tests/model_paths.rs`](../tests/model_paths.rs) and [`tests/model_filters.rs`](../tests/model_filters.rs).
+Regressions: [`tests/model_visibility.rs`](../tests/model_visibility.rs), [`tests/model_records.rs`](../tests/model_records.rs), [`tests/model_paths.rs`](../tests/model_paths.rs) and [`tests/model_filters.rs`](../tests/model_filters.rs).
 
 ## Declared errors: the payload is checked at the handler
 
