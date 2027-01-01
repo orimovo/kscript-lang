@@ -4,6 +4,7 @@
 mod block_line_rules;
 mod date_sums;
 mod error_origins;
+mod fence_indent;
 mod generic_graph_blocks;
 mod scratch_folder;
 mod support;

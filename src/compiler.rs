@@ -379,9 +379,12 @@ fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, Str
         E::Fence {
             label,
             body,
+            indent,
             shape: None,
             ..
-        } if !blocks.contains_key(label.as_str()) => Ok(Val::Str(body.as_str().into())),
+        } if !blocks.contains_key(label.as_str()) => Ok(Val::Str(
+            crate::syntax::block_text(body, indent).as_ref().into(),
+        )),
         E::Money(s) | E::Duration(s) | E::Handle(s) => Val::literal(s),
         _ => Val::literal(patterns::pattern_text(e)?),
     })
@@ -5348,13 +5351,14 @@ impl Compiler<'_, '_> {
             start,
             from,
             body,
+            indent,
             shape,
         } = &e.kind
         {
             if let Some(shape) = shape {
                 return self.typed_block(e, (body, *from), shape);
             }
-            let key = self.key(body);
+            let key = self.key(&crate::syntax::block_text(body, indent));
             self.emit(Op::String(key));
             let Some(&owner) = self.blocks().get(label.as_str()) else {
                 return Ok("string".into());

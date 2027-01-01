@@ -196,7 +196,7 @@ fn views_compile_to_escaped_html_on_both_backends() {
         "<div class=\"x&quot; onclick=&quot;y\" title=\"&quot;q&quot;\"><input checked >",
         "<a href=\"/b/1?q=A%2Fb\">A/B</a></div>",
         // The layout wraps the content, and nested `Html` is not escaped again.
-        "<title>a</title><main>\n    <p>1</p>",
+        "<title>a</title><main>\n<p>1</p>",
         "one",
         "<div class=\"plain\" ><input  disabled><a href=\"/b/2?q=&lt;%2Fa&gt;&lt;!--\">&lt;/A&gt;&lt;!--</a></div>",
         "<i>k=3</i>",

@@ -150,7 +150,9 @@ struct LineRule {
 /// `kind /pattern/` a line of a kind.
 fn line_rules(module: &Module) -> Vec<LineRule> {
     let text = module.stmts.iter().find_map(|s| match &s.kind {
-        S::Fn(f) if f.name == "docblockLines" => syntax::returned_fence(f).map(|(_, _, text)| text),
+        S::Fn(f) if f.name == "docblockLines" => {
+            syntax::returned_fence(f).map(|(_, _, text, _)| text)
+        }
         _ => None,
     });
     let rule = |row: &str| {

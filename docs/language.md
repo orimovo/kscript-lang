@@ -1494,6 +1494,28 @@ Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, 
 
 A text block ends at the same number of backticks that opened it. Open it with four to hold a block of three, such as a Markdown file with code in it. A source file may start with a byte order mark and may have Windows line ends.
 
+⚠️ The value of a block is without the indentation of its closing fence, so a block can be indented with the code around it. The value has LF line ends, also from a file with Windows line ends.
+
+````kscript
+fn usage(): string {
+    return ```text
+        kscript FILE
+          --help
+        ```
+}
+echo usage()
+````
+
+This prints `kscript FILE` and, indented by two spaces, `--help`.
+
+| A line of the block | In the value |
+| --- | --- |
+| Starts with the whitespace of the closing fence, character for character | What follows it |
+| Holds only spaces and tabs, and does not start with it | Empty |
+| Anything else | `KS_SYNTAX` at that line. Move the closing fence left |
+
+A closing fence at the start of its line, or after text on its line, takes nothing off. This holds for every fence: text, `json`, `html`, `css` and a library's own. Tests: `tests/fence_indent.rs`.
+
 ### A block read as a type
 
 Write a type after `json` on the fence line. The value of the block is that type, not text.
