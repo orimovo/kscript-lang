@@ -109,6 +109,10 @@ sortKeys	0		The map with its keys sorted	echo {b: 1, a: 2}->sortKeys()	{a: 2, b:
 values	0		The values, in the order of the keys	echo {b: 1, a: 2}->values()	[1, 2]
 entries	0		{key, value} records	echo {a: 1}->entries()	[{key: a, value: 1}]
 has	1	key	Whether there is such a key	echo {a: 1}->has("a")	true
+list.max	0		The largest item, the first of equal ones, or null	echo [3, 9, 2]->max()	9
+list.max	1	key	The item with the largest key, the first of equal ones, or null	echo ["a", "ccc"]->max(fn(s) => s.length)	ccc
+list.min	0		The smallest item, the first of equal ones, or null	echo [3, 9, 2]->min()	2
+list.min	1	key	The item with the smallest key, the first of equal ones, or null	echo ["aaa", "c"]->min(fn(s) => s.length)	c
 get	1	key	The value, or null	echo {a: 1}->get("b")	null
 get	2	key,fallback	The value, or the fallback	echo {a: 1}->get("b", 0)	0
 set	2	key,value	With the key set	echo {a: 1}->set("b", 2)	{a: 1, b: 2}
