@@ -101,7 +101,7 @@ A dot reads a property. An arrow calls a method. The example prints `[Ann, Cy]`.
 
 ### Function values and callbacks
 
-A list's `filter`, `map` and `sortBy` take a function of one value. `filter` keeps the items for which it returns `true`. `sortBy` orders the items by the key it returns, with a stable sort. Add the `descending` option to reverse the order. Keys must be comparable with each other, or the call fails with `KS_TYPE`. A typed list such as `list<int>` keeps its type through `filter` and `sortBy`.
+A list's `filter`, `map` and `sortBy` take a function of one value. `filter` keeps the items for which it returns `true`. `sortBy` orders the items by the key it returns, with a stable sort. Add the `descending` option to reverse the order. Keys must be comparable with each other, or the call fails with `KS_TYPE`. A list of such values is a key too, compared item by item, and [`min` and `max`](collections.md#filter-sort-and-summarise) take the same keys. A typed list such as `list<int>` keeps its type through `filter` and `sortBy`.
 
 Pass the function in any of these forms.
 
