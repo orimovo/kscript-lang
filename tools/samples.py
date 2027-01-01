@@ -78,14 +78,9 @@ def expected(text):
 
 
 # A gap that many samples meet can be looked past in the scratch copy, so that it
-# hides no second difference. The samples themselves are never rewritten.
-def lists_for_sets(text):
-    # `union` drops repeats in a list as `add` does in a set.
-    text = re.sub(r"\bset<([\w.]+)>", r"list<\1>", text)
-    return re.sub(r"->add\(((?:[^()]|\([^()]*\))*)\)", r"->union([\1])", text)
-
-
-PAST = {"set-in-method": lists_for_sets}
+# hides no second difference. The samples themselves are never rewritten. Each
+# entry takes a file's text and gives the text past that gap.
+PAST = {}
 
 # What native has to be told where C# needed nothing. A test never gets a way to
 # another computer: `--service local` has no provider for one, and `--listen` is
@@ -470,7 +465,9 @@ def libraries_of(root, others=(), refused=()):
 
 def run_cases(kscript, work, path, env, flags):
     """The tests of a file as native reports them, each with its name."""
-    done = run([kscript, "test", path, *flags, "--json"], work.parent, env)
+    # 300 s until native's set->add is fast: it takes time with the square of the
+    # size, and language/sets adds 20,000 items. Then back to the 120 s of `run`.
+    done = run([kscript, "test", path, *flags, "--json"], work.parent, env, 300)
     try:
         cases = native_cases(done["out"])
     except (ValueError, KeyError):
