@@ -93,7 +93,7 @@ PAST = {"set-in-method": lists_for_sets}
 # its own README asks for, in the scratch copy. A grant of `listen` opens nothing
 # without `--listen`.
 GRANTED = {name: "service" for name in ("kscript/ai", "kscript/auth", "kscript/crypto", "kscript/database",
-                                        "kscript/orm", "kscript/queue", "kscript/sql")}
+                                        "kscript/job", "kscript/orm", "kscript/queue", "kscript/sql")}
 GRANTED["kscript/routes"] = "listen"
 SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
