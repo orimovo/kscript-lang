@@ -41,7 +41,10 @@ fn a_top_level_name_that_a_function_cannot_see_says_why() {
     for (source, part) in [
         ("let size = 2\nfn f() { echo size }\nf()", None),
         ("var size = 2\nfn f() { echo size }\nf()", None),
-        ("const size = [1]\nfn f() { echo size }\nf()", Some("[1]")),
+        (
+            "const size = [1 + 2]\nfn f() { echo size }\nf()",
+            Some("[1 + 2]"),
+        ),
         (
             "const n = 1\nconst size = \"n {n}\"\nfn f() { echo size }\nf()",
             Some("\"n {n}\""),
@@ -64,5 +67,109 @@ fn a_top_level_name_that_a_function_cannot_see_says_why() {
             Some(part) => assert_eq!(declared, part, "{source}"),
             None => assert!(declared.contains("size"), "{declared}"),
         }
+    }
+}
+
+#[test]
+fn a_function_sees_lists_maps_structs_and_sets() {
+    let program = Program::new(
+        r#"import "./lib.kscript" as lib
+struct Point { x: int, y: int = 0 }
+enum Colour { red, green }
+const size = 2
+const primes = [2, 3, 5]
+const grid: list<list<int>> = [[1], [2, 3]]
+const ports = {web: [80, 443], mail: [25]}
+const origin = Point(x: 1)
+const corners = [origin, Point(x: 2, y: -3)]
+const ids: set<int> = [1, 2, 1]
+const favourite = Colour.green
+const same = size
+const both = [primes, [size, lib.size], lib.list]
+fn show() {
+    echo primes->sum()
+    echo grid[1][1] + 1
+    echo ports.web[1]
+    echo origin.x + corners[1].y
+    echo ids
+    echo favourite
+    echo same + size
+    echo both
+    var copy = primes
+    copy->push(7)
+    echo copy
+    echo primes
+    for p in primes->map(fn(p) => p * size) { echo p }
+    echo lib.list->sum()
+}
+show()
+echo primes->sum() + ports.mail[0]
+"#,
+    );
+    std::fs::write(
+        program.0.join("lib.kscript"),
+        "const base = 4\nexport const size = 9\nexport const list = [base, size]\n",
+    )
+    .unwrap();
+    program.prints(
+        "10\n4\n443\n-2\n[1, 2]\ngreen\n4\n[[2, 3, 5], [2, 9], [4, 9]]\n[2, 3, 5, 7]\n[2, 3, 5]\n4\n6\n10\n13\n35",
+    );
+}
+
+/// The code and message of the one diagnostic of `source`.
+fn refused(source: &str) -> (String, String) {
+    let failed = Program::new(source).invoke("check", &[], 1);
+    let text = |key: &str| failed[key].as_str().unwrap().to_owned();
+    (text("code"), text("message"))
+}
+
+#[test]
+fn a_constant_has_the_same_type_inside_a_function() {
+    for (constant, used) in [
+        ("[1, 2]", "let s: string = it"),
+        ("[[1]]", "let s: string = it[0][0]\n_ = s"),
+        ("{port: 80}", "let s: string = it.port\n_ = s"),
+        ("[{at: 70ms}]", "let s: string = it[0].at\n_ = s"),
+        ("P(n: 1)", "echo it.m"),
+        ("[P(n: 1)]", "echo it[0].n->upper()"),
+    ] {
+        let declared = format!("struct P {{ n: int }}\nconst it = {constant}\n");
+        let top = format!("{declared}{used}\n");
+        let inside = format!("{declared}fn f() {{\n{used}\n}}\nf()\n");
+        let codes = |source: &str| {
+            let out = Program::new(source).run(&["check", "main.kscript"]);
+            let found = if out["result"].is_object() {
+                &out["result"]["diagnostics"]
+            } else {
+                &out["diagnostics"]
+            };
+            let all = found.as_array().unwrap().iter();
+            all.map(|d| d["code"].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(codes(&top), codes(&inside), "{constant}");
+    }
+}
+
+#[test]
+fn a_constant_names_only_what_is_above_it_and_is_never_changed() {
+    let (code, message) = refused("const b = [a]\nconst a = [1]\necho b\n");
+    assert_eq!(code, "KS_NAME");
+    assert!(message.contains("a is declared below"), "{message}");
+    let (code, message) = refused("const b = [a]\nconst a = [1]\nfn f() { echo b }\nf()\n");
+    assert_eq!(code, "KS_NAME", "{message}");
+    for change in ["xs->push(1)", "xs[0] = 2", "xs = [1]"] {
+        let (code, message) = refused(&format!("const xs = [1]\nfn f() {{ {change} }}\nf()\n"));
+        assert_eq!(code, "KS_IMMUTABLE", "{change}: {message}");
+    }
+    // A call, an operator or a check that runs is no constant.
+    for value in ["[\"a\"->upper()]", "[1 + 2]", "[T(n: 1)]", "[x]"] {
+        let source = format!(
+            "struct T {{ n: int\n check: ok }}\nfn ok(t: T): bool => true\nlet x = 1\nconst c = {value}\nfn f() {{ echo c }}\nf()\n"
+        );
+        let out = Program::new(&source).run(&["check", "main.kscript"]);
+        assert!(
+            !out.to_string().contains("\"diagnostics\":[]"),
+            "{value}: {out}"
+        );
     }
 }

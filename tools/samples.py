@@ -540,8 +540,9 @@ def test_problems(kscript, work, path, sample, failing_as, env, reads=()):
 
 
 def gapped(known):
-    """The tests a gap lists."""
-    return {item["case"]: None for item in known if item["kind"] == "gap"}
+    """The tests that have to fail: those of a gap, and those that a decision
+    lists with how they fail."""
+    return {item["case"]: None for item in known if item["kind"] == "gap" or item.get("fails")}
 
 
 def set_aside(copy, path, known):
@@ -665,7 +666,7 @@ def test_file(kscript, work, path, sample, known, env):
     copy past its gaps, where only a test that names how it fails may."""
     reads = reads_of(known)
     problems, ran = test_problems(kscript, work, path, sample, gapped(known), env, reads)
-    if any(item["kind"] == "gap" for item in known):
+    if gapped(known):
         with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
             copy = Path(again).resolve() / "samples"
             shutil.copytree(work, copy, ignore=PASSING)

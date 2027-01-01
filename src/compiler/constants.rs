@@ -1,0 +1,236 @@
+//! Top-level constants that are more than one scalar, such as a list or a
+//! struct. Each becomes a hidden function of its file, so its value is in the
+//! program once, whatever reads it. Its type is what compiling its own value
+//! gives, the same inside a function as at the top of the script.
+use super::*;
+
+/// A constant of the file `module`, the value written for it and the function
+/// that makes it.
+pub(super) struct Hoisted {
+    module: usize,
+    name: String,
+    value: Expr,
+    export: bool,
+    function: Function,
+}
+
+impl<'a> Context<'a> {
+    /// A constant may name imported ones and those written above it, so no
+    /// circle can be made.
+    pub(super) fn constant_functions(&self) -> Result<Vec<Hoisted>> {
+        let mut made: Vec<Hoisted> = vec![];
+        let modules = self.modules;
+        // An imported file comes before the one that names its constants.
+        let mut done = HashSet::new();
+        for module in 0..modules.len() {
+            self.constants_of_file(module, &mut done, &mut made)?;
+        }
+        Ok(made)
+    }
+
+    fn constants_of_file(
+        &self,
+        owner: usize,
+        done: &mut HashSet<usize>,
+        made: &mut Vec<Hoisted>,
+    ) -> Result<()> {
+        if !done.insert(owner) {
+            return Ok(());
+        }
+        let module = &self.modules[owner];
+        for &import in module.imports.values() {
+            self.constants_of_file(import, done, made)?;
+        }
+        for (index, stmt) in module.stmts.iter().enumerate() {
+            let (name, ty, value, export, required) = match &stmt.kind {
+                S::Constant { name, ty, value } => (name, ty, value, true, true),
+                S::Bind {
+                    mode,
+                    name,
+                    ty,
+                    value,
+                } if mode == "const" => (name, ty, value, false, owner != 0),
+                _ => continue,
+            };
+            let key = name.as_str();
+            // A scalar literal is copied to where it is read.
+            if self.constants[owner].contains_key(key)
+                || self.local_constants[owner].contains_key(key)
+            {
+                continue;
+            }
+            if !self.written_out(owner, value, made) {
+                // The script keeps it as one of its own values.
+                if !required {
+                    continue;
+                }
+                self.check_constant(owner, ty.as_deref(), value)
+                    .map_err(|e| in_declaration(module, index, e))?;
+                continue;
+            }
+            let at = (value.start, value.end);
+            made.push(Hoisted {
+                module: owner,
+                name: name.clone(),
+                value: value.clone(),
+                export,
+                function: Function {
+                    builder: None,
+                    generic: None,
+                    name: format!("#const {name}"),
+                    export: false,
+                    params: vec![],
+                    result: ty.clone(),
+                    body: vec![Stmt {
+                        start: at.0,
+                        end: at.1,
+                        kind: S::Return(Some(value.clone())),
+                    }],
+                },
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether every part of `e` is written down, so that making it runs
+    /// nothing. `made` has the constants written above it.
+    fn written_out(&self, owner: usize, e: &Expr, made: &[Hoisted]) -> bool {
+        let all = |parts: &[Expr]| parts.iter().all(|e| self.written_out(owner, e, made));
+        // A scalar of this file counts only if it is written above.
+        let above = |name: &str| {
+            self.modules[owner].stmts.iter().any(|s| {
+                s.start < e.start
+                    && matches!(&s.kind, S::Bind { name: n, .. } | S::Constant { name: n, .. } if n == name)
+            })
+        };
+        let named = |module: usize, name: &str, exported: bool| {
+            let scalar = self.constants[module].contains_key(name)
+                || self.local_constants[module].contains_key(name) && !exported;
+            scalar && (module != owner || above(name))
+                || made
+                    .iter()
+                    .any(|c| c.module == module && c.name == name && (c.export || !exported))
+        };
+        match &e.kind {
+            E::Null
+            | E::Bool(_)
+            | E::Int(_)
+            | E::Float(_)
+            | E::Str(_)
+            | E::Handle(_)
+            | E::Duration(_)
+            | E::Money(_) => true,
+            E::Fence { shape: None, .. } => literal(e, &self.blocks[owner]).is_some(),
+            E::Unary(op, of) => op == "-" && matches!(of.kind, E::Int(_) | E::Float(_)),
+            E::List(items) => all(items),
+            E::Map(items, _) => items.iter().all(|(_, e)| self.written_out(owner, e, made)),
+            E::Name(name) => named(owner, name, false),
+            E::Property(base, name, false, _) => {
+                if matches!(self.enum_member(owner, e), Ok(Some(_))) {
+                    return true;
+                }
+                let E::Name(alias) = &base.kind else {
+                    return false;
+                };
+                let import = self.modules[owner].imports.get(alias);
+                import.is_some_and(|&module| named(module, name, true))
+            }
+            E::Call(target, args) => {
+                // A struct, unless making it runs a check of its own.
+                let id = match &target.kind {
+                    E::Name(name) => self.type_ids[owner].get(name.as_str()),
+                    E::Property(base, name, false, _) => match &base.kind {
+                        E::Name(alias) => self.modules[owner]
+                            .imports
+                            .get(alias)
+                            .and_then(|&module| self.type_ids[module].get(name.as_str())),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                id.is_some_and(|&id| !self.runs_code(id))
+                    && args.iter().all(|a| self.written_out(owner, &a.value, made))
+            }
+            _ => patterns::pattern_text(e).is_some(),
+        }
+    }
+
+    /// Adds the function of each constant and notes its type, in the order
+    /// they are written, so that what one names is typed before it.
+    pub(super) fn add_constants(&mut self, made: &'a [Hoisted]) {
+        for constant in made {
+            self.functions.push((constant.module, &constant.function));
+            let id = self.functions.len();
+            let key = (constant.module, constant.name.as_str());
+            if constant.export {
+                self.exported_values.insert(key);
+            }
+            let declared = constant.function.result.as_deref();
+            let kind = match declared {
+                Some(declared) => Some(self.resolve(constant.module, declared)),
+                // Read as the top of the script reads it. What is wrong with
+                // it is told when its function is compiled.
+                None => {
+                    let (deferred, closures) = (self.deferred.len(), self.closures.len());
+                    let mut compiler = Compiler::blank(self, constant.module, None);
+                    let kind = compiler.expr(&constant.value).ok();
+                    self.deferred.truncate(deferred);
+                    self.closures.truncate(closures);
+                    kind
+                }
+            };
+            self.hoisted
+                .insert(key, (id, kind.unwrap_or_else(|| "any".into())));
+        }
+    }
+}
+
+#[cfg(feature = "lsp")]
+impl<'a> Context<'a> {
+    pub(super) fn note_constants(
+        &self,
+        made: &[Hoisted],
+        out: &mut std::collections::HashSet<Span>,
+    ) {
+        let own = made.iter().filter(|c| c.module == 0);
+        out.extend(own.map(|c| span(&c.value)));
+    }
+}
+
+impl Compiler<'_, '_> {
+    /// The function and type of the constant that `e` reads, where no local
+    /// holds it: inside a function, or in another file.
+    pub(super) fn hoisted(&self, e: &Expr) -> Option<(usize, String)> {
+        let bound = |name: &str| self.scopes.iter().any(|s| s.contains_key(name));
+        let found = match &e.kind {
+            E::Name(name) if !bound(name) && (self.function.is_some() || self.module != 0) => {
+                self.cx.hoisted.get(&(self.module, name.as_str()))
+            }
+            E::Property(base, name, false, _) => {
+                let E::Name(alias) = &base.kind else {
+                    return None;
+                };
+                let &owner = self.cx.modules[self.module].imports.get(alias)?;
+                let key = (owner, name.as_str());
+                let shown = !bound(alias) && self.cx.exported_values.contains(&key);
+                shown.then(|| self.cx.hoisted.get(&key)).flatten()
+            }
+            _ => None,
+        };
+        found.cloned()
+    }
+
+    /// The function of a `const` of the script that declares `value`.
+    pub(super) fn declares(&self, name: &str, value: &Expr) -> Option<(usize, String)> {
+        let (id, kind) = self.cx.hoisted.get(&(self.module, name))?;
+        let first = self.cx.functions[*id - 1].1.body.first()?;
+        let here = self.function.is_none() && self.scopes.len() == 1;
+        (here && (first.start, first.end) == (value.start, value.end)).then(|| (*id, kind.clone()))
+    }
+
+    pub(super) fn read_constant(&mut self, (id, kind): (usize, String)) -> String {
+        let layout = self.layout(vec![]);
+        self.emit(Op::Call(id as u32, layout as u32));
+        kind
+    }
+}

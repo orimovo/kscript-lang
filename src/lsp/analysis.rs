@@ -551,6 +551,7 @@ impl<'a> Analysis<'a> {
             S::Fn(f) if f.export && f.name == "block" => Some(f),
             _ => None,
         });
+        let hoisted = &self.doc.types.constants;
         for s in tree {
             // A tagged enum's payload record is no declaration in the source.
             if matches!(&s.kind, S::Type(t) if t.name.contains('#')) {
@@ -580,13 +581,14 @@ impl<'a> Analysis<'a> {
                     name,
                     ty,
                     value,
-                } if mode == "const" && written_constant(&value.kind).is_some() => (
-                    name,
-                    "constant",
-                    ty.as_deref()
-                        .or_else(|| written_constant(&value.kind))
-                        .unwrap_or("any"),
-                ),
+                } if mode == "const"
+                    && (written_constant(&value.kind).is_some()
+                        || hoisted.contains(&(value.start, value.end))) =>
+                {
+                    // The walk over the file types a list or a struct.
+                    let ty = ty.as_deref().or_else(|| written_constant(&value.kind));
+                    (name, "constant", ty.unwrap_or("any"))
+                }
                 S::Type(t) => (
                     &t.name,
                     match t.base.as_str() {
@@ -1107,6 +1109,10 @@ impl<'a> Analysis<'a> {
                     // Declared with the other constants of the file.
                     let declared = self.constants.get(name).copied();
                     if let Some(id) = declared.filter(|&id| self.symbols[id].span == span) {
+                        if ty.is_none() && written_constant(&value.kind).is_none() {
+                            self.symbols[id].signature = format!("const {name}: {inferred}");
+                            self.symbols[id].ty = inferred;
+                        }
                         self.scopes.last_mut().unwrap().insert(name.clone(), id);
                         continue;
                     }
