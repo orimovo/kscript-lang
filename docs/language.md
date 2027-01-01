@@ -407,7 +407,7 @@ This prints `Unit: KS_REFINEMENT health, sitePort`.
 | Composition | `with [A]` keeps `A`'s rules |
 | Not allowed | `interface` or generic structs, more than 32 rules on a struct |
 
-`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Completion after `rule ` offers the fields and `match`.
+`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text without its comments and line breaks, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Completion after `rule ` offers the fields and `match`.
 
 ### Required fields by case
 
