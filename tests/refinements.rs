@@ -55,7 +55,12 @@ impl Script {
             .unwrap()
             .iter()
             .flat_map(|body| body["instructions"].as_array().unwrap())
-            .filter(|op| op["op"].as_str().unwrap().starts_with("Refine("))
+            // A check of a declared result is a `Boundary`, which a caller can
+            // catch: the same check by another instruction.
+            .filter(|op| {
+                let op = op["op"].as_str().unwrap();
+                op.starts_with("Refine(") || op.starts_with("Boundary(")
+            })
             .count()
     }
 
@@ -157,6 +162,54 @@ echo relay(relay(copy))
     );
     assert_eq!(script.refinements(), 0);
     script.parity(Ok("7"));
+}
+
+// Written text for a type over money or a duration has to become the value: kept
+// as text, `+` glued it on and said nothing.
+#[test]
+fn written_text_becomes_the_value_of_a_type_over_money_or_a_duration() {
+    let script = Script::new(
+        r#"type Wait with [duration] { max: 1h }
+type Price with [money] { max: GBP10.00 }
+struct Job { wait: Wait = "2m" }
+fn give(): Price => "GBP2.00"
+fn later(wait: Wait) => wait + 1m
+var price: Price = GBP1.00
+price = "GBP3.00"
+let job = Job(wait: "4m")
+echo "{later("5m")} {job.wait + 1m} {Job().wait + 1m} {give() + GBP1.00} {price + GBP1.00}"
+let text = "7m"
+let read: Wait = text
+let either: Wait = text == "7m" ? "8m" : "9m"
+let data: Job = '{"wait": "9m"}'->parseJson()
+var all: list<Wait> = ["10m"]
+all->push("11m")
+echo "{read + 1m} {either + 1m} {data.wait + 1m} {all[0] + all[1]}""#,
+    );
+    script.parity(Ok("6m 5m 3m GBP3.00 GBP4.00\n8m 9m 10m 21m"));
+    let refused = Script::new(
+        r#"type Wait with [duration] { max: 1h }
+fn later(wait: Wait) => wait
+echo later("2h")"#,
+    );
+    refused.invalid_literal("main.test.kscript", "\"2h\"");
+}
+
+#[test]
+fn a_value_that_breaks_a_declared_result_is_caught_as_type() {
+    let script = Script::new(
+        r#"type Name with [string] { min: 3 }
+fn whole(data: any): int => data
+fn name(text: string): Name => text
+struct Counter { n: int = 0
+    fn take(data: any): int => data }
+try { echo whole("x") } catch Type { echo "plain" }
+try { echo name("a") } catch Type { echo "refined" }
+try { echo Counter()->take("x") } catch Type { echo "method" }"#,
+    );
+    script.parity(Ok("plain\nrefined\nmethod"));
+    // Uncaught, the program ends with the code it always had.
+    Script::new("fn whole(data: any): int => data\necho whole(\"x\")").parity(Err("KS_TYPE"));
 }
 
 #[test]
@@ -411,7 +464,7 @@ fn invalid_or_ambiguous_constant_exports_are_rejected_even_when_unused() {
     script.invalid_literal("codes.kscript", "99");
     for (source, code) in [
         ("export const x = hostRead(\"file\")", "KS_CONST"),
-        ("export const x = [1, 2]", "KS_CONST"),
+        ("export const x = [1 + 2]", "KS_CONST"),
         (r#"export const x = "value {read()}" "#, "KS_CONST"),
         ("export const x: bool = 1", "KS_TYPE"),
         (

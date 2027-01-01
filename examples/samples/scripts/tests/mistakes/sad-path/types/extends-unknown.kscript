@@ -1,0 +1,7 @@
+// expect check: error KS_TYPE at 4:1: Expected a visible interface to compose
+// expect run: KS_TYPE at 4:1: Expected a visible interface to compose
+
+struct NoteSummary with [Summry] {
+  title: string
+}
+echo NoteSummary(title: 'a')

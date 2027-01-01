@@ -1,0 +1,19 @@
+// A record from another script's function keeps its type through an import
+// alias: kscript check knows found.links[0] is a Link with ->address() (#197).
+import "../../lib/bookmarks.kscript" as bookmarks
+
+/// a list item of an imported record keeps its own methods
+fn testAListItemOfAnImportedRecordKeepsItsOwnMethods() {
+    let found = bookmarks.find("Reading")
+    assert(found.links[0]->address() == "example.com/a")
+    assert(found.links->map(fn(l) => l->address()) == ["example.com/a", "example.org"])
+}
+
+/// a loop over the imported list sees the same type
+fn testALoopOverTheImportedListSeesTheSameType() {
+    var addresses = []
+    for link in bookmarks.find("Reading").links {
+        addresses = addresses->push(link->address())
+    }
+    assert(addresses == ["example.com/a", "example.org"])
+}

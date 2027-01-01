@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 4:11: Expected a newline or ;
+// expect run: KS_SYNTAX at 4:11: Expected a newline or ;
+
+let a = 1 let b = 2
+echo a

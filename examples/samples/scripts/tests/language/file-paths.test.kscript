@@ -1,0 +1,89 @@
+import "kscript/io" as io
+
+fn readLines(name: string): list<string> {
+    var lines: list<string> = []
+    for line in io.lines(name) {
+        lines->push(line)
+    }
+    return lines
+}
+
+fn isFolder(name: string): bool {
+    let info = io.info(name)
+    return info != null and info.folder
+}
+
+fn isFile(name: string): bool {
+    let info = io.info(name)
+    return info != null and not info.folder
+}
+
+/// File paths › a path is read from the script folder
+fn testAPathIsReadFromTheScriptFolder() {
+    let lines = readLines("./data/input.txt")
+    assert(lines == ["3", "7"])
+    assert(readLines("./data/input.txt")->map(->toInt())->sum() == 10)
+    assert(io.readText("./data/input.txt")->trim()->lines() == ["3", "7"])
+}
+
+/// File paths › two dots go up a folder
+fn testTwoDotsGoUpAFolder() {
+    assert(io.readText("../rates.json")->parseJson().gbp == 1.25)
+}
+
+/// File paths › a path fills in values
+fn testAPathFillsInValues() {
+    let day = 2
+    assert(io.readText("./data/days/day{day}.txt")->trim() == "two")
+}
+
+/// File paths › quoted and relative text still work
+fn testQuotedAndRelativeTextStillWork() {
+    assert(io.exists("data/input.txt") == true)
+    assert(io.exists("./data/input.txt") == true)
+    assert(isFolder("./") == true)
+    assert(isFile("./data/missing.txt") == false)
+}
+
+/// File paths › a path prints as written and knows its parts
+fn testAPathPrintsAsWrittenAndKnowsItsParts() {
+    let report: filePath = "./reports/may/summary.final.pdf"
+    assert(report->toString() == "./reports/may/summary.final.pdf")
+    assert(report.name == "summary.final.pdf")
+    assert(report.stem == "summary.final")
+    assert(report.extension == "pdf")
+    assert(report->toString()->before("/", last) == "./reports/may")
+    assert(report->toString()->split("/") == [".", "reports", "may", "summary.final.pdf"])
+    let data: filePath = "./data"
+    assert((data + "input.txt")->toString() == "./data/input.txt")
+}
+
+/// File paths › a typed path takes quoted text
+fn testATypedPathTakesQuotedText() {
+    let windows: filePath = 'C:\Reports\May 2026.pdf'
+    assert(windows.name == "May 2026.pdf")
+    assert(windows.extension == "pdf")
+}
+
+/// File paths › dots and ranges keep their meaning
+fn testDotsAndRangesKeepTheirMeaning() {
+    assert(0 .. 3 == [0, 1, 2])
+    assert(1 / 2 == 0.5)
+}
+
+/// Negative numbers › a minus written onto a number is part of it
+fn testAMinusWrittenOntoANumberIsPartOfIt() {
+    assert(-5->abs() == 5)
+    assert(-2.5->round() == -3)
+    assert(-4->modFloor(2) == 0)
+    assert(-3.7->ceil() == -3)
+}
+
+/// Negative numbers › a minus before a variable or a space negates the result
+fn testAMinusBeforeAVariableOrASpaceNegatesTheResult() {
+    let change = -5
+    assert(-change->abs() == -5)
+    assert(- 5->abs() == -5)
+    assert(-(5 ** 2) == -25)
+    assert((-5) ** 2 == 25)
+}

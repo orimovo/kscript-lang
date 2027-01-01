@@ -1,0 +1,9 @@
+// expect check: error KS_NAME at 9:6: Unknown name inner
+// expect run: KS_NAME at 9:6: Unknown name inner
+
+fn make() {
+  let inner = 1
+  return inner
+}
+echo make()
+echo inner

@@ -1,0 +1,145 @@
+// A type with a pattern reads what its groups captured with .groups,
+// rather than slicing its own text.
+import "kscript/test" as test
+
+type Measure with [string] {
+    trim,
+    lower,
+    pattern: /(?<amount>[0-9]+) *(?<unit>cm|mm|m)/i
+}
+
+fn amount(self: Measure): int => self.groups.amount->toInt()
+fn unit(self: Measure): string => self.groups.unit
+fn whole(self: Measure): string => self->find(/(?<amount>[0-9]+) *(?<unit>cm|mm|m)/i)?.text ?? ""
+fn unitAsWritten(self: Measure): string => self.groups.unit
+fn asWritten(self: Measure): string? => self
+fn group(self: Measure, which: int|string): any {
+    let found = self->find(/(?<amount>[0-9]+) *(?<unit>cm|mm|m)/i)
+    match which->type() {
+        "int" => return (found?.captures ?? [])[which]
+        any => return found?.groups?->get(which)
+    }
+}
+
+// MicrowaveButton, Setting and NumberSetting are project natives in the C#
+// samples. Native KScript has no global types, factories or types made from
+// another, so this file writes what it uses of them.
+type Label with [string] {
+    pattern: /[^ ]*/ else "a label has no spaces"
+}
+
+struct MicrowaveButton {
+    label: Label
+    fn apply(total: int): int {
+        let divide = this.label->find(/^\[\/([0-9]+)\]$/)
+        if divide != null => return total->divFloor(divide.captures[1]->toInt())
+        let times = this.label->find(/^\[\*([0-9]+)\]$/)
+        if times != null => return total * times.captures[1]->toInt()
+        let swap = this.label->find(/^\[(?<from>[0-9]+)>(?<to>[0-9]+)\]$/)
+        if swap != null => return "{total}"->replace(swap.groups.from, swap.groups.to)->toInt()
+        return total
+    }
+}
+
+fn microwaveButton(label: string): MicrowaveButton => MicrowaveButton(label: label)
+
+// A setting line such as `width = 12`.
+type Setting with [string] {
+    pattern: /(?<key>[a-z]+) = (?<value>.+)/
+}
+fn key(self: Setting): string => self.groups.key
+fn setting(line: string): Setting => line
+
+// A setting whose value is a whole number.
+type NumberSetting with [string] {
+    pattern: /[a-z]+ = (?<number>[0-9]+)/
+}
+fn number(self: NumberSetting): int => self.groups.number->toInt()
+
+/// Pattern groups inside a type › a group is read by its number, 1 for the first group to open
+fn testAGroupIsReadByItsNumber() {
+    let measure: Measure = "12 cm"
+    assert(measure->unit() == "cm")
+}
+
+/// Pattern groups inside a type › a named group is read by its name, and counts in the numbering
+/// too
+fn testANamedGroupIsReadByItsName() {
+    let measure: Measure = "12 cm"
+    assert(measure->amount() == 12)
+    assert(measure->group(1) == "12")
+}
+
+/// Pattern groups inside a type › group 0 is the whole match
+fn testGroupZeroIsTheWholeMatch() {
+    let measure: Measure = "12cm"
+    assert(measure->whole() == "12cm")
+}
+
+/// Pattern groups inside a type › groups read the value after normalize, and raw reads the text as
+/// it was given
+fn testGroupsReadTheValueAfterNormalize() {
+    let measure: Measure = "12 CM"
+    assert(measure->unit() == "cm")
+    assert(measure->unitAsWritten() == "CM")
+    assert(measure->asWritten() == "12 CM")
+}
+
+/// Pattern groups inside a type › raw reads null when the text as given does not match the pattern
+fn testRawReadsNullWhenTheTextDoesNotMatch() {
+    // trim takes the spaces away, so the text as given has spaces the pattern
+    // doesn't allow.
+    let measure: Measure = " 12 cm "
+    assert(measure->asWritten() == null)
+    assert(measure->whole() == "12 cm")
+}
+
+/// Pattern groups inside a type › a group the pattern does not have is an error that lists the
+/// groups it has
+fn testAGroupThePatternDoesNotHaveIsAnError() {
+    // Read from variables, as kscript check reports these when they are written
+    // in place.
+    let measure: Measure = "12 cm"
+    let past = 3
+    let missing = "size"
+    let misspelt = "amout"
+    test.fails(fn() {
+        let _ = measure->group(past)
+    }, "Value")
+    test.fails(fn() {
+        let _ = measure->group(missing)
+    }, "Value")
+    try {
+        let none = measure->group(misspelt)
+        assert(none == null)
+    } catch Value as err {
+        assert(
+            err.message == "There is no group named 'amout'. Did you mean 'amount'? Measure's pattern /^(?<amount>[0-9]+) *(?<unit>cm|mm|m)$/i has 2 groups: .group(0) is the whole match, .group(1) to .group(2) the groups, and .group('amount'), .group('unit') by name."
+        )
+    }
+}
+
+/// Pattern groups inside a type › each variant reads the groups of its own pattern
+fn testEachVariantReadsTheGroupsOfItsOwnPattern() {
+    assert(microwaveButton("[/4]")->apply(9) == 2)
+    assert(microwaveButton("[*3]")->apply(5) == 15)
+    assert(microwaveButton("[5>8]")->apply(1525) == 1828)
+}
+
+/// Pattern groups on a value a factory made › the parent's method reads a group only the parent's
+/// pattern names
+fn testTheParentsMethodReadsAParentGroup() {
+    let line = setting("width = 12")
+    assert(line->key() == "width")
+    let numbered: NumberSetting = line
+    assert(numbered->number() == 12)
+}
+
+/// Pattern groups on a value a factory made › two values of one type each read their own groups
+fn testTwoValuesOfOneTypeEachReadTheirOwnGroups() {
+    let first: Measure = "12 cm"
+    let second: Measure = "40 mm"
+    assert(
+        [first->amount(), second->amount(), first->unit(), second->unit()] == [12, 40, "cm", "mm"]
+    )
+}

@@ -1,0 +1,76 @@
+import "../../errors/order-not-found.kscript" { OrderNotFound }
+import "../../errors/out-of-stock.kscript" { OutOfStock }
+import "../../lib/strings.kscript" as words
+
+fn order(id: int): string {
+    if id < 1 => throw OrderNotFound "No order {id}" { id: id }
+    return words.slugify("Order {id}")
+}
+
+/// a qualified import is callable inside a local function
+fn testAQualifiedImportIsCallable() {
+    assert(order(5) == "order-5")
+}
+
+/// an imported error retains its fields and parent type
+fn testAnImportedErrorRetainsItsFields() {
+    try {
+        let _ = order(0)
+    } catch NotFound as err {
+        assert(err.type == "OrderNotFound")
+        assert(err.message == "No order 0")
+        let raw: any = err
+        assert(raw.status == 404)
+        return
+    }
+    assert(false)
+}
+
+/// catch then finally run in order
+fn testCatchThenFinallyRunInOrder() {
+    var events: list<string> = []
+    try {
+        let _ = order(0)
+    } catch OrderNotFound as err {
+        events->push(err.type)
+    } finally {
+        events->push("finished")
+    }
+    assert(events == ["OrderNotFound", "finished"])
+}
+
+/// rethrowing a cause keeps the original error fields
+fn testRethrowingACauseKeepsTheOriginalFields() {
+    try {
+        try {
+            let _ = order(-1)
+        } catch NotFound as inner {
+            throw Validation(message: "invalid order", cause: inner)
+        }
+    } catch Validation as outer {
+        assert(outer.cause.type == "OrderNotFound")
+        assert(outer.cause.message == "No order -1")
+        return
+    }
+    assert(false)
+}
+
+/// named fields build a custom error independent of argument order
+fn testNamedFieldsBuildACustomError() {
+    let wanted = 3
+    let left = 1
+    let item = "tea"
+    try {
+        throw OutOfStock "Only {left} {item} left, {wanted} wanted" {
+            wanted: wanted,
+            left: left,
+            item: item
+        }
+    } catch OutOfStock as err {
+        assert(err.message == "Only 1 tea left, 3 wanted")
+        let raw: any = err
+        assert(raw.status == 409)
+        return
+    }
+    assert(false)
+}

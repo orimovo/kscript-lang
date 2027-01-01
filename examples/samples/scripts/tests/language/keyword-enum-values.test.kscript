@@ -1,0 +1,68 @@
+enum RuleKind {
+    at
+    from
+    between
+    in
+    to
+    for
+    if
+    match
+    not
+    and
+    or
+    step
+    catch
+}
+
+fn describeRule(kind: RuleKind): string => "rule " + kind
+
+fn joinRules(kinds: list<RuleKind>): string => kinds->join(", ")
+
+/// Enum values named like keywords › a value named like a keyword is still a value of the enum
+fn testAValueNamedLikeAKeywordIsStillAValueOfTheEnum() {
+    assert(
+        RuleKind.values == [
+            "at",
+            "from",
+            "between",
+            "in",
+            "to",
+            "for",
+            "if",
+            "match",
+            "not",
+            "and",
+            "or",
+            "step",
+            "catch"
+        ]
+    )
+}
+
+/// Enum values named like keywords › a typed variable takes the bare word
+fn testATypedVariableTakesTheBareWord() {
+    let kind: RuleKind = at
+    assert(kind == "at")
+    let other: RuleKind = in
+    assert(other == "in")
+}
+
+/// Enum values named like keywords › an argument takes a word operator as a bare value
+fn testAnArgumentTakesAWordOperatorAsABareValue() {
+    assert(describeRule(in) == "rule in")
+    assert(describeRule(RuleKind.not) == "rule not")
+    assert(describeRule(kind: and) == "rule and")
+    assert(describeRule(step) == "rule step")
+}
+
+/// Enum values named like keywords › a list of bare values can hold word operators
+fn testAListOfBareValuesCanHoldWordOperators() {
+    assert(joinRules([RuleKind.at, RuleKind.or, RuleKind.catch]) == "at, or, catch")
+}
+
+/// Enum values named like keywords › dot members name keyword values too
+fn testDotMembersNameKeywordValuesToo() {
+    assert(RuleKind.match == "match")
+    let kind: RuleKind = RuleKind.for
+    assert(kind == "for")
+}

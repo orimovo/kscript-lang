@@ -1,0 +1,80 @@
+import "kscript/test" as test
+
+type PinPassword with [string] {
+    hidden: true,
+    min: 4,
+    pattern: /.*[A-Z].*/
+}
+
+fn pin(text: any): PinPassword {
+    let checked: PinPassword = text catch Type => throw Type "not a PinPassword"
+    return checked
+}
+
+fn latest(versions: list<semver>): semver? => versions->sortBy(fn(version) => version)->last()
+fn releases(versions: list<semver>): list<semver> => versions->filter(
+    fn(version) => version.prerelease == ""
+)
+fn semvers(values: list<any>): list<semver> {
+    var found: list<semver> = []
+    for value in values {
+        if value->type() == "semver" => found->push(value)
+    }
+    return found
+}
+
+/// semantic versions choose the latest release numerically
+fn testSemanticVersionsChooseTheLatestRelease() {
+    let versions: list<semver> = ["1.4.2", "2.0.0-rc.1", "1.4.10"]
+    assert(latest(releases(versions))?->toString() == "1.4.10")
+    assert(versions->filter(fn(version) => version.prerelease != "").length == 1)
+}
+
+/// empty typed versions keep their list methods
+fn testEmptyTypedVersionsKeepTheirListMethods() {
+    let versions: list<semver> = []
+    assert(latest(versions) == null)
+    assert(releases(versions) == [])
+}
+
+/// filtering a heterogeneous list retains the type with no matches
+fn testFilteringAHeterogeneousList() {
+    let values = ["unchanged", 2]
+    assert(latest(releases(semvers(values))) == null)
+    assert(values == ["unchanged", 2])
+}
+
+/// an email normalizes the domain and inherits string methods
+fn testAnEmailNormalizesTheDomain() {
+    let address: email = " Jo@EXAMPLE.com "
+    assert(address.local == "Jo")
+    assert(address.domain == "example.com")
+    assert(address->lower()->split("@") == ["jo", "example.com"])
+}
+
+/// named regex captures report the matching pieces of text
+fn testNamedRegexCaptures() {
+    let version = /v(?<major>\d+)\.(?<minor>\d+)/
+    let found = "build v12.3"->find(version)
+    assert(found?.groups?.major == "12")
+    assert(found?.groups?.minor == "3")
+    assert("build v12"->find(version) == null)
+}
+
+/// typed money can total fractional amounts
+fn testTypedMoneyCanTotalFractionalAmounts() {
+    let amounts: list<money> = ["GBP 9.50", "GBP 0.50"]
+    assert(amounts->total()?->toString() == "GBP10.00")
+}
+
+/// a type argument that is a bool is written as a bare word, or after not
+fn testATypeArgumentThatIsABool() {
+    let password = pin("Abcd")
+    assert(password->reveal() == "Abcd")
+    let lower = "abcd"
+    test.fails(fn() {
+        let _ = checkPin(pin(lower))
+    }, "Type")
+}
+
+fn checkPin(value: PinPassword): string => value->reveal()

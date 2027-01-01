@@ -1,0 +1,26 @@
+import "./extensions/calendar.kscript" { monthKey, sharesMonth }
+import "./types/account.kscript" { Account }
+
+fn greeting(self: Account, prefix: string = "Hello"): string => "{prefix}, {self.name}!"
+
+/// Extension methods › an imported method is available on a built-in date
+fn testAnImportedMethodIsAvailableOnADate() {
+    let invoiceDate = "2024-01-05"->toDate()
+    assert(invoiceDate->monthKey() == "2024-01")
+}
+
+/// Extension methods › an extension can call another extension on both receivers
+fn testAnExtensionCanCallAnother() {
+    let first = "2024-12-01"->toDate()
+    assert(first->sharesMonth("2024-12-31"->toDate()) == true)
+    assert(first->sharesMonth("2025-12-01"->toDate()) == false)
+}
+
+/// Extension methods › a method added to a record reads the current instance
+fn testAMethodAddedToARecord() {
+    let ada = Account(name: "Ada")
+    let lin = Account(name: "Lin")
+    assert(ada->greeting() == "Hello, Ada!")
+    assert(lin->greeting(prefix: "Welcome") == "Welcome, Lin!")
+    assert(lin->label() == "LIN")
+}

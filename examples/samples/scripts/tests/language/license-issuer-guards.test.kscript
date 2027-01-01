@@ -1,0 +1,86 @@
+import "kscript/log" as log
+import "kscript/test" as test
+
+fn issueProduct(products: list<string>, context: string, databaseUrl: string): string {
+    if products.length != 1 => throw Validation "Supply exactly one product"
+    if context != "portal" => throw Validation "Run through the portal"
+    if databaseUrl->isBlank() => throw Validation "Configure the database"
+    return "License for {products[0]}"
+}
+
+fn runIssuer(products: list<string>, context: string, databaseUrl: string, ledger: map): map {
+    var next = ledger
+    try {
+        echo issueProduct(products, context, databaseUrl)
+        next.issued = next.issued->push(products[0])
+    } catch Validation as err {
+        log.error(err.message)
+    }
+    return next
+}
+
+// The block of test.output cannot assign a variable outside it, so it prints the
+// ledger it got as a last line.
+struct Issued {
+    out: string,
+    ledger: map
+}
+
+fn issued(run: fn(): map): Issued {
+    let printed = test.output(fn() {
+        echo run()->toJson()
+    })
+    let lines = printed->trim()->lines()
+    let ledger = lines->last()->parseJson()
+    return Issued(out: lines->take(lines.length - 1)->join("\n"), ledger: ledger)
+}
+
+fn beforeEach(): map => { issued: [] }
+
+/// License issuer preconditions › a valid request prints exactly the issued license
+fn testAValidRequestPrintsExactlyTheIssuedLicense(ledger: map) {
+    let run = issued(fn() => runIssuer(["Site Pro"], "portal", "db", ledger))
+    assert(run.out == "License for Site Pro")
+    assert(run.ledger.issued == ["Site Pro"])
+    assert(log.entries().length == 0)
+}
+
+/// License issuer preconditions › argument count takes priority over context and configuration
+fn testArgumentCountTakesPriorityOverContextAndConfiguration(ledger: map) {
+    let run = issued(fn() => runIssuer([], "shell", "", ledger))
+    assert(run.out == "")
+    assert(run.ledger.issued.length == 0)
+    assert(log.entries()->map(.message) == ["Supply exactly one product"])
+}
+
+/// License issuer preconditions › two arguments fail even in a configured portal
+fn testTwoArgumentsFailEvenInAConfiguredPortal(ledger: map) {
+    var message = ""
+    try {
+        let _ = issueProduct(["Site", "Pro"], "portal", "db")
+    } catch Validation as err {
+        message = err.message
+    }
+    test.contains(message, "one product")
+    assert(ledger.issued.length == 0)
+}
+
+/// License issuer preconditions › a missing issuer context reports its own guard before the
+/// database guard
+fn testAMissingIssuerContextReportsItsOwnGuardBeforeTheDatabaseGuard(ledger: map) {
+    let run = issued(fn() => runIssuer(["Site Pro"], "shell", "", ledger))
+    assert(run.out == "")
+    assert(log.entries()->map(.message) == ["Run through the portal"])
+    assert(run.ledger.issued.length == 0)
+}
+
+/// License issuer preconditions › a blank connection reports once and a corrected retry issues once
+fn testABlankConnectionReportsOnceAndACorrectedRetryIssuesOnce(ledger: map) {
+    let run = issued(fn() {
+        let first = runIssuer(["Pro"], "portal", "  ", ledger)
+        return runIssuer(["Pro"], "portal", "db", first)
+    })
+    assert(run.out == "License for Pro")
+    assert(log.entries()->map(.message) == ["Configure the database"])
+    assert(run.ledger.issued == ["Pro"])
+}

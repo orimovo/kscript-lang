@@ -1,0 +1,145 @@
+// The calendar helpers of the dates themselves are kscript/calendar, which
+// takes dates and date-times of its own, read from the text of native ones.
+// Words for people are kscript/i18n, and addresses kscript/url.
+import "kscript/calendar" as calendar
+import "kscript/clock" as clock
+import "kscript/i18n" as i18n
+import "kscript/random" as random
+import "kscript/url" { read, join, with, without }
+
+fn day(value: date): calendar.Date => calendar.parseDate(
+    value->toString()
+) ?? throw Format "no date"
+
+fn moment(value: datetime): calendar.DateTime => calendar.parseDateTime(
+    value->toString()
+) ?? throw Format "no time"
+
+fn shown(
+    value: calendar.DateTime?,
+    pattern: string = "yyyy-MM-dd"
+): string? => calendar.formatDateTimeAs(value, pattern)
+
+fn on(text: string): calendar.Date => calendar.parseDate(text) ?? throw Format "no date"
+
+fn quarterOf(value: calendar.Date): int => (value.month - 1)->divFloor(3) + 1
+
+fn dayOfYear(value: calendar.Date): int => (
+    calendar.daysBetween(on("{value.year}-01-01"), value) ?? 0
+) + 1
+
+fn isWeekend(value: calendar.Date): bool => calendar.dayOfWeek(value) in [6, 7]
+
+fn factsAtNoon(): list<any> {
+    let morning = "2026-11-19T09:00:00Z"->toDateTime()
+    let tomorrow = "2026-11-20T09:00:00Z"->toDateTime()
+    return [
+        morning->isPast(),
+        morning->isToday(),
+        tomorrow->isFuture(),
+        tomorrow->isToday(),
+        i18n.timeAgo(datetime.now() - morning, "en")
+    ]
+}
+
+// The moment a version 7 UUID was made, from its first 48 bits.
+fn timestampOf(id: uuid): datetime? {
+    if id.version != 7 => return null
+    let bits: hex = "0x" + id->toString()->replace("-", "")->slice(0, 12)
+    let start = "1970-01-01T00:00:00Z"->toDateTime()
+    return start + 1s * bits->toNumber()->divFloor(1000)
+}
+
+/// Calendar helpers › start_of and end_of bound a day, week, month, quarter and year
+fn testStartAndEndBoundAPeriod() {
+    let at = moment("2026-11-19T14:30:00Z"->toDateTime())
+    assert(shown(calendar.startOf(at, day), "yyyy-MM-dd HH:mm") == "2026-11-19 00:00")
+    assert(shown(calendar.startOf(at, week, weekStart: 1)) == "2026-11-16")
+    assert(shown(calendar.startOf(at, week, weekStart: 7)) == "2026-11-15")
+    assert(shown(calendar.startOf(at, month)) == "2026-11-01")
+    assert(shown(calendar.startOf(at, quarter)) == "2026-10-01")
+    assert(shown(calendar.startOf(at, year)) == "2026-01-01")
+    assert(shown(calendar.endOf(at, month), "yyyy-MM-dd HH:mm:ss") == "2026-11-30 23:59:59")
+    assert(shown(calendar.endOf(at, quarter)) == "2026-12-31")
+}
+
+/// Calendar helpers › calendar facts are fields
+fn testCalendarFactsAreFields() {
+    let at = on("2026-11-19")
+    assert(quarterOf(at) == 4)
+    assert(dayOfYear(at) == 323)
+    assert(calendar.isoWeek(at)?.week == 47)
+    assert(calendar.daysInMonth(2028, 2) == 29)
+    assert(isWeekend(on("2026-11-21")) == true)
+    assert(isWeekend(at) == false)
+}
+
+/// Calendar helpers › past, future and today follow the test clock
+fn testPastFutureAndTodayFollowTheTestClock() {
+    let noon = moment("2026-11-19T12:00:00Z"->toDateTime())
+    clock.freeze(at: (calendar.toUnix(noon) ?? 0) * 1000)
+    assert(factsAtNoon() == [true, true, true, false, "3 hours ago"])
+}
+
+/// Calendar helpers › whole years and months count like birthdays
+fn testWholeYearsAndMonthsCountLikeBirthdays() {
+    let born = on("1990-12-01")
+    assert(calendar.yearsBetween(born, on("2026-11-19")) == 35)
+    assert(calendar.yearsBetween(born, on("2026-12-01")) == 36)
+    assert(calendar.monthsBetween(on("2026-01-31"), on("2026-02-28")) == 0)
+    assert(calendar.monthsBetween(on("2026-01-31"), on("2026-03-31")) == 2)
+    assert(calendar.monthsBetween(on("2026-03-01"), on("2026-01-01")) == -2)
+    assert(calendar.formatDate(calendar.addMonths(on("2028-02-29"), 12)) == "2029-02-28")
+    let morning = "2026-11-19T09:00:00Z"->toDateTime()
+    let evening = "2026-11-19T23:00:00Z"->toDateTime()
+    assert((morning.date == evening.date) == true)
+    assert(
+        (
+            on("2026-11-19").month == on("2026-11-30").month and on("2026-11-19").year == on(
+                "2026-11-30"
+            ).year
+        ) == true
+    )
+    assert((on("2026-11-19").year == on("2027-11-19").year) == false)
+}
+
+/// Calendar helpers › durations have days and minus
+fn testDurationsHaveDaysAndMinus() {
+    let stay: duration = 1d12h
+    assert(stay.days == 1.5)
+    assert(stay->subtract(12h) == 1d)
+    assert(i18n.longDuration(1h30m, "en") == "1 hour 30 minutes")
+}
+
+/// Calendar helpers › version 7 UUIDs carry their time
+fn testVersion7UuidsCarryTheirTime() {
+    let noon = moment("2026-11-19T12:00:00Z"->toDateTime())
+    clock.freeze(at: (calendar.toUnix(noon) ?? 0) * 1000)
+    let id = random.uuid7()
+    clock.freeze(at: null)
+    assert(id.version == 7)
+    assert(timestampOf(id)?->toString()?->slice(0, 10) == "2026-11-19")
+    assert(timestampOf(random.uuid()) == null)
+}
+
+/// Calendar helpers › urls change their path, fragment and query
+fn testUrlsChangeTheirPathFragmentAndQuery() {
+    let page = read("https://example.com/docs?page=2&q=tea#intro") ?? throw Format "no address"
+    assert(
+        page->join(
+            "/blog?{page.query}#{page.fragment}"
+        )?.href == "https://example.com/blog?page=2&q=tea#intro"
+    )
+    assert(page->with(fragment: "top").href == "https://example.com/docs?page=2&q=tea#top")
+    assert(page->without(fragment: true).href == "https://example.com/docs?page=2&q=tea")
+    assert(page->without(query: ["page"]).href == "https://example.com/docs?q=tea#intro")
+    assert(page->without(query: ["page", "q"]).href == "https://example.com/docs#intro")
+    assert(page->with(query: { page: 3, q: null }).href == "https://example.com/docs?page=3#intro")
+}
+
+/// Calendar helpers › sizes, lists and ordinals read well
+fn testSizesListsAndOrdinalsReadWell() {
+    assert(i18n.fileSize(1400000, "en") == "1.4 MB")
+    assert(i18n.list(["tea", "coffee", "milk"], "en") == "tea, coffee and milk")
+    assert(i18n.ordinal(23, "en") == "23rd")
+}

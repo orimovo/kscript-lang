@@ -1,0 +1,5 @@
+// expect check: error KS_NULLABLE at 5:6: Value may be null. Check it against null or give a default with ??
+// expect run: KS_NULLABLE at 5:6: Value may be null. Check it against null or give a default with ??
+
+let user = null
+echo user->upper()

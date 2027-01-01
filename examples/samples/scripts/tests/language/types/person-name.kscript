@@ -1,0 +1,6 @@
+// A person's name: its longest length is limits.longestName of the shared
+// limits script, written here as its value.
+export type PersonName with [string] {
+    min: 1,
+    max: 40
+}

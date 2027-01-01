@@ -1,0 +1,11 @@
+fn tidyBig(text: string): string => text->trim()->lower()
+
+fn overTen(text: string): bool => text->slice(1)->toInt() > 10
+
+// A multiplier entry that must be over 10. A type with a check cannot be made
+// from a type with tidy, so it says both rules again.
+export type BigMultiplier with [string] {
+    tidy: tidyBig
+    pattern: /x(?<number>\d+)/
+    check: overTen else "must be over 10"
+}

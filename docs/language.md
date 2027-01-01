@@ -161,8 +161,8 @@ This prints `no: ten`, `no: 12` and `21`.
 | --- | --- |
 | Nobody catches it | The program stops with the same code and place as before, such as `KS_REFINEMENT` |
 | The function has a `try` of its own around the `return` | It does not catch its own result. The caller does |
-| A declared function that is passed on, such as `first(answers, readAge)` | Its result check stays fatal. Write `fn(answer: string): Age => readAge(answer)` and let `readAge` return the base type |
-| A `fn` without a written result type, a direct call of `let f = fn…`, a callback of a list method | Fatal, as before |
+| A direct call, a method call, a declared function that is passed on, a `let f = fn…` that is called, a callback of a list method | The same: whoever called, or called the list method, catches it (decided 1 January 2027) |
+| A `fn` without a written result type and without one from the place it is written in | There is nothing to check |
 | A record written in the `return` with a mistake that can be seen | An error while compiling |
 | A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one, and a wrong one stays fatal |
 
@@ -408,7 +408,7 @@ This prints `Unit: KS_REFINEMENT health, sitePort`.
 | Composition | `with [A]` keeps `A`'s rules |
 | Not allowed | `interface` or generic structs, more than 32 rules on a struct |
 
-`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Completion after `rule ` offers the fields and `match`.
+`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text without its comments and line breaks, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Completion after `rule ` offers the fields and `match`.
 
 ### Required fields by case
 
@@ -1826,7 +1826,7 @@ Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the p
 
 ### Catchable typed boundary
 
-A typed `let` or `var` whose value ends in a `catch` that admits `Type` (`catch Type` or a bare `catch`) checks the input inside that handler. A failed conversion, missing field or refinement breach becomes a `Type` failure instead of a fatal code. The binding's handler may end the function with `=> return value`.
+A typed `let` or `var` whose value ends in a `catch` that admits `Type` (`catch Type` or a bare `catch`) checks the input inside that handler. A failed conversion, missing field or refinement breach becomes a `Type` failure instead of a fatal code. A declared result is checked the same way: a value that breaks it is a `Type` failure that the caller can catch (recorded 1 January 2027). Uncaught, it ends the program with its code. The binding's handler may end the function with `=> return value`.
 
 ```kscript
 type Pages with [int] { min: 1, max: 5000 }
@@ -1907,7 +1907,13 @@ echo describe(9)
 
 A declared function can read a top-level `const` whose value is a constant: a boolean, number or text, a fenced block with no interpolation, a duration, money or handle literal, or an enum member, as `limit` shows. Other top-level bindings stay private to the script body, and a function that reads one is `KS_NAME`, which says why and points at it.
 
-Decision, 1 January 2027: a constant is a value that is written out, so reading one runs nothing. Lists, maps, structs, sets and names of other constants are also constants by that decision, and are not yet visible inside a function.
+Lists, maps, structs and sets are constants too, when every part is one: a value above, a list, map or struct of constants, an imported `export const`, or a constant written above it in the same file. A call, an operator, interpolation and a struct whose type runs a `check:` or `tidy:` are not. Such a constant has the same type inside a function as at the top, cannot be changed (`KS_IMMUTABLE`), and `var ys = xs` gives a copy that can.
+
+For now a number or text constant can also be read above its own line at the top, and a list, map or struct constant read there is `KS_NAME` "declared below". Any order will work once constants are held in a table.
+
+⚠️ A function builds a list, map or struct constant again on each read. In a busy loop, read it once into a `let` or pass it as a parameter ([suggestion 11](../SUGGESTIONS.md#11-build-a-list-map-or-struct-constant-once)).
+
+Decision, 1 January 2027: a constant is a value that is written out, so reading one runs nothing.
 
 ## Guards on functions
 
@@ -2643,7 +2649,7 @@ fn status(request: http.Request): http.StatusCode {
 
 An imported file can also have a `const` that it does not export, under the same literal rules (decided 29 December 2026). Its own functions and defaults read it, another file gets `KS_PRIVATE`, and the editor does not offer it there. `let`, `var` and statements stay `KS_MODULE_BODY`. Test: `an_imported_file_keeps_a_constant_of_its_own`.
 
-In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, a fenced block with no interpolation, a duration, money or handle literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with one of these values. It cannot capture any other binding from the top-level script body.
+In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, a fenced block with no interpolation, a duration, money or handle literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Lists, maps and structs of constants are accepted. Calls, operators, interpolation and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with one of these values. It cannot capture any other binding from the top-level script body.
 
 A declared field must be present even when its value may be null, unless it is declared optional: `interface Reply { status: int, location?: string }`. A literal or input may omit an optional field, or give `null`. The checked value stays without the field, and `r.location` has type `string?` and reads `null` when absent (`r.location ?? "/"`). A given optional field keeps its declared type, which a failed check reports as `expected`. The interface description lists optional fields under `optional`. Only interface fields can be optional. A checked value holds [only its declared fields](#declared-fields-only). Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. A named [union](#unions-of-structs) joins structs. An inline union of user-defined types remains unsupported.
 

@@ -1,0 +1,6 @@
+// A type has no computed value: shout works it out from the checked text.
+export type Shouted with [string] {
+    min: 1
+}
+
+export fn shout(self: Shouted): string => "{self->upper()}!"

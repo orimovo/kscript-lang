@@ -1,0 +1,6 @@
+// expect check: warning KS_UNUSED at 5:24: Nothing imported as io is used
+// expect fix: Remove the import
+// expect run: ok
+
+import "kscript/io" as io
+echo 1

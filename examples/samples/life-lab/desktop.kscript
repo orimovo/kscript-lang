@@ -1,0 +1,113 @@
+// Life Lab as a desktop app, in the .kscript format: kscript desktop.kscript
+// opens it in a window. The rules come from lib/life.kscript, the same script
+// the terminal and browser versions use.
+import "kscript/desktop" as ui
+import "./lib/life.kscript" { aliveCell, patterns, blank, population, randomGrid, newWorld, selectPattern, advance, flip, summary }
+import "./components/stat.kscript" { stat }
+
+const cols = 40
+const rows = 24
+
+struct App {
+  world: map
+  playing: bool = false
+  speed: duration = 150ms
+  pattern: string = 'glider_gun'
+  soup: int = 30
+  wrap: bool = true
+}
+
+fn label(name: string): string {
+  let words = name->replace('_', ' ')
+  return words->slice(0, 1)->upper() + words->slice(1)
+}
+
+/// The board after so many generations, and stopped.
+fn step(app: App, generations: int): App => app->set("world", advance(app.world, generations))->set("playing", false)
+
+fn tick(app: App): App {
+  let world = advance(app.world, 1)
+  return app->set("world", world)->set("playing", population(world.grid) > 0)
+}
+
+fn choosePattern(app: App, name: string): App => app
+  ->set("pattern", name)
+  ->set("world", selectPattern(name, cols, rows, app.wrap))
+  ->set("playing", false)
+
+fn soup(app: App): App => app
+  ->set("world", newWorld(randomGrid(cols, rows, app.soup), app.wrap, 'random soup'))
+  ->set("playing", false)
+
+fn setWrap(app: App, wrap: bool): App => app
+  ->set("wrap", wrap)
+  ->set("world", app.world->merge({ wrap: wrap }))
+
+fn clearBoard(app: App): App => app
+  ->set("world", newWorld(blank(cols, rows), app.wrap))
+  ->set("playing", false)
+
+fn cells(app: App): list<ui.Element> {
+  var all: list<ui.Element> = []
+  let grid: list<string> = app.world.grid
+  for y in 0..grid.length {
+    for x in 0..grid[y].length {
+      all->push(ui.box(ui.text(''), fn() => app->set("world", flip(app.world, "{x},{y}")), style: {
+        width: 16, height: 16, radius: 2,
+        background: grid[y][x] == aliveCell ? '#4ade80' : '#0b1220'
+      }))
+    }
+  }
+  return all
+}
+
+fn view(app: App): ui.Element {
+  let s = summary(app.world)
+  let choices = patterns()->keys()->map(fn(k: string) => ui.choice(label(k), k))
+  let muted = {color: '#94a3b8'}
+  return ui.column([
+    ui.timer(app.speed, fn() => tick(app), running: app.playing),
+    ui.column([
+      ui.text("Life Lab", size: 26, bold: true, style: {color: '#e2e8f0'}),
+      ui.text("Conway's Game of Life, written in KScript. Click cells to draw, then press Play.", style: muted)
+    ], gap: 4),
+    ui.row([
+      ui.button(app.playing ? 'Pause' : 'Play', fn() => app->set("playing", not app.playing), primary: true, style: {width: 80}),
+      ui.button("Step", fn() => step(app, 1)),
+      ui.button("+10", fn() => app->set("world", advance(app.world, 10))),
+      ui.button("+50", fn() => app->set("world", advance(app.world, 50))),
+      ui.spacer(8),
+      ui.text("Speed", style: muted),
+      ui.select("Speed", [ui.choice("Slow", 400ms), ui.choice("Normal", 150ms), ui.choice("Fast", 40ms)], app.speed, fn(speed: duration) => app->set("speed", speed)),
+      ui.text("Pattern", style: muted),
+      ui.select("Pattern", choices, app.pattern, fn(name: string) => choosePattern(app, name))
+    ], gap: 8, wrap: true),
+    ui.row([
+      ui.button("Random soup", fn() => soup(app)),
+      ui.tip(ui.slider("Soup", app.soup, fn(value: float) => app->set("soup", value->floor()), min: 5, max: 80, step: 5, style: {width: 140}), 'How full the soup is'),
+      ui.text("{app.soup}%", style: {color: '#94a3b8', width: 40}),
+      ui.checkbox("Wrap edges", app.wrap, fn(wrap: bool) => setWrap(app, wrap)),
+      ui.button("Clear", fn() => clearBoard(app))
+    ], gap: 8, wrap: true),
+    ui.text(app.world.pattern in patterns() ? patterns()[app.world.pattern].about : 'Your own pattern.', style: {color: '#cbd5e1'}),
+    ui.box(ui.grid(cols, cells(app), gap: 1), style: {background: '#1e293b', paddingX: 6, paddingY: 6, radius: 6}),
+    ui.row([
+      stat('Generation', s.generation),
+      stat('Alive', "{s.population} ({s.density}%)"),
+      stat('Born', s.births),
+      stat('Died', s.deaths),
+      stat('Status', s.status)
+    ], gap: 24, wrap: true),
+    ui.text("Also runs in a terminal (kscript life.kscript) and a browser (kscript serve). Same rules, one script: lib/life.kscript.", size: 12, style: {color: '#64748b'})
+  ])
+}
+
+ui.window(
+  'Life Lab',
+  App(world: selectPattern('glider_gun', cols, rows)),
+  view,
+  width: 760,
+  height: 720,
+  frame: {scheme: 'dark'},
+  styles: { window: { background: '#0f172a' } }
+)

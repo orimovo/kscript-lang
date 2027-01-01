@@ -1,0 +1,2449 @@
+{
+ "differences": [
+  {
+   "id": "A-1",
+   "kind": "gap",
+   "what": "SILENT: a `catch` whose fallback is null recovers with null; C# lets the failure through",
+   "decision": "on purpose, ruled by the design owner: a handler that returns has handled it",
+   "files": [
+    "samples/scripts/tests/language/catch-propagation.test.kscript::a caller can recover locally and continue",
+    "samples/scripts/tests/language/catch-propagation.test.kscript::a null fallback logs once and the original error reaches the caller",
+    "samples/scripts/tests/language/guards-and-inline-catch.test.kscript::Guards and inline catches › a null fallback propagates the original error"
+   ],
+   "example": "fn read(fallback: any) {\n    throw Network \"down\"\n} catch Network {\n    return fallback\n}\necho read(null)\n",
+   "fails": {
+    "samples/scripts/tests/language/catch-propagation.test.kscript::a caller can recover locally and continue": {
+     "code": "KS_ASSERT",
+     "value": "\"starting\""
+    },
+    "samples/scripts/tests/language/catch-propagation.test.kscript::a null fallback logs once and the original error reaches the caller": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    },
+    "samples/scripts/tests/language/guards-and-inline-catch.test.kscript::Guards and inline catches › a null fallback propagates the original error": {
+     "code": "KS_THROW",
+     "value": "null"
+    }
+   }
+  },
+  {
+   "id": "A-2",
+   "kind": "gap",
+   "what": "SILENT: `in`, contains, indexOf and countOf never match text with a number. C# does: \"07\" in [5, 7, 9] and ['1'] contains 1",
+   "decision": "on purpose, ruled by the design owner: native-types.md:58, and check is to refuse it where both types are known",
+   "files": [
+    "samples/scripts/tests/language/collections.test.kscript::Collections and equality › membership, counting and removal agree on numeric text",
+    "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › membership checks items in a list, keys in a map and substrings in text"
+   ],
+   "example": "let xs: list<any> = [5, 7, 9]\necho \"07\" in xs\nlet ys: list<any> = [\"1\"]\necho ys->contains(1)\n",
+   "fails": {
+    "samples/scripts/tests/language/collections.test.kscript::Collections and equality › membership, counting and removal agree on numeric text": {
+     "code": "KS_ASSERT",
+     "value": "2"
+    },
+    "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › membership checks items in a list, keys in a map and substrings in text": {
+     "code": "KS_ASSERT",
+     "value": "false"
+    }
+   }
+  },
+  {
+   "id": "A-3",
+   "kind": "gap",
+   "what": "SILENT: a reversed range such as `3..0` or `3..=1` is empty; C# counts down",
+   "decision": "on purpose, ruled by the design owner: language.md:1440, a check warning to come",
+   "files": [
+    "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › a range stops before its end and ..= takes the end in",
+    "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › descending ranges stop before the end even when a step lands on it"
+   ],
+   "example": "echo 3..=1\necho 1..=0\n",
+   "fails": {
+    "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › a range stops before its end and ..= takes the end in": {
+     "code": "KS_ASSERT",
+     "value": "[]"
+    },
+    "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › descending ranges stop before the end even when a step lands on it": {
+     "code": "KS_ASSERT",
+     "value": "[]"
+    }
+   }
+  },
+  {
+   "id": "A-4",
+   "kind": "on purpose",
+   "what": "`return` inside a block arm leaves the function; C# gave it as the value of the arm. Silent: it compiles and a test that returns early passes",
+   "decision": "language.md:1231",
+   "files": [
+    "samples/scripts/tests/language/throw-values.test.kscript"
+   ],
+   "example": "fn f(): string {\n let x = match 3 {\n  1 => \"one\"\n  any => {\n   if 3 > 2 { return \"big\" }\n   \"small\"\n  }\n }\n return \"x={x}\"\n}\nfn main() { echo f() }\n"
+  },
+  {
+   "id": "A-6",
+   "kind": "gap",
+   "what": "SILENT: `for x in graph` gives the names of the struct's fields, `x in graph` and `graph->contains(x)` look at field names",
+   "decision": "missing in kscript/graph, which is to define part(): language.md:1472",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript::Changing a graph › a copy made with = changes on its own, as with a map",
+    "samples/scripts/tests/language/graphs.test.kscript::Operators › a for loop walks the nodes",
+    "samples/scripts/tests/language/graphs.test.kscript::Operators › in asks whether a node is in the graph"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n let g = graph.fromEdges([[\"a\", \"b\"]])\n for x in g { echo x }\n echo \"a\" in g\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/graphs.test.kscript::Changing a graph › a copy made with = changes on its own, as with a map": {
+     "code": "KS_ASSERT",
+     "value": "false"
+    },
+    "samples/scripts/tests/language/graphs.test.kscript::Operators › a for loop walks the nodes": {
+     "code": "KS_ASSERT",
+     "value": "[\"directed\", \"nodes\", \"index\"]"
+    },
+    "samples/scripts/tests/language/graphs.test.kscript::Operators › in asks whether a node is in the graph": {
+     "code": "KS_ASSERT",
+     "value": "false"
+    }
+   }
+  },
+  {
+   "id": "A-7",
+   "kind": "gap",
+   "what": "SILENT: a relative path is taken from the project or granted folder, not the script's folder; io.info of the project folder itself is KS_GRANT",
+   "decision": "on purpose, a security rule, ruled by the design owner",
+   "files": [
+    "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path fills in values",
+    "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path is read from the script folder",
+    "samples/scripts/tests/language/file-paths.test.kscript::File paths › quoted and relative text still work",
+    "samples/scripts/tests/language/file-paths.test.kscript::File paths › two dots go up a folder"
+   ],
+   "example": "import \"kscript/io\" as io\nfn testRead() {\n // tests/a.test.kscript with tests/data.txt beside it\n assert(io.exists(\"data.txt\"))\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path fills in values": {
+     "code": "KS_GRANT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path is read from the script folder": {
+     "code": "KS_GRANT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/file-paths.test.kscript::File paths › quoted and relative text still work": {
+     "code": "KS_ASSERT",
+     "value": "false"
+    },
+    "samples/scripts/tests/language/file-paths.test.kscript::File paths › two dots go up a folder": {
+     "code": "KS_GRANT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-9",
+   "kind": "gap",
+   "what": "Silent: a set<T> is sorted. C# keeps the order items first appear",
+   "decision": "on purpose, ruled by the design owner: native-types.md:27",
+   "files": [
+    "samples/scripts/tests/language/sets.test.kscript::Making a set › as set keeps each item once, in the order it first appears",
+    "samples/scripts/tests/language/sets.test.kscript::Operators › plus joins a set and a list, each item once",
+    "samples/scripts/tests/language/sets.test.kscript::Set methods › add and remove give new sets and leave the old one alone",
+    "samples/scripts/tests/language/sets.test.kscript::Set methods › callbacks keep a set, and sort gives a list",
+    "samples/scripts/tests/language/sets.test.kscript::Set methods › union, intersect and difference"
+   ],
+   "example": "fn main() {\n let s: set<string> = [\"red\", \"green\", \"red\", \"blue\"]\n echo s\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/sets.test.kscript::Making a set › as set keeps each item once, in the order it first appears": {
+     "code": "KS_ASSERT",
+     "value": "[\"blue\", \"green\", \"red\"]"
+    },
+    "samples/scripts/tests/language/sets.test.kscript::Operators › plus joins a set and a list, each item once": {
+     "code": "KS_ASSERT",
+     "value": "[\"juice\", \"milk\", \"tea\"]"
+    },
+    "samples/scripts/tests/language/sets.test.kscript::Set methods › add and remove give new sets and leave the old one alone": {
+     "code": "KS_ASSERT",
+     "value": "[\"apple\", \"fig\", \"pear\"]"
+    },
+    "samples/scripts/tests/language/sets.test.kscript::Set methods › callbacks keep a set, and sort gives a list": {
+     "code": "KS_ASSERT",
+     "value": "[5, 8, 12]"
+    },
+    "samples/scripts/tests/language/sets.test.kscript::Set methods › union, intersect and difference": {
+     "code": "KS_ASSERT",
+     "value": "[\"juice\", \"milk\", \"sugar\", \"tea\"]"
+    }
+   }
+  },
+  {
+   "id": "A-10",
+   "kind": "gap",
+   "what": "Silent: a set equals a list with the same items in sorted order. In C# a set is never a list",
+   "decision": "gap, ruled by the design owner: a set beside a list is to compare as a set",
+   "files": [
+    "samples/scripts/tests/language/sets.test.kscript::Operators › two sets are equal when they hold the same items in any order"
+   ],
+   "example": "fn main() {\n let s: set<string> = [\"a\", \"b\"]\n echo s == [\"a\", \"b\"]\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/sets.test.kscript::Operators › two sets are equal when they hold the same items in any order": {
+     "code": "KS_ASSERT",
+     "value": "true"
+    }
+   }
+  },
+  {
+   "id": "A-11",
+   "kind": "gap",
+   "what": "Silent: captures[0] of a match is the whole match. In C# captures hold the groups only",
+   "decision": "on purpose, ruled by the design owner",
+   "files": [
+    "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › capture slots keep their positions when an optional part is absent",
+    "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › line anchors and case folding find only status lines"
+   ],
+   "example": "fn main() {\n echo \"ready 7\"->find(/^ready (\\d+)$/)?.captures\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › capture slots keep their positions when an optional part is absent": {
+     "code": "KS_ASSERT",
+     "value": "[\"OPS-41-west\", \"OPS\", \"41\", \"west\"]"
+    },
+    "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › line anchors and case folding find only status lines": {
+     "code": "KS_TYPE",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-12",
+   "kind": "gap",
+   "what": "Silent: allocate of kscript/money gives the left-over unit to the first part, not to the largest fraction",
+   "decision": "gap in kscript/money, ruled by the design owner: largest remainder",
+   "files": [
+    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › allocation gives the remaining unit to the largest fractional share"
+   ],
+   "example": "import \"kscript/money\" as money\nfn main() {\n let b = JPY5\n echo b->allocate([1, 3, 0])\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › allocation gives the remaining unit to the largest fractional share": {
+     "code": "KS_ASSERT",
+     "value": "[2.0, 3.0, 0.0]"
+    }
+   }
+  },
+  {
+   "id": "A-13",
+   "kind": "gap",
+   "what": "SILENT: text grows past 100 million characters with no Limit error; one value is capped at 2 GB",
+   "decision": "with the security reviewer; a value is capped at 2 GB",
+   "files": [
+    "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › multiplication rejects oversized output and a small product still works",
+    "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › repeat rejects oversized output and a small repeat still works",
+    "samples/scripts/tests/language/size-limits.test.kscript::Values that would fill the memory › joining text past 100 million characters stops with a Limit error"
+   ],
+   "example": "fn main() {\n echo \"xy\"->repeat(50000001).length\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › multiplication rejects oversized output and a small product still works": {
+     "code": "KS_THROW",
+     "value": "null"
+    },
+    "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › repeat rejects oversized output and a small repeat still works": {
+     "code": "KS_THROW",
+     "value": "null"
+    },
+    "samples/scripts/tests/language/size-limits.test.kscript::Values that would fill the memory › joining text past 100 million characters stops with a Limit error": {
+     "code": "KS_THROW",
+     "value": "null"
+    }
+   }
+  },
+  {
+   "id": "A-14",
+   "kind": "gap",
+   "what": "`->type()` of a struct is `map`, of a list or set `list`, and a union has none; C# gives the type name",
+   "decision": "on purpose, ruled by the design owner: language.md:1251",
+   "files": [
+    "samples/scripts/tests/language/dispatch-workflow.test.kscript::Dispatching work orders › typed JSON is normalized before priority sorting and queue lookup",
+    "samples/scripts/tests/language/manifest-error-recovery.test.kscript::Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are converted",
+    "samples/scripts/tests/language/sets.test.kscript::Making a set › a variable declared as set turns a list into one",
+    "samples/scripts/tests/language/sets.test.kscript::Making a set › as set keeps each item once, in the order it first appears",
+    "samples/scripts/tests/language/sets.test.kscript::Making a set › set(of: int) converts each item before dropping repeats",
+    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › a match on ->type() takes the arm that names that type",
+    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › it compares equal with the type written bare or quoted",
+    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › it names the type the factory picked, not the string it is made from",
+    "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › ->type() names the type the factory made, and a list of them the type they share"
+   ],
+   "example": "struct T { id: int }\necho T(id: 1)->type()\n",
+   "fails": {
+    "samples/scripts/tests/language/dispatch-workflow.test.kscript::Dispatching work orders › typed JSON is normalized before priority sorting and queue lookup": {
+     "code": "KS_ASSERT",
+     "value": "\"map\""
+    },
+    "samples/scripts/tests/language/manifest-error-recovery.test.kscript::Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are converted": {
+     "code": "KS_INDEX",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/sets.test.kscript::Making a set › a variable declared as set turns a list into one": {
+     "code": "KS_ASSERT",
+     "value": "\"list\""
+    },
+    "samples/scripts/tests/language/sets.test.kscript::Making a set › as set keeps each item once, in the order it first appears": {
+     "code": "KS_ASSERT",
+     "value": "[\"blue\", \"green\", \"red\"]"
+    },
+    "samples/scripts/tests/language/sets.test.kscript::Making a set › set(of: int) converts each item before dropping repeats": {
+     "code": "KS_ASSERT",
+     "value": "\"list\""
+    },
+    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › a match on ->type() takes the arm that names that type": {
+     "code": "KS_ASSERT",
+     "value": "[\"other\", \"other\", \"other\"]"
+    },
+    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › it compares equal with the type written bare or quoted": {
+     "code": "KS_ASSERT",
+     "value": "\"map\""
+    },
+    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › it names the type the factory picked, not the string it is made from": {
+     "code": "KS_ASSERT",
+     "value": "\"map\""
+    },
+    "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › ->type() names the type the factory made, and a list of them the type they share": {
+     "code": "KS_ASSERT",
+     "value": "\"map\""
+    }
+   }
+  },
+  {
+   "id": "A-15",
+   "kind": "gap",
+   "what": "JSON text `\"3\"` is not read into an int field",
+   "decision": "on purpose by docs/language.md, Catchable typed boundary",
+   "files": [
+    "samples/scripts/tests/language/manifest-error-recovery.test.kscript::Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are converted",
+    "samples/scripts/tests/language/string-blocks.test.kscript::String interpolation and blocks › a typed block checks and converts a packing slip as it is read"
+   ],
+   "example": "struct L { units: int }\nfn main() {\n let l: L = '{\"units\":\"3\"}'->parseJson()\n echo l\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/manifest-error-recovery.test.kscript::Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are converted": {
+     "code": "KS_INDEX",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/string-blocks.test.kscript::String interpolation and blocks › a typed block checks and converts a packing slip as it is read": {
+     "code": "KS_TYPE",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-16",
+   "kind": "gap",
+   "what": "A wrong argument, type, key, method or currency is fatal, so no `catch` or test can take it; C# throws an error that can be caught",
+   "decision": "on purpose for arguments, types, keys and methods; KS_CURRENCY between run-time amounts is a gap",
+   "files": [
+    "samples/scripts/tests/language/computed-keys.test.kscript::Computed map keys › a null key stops the script",
+    "samples/scripts/tests/language/dynamic-dispatch.test.kscript::string methods on any do not convert numbers implicitly",
+    "samples/scripts/tests/language/fast-calls.test.kscript::Calls straight into a function body › a value the parameter refuses is refused on a later call too",
+    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › combining prices requires a common currency",
+    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › invalid shares and a total with no currency have distinct outcomes",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a list total uses the first amount as the receiving balance",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing it",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › registered rates apply to existing values and can be updated",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › same-currency additions work and missing rates are reported",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › the incoming amount is converted into the balance's currency",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair",
+    "samples/scripts/tests/language/money-settings.test.kscript::Money settings across a script › a function and a list can use the same project quote",
+    "samples/scripts/tests/language/record-methods.test.kscript::a bare field write keeps the declared field type",
+    "samples/scripts/tests/language/sets.test.kscript::Operators › plus with one item says to use add",
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › count_by, common, take_while, skip_while, window and replace_at"
+   ],
+   "example": "fn f(w: string) => w\nlet a: any = 1\ntry { echo f(a) } catch Type { echo \"caught\" }\n",
+   "fails": {
+    "samples/scripts/tests/language/computed-keys.test.kscript::Computed map keys › a null key stops the script": {
+     "code": "KS_ARGUMENT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/dynamic-dispatch.test.kscript::string methods on any do not convert numbers implicitly": {
+     "code": "KS_METHOD",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/fast-calls.test.kscript::Calls straight into a function body › a value the parameter refuses is refused on a later call too": {
+     "code": "KS_TYPE",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › combining prices requires a common currency": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › invalid shares and a total with no currency have distinct outcomes": {
+     "code": "KS_ARGUMENT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a list total uses the first amount as the receiving balance": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing it": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › registered rates apply to existing values and can be updated": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › same-currency additions work and missing rates are reported": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › the incoming amount is converted into the balance's currency": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair": {
+     "code": "KS_THROW",
+     "value": "null"
+    },
+    "samples/scripts/tests/language/money-settings.test.kscript::Money settings across a script › a function and a list can use the same project quote": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/record-methods.test.kscript::a bare field write keeps the declared field type": {
+     "code": "KS_TYPE",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/sets.test.kscript::Operators › plus with one item says to use add": {
+     "code": "KS_OPERATOR",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › count_by, common, take_while, skip_while, window and replace_at": {
+     "code": "KS_ARGUMENT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-17",
+   "kind": "gap",
+   "what": "Errors of a library have their own type and message: GraphError and MaskError where C# has Argument, Type or Format, and other words",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript::Drawings › link is only for graphs",
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › a pair that is not a list is an error",
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › text that mixes -- and -> is not a graph",
+    "samples/scripts/tests/language/graphs.test.kscript::Routes › a node that is not in the graph is an error with the nodes it has",
+    "samples/scripts/tests/language/grid-shapes.test.kscript::Mistakes finding shapes › a line needs a size, and a circle a radius",
+    "samples/scripts/tests/language/grid-shapes.test.kscript::Mistakes finding shapes › only a type that extends Mask is a mask",
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › a Mask parameter refuses a type that does not extend Mask",
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › a list of masks names at least one",
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › a mask with layers needs input with layers",
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › only a type that extends Mask is a mask",
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › repeated with a regex layout reads one row"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n try { echo graph.fromEdges([1, 2]) } catch e { echo \"{e.type}: {e.message}\" }\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/graphs.test.kscript::Drawings › link is only for graphs": {
+     "code": "KS_ASSERT",
+     "value": "\"MaskError\""
+    },
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › a pair that is not a list is an error": {
+     "code": "KS_ASSERT",
+     "value": "\"GraphError\""
+    },
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › text that mixes -- and -> is not a graph": {
+     "code": "KS_ASSERT",
+     "value": "\"GraphError\""
+    },
+    "samples/scripts/tests/language/graphs.test.kscript::Routes › a node that is not in the graph is an error with the nodes it has": {
+     "code": "KS_ASSERT",
+     "value": "\"GraphError\""
+    },
+    "samples/scripts/tests/language/grid-shapes.test.kscript::Mistakes finding shapes › a line needs a size, and a circle a radius": {
+     "code": "KS_ARGUMENT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/grid-shapes.test.kscript::Mistakes finding shapes › only a type that extends Mask is a mask": {
+     "code": "KS_ASSERT",
+     "value": "\"MaskError\""
+    },
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › a Mask parameter refuses a type that does not extend Mask": {
+     "code": "KS_FIELD",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › a list of masks names at least one": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › a mask with layers needs input with layers": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › only a type that extends Mask is a mask": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › repeated with a regex layout reads one row": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-18",
+   "kind": "gap",
+   "what": "Data checked as a struct is not filled with defaults, so a missing defaulted field is one more error",
+   "decision": "on purpose, ruled by the design owner: language.md:2264",
+   "files": [
+    "samples/scripts/tests/language/joined-types.test.kscript::Team account composition › an overbooked account reports the inherited cross-field error"
+   ],
+   "example": "struct A { name: string, plan: string = \"team\" }\nfn check(d: map): list {\n let a: A = d catch Type => return err.errors\n return []\n}\nfn main() {\n echo check({name: \"x\"})\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/joined-types.test.kscript::Team account composition › an overbooked account reports the inherited cross-field error": {
+     "code": "KS_ASSERT",
+     "value": "2"
+    }
+   }
+  },
+  {
+   "id": "A-19",
+   "kind": "gap",
+   "what": "There is no csv value type: a block and typed text are text, so ->type() is not csv",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/convert.test.kscript::->convert(to:) writes a value › csv writes a csv value, with only the headers asked for",
+    "samples/scripts/tests/language/csv-values.test.kscript::A ```csv block is a csv value › it has the csv type, and prints as its text",
+    "samples/scripts/tests/language/csv-values.test.kscript::A ```csv block is a csv value › quoted text given the csv type is one too"
+   ],
+   "example": "let t = \"a,b\"\necho t->type()\n",
+   "fails": {
+    "samples/scripts/tests/language/convert.test.kscript::->convert(to:) writes a value › csv writes a csv value, with only the headers asked for": {
+     "code": "KS_ASSERT",
+     "value": "\"string\""
+    },
+    "samples/scripts/tests/language/csv-values.test.kscript::A ```csv block is a csv value › it has the csv type, and prints as its text": {
+     "code": "KS_ASSERT",
+     "value": "\"string\""
+    },
+    "samples/scripts/tests/language/csv-values.test.kscript::A ```csv block is a csv value › quoted text given the csv type is one too": {
+     "code": "KS_ASSERT",
+     "value": "\"string\""
+    }
+   }
+  },
+  {
+   "id": "A-20",
+   "kind": "gap",
+   "what": "Reading a column no row reaches is not an error: there is no csv column read",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/csv-values.test.kscript::Numbers split by spaces › a column skips the rows too short to reach it"
+   ],
+   "example": "let rows = [[1, 2]]\necho rows->filter(fn(r) => r.length > 5)\n",
+   "fails": {
+    "samples/scripts/tests/language/csv-values.test.kscript::Numbers split by spaces › a column skips the rows too short to reach it": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    }
+   }
+  },
+  {
+   "id": "A-21",
+   "kind": "gap",
+   "what": "A test has no temporary file or folder and writes nothing without --write: KS_GRANT",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/builtin-api.test.kscript::Scoped files, HTTP and settings › binary bytes and CSV round-trip with cleanup",
+    "samples/scripts/tests/language/csv-values.test.kscript::Saving a csv › save adds .csv and writes the text"
+   ],
+   "example": "import \"kscript/io\" as io\nfn testSave() {\n    io.writeText(\"a.txt\", \"a\")\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/builtin-api.test.kscript::Scoped files, HTTP and settings › binary bytes and CSV round-trip with cleanup": {
+     "code": "KS_GRANT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/csv-values.test.kscript::Saving a csv › save adds .csv and writes the text": {
+     "code": "KS_GRANT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-22",
+   "kind": "gap",
+   "what": "A test cannot fake HTTP without a \"service\" delegation for kscript/client in kscript.json: the whole file is KS_GRANT",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/builtin-api.test.kscript::Scoped files, HTTP and settings › an HTTP client retries a stub and supports response assertions"
+   ],
+   "example": "import \"kscript/client\" as client\nfn testFake() {\n    client.fake([client.reply(\"https://example.test/\")])\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/builtin-api.test.kscript::Scoped files, HTTP and settings › an HTTP client retries a stub and supports response assertions": {
+     "code": "KS_ASSERT",
+     "value": "0"
+    }
+   }
+  },
+  {
+   "id": "A-23",
+   "kind": "worked around",
+   "what": "A test gives a setting another value for a case, not a variable of the system: a settings field and `settings.override`",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/builtin-api.test.kscript::Scoped files, HTTP and settings › clock and environment changes are scoped to the callback"
+   ],
+   "example": "var mode: string? = null\necho mode\n"
+  },
+  {
+   "id": "A-24",
+   "kind": "gap",
+   "what": "i18n.longDuration writes \"1 hour, 30 minutes\"; C# format_duration writes \"1 hour 30 minutes\"",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/calendar-helpers.test.kscript::Calendar helpers › durations have days and minus"
+   ],
+   "example": "import \"kscript/i18n\" as i18n\necho i18n.longDuration(1h30m, \"en\")\n",
+   "fails": {
+    "samples/scripts/tests/language/calendar-helpers.test.kscript::Calendar helpers › durations have days and minus": {
+     "code": "KS_ASSERT",
+     "value": "\"1 hour, 30 minutes\""
+    }
+   }
+  },
+  {
+   "id": "A-25",
+   "kind": "gap",
+   "what": "Text given for an enum must match the member exactly; C# ignores case",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/enums-and-flags.test.kscript::Delivery choices › quoted input is converted to the spelling declared by the enum"
+   ],
+   "example": "enum S { overnight }\nfn f(s: S): S => s\nlet t = \"OVERNIGHT\"\necho f(t)\n",
+   "fails": {
+    "samples/scripts/tests/language/enums-and-flags.test.kscript::Delivery choices › quoted input is converted to the spelling declared by the enum": {
+     "code": "KS_ENUM",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-26",
+   "kind": "gap",
+   "what": "A missing exchange rate is kscript/money's NoRate; C# adding the money fails as Type",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/checkout-workflow.test.kscript::Shop checkout › a missing quote identifies the line and a fresh quote permits a retry"
+   ],
+   "example": "import \"kscript/money\" { rates, convert }\ntry { echo NZD3->convert(\"GBP\", rates(\"GBP\")) } catch e { echo e.type }\n",
+   "fails": {
+    "samples/scripts/tests/language/checkout-workflow.test.kscript::Shop checkout › a missing quote identifies the line and a fresh quote permits a retry": {
+     "code": "KS_ASSERT",
+     "value": "\"NoRate\""
+    }
+   }
+  },
+  {
+   "id": "A-27",
+   "kind": "gap",
+   "what": "A caught error has no status to read: KS_FIELD when typed, KS_KEY when not",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/error-fields.test.kscript::every caught error has the common fields",
+    "samples/scripts/tests/language/errors-and-imports.test.kscript::an imported error retains its fields and parent type",
+    "samples/scripts/tests/language/errors-and-imports.test.kscript::named fields build a custom error independent of argument order"
+   ],
+   "example": "try { throw NotFound \"x\" } catch NotFound as e { echo e.status }\n",
+   "fails": {
+    "samples/scripts/tests/language/error-fields.test.kscript::every caught error has the common fields": {
+     "code": "KS_KEY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/errors-and-imports.test.kscript::an imported error retains its fields and parent type": {
+     "code": "KS_KEY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/errors-and-imports.test.kscript::named fields build a custom error independent of argument order": {
+     "code": "KS_KEY",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-28",
+   "kind": "gap",
+   "what": "err->where().calls has no frame for the callback and gives maps; C# err.calls lists each call as text",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/error-fields.test.kscript::calls lists the calls an error came up through, innermost first"
+   ],
+   "example": "fn avg(x: list<int>): float => x->sum() / x.length\nfn all(x: list<list<int>>): list<float> => x->map(fn(c) => avg(c))\ntry { echo all([[1], []]) } catch Math as e { echo e->where()?.calls }\n",
+   "fails": {
+    "samples/scripts/tests/language/error-fields.test.kscript::calls lists the calls an error came up through, innermost first": {
+     "code": "KS_ASSERT",
+     "value": "2"
+    }
+   }
+  },
+  {
+   "id": "A-29",
+   "kind": "gap",
+   "what": "A built-in error type is no value: its fields cannot be listed",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/error-fields.test.kscript::a built-in error type lists the fields it comes with"
+   ],
+   "example": "echo NotFound.fields\n",
+   "fails": {
+    "samples/scripts/tests/language/error-fields.test.kscript::a built-in error type lists the fields it comes with": {
+     "code": "KS_ASSERT",
+     "value": "[\"type\", \"message\"]"
+    }
+   }
+  },
+  {
+   "id": "A-30",
+   "kind": "gap",
+   "what": "No kscript.json setting names another entry function; the C# app.main_function is not read",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/entry-function.test.kscript::The entry function › app.main_function in kscript.json names another function",
+    "samples/scripts/tests/language/entry/renamed/start.kscript"
+   ],
+   "example": "fn start() { echo \"start ran\" }\nfn main() { echo \"main ran\" }\n",
+   "fails": {
+    "samples/scripts/tests/language/entry-function.test.kscript::The entry function › app.main_function in kscript.json names another function": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    }
+   }
+  },
+  {
+   "id": "A-31",
+   "kind": "gap",
+   "what": "A range step of 0, or one from a variable, is refused while compiling; C# throws Argument",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › equal endpoints and steps facing away yield no values"
+   ],
+   "example": "fn main() {\n for i in 2..8 by 0 { echo i }\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › equal endpoints and steps facing away yield no values": {
+     "code": "KS_THROW",
+     "value": "null"
+    }
+   }
+  },
+  {
+   "id": "A-32",
+   "kind": "gap",
+   "what": "No trace level, and a test cannot set the level of the log: entries() keeps every level",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/logging-levels.test.kscript::A provider given its own level › gets entries below info when no logging.level is set",
+    "samples/scripts/tests/language/logging-levels.test.kscript::A provider given its own level › is asked about by is_enabled",
+    "samples/scripts/tests/language/logging-levels.test.kscript::A provider without a level › keeps to info and above"
+   ],
+   "example": "import \"kscript/log\" as log\nfn testLevel() {\n log.debug(\"hidden\")\n assert(log.entries() == [])\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/logging-levels.test.kscript::A provider given its own level › gets entries below info when no logging.level is set": {
+     "code": "KS_ASSERT",
+     "value": "[\"Cache miss\", \"Too detailed\"]"
+    },
+    "samples/scripts/tests/language/logging-levels.test.kscript::A provider given its own level › is asked about by is_enabled": {
+     "code": "KS_REFINEMENT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/logging-levels.test.kscript::A provider without a level › keeps to info and above": {
+     "code": "KS_ASSERT",
+     "value": "[\"Hidden\", \"Shown\"]"
+    }
+   }
+  },
+  {
+   "id": "A-33",
+   "kind": "gap",
+   "what": "combinations(2) of 1,500 items passes the step limit of a test before find looks at it; there is no lazy combinations",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/lazy-sequences.test.kscript::Lazy sequences › a search stops before generating a million pairs"
+   ],
+   "example": "import \"kscript/collections\" { combinations, find }\nfn testFind() {\n assert((1..1500)->combinations(2)->find(fn(p) => p[0] + p[1] == 3) == [1, 2])\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/lazy-sequences.test.kscript::Lazy sequences › a search stops before generating a million pairs": {
+     "code": "KS_STEP_LIMIT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-34",
+   "kind": "gap",
+   "what": "No typed graph: `as graph(of:, edge:, directed)` converts nothing and `->type()` does not name the types; an edge is not filled from its record type",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › as takes a typed graph, flags and named values in brackets",
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › edge: a record type fills each edge from a map",
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › graph(of:, edge:, directed) converts each node and edge",
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › not directed is the same as leaving directed out"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n echo graph.fromEdges([[\"1\", \"2\", \"5\"]], directed: true)\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › as takes a typed graph, flags and named values in brackets": {
+     "code": "KS_THROW",
+     "value": "Row 1 needs a number or named values for its edge"
+    },
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › edge: a record type fills each edge from a map": {
+     "code": "KS_FIELD",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › graph(of:, edge:, directed) converts each node and edge": {
+     "code": "KS_THROW",
+     "value": "Row 1 needs a number or named values for its edge"
+    },
+    "samples/scripts/tests/language/graphs.test.kscript::Making a graph › not directed is the same as leaving directed out": {
+     "code": "KS_ASSERT",
+     "value": "\"map\""
+    }
+   }
+  },
+  {
+   "id": "A-35",
+   "kind": "gap",
+   "what": "fromDrawing counts positions in grid places, C# in the characters of the drawing",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript::Drawings › a graph read from a mask drawing has each node where it is drawn"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n let d = \"Hall---Kitchen\"\n echo graph.fromDrawing(d)->layout(drawing: d)\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/graphs.test.kscript::Drawings › a graph read from a mask drawing has each node where it is drawn": {
+     "code": "KS_ASSERT",
+     "value": "{x: 1, y: 1}"
+    }
+   }
+  },
+  {
+   "id": "A-36",
+   "kind": "gap",
+   "what": "A match of `matches` has no kind",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript::Drawings › shapes finds each group of nodes that fits the drawing"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n let g = graph.fromEdges([[\"a\", \"b\"]])\n echo graph.matches(g, g)->first().kind\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/graphs.test.kscript::Drawings › shapes finds each group of nodes that fits the drawing": {
+     "code": "KS_KEY",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-37",
+   "kind": "gap",
+   "what": "A graph written with toJson cannot be read back: its fields are private (KS_PRIVATE)",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript::Writing a graph › json writes nodes and edges, and reads back as a graph"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n let g = graph.fromEdges([[\"a\", \"b\"]])\n let back: graph.Graph<any, map> = g->toJson()->parseJson()\n echo back\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/graphs.test.kscript::Writing a graph › json writes nodes and edges, and reads back as a graph": {
+     "code": "KS_PRIVATE",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-38",
+   "kind": "gap",
+   "what": "No ->cells() or ->positions_of(), so their errors and messages are not there: reading past a grid is an Index error",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/grid-cells.test.kscript::Finding things in a grid › positions_of needs a list of lists",
+    "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › a row or column is a whole number",
+    "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › a row or column past the last",
+    "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › items that are not lists",
+    "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › rows and columns together make no sense"
+   ],
+   "example": "fn main() {\n let g = \"ab\"->grid()\n echo g[3] catch Index => err.message\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/grid-cells.test.kscript::Finding things in a grid › positions_of needs a list of lists": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    },
+    "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › a row or column is a whole number": {
+     "code": "KS_ASSERT",
+     "value": "\"Index\""
+    },
+    "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › a row or column past the last": {
+     "code": "KS_ASSERT",
+     "value": "\"Index\""
+    },
+    "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › items that are not lists": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    },
+    "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › rows and columns together make no sense": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    }
+   }
+  },
+  {
+   "id": "A-39",
+   "kind": "gap",
+   "what": "mask.circle(1) takes the diagonal cells too; C# circle of radius 1 has four",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › circles by distance"
+   ],
+   "example": "import \"kscript/mask\" as mask\nfn main() {\n echo mask.find(\".#.\\n#.#\\n.#.\", mask.circle(1))\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › circles by distance": {
+     "code": "KS_ASSERT",
+     "value": "0"
+    }
+   }
+  },
+  {
+   "id": "A-40",
+   "kind": "gap",
+   "what": "A mask symbol cannot be a function or a regex: MaskError `Expected a scalar cell`",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/grid-shapes.test.kscript::Masks › a symbol can be a function"
+   ],
+   "example": "import \"kscript/mask\" as mask\nfn main() {\n echo mask.define(\"M\", \"t\", {t: fn(c: string) => c != \".\"})\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/grid-shapes.test.kscript::Masks › a symbol can be a function": {
+     "code": "KS_THROW",
+     "value": "Expected a scalar cell"
+    }
+   }
+  },
+  {
+   "id": "A-41",
+   "kind": "gap",
+   "what": "Money is a 64-bit count of minor units: an amount of 1e28 is KS_OVERFLOW",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a quote too precise for money arithmetic is rejected"
+   ],
+   "example": "fn big(): string => \"USD 10000000000000000000000000000\"\nfn main() {\n let m: money = big()\n echo m\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a quote too precise for money arithmetic is rejected": {
+     "code": "KS_OVERFLOW",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-42",
+   "kind": "gap",
+   "what": "No read of a group by number or computed name that fails with a message listing the groups: a position past the end is KS_INDEX, a missing name is null",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › a group the pattern does not have is an error that lists the groups it has"
+   ],
+   "example": "fn main() {\n let found = \"12 cm\"->find(/(?<amount>[0-9]+) cm/)\n echo found?.groups?->get(\"amout\")\n echo (found?.captures ?? [])[3]\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › a group the pattern does not have is an error that lists the groups it has": {
+     "code": "KS_INDEX",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-43",
+   "kind": "gap",
+   "what": "A checked text keeps no text as it was given: nothing like .group(.., raw)",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › groups read the value after normalize, and raw reads the text as it was given",
+    "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › raw reads null when the text as given does not match the pattern"
+   ],
+   "example": "type Unit with [string] { lower, pattern: /cm|mm/ }\nfn main() {\n let u: Unit = \"CM\"\n echo u\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › groups read the value after normalize, and raw reads the text as it was given": {
+     "code": "KS_ASSERT",
+     "value": "\"cm\""
+    },
+    "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › raw reads null when the text as given does not match the pattern": {
+     "code": "KS_ASSERT",
+     "value": "\"12 cm\""
+    }
+   }
+  },
+  {
+   "id": "A-44",
+   "kind": "gap",
+   "what": "kscript/markdown leaves a javascript: link as its source text. C# writes a link to #",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a javascript: link goes nowhere",
+    "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a link written in mixed case still goes nowhere"
+   ],
+   "example": "import \"kscript/markdown\" as markdown\nfn main() {\n echo markdown.render(\"[win a prize](javascript:steal())\")\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a javascript: link goes nowhere": {
+     "code": "KS_ASSERT",
+     "value": "\"<p>[win a prize](javascript:steal())</p>\""
+    },
+    "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a link written in mixed case still goes nowhere": {
+     "code": "KS_ASSERT",
+     "value": "true"
+    }
+   }
+  },
+  {
+   "id": "A-45",
+   "kind": "gap",
+   "what": "Text such as PT1H30M is not a duration",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/retention-periods.test.kscript::Native durations as retention periods › equivalent accepted spellings have equal billing lengths"
+   ],
+   "example": "fn text(): string => \"PT1H30M\"\nfn main() {\n let d: duration = text()\n echo d\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/retention-periods.test.kscript::Native durations as retention periods › equivalent accepted spellings have equal billing lengths": {
+     "code": "KS_THROW",
+     "value": "not a RetentionPeriod"
+    }
+   }
+  },
+  {
+   "id": "A-46",
+   "kind": "gap",
+   "what": "A typed list does not convert what is written to it: `0` into `list<bool>` is KS_TYPE",
+   "decision": "on purpose: parity 01-018",
+   "files": [
+    "samples/scripts/tests/language/typed-loops.test.kscript::Typed loops over a range of numbers › a typed list converts what is written to it"
+   ],
+   "example": "fn main() {\n var flags: list<bool> = [false]\n let written: any = 0\n flags[0] = written\n echo flags\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/typed-loops.test.kscript::Typed loops over a range of numbers › a typed list converts what is written to it": {
+     "code": "KS_TYPE",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-47",
+   "kind": "gap",
+   "what": "A math.Big writes `{\"digits\": ..}` as JSON, not a number",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/whole-numbers.test.kscript::Whole numbers › lists, text and JSON keep every digit"
+   ],
+   "example": "import \"kscript/math\" as math\nfn main() { echo {id: math.big(\"12345678901234567890\")}->toJson() }\n",
+   "fails": {
+    "samples/scripts/tests/language/whole-numbers.test.kscript::Whole numbers › lists, text and JSON keep every digit": {
+     "code": "KS_ASSERT",
+     "value": "\"\\{\\\"id\\\":\\{\\\"digits\\\":\\\"12345678901234567890\\\"}}\""
+    }
+   }
+  },
+  {
+   "id": "A-48",
+   "kind": "gap",
+   "what": "parseJson refuses a whole number past int (KS_TYPE), so JSON cannot carry a big number in",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/whole-numbers.test.kscript::Whole numbers › lists, text and JSON keep every digit"
+   ],
+   "example": "fn main() { echo \"[12345678901234567890]\"->parseJson() }\n",
+   "fails": {
+    "samples/scripts/tests/language/whole-numbers.test.kscript::Whole numbers › lists, text and JSON keep every digit": {
+     "code": "KS_ASSERT",
+     "value": "\"\\{\\\"id\\\":\\{\\\"digits\\\":\\\"12345678901234567890\\\"}}\""
+    }
+   }
+  },
+  {
+   "id": "A-49",
+   "kind": "gap",
+   "what": "A number too big to keep is MathError (or KS_OVERFLOW for an int), not Limit",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/whole-numbers.test.kscript::Whole numbers › a number too big to keep stops with Limit"
+   ],
+   "example": "import \"kscript/math\" as math\nimport \"kscript/test\" as test\nfn testBig() {\n test.fails(fn() { let _ = math.big(2)->power(1000000) }, \"Limit\")\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/whole-numbers.test.kscript::Whole numbers › a number too big to keep stops with Limit": {
+     "code": "KS_THROW",
+     "value": "\"MathError\""
+    }
+   }
+  },
+  {
+   "id": "A-50",
+   "kind": "gap",
+   "what": "err.message of a broken rule is `Invalid value type`; the rule message is only in err.errors",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › the type rules run before the factory, so a value they reject never reaches it"
+   ],
+   "example": "type L with [string] { pattern: /a+/ else \"only a\" }\nfn read(text: string): string {\n    let v: L = text catch Type => return err.message\n    return v\n}\nfn main() { echo read(\"b\") }\n",
+   "fails": {
+    "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › the type rules run before the factory, so a value they reject never reaches it": {
+     "code": "KS_ASSERT",
+     "value": "\"Invalid value type\""
+    }
+   }
+  },
+  {
+   "id": "A-51",
+   "kind": "gap",
+   "what": "No type factory and no `try each`, so no error that names every type or function tried",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › a label no type fits is one Shape error naming the type, the label and every type tried",
+    "samples/scripts/tests/language/type-factories.test.kscript::try each › without a _ => line, nothing accepting the value is one Shape error naming each item tried"
+   ],
+   "example": "type Small with [int] { max: 3 }\nfn read(n: int): string {\n    let v: Small = n catch Type => return err.message\n    return \"{v}\"\n}\nfn main() { echo read(5) }\n",
+   "fails": {
+    "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › a label no type fits is one Shape error naming the type, the label and every type tried": {
+     "code": "KS_ASSERT",
+     "value": "\"No kind of button reads '[x]'\""
+    },
+    "samples/scripts/tests/language/type-factories.test.kscript::try each › without a _ => line, nothing accepting the value is one Shape error naming each item tried": {
+     "code": "KS_ASSERT",
+     "value": "\"Neither function accepts 'many'\""
+    }
+   }
+  },
+  {
+   "id": "A-52",
+   "kind": "gap",
+   "what": "No SHA-1, SHA-512, HMAC or constant-time comparison without kscript/crypto, which needs a service and a grant the sample run does not give (KS_GRANT at compile)",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Text helpers › hashes, signatures and constant-time comparison"
+   ],
+   "example": "import \"kscript/crypto\" as crypto\nfn testHash() {\n assert(crypto.sha512(\"a\").length == 128)\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Text helpers › hashes, signatures and constant-time comparison": {
+     "code": "KS_THROW",
+     "value": "SHA-1 needs kscript/crypto and its service"
+    }
+   }
+  },
+  {
+   "id": "A-53",
+   "kind": "gap",
+   "what": "No key value that signs JSON web signatures; kscript/crypto has functions on PEM text and needs a service and a grant",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains",
+    "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret",
+    "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key",
+    "samples/scripts/tests/language/signing-keys.test.kscript::a new key signs json web signatures that it verifies",
+    "samples/scripts/tests/language/signing-keys.test.kscript::a null payload signs as empty, which acme reads as post as get",
+    "samples/scripts/tests/language/signing-keys.test.kscript::compact gives header payload and signature text",
+    "samples/scripts/tests/language/signing-keys.test.kscript::naming the key with both jwk and kid is refused",
+    "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused",
+    "samples/scripts/tests/language/signing-keys.test.kscript::the protected header carries the algorithm and what it was given"
+   ],
+   "example": "import \"kscript/crypto\" as crypto\nfn testHash() {\n assert(crypto.sha512(\"a\").length == 128)\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains": {
+     "code": "KS_THROW",
+     "value": "A key needs kscript/crypto and its service"
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret": {
+     "code": "KS_THROW",
+     "value": "A key needs kscript/crypto and its service"
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key": {
+     "code": "KS_THROW",
+     "value": "A key needs kscript/crypto and its service"
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::a new key signs json web signatures that it verifies": {
+     "code": "KS_THROW",
+     "value": "A key needs kscript/crypto and its service"
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::a null payload signs as empty, which acme reads as post as get": {
+     "code": "KS_THROW",
+     "value": "A key needs kscript/crypto and its service"
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::compact gives header payload and signature text": {
+     "code": "KS_THROW",
+     "value": "A key needs kscript/crypto and its service"
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::naming the key with both jwk and kid is refused": {
+     "code": "KS_THROW",
+     "value": "A key needs kscript/crypto and its service"
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused": {
+     "code": "KS_THROW",
+     "value": "Reading a key needs kscript/crypto and its service"
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::the protected header carries the algorithm and what it was given": {
+     "code": "KS_THROW",
+     "value": "A key needs kscript/crypto and its service"
+    }
+   }
+  },
+  {
+   "id": "A-54",
+   "kind": "gap",
+   "what": "The fake model of kscript/ai needs a service and a grant the sample run does not give",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › a function answers each prompt, in a chat too",
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › answers in order and keeps the prompts"
+   ],
+   "example": "import \"kscript/ai\" as ai\nfn testFake() {\n    ai.fake([\"Hello\"])\n    assert(ai.ask(\"Say hello\").text == \"Hello\")\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › a function answers each prompt, in a chat too": {
+     "code": "KS_THROW",
+     "value": "A fake model needs kscript/ai and its service"
+    },
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › answers in order and keeps the prompts": {
+     "code": "KS_THROW",
+     "value": "A fake model needs kscript/ai and its service"
+    }
+   }
+  },
+  {
+   "id": "A-55",
+   "kind": "gap",
+   "what": "Too much work is KS_STEP_LIMIT, which no `catch` takes; C# threw a catchable Limit",
+   "decision": "on purpose, ruled by the design owner",
+   "files": [
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › numbers, blocks, grids, products, combinations, scan, and rotate"
+   ],
+   "example": "import \"kscript/test\" as test\nimport \"kscript/collections\" { permutations }\nfn testMany() {\n test.fails(fn() { let _ = (1..20)->permutations() }, \"Limit\")\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › numbers, blocks, grids, products, combinations, scan, and rotate": {
+     "code": "KS_STEP_LIMIT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-56",
+   "kind": "gap",
+   "what": "test.near does not say `within X of Y`",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › close_to allows for floating point error"
+   ],
+   "example": "import \"kscript/test\" as test\nfn testNear() {\n var m = \"\"\n try { test.near(4.1, 4.0, 0.001) } catch TestFailure as e { m = e.message }\n assert(m->contains(\"within 0.001 of 4\"))\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › close_to allows for floating point error": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-57",
+   "kind": "gap",
+   "what": "No matcher for part of a map or of each list item, and no message that names the path",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › has matches a subset of a map, nested maps and each list item"
+   ],
+   "example": "import \"kscript/test\" as test\nfn testHas() {\n test.has([{a: 1, b: 2}], {a: 1})\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › has matches a subset of a map, nested maps and each list item": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-58",
+   "kind": "gap",
+   "what": "terminal.progress draws a bar; no one-line `label (n)` and `DONE` when piped",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Terminal progress and multiple choice › a progress bar finishes with one line when output is piped"
+   ],
+   "example": "import \"kscript/terminal\" as terminal\nfn main() { terminal.progress(done: 3, total: 3, label: \"Importing\") }\n",
+   "fails": {
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Terminal progress and multiple choice › a progress bar finishes with one line when output is piped": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-59",
+   "kind": "gap",
+   "what": "A test cannot type the answers to a question (KS_ASK)",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Terminal progress and multiple choice › a multiple menu stores every chosen item in order"
+   ],
+   "example": "import \"kscript/terminal\" as terminal\nfn testAsk() {\n let picked = terminal.chooseMany(\"Which?\", [\"a\", \"b\"])\n assert(picked == [\"a\"])\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Terminal progress and multiple choice › a multiple menu stores every chosen item in order": {
+     "code": "KS_ASK",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-60",
+   "kind": "gap",
+   "what": "A trailing comma before a closing bracket on the same line is accepted",
+   "decision": "on purpose, ruled by the design owner",
+   "files": [
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › one before the closing bracket on the same line is an error everywhere",
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › the run stops on the same error before it starts"
+   ],
+   "example": "fn main() { echo [1, 2,] }\n",
+   "fails": {
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › one before the closing bracket on the same line is an error everywhere": {
+     "code": "KS_TEST_FILE",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › the run stops on the same error before it starts": {
+     "code": "KS_TEST_FILE",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-61",
+   "kind": "gap",
+   "what": "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript is not converted (outside batch A); drop this row when it is",
+   "decision": "on purpose, ruled by the design owner",
+   "files": [
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma"
+   ],
+   "fails": {
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma": {
+     "code": "KS_TEST_FILE",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-62",
+   "kind": "worked around",
+   "what": "Text is never converted to a number: toInt(), or fromForm for a record",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/declaration-blocks.test.kscript",
+    "samples/scripts/tests/language/dispatch-workflow.test.kscript",
+    "samples/scripts/tests/language/documented-constants.test.kscript",
+    "samples/scripts/tests/language/one-line-fields.test.kscript",
+    "samples/scripts/tests/language/parsed-records.test.kscript",
+    "samples/scripts/tests/language/records.test.kscript",
+    "samples/scripts/tests/language/review-scores.test.kscript",
+    "samples/scripts/tests/language/sets.test.kscript",
+    "samples/scripts/tests/language/variables.test.kscript"
+   ],
+   "example": "let n: int = \"3\"\necho n\n"
+  },
+  {
+   "id": "A-63",
+   "kind": "worked around",
+   "what": "A float never becomes an int by itself: ->divFloor",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/fast-calls.test.kscript",
+    "samples/scripts/tests/language/fast-numbers.test.kscript",
+    "samples/scripts/tests/language/file-paths.test.kscript"
+   ],
+   "example": "fn half(n: int): int => n / 2\necho half(2)\n"
+  },
+  {
+   "id": "A-64",
+   "kind": "on purpose",
+   "what": "A refused value is the error Type; C# names it Shape or Argument",
+   "decision": "language.md:1804",
+   "files": [
+    "samples/scripts/tests/language/checkout-workflow.test.kscript",
+    "samples/scripts/tests/language/computed-values.test.kscript",
+    "samples/scripts/tests/language/declaration-blocks.test.kscript",
+    "samples/scripts/tests/language/dispatch-workflow.test.kscript",
+    "samples/scripts/tests/language/enums-and-flags.test.kscript",
+    "samples/scripts/tests/language/joined-types.test.kscript",
+    "samples/scripts/tests/language/mail-routing.test.kscript",
+    "samples/scripts/tests/language/manifest-error-recovery.test.kscript",
+    "samples/scripts/tests/language/typed-key-records.test.kscript"
+   ],
+   "example": "struct A { n: int with { min: 1 } }\nfn f(d: map): string? {\n    let a: A? = d catch Type => return err.type\n    return null\n}\necho f({n: 0})\n"
+  },
+  {
+   "id": "A-65",
+   "kind": "worked around",
+   "what": "An exported struct without methods or defaults has no constructor in another file (KS_PRIVATE): a map checked by the result type",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/one-line-fields.test.kscript",
+    "samples/scripts/tests/language/types/dispatch-policy.kscript",
+    "samples/scripts/tests/language/types/key-batch.kscript"
+   ],
+   "example": "import \"./lib.kscript\" { P }\necho P(id: 1)\n"
+  },
+  {
+   "id": "A-67",
+   "kind": "worked around",
+   "what": "`throw if condition` alone does not rethrow: `if condition => throw`",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/inventory-catch-filters.test.kscript",
+    "samples/scripts/tests/language/types/directory.kscript",
+    "samples/scripts/tests/language/types/dispatch-policy.kscript"
+   ],
+   "example": "fn f(b: bool) {\n    throw NotFound \"x\"\n} catch NotFound {\n    throw if b\n}\necho f(true)\n"
+  },
+  {
+   "id": "A-68",
+   "kind": "worked around",
+   "what": "No capture(into:): test.output of kscript/test",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/boolean-negation.test.kscript",
+    "samples/scripts/tests/language/guarded-errors.test.kscript",
+    "samples/scripts/tests/language/license-issuer-guards.test.kscript"
+   ],
+   "example": "var out = \"\"\ncapture(into: out) {\n}\n"
+  },
+  {
+   "id": "A-69",
+   "kind": "worked around",
+   "what": "Money carries no exchange rates: kscript/money converts each amount before it is added; GBP0 + EUR1 is fatal KS_CURRENCY; a project has no setting of quotes, so they are a settings block of the program",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/checkout-workflow.test.kscript",
+    "samples/scripts/tests/language/money-conversion.test.kscript",
+    "samples/scripts/tests/language/money-settings.test.kscript"
+   ],
+   "example": "let t = GBP0\necho t + EUR1\n"
+  },
+  {
+   "id": "A-70",
+   "kind": "worked around",
+   "what": "A value a rule refuses at a constructor, parameter or binding is fatal; only a typed binding of data with its own catch can test it",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/checkout-workflow.test.kscript",
+    "samples/scripts/tests/language/computed-values.test.kscript",
+    "samples/scripts/tests/language/declaration-blocks.test.kscript",
+    "samples/scripts/tests/language/dispatch-workflow.test.kscript",
+    "samples/scripts/tests/language/enums-and-flags.test.kscript",
+    "samples/scripts/tests/language/joined-types.test.kscript",
+    "samples/scripts/tests/language/mail-routing.test.kscript"
+   ],
+   "example": "struct A { n: int with { min: 1 } }\ntry { echo A(n: 0) } catch Type { echo \"caught\" }\n"
+  },
+  {
+   "id": "A-71",
+   "kind": "worked around",
+   "what": "A date and time needs an offset: Z is written; C# reads local time",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/calendar-helpers.test.kscript",
+    "samples/scripts/tests/language/dates-and-durations.test.kscript",
+    "samples/scripts/tests/language/retention-periods.test.kscript"
+   ],
+   "example": "echo \"2024-12-31T23:45:00\"->toDateTime()\n"
+  },
+  {
+   "id": "A-72",
+   "kind": "worked around",
+   "what": "A list literal argument gives its bare words no enum",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/enums-and-flags.test.kscript",
+    "samples/scripts/tests/language/keyword-enum-values.test.kscript"
+   ],
+   "example": "enum S { a }\nfn f(s: list<S>) => s\necho f([a])\n"
+  },
+  {
+   "id": "A-73",
+   "kind": "worked around",
+   "what": "A range value takes no step, and a loop step is a whole number: map or a loop",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/expression-operators.test.kscript",
+    "samples/scripts/tests/language/iteration-boundaries.test.kscript",
+    "samples/scripts/tests/language/typed-loops.test.kscript"
+   ],
+   "example": "echo 0..=1 by 0.25\n"
+  },
+  {
+   "id": "A-74",
+   "kind": "worked around",
+   "what": "A list method's callback gets no position: filter or map over 0..xs.length",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/builtin-api.test.kscript",
+    "samples/scripts/tests/language/collections.test.kscript",
+    "samples/scripts/tests/language/fast-calls.test.kscript",
+    "samples/scripts/tests/language/functions.test.kscript",
+    "samples/scripts/tests/language/grid-cells.test.kscript",
+    "samples/scripts/tests/language/lazy-sequences.test.kscript"
+   ],
+   "example": "echo [\"a\"]->filter(fn(x, i) => i < 1)\n"
+  },
+  {
+   "id": "A-75",
+   "kind": "worked around",
+   "what": "No ->each, and a callback cannot write a captured var: a loop",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/block-functions.test.kscript",
+    "samples/scripts/tests/language/functions.test.kscript"
+   ],
+   "example": "var n = 0\n[1]->each(fn(x) { n = n + x })\necho n\n"
+  },
+  {
+   "id": "A-76",
+   "kind": "worked around",
+   "what": "A test function reads no top-level variable: each top-level loop is a function",
+   "decision": "on purpose: parity 01-019",
+   "files": [
+    "samples/scripts/tests/language/fast-loops.test.kscript",
+    "samples/scripts/tests/language/typed-loops.test.kscript"
+   ],
+   "example": "var count = 0\ncount += 1\nfn main() { echo shown() }\nfn shown(): int => count\n"
+  },
+  {
+   "id": "A-77",
+   "kind": "worked around",
+   "what": "A map has no filter or map, and merge takes no function: loops",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/map-updates.test.kscript",
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript"
+   ],
+   "example": "fn main() {\n let m = {a: 1}\n echo m->filter(fn(v) => v > 0)\n}\n"
+  },
+  {
+   "id": "A-78",
+   "kind": "worked around",
+   "what": "int is 64 bits: larger numbers are math.Big, with no %%, ~/ or bits (floor remainder and division are written out, bits as remainder and bitAnd)",
+   "decision": "on purpose: parity 02-009",
+   "files": [
+    "samples/scripts/tests/language/fast-numbers.test.kscript",
+    "samples/scripts/tests/language/whole-numbers.test.kscript",
+    "samples/scripts/tests/language/fast-numbers.test.kscript"
+   ],
+   "example": "fn main() { echo 2 ** 100 }\n"
+  },
+  {
+   "id": "A-79",
+   "kind": "worked around",
+   "what": "The path of a failed field is owner.id, without $.",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/records.test.kscript",
+    "samples/scripts/tests/language/typed-key-records.test.kscript"
+   ],
+   "example": "struct R { id: int }\nfn main() {\n echo path('{\"id\": \"a\"}')\n}\nfn path(text: string): string {\n let r: R = text->parseJson() catch Type => return err.path\n return \"ok\"\n}\n"
+  },
+  {
+   "id": "A-80",
+   "kind": "worked around",
+   "what": "A checked type has no value: its values read as: a function works it out",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/computed-values.test.kscript",
+    "samples/scripts/tests/language/types/big-multiplier.kscript",
+    "samples/scripts/tests/language/types/multiplier-entry.kscript",
+    "samples/scripts/tests/language/types/shouted.kscript",
+    "samples/scripts/tests/language/types/timer-step.kscript"
+   ],
+   "example": "type E with [string] { pattern: /x(?<n>\\d+)/ }\nlet e: E = \"x11\"\necho e + 1\n"
+  },
+  {
+   "id": "A-81",
+   "kind": "on purpose",
+   "what": "Data never takes a default (parsed JSON, typed boundary, fromForm); C# fills it",
+   "decision": "language.md:2264",
+   "files": [
+    "samples/scripts/tests/language/dispatch-workflow.test.kscript",
+    "samples/scripts/tests/language/records.test.kscript"
+   ],
+   "example": "struct O { id: int, p: int = 3 }\necho O.fromForm({id: \"1\"})\n"
+  },
+  {
+   "id": "A-82",
+   "kind": "worked around",
+   "what": "A map literal takes no computed or interpolated key: ->set",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/computed-keys.test.kscript"
+   ],
+   "example": "let n = \"a\"\necho {[n]: 1}\necho {\"{n}\": 1}\n"
+  },
+  {
+   "id": "A-83",
+   "kind": "worked around",
+   "what": "DEFECT: tidy: cannot name a function imported from a file: KS_CALL Unknown function",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/types/big-multiplier.kscript"
+   ],
+   "example": "import \"./lib.kscript\" { t }\ntype A with [string] { tidy: t }\nlet a: A = \" a \"\necho a\n"
+  },
+  {
+   "id": "A-84",
+   "kind": "worked around",
+   "what": "A type made from a type with tidy: cannot add a check: (KS_CHECK), so it repeats both rules",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/types/big-multiplier.kscript"
+   ],
+   "example": "fn tidy(t: string): string => t->trim()\nfn ok(t: string): bool => t != \"\"\ntype A with [string] { tidy: tidy }\ntype B with [A] { check: ok }\nlet b: B = \"x\"\necho b\n"
+  },
+  {
+   "id": "A-85",
+   "kind": "worked around",
+   "what": "No positional argument after a named one",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/call-binding.test.kscript"
+   ],
+   "example": "fn f(a: string, b: string = \"/\") => a + b\necho f(b: \".\", \"x\")\n"
+  },
+  {
+   "id": "A-86",
+   "kind": "worked around",
+   "what": "A function value takes positional arguments only: KS_LABEL",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/call-binding.test.kscript"
+   ],
+   "example": "let f = fn(a: int, b: int) => a - b\necho f(b: 1, a: 2)\n"
+  },
+  {
+   "id": "A-87",
+   "kind": "worked around",
+   "what": "No only(type), only(releases) or latest() on a list: loops and ->compare",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/collections.test.kscript"
+   ],
+   "example": "let v: list<semver> = [\"1.0.0\"]\necho v->latest()\n"
+  },
+  {
+   "id": "A-88",
+   "kind": "worked around",
+   "what": "No partition, unique(by:), find(.., last), pick or omit",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/builtin-api.test.kscript"
+   ],
+   "example": "echo {a: 1}->pick([\"a\"])\n"
+  },
+  {
+   "id": "A-89",
+   "kind": "worked around",
+   "what": "No parse_query for the text of a query",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/builtin-api.test.kscript"
+   ],
+   "example": "echo \"a=1\"->parseQuery()\n"
+  },
+  {
+   "id": "A-90",
+   "kind": "worked around",
+   "what": "No cache groups, set_if_absent or clear_group: kscript/cache with tags",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/builtin-api.test.kscript"
+   ],
+   "example": "import \"kscript/cache\" { memory }\necho memory()->group(\"a\")\n"
+  },
+  {
+   "id": "A-91",
+   "kind": "worked around",
+   "what": "== between types that are never equal does not compile (1 and \"1\"); C# !== answers true",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/boolean-negation.test.kscript"
+   ],
+   "example": "echo not (1 === \"1\")\n"
+  },
+  {
+   "id": "A-92",
+   "kind": "worked around",
+   "what": "No ->from(type:) or ->to(type:): convert and toJson",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/convert.test.kscript"
+   ],
+   "example": "echo [1]->to(type: json)\n"
+  },
+  {
+   "id": "A-93",
+   "kind": "worked around",
+   "what": "No cells(row:, column:, columns, not header, as:): convert(from: csv) with named number columns, kscript/csv decode and code; numbers stay text unless named",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/convert.test.kscript",
+    "samples/scripts/tests/language/csv-values.test.kscript"
+   ],
+   "example": "import \"kscript/convert\" { convert }\necho \"a\\n1\"->convert(from: csv)[0].a->type()\n"
+  },
+  {
+   "id": "A-94",
+   "kind": "worked around",
+   "what": "->numbers() is on text only, not on a list",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/csv-values.test.kscript"
+   ],
+   "example": "echo [\"-3 4\", 5]->numbers()\n"
+  },
+  {
+   "id": "A-95",
+   "kind": "worked around",
+   "what": "No date_format type whose parse throws Format: calendar.parseDateAs answers null",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/dates-and-durations.test.kscript"
+   ],
+   "example": "let f: date_format = \"dd-MM-yyyy\"\necho f\n"
+  },
+  {
+   "id": "A-96",
+   "kind": "worked around",
+   "what": "No range of dates: a while loop",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/dates-and-durations.test.kscript",
+    "samples/scripts/tests/language/expression-operators.test.kscript"
+   ],
+   "example": "let d = \"2024-02-28\"->toDate()\necho (d..=d + 2d).length\n"
+  },
+  {
+   "id": "A-97",
+   "kind": "worked around",
+   "what": "A date has no quarter, week, day_of_year, is_weekend, start_of, since or is_same: kscript/calendar and code",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/calendar-helpers.test.kscript"
+   ],
+   "example": "echo \"2026-11-19\"->toDate().quarter\n"
+  },
+  {
+   "id": "A-98",
+   "kind": "worked around",
+   "what": "A version 7 uuid gives no timestamp: read from its first 48 bits",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/calendar-helpers.test.kscript"
+   ],
+   "example": "import \"kscript/random\" as random\necho random.uuid7().timestamp\n"
+  },
+  {
+   "id": "A-99",
+   "kind": "worked around",
+   "what": "No url type: kscript/url, and a new path is written by joining it with the query and fragment",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/calendar-helpers.test.kscript"
+   ],
+   "example": "let u: url = \"https://example.com/\"\necho u\n"
+  },
+  {
+   "id": "A-100",
+   "kind": "worked around",
+   "what": "A flag cannot stand before the positional argument it follows in the signature",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/enums-and-flags.test.kscript"
+   ],
+   "example": "enum S { a }\nfn f(s: S, t: bool = true) => t\necho f(t, a)\n"
+  },
+  {
+   "id": "A-101",
+   "kind": "worked around",
+   "what": "An error is no value before it is thrown",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/declaration-blocks.test.kscript",
+    "samples/scripts/tests/language/error-fields.test.kscript"
+   ],
+   "example": "error E { n: int }\necho E(n: 1).n\n"
+  },
+  {
+   "id": "A-102",
+   "kind": "worked around",
+   "what": "No err.line or err.calls: err->where()",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/error-fields.test.kscript"
+   ],
+   "example": "try { throw NotFound \"x\" } catch NotFound as e { echo e.line }\n"
+  },
+  {
+   "id": "A-103",
+   "kind": "worked around",
+   "what": "err.cause on a failure without one is KS_KEY; C# gives null: err->get(\"cause\", null)",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/error-fields.test.kscript"
+   ],
+   "example": "try { throw NotFound \"x\" } catch NotFound as e { echo e.cause }\n"
+  },
+  {
+   "id": "A-104",
+   "kind": "worked around",
+   "what": "A declared error's message cannot name its fields (KS_CONST): the one who throws writes it",
+   "decision": "",
+   "files": [
+    "samples/scripts/errors/order-not-found.kscript",
+    "samples/scripts/errors/out-of-stock.kscript",
+    "samples/scripts/tests/language/errors-and-imports.test.kscript"
+   ],
+   "example": "error E(message: \"No {id}\") { id: int }\nthrow E(id: 1)\n"
+  },
+  {
+   "id": "A-105",
+   "kind": "on purpose",
+   "what": "Calling main is the error KS_ENTRY_CALL; C# warns KS5019",
+   "decision": "01-129",
+   "files": [
+    "samples/scripts/tests/language/entry-function.test.kscript",
+    "samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript"
+   ],
+   "example": "fn main() { echo \"a\" }\nmain()\n"
+  },
+  {
+   "id": "A-106",
+   "kind": "worked around",
+   "what": "Comparisons do not chain: and",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/expression-operators.test.kscript"
+   ],
+   "example": "echo 0 <= 1 < 2\n"
+  },
+  {
+   "id": "A-107",
+   "kind": "worked around",
+   "what": "bitAnd and bitOr are kscript/collections; no xor, shift or invert",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/expression-operators.test.kscript"
+   ],
+   "example": "echo 6->bits(xor: 2)\n"
+  },
+  {
+   "id": "A-108",
+   "kind": "worked around",
+   "what": "No **=",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/expression-operators.test.kscript"
+   ],
+   "example": "var s = 3\ns **= 2\necho s\n"
+  },
+  {
+   "id": "A-109",
+   "kind": "worked around",
+   "what": "A duration has no modFloor or divFloor: % and / with code",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/expression-operators.test.kscript"
+   ],
+   "example": "echo -15m->modFloor(1h)\n"
+  },
+  {
+   "id": "A-110",
+   "kind": "worked around",
+   "what": "A filePath has no folder or segments: text methods",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/file-paths.test.kscript"
+   ],
+   "example": "fn main() {\n let p: filePath = \"a/b.txt\"\n echo p.folder\n}\n"
+  },
+  {
+   "id": "A-111",
+   "kind": "worked around",
+   "what": "No is_even: ->modFloor(2)",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/file-paths.test.kscript"
+   ],
+   "example": "fn main() {\n echo 4->isEven()\n}\n"
+  },
+  {
+   "id": "A-112",
+   "kind": "worked around",
+   "what": "No read of a file as a list of lines: a loop over io.lines",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/file-paths.test.kscript"
+   ],
+   "example": "import \"kscript/io\" as io\nfn main() {\n echo io.lines(\"a.txt\")->map(->toInt())\n}\n"
+  },
+  {
+   "id": "A-113",
+   "kind": "worked around",
+   "what": "kscript/io has no isFile or isFolder: io.info",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/file-paths.test.kscript"
+   ],
+   "example": "import \"kscript/io\" as io\nfn main() {\n echo io.isFolder(\"a\")\n}\n"
+  },
+  {
+   "id": "A-114",
+   "kind": "worked around",
+   "what": "`catch T as name => value` does not parse: `err`",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/guards-and-inline-catch.test.kscript"
+   ],
+   "example": "fn b(): string => throw Validation \"x\"\nfn main() {\n echo b() catch Validation as e => e.message\n}\n"
+  },
+  {
+   "id": "A-115",
+   "kind": "worked around",
+   "what": "No loop.index or loop.last: a loop over 0..length",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/iteration-boundaries.test.kscript"
+   ],
+   "example": "fn main() {\n for x in [1] { echo loop.index }\n}\n"
+  },
+  {
+   "id": "A-116",
+   "kind": "worked around",
+   "what": "A for loop has no else: ask for the length first",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/iteration-boundaries.test.kscript"
+   ],
+   "example": "fn main() {\n for x in [] { echo x } else { echo \"none\" }\n}\n"
+  },
+  {
+   "id": "A-117",
+   "kind": "worked around",
+   "what": "No `Type->is(value)`: a typed let with catch; whether one type is another is asked with a value",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/joined-types.test.kscript"
+   ],
+   "example": "struct A { a: int }\nfn main() {\n echo A->is({a: 1})\n}\n"
+  },
+  {
+   "id": "A-119",
+   "kind": "worked around",
+   "what": "A member named `for`, `catch` or `not` cannot be a bare word: `K.for`",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/keyword-enum-values.test.kscript"
+   ],
+   "example": "enum K { for, not }\nfn main() {\n let k: K = for\n echo k\n}\n"
+  },
+  {
+   "id": "A-120",
+   "kind": "worked around",
+   "what": "A lazy pipeline has no skip, sum, any, find, sort or combinations: ->toList() first",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/lazy-sequences.test.kscript"
+   ],
+   "example": "import \"kscript/collections\" { lazy }\nfn main() {\n echo lazy([1, 2])->sum()\n}\n"
+  },
+  {
+   "id": "A-121",
+   "kind": "worked around",
+   "what": "A type cannot be made on email(domains: ..): a pattern",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/types/team-address.kscript"
+   ],
+   "example": "type T with [email(domains: [\"example.org\"])] {}\nfn main() {\n let t: T = \"a@example.org\"\n echo t\n}\n"
+  },
+  {
+   "id": "A-122",
+   "kind": "worked around",
+   "what": "A graph block writes named values as `: distance 57, lit`, not in brackets",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n echo graph.docblock(\"a -- b (distance: 57, lit)\")\n}\n"
+  },
+  {
+   "id": "A-123",
+   "kind": "worked around",
+   "what": "No `+`, `-`, `+=`, `-=` on a graph, no chain on its own line, no positions on add: extend, without, layout with pins",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n var g = graph.fromEdges([])\n g += \"a\"\n}\n"
+  },
+  {
+   "id": "A-124",
+   "kind": "worked around",
+   "what": "middle gives a list of the nodes that tie",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n echo graph.fromEdges([[1, 2], [2, 3]])->middle()\n}\n"
+  },
+  {
+   "id": "A-125",
+   "kind": "worked around",
+   "what": "A drawing is not a type (`extends Mask`, a top-level graph block): a function gives the text or mask",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/graphs.test.kscript",
+    "samples/scripts/tests/language/grid-shapes.test.kscript",
+    "samples/scripts/tests/language/types/fork.kscript",
+    "samples/scripts/tests/language/types/gap.kscript",
+    "samples/scripts/tests/language/types/office.kscript",
+    "samples/scripts/tests/language/types/tree.kscript",
+    "samples/scripts/tests/language/types/triangle.kscript"
+   ],
+   "example": "type Gap extends Mask {\n layout: \"tot\"\n}\n"
+  },
+  {
+   "id": "A-126",
+   "kind": "worked around",
+   "what": "No ->cells() and no ->positions_of(): helper functions over the rows",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/grid-cells.test.kscript",
+    "samples/scripts/tests/language/grid-shapes.test.kscript"
+   ],
+   "example": "fn main() {\n echo \"ab\"->grid()->cells(columns)\n}\n"
+  },
+  {
+   "id": "A-127",
+   "kind": "worked around",
+   "what": "permutations takes no size: take(2) of each and unique",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/grid-cells.test.kscript"
+   ],
+   "example": "import \"kscript/collections\" { permutations }\nfn main() {\n echo [1, 2, 3]->permutations(2)\n}\n"
+  },
+  {
+   "id": "A-128",
+   "kind": "worked around",
+   "what": "A mask has one size: no squares or rectangles of any size, and diagonal lines are their own mask",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/grid-shapes.test.kscript"
+   ],
+   "example": "import \"kscript/mask\" as mask\nfn main() {\n echo mask.find(\"##\\n##\", mask.square())\n}\n"
+  },
+  {
+   "id": "A-129",
+   "kind": "worked around",
+   "what": "A set has no + - += -=: ->union, ->add and ->difference",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/sets.test.kscript"
+   ],
+   "example": "fn main() {\n var s: set<string> = [\"a\"]\n s += \"b\"\n echo s\n}\n"
+  },
+  {
+   "id": "A-130",
+   "kind": "on purpose",
+   "what": "A library throws its own error (BadRatios, NoRate) where C# threw Argument or Type",
+   "decision": "language.md:1584",
+   "files": [
+    "samples/scripts/tests/language/money-arithmetic.test.kscript",
+    "samples/scripts/tests/language/money-conversion.test.kscript"
+   ],
+   "example": "import \"kscript/money\" as money\nfn main() {\n let b = JPY5\n echo b->allocate([0, 0]) catch => err.type\n}\n"
+  },
+  {
+   "id": "A-131",
+   "kind": "worked around",
+   "what": "A mask is no type: a function returns mask.define or mask.run. The built-in shape square is mask.square(2) under its own name, and of: fn is a changed grid",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/masks.test.kscript",
+    "samples/scripts/tests/language/types/block.kscript",
+    "samples/scripts/tests/language/types/checker.kscript",
+    "samples/scripts/tests/language/types/ell.kscript",
+    "samples/scripts/tests/language/types/instructions.kscript",
+    "samples/scripts/tests/language/types/mirror.kscript",
+    "samples/scripts/tests/language/types/part-number.kscript",
+    "samples/scripts/tests/language/types/quiet-pair.kscript",
+    "samples/scripts/tests/language/types/step.kscript",
+    "samples/scripts/tests/language/types/stripe.kscript"
+   ]
+  },
+  {
+   "id": "A-132",
+   "kind": "worked around",
+   "what": "A struct cannot be read from text by a pattern with named groups: a function finds and converts them",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/parsed-records.test.kscript"
+   ]
+  },
+  {
+   "id": "A-133",
+   "kind": "worked around",
+   "what": "A record has no computed field: a method",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/record-methods.test.kscript"
+   ],
+   "example": "struct C {\n n: int = 0\n shown => \"{this.n}\"\n}\nfn main() { echo C().shown }\n"
+  },
+  {
+   "id": "A-134",
+   "kind": "worked around",
+   "what": "A type made from another does not take its functions with self",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/review-scores.test.kscript"
+   ],
+   "example": "type Score with [int] { min: 0 }\ntype Pass with [Score] { min: 60 }\nfn passes(self: Score): bool => self >= 60\nfn main() {\n let p: Pass = 70\n echo p->passes()\n}\n"
+  },
+  {
+   "id": "A-135",
+   "kind": "worked around",
+   "what": "A type rule cannot name a pattern, list or imported const, and a parameter type takes no rules: the values are written in a named type",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/rule-constants.test.kscript",
+    "samples/scripts/tests/language/types/name-line.kscript",
+    "samples/scripts/tests/language/types/person-name.kscript",
+    "samples/scripts/tests/language/types/shirt-size.kscript"
+   ],
+   "example": "const sizes = [\"s\", \"m\"]\ntype Size with [string] { oneOf: sizes }\nfn main() { let s: Size = \"s\"\n echo s }\n"
+  },
+  {
+   "id": "A-136",
+   "kind": "worked around",
+   "what": "No password type with upper and not common: a hidden checked text with a pattern, without the list of common ones",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/native-values.test.kscript"
+   ],
+   "example": "fn main() {\n let p: password(min: 4) = \"Abcd\"\n echo p\n}\n"
+  },
+  {
+   "id": "A-137",
+   "kind": "worked around",
+   "what": "A bare word is no literal of a checked text type: it is quoted",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/pattern-literals.test.kscript",
+    "samples/scripts/tests/language/refined-string-values.test.kscript"
+   ],
+   "example": "type Key with [string] { min: 3 }\nfn main() {\n let k: Key = key_a\n echo k\n}\n"
+  },
+  {
+   "id": "A-138",
+   "kind": "worked around",
+   "what": "A function cannot be named break: breakCount",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/normalizers.test.kscript"
+   ],
+   "example": "fn break(): int => 1\nfn main() { echo break() }\n"
+  },
+  {
+   "id": "A-139",
+   "kind": "worked around",
+   "what": "No ->pad on text: padEnd of kscript/collections",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/nested-strings.test.kscript"
+   ],
+   "example": "fn main() { echo \"a\"->pad(3) }\n"
+  },
+  {
+   "id": "A-140",
+   "kind": "worked around",
+   "what": "A variable hides a function of the same name, which then cannot be called (KS_CALL); the variable is renamed",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/variables-and-functions.test.kscript"
+   ],
+   "example": "fn run(): int => 7\nfn main() {\n let run = 5\n echo run + run()\n}\n"
+  },
+  {
+   "id": "A-141",
+   "kind": "worked around",
+   "what": "No `list + list`, `list += list` or `text * n`: flatten, push, repeat",
+   "decision": "on purpose: parity 03-040",
+   "files": [
+    "samples/scripts/tests/language/size-limits.test.kscript",
+    "samples/scripts/tests/language/typed-loops.test.kscript",
+    "samples/scripts/tests/language/value-copies.test.kscript",
+    "samples/scripts/tests/language/variables-and-functions.test.kscript"
+   ],
+   "example": "fn main() {\n echo [1, 2] + [3]\n}\n"
+  },
+  {
+   "id": "A-142",
+   "kind": "worked around",
+   "what": "No `??=`: x = x ?? y",
+   "decision": "on purpose: parity 01-017",
+   "files": [
+    "samples/scripts/tests/language/variables.test.kscript"
+   ],
+   "example": "fn main() {\n var x: int? = null\n x ??= 2\n echo x\n}\n"
+  },
+  {
+   "id": "A-143",
+   "kind": "worked around",
+   "what": "No `\\` line continuation in a string: join with +",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/string-blocks.test.kscript"
+   ],
+   "example": "fn main() {\n echo \"Hello, \\\n    there\"\n}\n"
+  },
+  {
+   "id": "A-144",
+   "kind": "worked around",
+   "what": "A field of a struct cannot be assigned from outside: p = p->set(..)",
+   "decision": "on purpose: parity 01-125",
+   "files": [
+    "samples/scripts/tests/language/value-copies.test.kscript"
+   ],
+   "example": "struct P { x: int }\nfn main() {\n var p = P(x: 1)\n p.x = 5\n echo p\n}\n"
+  },
+  {
+   "id": "A-145",
+   "kind": "worked around",
+   "what": "A parameter, loop variable or callback parameter cannot be changed (KS_IMMUTABLE): copy it to a var",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/value-copies.test.kscript"
+   ],
+   "example": "fn f(items: list<int>): list<int> {\n items[0] = 0\n return items\n}\nfn main() { echo f([1]) }\n"
+  },
+  {
+   "id": "A-146",
+   "kind": "worked around",
+   "what": "A method that changes `this` cannot be called on a new value such as `B()->bump()`",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/value-copies.test.kscript"
+   ],
+   "example": "struct B { n: int = 0\n fn bump(): int { this = this->set(\"n\", this.n + 1)\n  return this.n } }\nfn main() { echo B()->bump() }\n"
+  },
+  {
+   "id": "A-147",
+   "kind": "worked around",
+   "what": "A struct has no unary minus: a method `negated`",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/type-operators.test.kscript"
+   ],
+   "example": "struct P { x: int\n fn minus(o: P): P => P(x: this.x - o.x) }\nfn main() { echo -P(x: 1) }\n"
+  },
+  {
+   "id": "A-148",
+   "kind": "on purpose",
+   "what": "A position outside a list is KS_INDEX, not null: read through a function that checks",
+   "decision": "language.md:79",
+   "files": [
+    "samples/scripts/tests/language/typed-loops.test.kscript"
+   ],
+   "example": "fn main() {\n let xs = [1, 2]\n echo xs[5] == null\n}\n"
+  },
+  {
+   "id": "A-149",
+   "kind": "worked around",
+   "what": "A graph is kscript/graph: fromEdges([]) for `graph = []`, `.nodes`, `without`",
+   "decision": "on purpose: parity 02-005",
+   "files": [
+    "samples/scripts/tests/language/value-copies.test.kscript"
+   ],
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n    var g = graph.fromEdges([])\n    g->connect(\"a\", \"b\")\n    echo g.nodes\n}\n"
+  },
+  {
+   "id": "A-150",
+   "kind": "worked around",
+   "what": "No global type, type made from a type, type factory, `is_a` or `try each`: structs of a union and functions that try in turn",
+   "decision": "try each: parity 01-120",
+   "files": [
+    "samples/scripts/tests/language/type-factories.test.kscript",
+    "samples/scripts/tests/language/type-neighbours.test.kscript"
+   ],
+   "example": "type Text with [string] { min: 1 }\ntype Word with [Text] { max: 3 }\nfn main() {\n    let w: Word = \"ab\"\n    echo w->is_a(Text)\n}\n"
+  },
+  {
+   "id": "A-151",
+   "kind": "worked around",
+   "what": "A value does not know the ones beside it: the list and the place are passed",
+   "decision": "on purpose: parity 02-100",
+   "files": [
+    "samples/scripts/tests/language/type-neighbours.test.kscript",
+    "samples/scripts/tests/language/types/timer-step.kscript"
+   ],
+   "example": "fn main() {\n    let xs = [1, 2]\n    echo xs[0]->ahead()\n}\n"
+  },
+  {
+   "id": "A-152",
+   "kind": "worked around",
+   "what": "No count_by, take_while, skip_while, common(least), common(by:), difference(by:) or permutations(n): functions of the test",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript"
+   ],
+   "example": "fn main() { echo [\"Tea\", \"tea\"]->common(1, by: fn(d) => d->lower()) }\n"
+  },
+  {
+   "id": "A-153",
+   "kind": "worked around",
+   "what": "No variance or mode",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript"
+   ],
+   "example": "fn main() { echo [1, 2]->variance() }\n"
+  },
+  {
+   "id": "A-154",
+   "kind": "gap",
+   "what": "The rates of kscript/money imply a third pair through their base; C# converts only a quoted pair",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair"
+   ],
+   "example": "import \"kscript/money\" as money\nfn main() {\n let r = money.rates(\"NZD\", { AUD: 0.9, JPY: 100.0 })\n let a: money = \"AUD 1\"\n echo a->convert(\"JPY\", r)\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair": {
+     "code": "KS_THROW",
+     "value": "null"
+    }
+   }
+  },
+  {
+   "id": "A-155",
+   "kind": "on purpose",
+   "what": "`!x` and `x->!method()` are not written: `not` and `!=`",
+   "decision": "language.md:1428",
+   "files": [
+    "samples/scripts/tests/language/boolean-negation.test.kscript"
+   ],
+   "example": "fn main() {\n let on = false\n echo !on\n}\n"
+  },
+  {
+   "id": "A-156",
+   "kind": "gap",
+   "what": "A rule broken by a value that is not a constant, at a constructor or `->set`, is fatal inside try/catch Type",
+   "decision": "to be catchable, ruled by the design owner",
+   "files": [
+    "samples/scripts/tests/language/joined-types.test.kscript::Team account composition › a rejected field update preserves the last valid allocation"
+   ],
+   "example": "type L with [string] { min: 3 }\nstruct S { n: L }\nfn main() {\n var s = S(n: \"abc\")\n let bad: any = \"a\"\n try { s = s->set(\"n\", bad) } catch Type { echo \"caught\" }\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/joined-types.test.kscript::Team account composition › a rejected field update preserves the last valid allocation": {
+     "code": "KS_THROW",
+     "value": "null"
+    }
+   }
+  },
+  {
+   "id": "A-157",
+   "kind": "worked around",
+   "what": "So a refused result is tested with a typed `let` and its own catch",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/joined-types.test.kscript",
+    "samples/scripts/tests/language/mail-routing.test.kscript"
+   ],
+   "example": "type T with [string] { min: 3 }\nfn as_(v: string): T => v\nfn main() {\n try { let _ = as_(\"a\") } catch Type { echo \"caught\" }\n}\n"
+  },
+  {
+   "id": "L-1",
+   "files": [
+    "samples/scripts/tests/language/record-methods.test.kscript",
+    "samples/scripts/tests/language/types/board.kscript"
+   ]
+  },
+  {
+   "id": "R-1",
+   "files": [
+    "samples/scripts/tests/language/convert.test.kscript",
+    "samples/scripts/tests/language/csv-values.test.kscript",
+    "samples/scripts/tests/language/documented-constants.test.kscript",
+    "samples/scripts/tests/language/graphs.test.kscript",
+    "samples/scripts/tests/language/grid-cells.test.kscript",
+    "samples/scripts/tests/language/grid-shapes.test.kscript"
+   ]
+  },
+  {
+   "id": "R-10",
+   "files": [
+    "samples/scripts/tests/language/block-functions.test.kscript",
+    "samples/scripts/tests/language/builtin-api.test.kscript",
+    "samples/scripts/tests/language/dispatch-workflow.test.kscript",
+    "samples/scripts/tests/language/fast-calls.test.kscript",
+    "samples/scripts/tests/language/functions.test.kscript",
+    "samples/scripts/tests/language/grid-cells.test.kscript",
+    "samples/scripts/tests/language/list-transformations.test.kscript",
+    "samples/scripts/tests/language/map-updates.test.kscript",
+    "samples/scripts/tests/language/one-line-if.test.kscript",
+    "samples/scripts/tests/language/piped-callbacks.test.kscript",
+    "samples/scripts/tests/language/sets.test.kscript",
+    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript",
+    "samples/scripts/tests/language/type-factories.test.kscript"
+   ]
+  },
+  {
+   "id": "R-11",
+   "files": [
+    "samples/scripts/tests/language/type-operators.test.kscript"
+   ]
+  },
+  {
+   "id": "R-14",
+   "files": [
+    "samples/scripts/tests/language/expression-operators.test.kscript"
+   ]
+  },
+  {
+   "id": "R-3",
+   "files": [
+    "samples/scripts/tests/language/calendar-helpers.test.kscript",
+    "samples/scripts/tests/language/dates-and-durations.test.kscript",
+    "samples/scripts/tests/language/extensions/calendar.kscript",
+    "samples/scripts/tests/language/retention-periods.test.kscript"
+   ]
+  },
+  {
+   "id": "R-4",
+   "files": [
+    "samples/scripts/tests/language/dates-and-durations.test.kscript"
+   ]
+  },
+  {
+   "id": "R-6",
+   "files": [
+    "samples/scripts/tests/language/normalizers.test.kscript",
+    "samples/scripts/tests/language/pattern-groups.test.kscript",
+    "samples/scripts/tests/language/pattern-literals.test.kscript",
+    "samples/scripts/tests/language/review-scores.test.kscript",
+    "samples/scripts/tests/language/types/line-values.kscript",
+    "samples/scripts/tests/language/types/multiplier-entry.kscript",
+    "samples/scripts/tests/language/types/name-line.kscript",
+    "samples/scripts/tests/language/types/review-score.kscript",
+    "samples/scripts/tests/language/types/shouted.kscript",
+    "samples/scripts/tests/language/types/team-address.kscript"
+   ]
+  },
+  {
+   "id": "R-7",
+   "files": [
+    "samples/scripts/tests/language/typed-loops.test.kscript"
+   ]
+  },
+  {
+   "id": "R-8",
+   "files": [
+    "samples/scripts/tests/language/collections.test.kscript",
+    "samples/scripts/tests/language/native-values.test.kscript"
+   ]
+  },
+  {
+   "id": "R-9",
+   "files": [
+    "samples/scripts/tests/language/collections.test.kscript"
+   ]
+  }
+ ]
+}

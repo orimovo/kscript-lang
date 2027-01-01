@@ -1,0 +1,5 @@
+// expect check: error KS_TYPE at 5:13: Value does not satisfy the declared type
+// expect run: KS_TYPE at 5:13: Value does not satisfy the declared type
+
+fn double(n: int) => n * 2
+echo double('two')

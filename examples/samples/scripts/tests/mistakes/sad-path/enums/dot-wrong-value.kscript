@@ -1,0 +1,6 @@
+// expect check: error KS_NAME at 6:11: Unknown name huge
+// expect run: KS_NAME at 6:11: Unknown name huge
+
+enum Size { small, medium, large }
+fn pack(size: Size) => "Packing {size}"
+echo pack(huge)

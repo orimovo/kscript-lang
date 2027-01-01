@@ -1,0 +1,6 @@
+// expect check: error KS_NAME at 5:12: Unknown name Kyle
+// expect fix: Quote as 'Kyle'
+// expect run: KS_NAME at 5:12: Unknown name Kyle
+
+let name = Kyle
+echo name

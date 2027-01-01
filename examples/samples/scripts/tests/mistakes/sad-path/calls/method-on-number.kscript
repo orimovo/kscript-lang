@@ -1,0 +1,4 @@
+// expect check: error KS_METHOD at 4:9: int has no method upper
+// expect run: KS_METHOD at 4:9: int has no method upper
+
+echo 5->upper()

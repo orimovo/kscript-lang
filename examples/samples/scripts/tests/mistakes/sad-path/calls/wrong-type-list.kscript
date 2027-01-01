@@ -1,0 +1,5 @@
+// expect check: error KS_TYPE at 5:12: Value does not satisfy the declared type
+// expect run: KS_TYPE at 5:12: Value does not satisfy the declared type
+
+fn total(items: list<int>) => items->sum()
+echo total('abc')

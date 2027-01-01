@@ -1,0 +1,7 @@
+// expect check: warning KS6004 at 6:10: The parameter $name is never used.
+// expect fix: Rename to _name (unused on purpose)
+// expect check: error KS_SYNTAX at 7:1: Expected {
+// expect run: KS_SYNTAX at 7:1: Expected {
+
+fn greet(name: string)
+echo greet('x')

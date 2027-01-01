@@ -1,0 +1,5 @@
+// expect check: error KS_TYPE at 5:17: Value does not satisfy the declared type
+// expect run: KS_TYPE at 5:17: Value does not satisfy the declared type
+
+fn tag(names: list<string>) => names
+echo tag(names: 'a, b')

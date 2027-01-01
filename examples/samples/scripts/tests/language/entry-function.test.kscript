@@ -1,0 +1,52 @@
+import "kscript/test" as test
+
+/// The entry function › main runs by itself once the top-level code has run
+fn testMainRunsByItself() {
+    let run = test.run("entry/greet.kscript")
+    assert(run.output->trim()->lines() == ["top-level code runs first", "Hello, everyone!"])
+}
+
+/// The entry function › main(args) gets the script arguments
+fn testMainGetsTheScriptArguments() {
+    let run = test.run("entry/greet.kscript", args: ["Ada", "Grace"])
+    assert(run.output->trim()->lines()[1] == "Hello, Ada and Grace!")
+}
+
+/// The entry function › the whole number main returns is the exit code
+fn testTheNumberMainReturnsIsTheExitCode() {
+    // Two names, so main returns 2.
+    let run = test.run("entry/greet.kscript", args: ["Ada", "Grace"])
+    assert(run.code == 2)
+}
+
+/// The entry function › a main with no parameters runs too
+fn testAMainWithNoParametersRunsToo() {
+    let run = test.run("entry/no-parameters.kscript")
+    assert(run.output == "main ran\n")
+    assert(run.code == 0)
+}
+
+/// The entry function › an imported script keeps its main to itself
+fn testAnImportedScriptKeepsItsMain() {
+    // uses-tools.kscript imports tools.kscript, whose main never runs.
+    let run = test.run("entry/uses-tools.kscript")
+    assert(run.output == "tool: saw\n")
+}
+
+/// The entry function › app.main_function in kscript.json names another function
+fn testAppMainFunctionNamesAnotherFunction() {
+    let run = test.run("entry/renamed/start.kscript")
+    assert(run.output == "start ran\n")
+}
+
+/// The entry function › kscript check never calls main unused
+fn testCheckNeverCallsMainUnused() {
+    let problems = test.check("entry/tools.kscript")
+    test.length(problems, 0)
+}
+
+/// The entry function › calling main from the top-level code is a warning
+fn testCallingMainFromTheTopLevelIsAWarning() {
+    let problems = test.check("../mistakes/sad-path/entry/main-called-at-top.kscript")
+    assert(problems->map(fn(problem) => problem.code) == ["KS_ENTRY_CALL"])
+}

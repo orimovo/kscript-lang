@@ -1,0 +1,6 @@
+// expect check: error KS_SYNTAX at 5:1: Expected a name
+// expect run: KS_SYNTAX at 5:1: Expected a name
+
+let x = 1
+}
+echo x

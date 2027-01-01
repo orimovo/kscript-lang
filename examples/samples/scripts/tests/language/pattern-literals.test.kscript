@@ -1,0 +1,60 @@
+import "kscript/test" as test
+
+type IssueKey with [string] {
+    upper,
+    pattern: /ISSUE-\d+/i,
+    not: ["ISSUE-0"]
+}
+
+fn serial(self: IssueKey): int => self->split("-")[1]->toInt()
+
+fn issueKey(text: any): IssueKey {
+    let checked: IssueKey = text catch Type => throw Type "not an IssueKey"
+    return checked
+}
+
+fn issueLink(key: IssueKey): string => "/issues/{key->serial()}"
+
+struct Item {
+    previous: IssueKey
+}
+
+/// Issue key literals › a matching unquoted word acquires normalization and methods
+fn testAMatchingWordAcquiresNormalization() {
+    let key: IssueKey = "issue-17"
+    assert(key->toString() == "ISSUE-17")
+    assert(key->serial() == 17)
+}
+
+/// Issue key literals › quoting the same spelling preserves the original text
+fn testQuotingPreservesTheOriginalText() {
+    let text = "issue-17"
+    assert(text == "issue-17")
+    let converted: IssueKey = text
+    assert(converted->toString() == "ISSUE-17")
+}
+
+/// Issue key literals › compound literals can be list elements and map values
+fn testCompoundLiteralsCanBeElements() {
+    let backlog: list<IssueKey> = ["issue-2", "issue-10"]
+    let item: Item = { previous: "issue-1" }
+    assert(backlog->map(serial) == [2, 10])
+    assert(item.previous->serial() == 1)
+}
+
+/// Issue key literals › typed parameters accept a literal and a key built from input
+fn testTypedParametersAcceptALiteralAndInput() {
+    let sequence = 24
+    assert(issueLink("issue-9") == "/issues/9")
+    assert(issueLink("issue-{sequence}") == "/issues/24")
+}
+
+/// Issue key literals › a recognized spelling also has to pass the remaining rules
+fn testARecognizedSpellingHasToPassTheRules() {
+    test.fails(fn() {
+        let _ = issueKey("issue-0")
+    }, "Type")
+    test.fails(fn() {
+        let _ = issueKey("prefix-issue-12")
+    }, "Type")
+}

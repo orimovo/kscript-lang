@@ -1,0 +1,105 @@
+import "kscript/collections" { sortWith }
+import "kscript/test" as test
+
+/// Collections and equality › membership, counting and removal agree on numeric text
+fn testMembershipCountingAndRemovalAgreeOnNumericText() {
+    let values: list<any> = ["1", 2, 1, "2"]
+    assert(values->contains(1) == true)
+    assert(values->indexOf(1) == 0)
+    assert(values->countOf(1) == 2)
+    assert(values->remove(1) == [2, "2"])
+    test.length(values, 4)
+}
+
+/// Collections and equality › unique keeps the first value of each distinct type
+fn testUniqueKeepsTheFirstValueOfEachDistinctType() {
+    let distinct = [1, "1", 1, "1"]->unique()
+    test.length(distinct, 2)
+    assert(distinct[0] === 1 == true)
+    assert(distinct[1] === "1" == true)
+}
+
+/// Collections and equality › predicate counts and filters can use the original index
+fn testPredicateCountsAndFiltersCanUseTheOriginalIndex() {
+    let letters = ["a", "b", "c", "d", "e"]
+    let positions = (0 .. letters.length)->filter(fn(index) => index % 2 == 0)
+    assert(positions.length == 3)
+    assert(positions->map(fn(index) => letters[index]) == ["a", "c", "e"])
+}
+
+/// Collections and equality › filter, sort and pluck keep each surviving row together
+fn testFilterSortAndPluckKeepEachRowTogether() {
+    let rows = [
+        { item: "pear", qty: 3 },
+        { item: "apple", qty: 0 },
+        { item: "fig", qty: 1 },
+    ]
+    let labels = rows
+        ->filter(fn(row) => row.qty > 0)
+        ->sortBy(.qty)
+        ->pluck("item")
+    assert(labels == ["fig", "pear"])
+    assert(rows[0].item == "pear")
+}
+
+/// Collections and equality › projecting missing fields gives null and keeps row order
+fn testProjectingMissingFieldsGivesNull() {
+    let rows: list<map> = [{ id: 1, owner: "Joan" }, { id: 2 }]
+    assert(rows->pluck("owner") == ["Joan", null])
+    let cards = rows->pluck(["id", "owner"])
+    assert(cards[1] == { id: 2, owner: null })
+}
+
+/// Collections and equality › typed filters keep native methods when no versions match
+fn testTypedFiltersKeepNativeMethodsWhenNoVersionsMatch() {
+    let versions: list<semver> = []
+    assert(latest(versions) == null)
+    let mixed: list<any> = ["plain text", 42]
+    let releases = releasesOf(mixed->filter(fn(value) => value->type() == "semver"))
+    assert(releases == [])
+    assert(latest(releases) == null)
+}
+
+/// Collections and equality › native release filtering chooses semantic version order
+fn testNativeReleaseFilteringChoosesSemanticVersionOrder() {
+    let versions: list<semver> = ["1.10.0", "2.0.0-rc.1", "1.2.0"]
+    let releases = releasesOf(versions)
+    test.length(releases, 2)
+    assert(latest(releases)?->toString() == "1.10.0")
+}
+
+fn releasesOf(versions: list<any>): list<semver> {
+    var kept: list<semver> = []
+    for version in versions {
+        let release: semver = version
+        if release.prerelease == "" => kept->push(release)
+    }
+    return kept
+}
+
+fn latest(versions: list<semver>): semver? {
+    var best: semver? = null
+    for version in versions {
+        if best == null or version->compare(best) > 0 => best = version
+    }
+    return best
+}
+
+/// Collections and equality › lists sort item by item, numbers as numbers
+fn testListsSortItemByItem() {
+    let scores: list<list<any>> = [["bea", 9], ["al", 10], ["cy", -18], ["di", -12], ["al", 9]]
+    let ranked = scores->sortBy(fn(score) => score[0])->sortBy(fn(score) => score[1])
+    assert(ranked == [["cy", -18], ["di", -12], ["al", 9], ["bea", 9], ["al", 10]])
+    // A shorter list that matches so far comes first.
+    assert([[1, 2], [1], [0, 5]]->sortWith(itemByItem) == [[0, 5], [1], [1, 2]])
+    assert([[2, "b"], [10, "a"]]->sortWith(itemByItem)->last() == [10, "a"])
+}
+
+/// Below zero when `a` comes first: item by item, the shorter list first.
+fn itemByItem(a: list<any>, b: list<any>): int {
+    for i in 0 .. a.length->min(b.length) {
+        if a[i] < b[i] => return -1
+        if a[i] > b[i] => return 1
+    }
+    return a.length - b.length
+}

@@ -1,0 +1,7 @@
+// expect check: error KS_TYPE at 5:16: Invalid default
+// expect run: KS_TYPE at 5:16: Invalid default
+
+struct Note {
+  count: int = 'abc'
+}
+echo Note()

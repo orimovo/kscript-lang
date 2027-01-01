@@ -1,0 +1,10 @@
+// expect check: error KS_SYNTAX at 8:3: Write else if
+// expect fix: else if
+// expect run: KS_SYNTAX at 8:3: Write else if
+
+let n = 2
+if n == 1 {
+  echo 'one'
+} elif n == 2 {
+  echo 'two'
+}
