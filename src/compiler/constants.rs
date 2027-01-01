@@ -230,7 +230,11 @@ impl Compiler<'_, '_> {
 
     pub(super) fn read_constant(&mut self, (id, kind): (usize, String)) -> String {
         let layout = self.layout(vec![]);
+        // Built on the first read of a run, and that value is read after.
+        let cached = self.emit(Op::Cached(id as u32, 0));
         self.emit(Op::Call(id as u32, layout as u32));
+        self.emit(Op::Keep(id as u32));
+        self.patch(cached);
         kind
     }
 }

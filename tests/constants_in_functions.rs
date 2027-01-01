@@ -173,3 +173,41 @@ fn a_constant_names_only_what_is_above_it_and_is_never_changed() {
         );
     }
 }
+
+#[test]
+fn a_constant_built_once_is_never_changed_by_a_copy() {
+    // The same value is read in a loop, by two functions, in a callback and in
+    // a recursion. A copy that changes leaves it as it was.
+    let program = Program::new(
+        r#"const xs = [1, 2]
+const tree = {left: [xs], right: xs}
+fn change(n: int): int {
+    var copy = tree
+    copy.left[0][0] = 100 + n
+    copy.right[0] = n
+    var mine = xs
+    mine->push(n)
+    return copy.left[0][0] + mine->sum()
+}
+fn read(): string => "{xs} {tree}"
+fn deep(n: int): int => n == 0 ? xs->sum() : deep(n - 1) + xs[0]
+var total = 0
+for i in 0..3 { total += change(i) }
+echo total
+echo read()
+echo deep(3)
+echo [1, 2]->map(fn(i) => xs[i - 1] * 10)
+echo read()
+"#,
+    );
+    let expected = "315\n[1, 2] {left: [[1, 2]], right: [1, 2]}\n6\n[10, 20]\n[1, 2] {left: [[1, 2]], right: [1, 2]}";
+    program.prints(expected);
+    let fast = program.0.join("fast.exe");
+    program.invoke("build", &["--out", fast.to_str().unwrap(), "--fast"], 0);
+    let output = std::process::Command::new(fast).output().unwrap();
+    assert_eq!(
+        output.stdout,
+        format!("{expected}\n").as_bytes(),
+        "{output:?}"
+    );
+}

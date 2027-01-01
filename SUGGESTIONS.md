@@ -6,7 +6,7 @@ A developer install holds the libraries twice: as text in `kscript-libraries-v1.
 
 ## Implementation status
 
-Updated 24 December 2026. **6 of 11 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
+Updated 24 December 2026. **7 of 11 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
 
 | ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
 | --- | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ Updated 24 December 2026. **6 of 11 implemented** in this repository. An experim
 | 8 | [Entropy-coded runtime sources](#8-entropy-code-the-runtime-sources-embedded-for-native-builds) | Implemented | 4 | −28,864 CLI bytes. [Codec](src/pack_codec.rs), [native build tests](tests/native.rs), [measurements](evidence/2026-12-17/runtime-source-pack.json) |
 | 9 | [Drop unwind tables and duplicate map sorts](#9-drop-unwind-tables-and-duplicate-map-sorts) | Implemented | 4 | −290,896 CLI bytes (CI). [Link script](build.rs), [`ordered`](src/values.rs), [test](src/values/tests.rs), [measurements](docs/performance.md#trimming-the-cli-without-slowing-it), [raw data](evidence/2026-12-22/cli-trim.json) |
 | 10 | [Small requests](#10-do-no-work-that-a-small-request-does-not-need) | Implemented | 4 | 38,971 fewer instructions for a health request on x86-64 (−17.3%), 15,905 on arm64 (−7.9%). [Host](src/sockets.rs), [values](src/values.rs), [tests](src/system/tests.rs), [raw data](evidence/2026-12-24/request-instructions.json) |
-| 11 | [Build a list constant once](#11-build-a-list-map-or-struct-constant-once) | Proposed | 5 | A function read of a 1,000-item constant list is about 75 times slower than reading a parameter. [Timings](evidence/2027-01-01/constant-reads.json) |
+| 11 | [Build a list constant once](#11-build-a-list-map-or-struct-constant-once) | Implemented | 5 | 100,000 reads of a 1,000-item list: 3,693 ms to 26 ms. [Instructions](src/vm.rs), [test](tests/constants_in_functions.rs), [timings](evidence/2027-01-01/constant-reads.json) |
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
 
@@ -101,9 +101,9 @@ Define cancellation at the host interface. Preserve cancellation before work sta
 
 ## 11. Build a list, map or struct constant once
 
-**Proposed** 1 January 2027, on Linux x64. A [hidden function](src/compiler/constants.rs) makes each such constant, and a function that reads the constant calls it, so the value is built again on each read. Nothing can observe this but time. 100,000 reads of one item of a 1,000-item list took a median 3,693 ms in a built program and 2,824 ms in `kscript run`, against 49 ms and 32 ms with the same list passed as a parameter ([raw timings and sources](evidence/2027-01-01/constant-reads.json), five runs each, not profile-guided). A text constant is not rebuilt. A long fenced block read by ten functions gave an executable of the same size as one function.
+**Implemented** 1 January 2027, measured on Linux x64. A [hidden function](src/compiler/constants.rs) makes each such constant. A read first looks in a table of the run (`Cached`), and the first one calls the function and keeps its value (`Keep`), in `kscript run` and in both kinds of built program. Values copy when changed, so nobody sees that they share one ([test](tests/constants_in_functions.rs)).
 
-Next: a constant table in the program, filled once, with an instruction that reads it. It changes the VM, the program codec, the verifier and built programs. Accept it when the two timings are within 1.2 of each other and the type and size tests still pass. Not measured: Windows, macOS, maps, structs and peak memory.
+Without the table, 100,000 reads of one item of a 1,000-item list took a median 3,693 ms in a built program against 49 ms with the list as a parameter. With it they take 26 ms in a built program, 28 ms in a `--fast` one and 22 ms in `kscript run`, against 39 ms and 28 ms for the parameter. The executable grew by 2,696 bytes ([raw timings and sources](evidence/2027-01-01/constant-reads.json), five runs each, not profile-guided). Not measured: Windows, macOS and peak memory.
 
 ## How to decide whether Rust beats the competition
 
