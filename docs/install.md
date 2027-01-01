@@ -113,7 +113,7 @@ A release candidate, such as `0.19.0-rc.1`, is something you join. The next fina
 
 ### Proxy and certificate file
 
-⚠️ Every download that KScript makes of itself takes a proxy and a certificate file from your environment: `kscript update`, [switching versions](#switching-versions), the libraries, and the runtime that `kscript build` gets for another system.
+⚠️ The downloads of KScript itself take a proxy and a certificate file from your environment: `kscript update`, [switching versions](#switching-versions), the libraries, the runtime that `kscript build` gets for another system, and the programs for Chrome and desktop windows. A package that comes from a repository is fetched by `git` and is not one of them.
 
 | Name | What it does |
 | --- | --- |
@@ -121,7 +121,7 @@ A release candidate, such as `0.19.0-rc.1`, is something you join. The next fina
 | `no_proxy`, `NO_PROXY` | Hosts reached without it |
 | `CURL_CA_BUNDLE`, else `SSL_CERT_FILE` | The certificate file to trust instead of the system's. One that is missing or cannot be read stops the download |
 
-Only the environment of the command says these, never `.env` or `kscript.json`. Certificate checks cannot be switched off. The value of a proxy is not printed. `KSCRIPT_NO_DOWNLOADS` stops every download. On Windows `kscript update` runs PowerShell with your whole environment, so `curl.exe` also sees what else it reads there, such as `ALL_PROXY`.
+Only the environment of the command says these, never `.env` or `kscript.json`. Certificate checks cannot be switched off. The value of a proxy is not printed. `KSCRIPT_NO_DOWNLOADS` stops every download of KScript itself. On Windows `kscript update` runs PowerShell with your whole environment, so `curl.exe` also sees what else it reads there, such as `ALL_PROXY`.
 
 The installers are your own scripts: they run `curl` with your environment.
 
