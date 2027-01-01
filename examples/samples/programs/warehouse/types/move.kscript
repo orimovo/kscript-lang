@@ -1,0 +1,9 @@
+/// One instruction of a robot's script: L or R turns it, F and a number drives
+/// it.
+export type Move with [string] {
+  pattern: /^(?<turn>[LR])$|^F(?<steps>\d+)$/
+}
+
+export fn turns(self: Move): bool => self.groups->get("turn", null) != null
+export fn isLeft(self: Move): bool => self.groups->get("turn", null) == 'L'
+export fn distance(self: Move): int => self.groups->get("steps", null)?->toInt() ?? 0

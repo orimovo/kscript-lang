@@ -1,0 +1,47 @@
+// Build steps put in order, the critical path through them, and machines
+// joined into groups: run whole and timed on long plans.
+import "../planner/order.kscript" { critical_path }
+import "../planner/types/groups.kscript" { Groups }
+import "../planner/types/step.kscript" { Step }
+import "kscript/test" as test
+
+/// Build planner › orders a plan, finds its critical path and groups machines
+fn testBuildPlannerOrdersAPlanFindsItsCriticalPathAndGroupsMachines() {
+let result = test.run('../planner/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  Build order: fetch > assets > configure > codegen > compile > docs > package > test > publish
+  Fastest build: 18 hours, along fetch > configure > codegen > compile > test > publish
+  Looped plan: These steps wait on each other: format, lint
+  5 links joined something: ash/birch/cedar/dogwood/elm, fir, gum/holly
+  ash and elm connected: true
+  ash and gum connected: false
+  ``` + "\n")
+}
+
+/// Build planner › stays quick ordering a long plan
+fn testBuildPlannerStaysQuickOrderingALongPlan() {
+let lines = (1..=150)->map(fn(number) => number == 1
+    ? 'step-1 takes 1'
+    : "step-{ number } takes 2 after step-{ number - 1 }"
+)
+let steps: list<Step> = lines
+for attempt in 1..=3 {
+test.within(steps: 120000, run: fn() {
+  assert(critical_path(steps).hours == 299)
+})
+}
+}
+
+/// Build planner › stays quick joining many machines
+fn testBuildPlannerStaysQuickJoiningManyMachines() {
+for attempt in 1..=3 {
+test.within(steps: 130000, run: fn() {
+  var machines = Groups()
+  for number in 1..=500 {
+    machines->join("machine-{ number }", "machine-{ number % 25 }")
+  }
+  assert(machines->root('machine-499') == machines->root('machine-24'))
+})
+}
+}

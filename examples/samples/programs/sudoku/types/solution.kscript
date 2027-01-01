@@ -1,0 +1,9 @@
+import "./board.kscript" { Board }
+
+/// What the solver found: the board it reached, whether that is a full
+/// solution, and how many digits it tried along the way.
+export interface Solution {
+  board: Board
+  solved: bool
+  guesses: int
+}

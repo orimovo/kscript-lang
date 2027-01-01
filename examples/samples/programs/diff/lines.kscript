@@ -1,0 +1,43 @@
+import "./types/change.kscript" { Change }
+import "./types/change-kind.kscript" { ChangeKind }
+
+
+/// The changes that turn `old` into `new`, keeping the longest run of lines
+/// the two share in order (a longest common subsequence).
+export fn diffLines(old: list<string>, new: list<string>): list<Change> {
+  // longest[i][j]: the most lines old from i and new from j share in order.
+  var longest = (0..=old.length)
+    ->map(fn(_) => (0..=new.length)->map(fn(_) => 0))
+  for row in (old.length - 1)..=0 by -1 {
+    for column in (new.length - 1)..=0 by -1 {
+      longest[row][column] = old[row] == new[column]
+        ? longest[row + 1][column + 1] + 1
+        : longest[row + 1][column]->max(longest[row][column + 1])
+    }
+  }
+  var changes: list<Change> = []
+  var row = 0
+  var column = 0
+  while row < old.length and column < new.length {
+    if old[row] == new[column] {
+      changes = changes->push(Change(kind: ChangeKind.kept, text: old[row]))
+      row += 1
+      column += 1
+      continue
+    }
+    if longest[row + 1][column] >= longest[row][column + 1] {
+      changes = changes->push(Change(kind: ChangeKind.removed, text: old[row]))
+      row += 1
+      continue
+    }
+    changes = changes->push(Change(kind: ChangeKind.added, text: new[column]))
+    column += 1
+  }
+  for line in old->skip(row) {
+    changes = changes->push(Change(kind: ChangeKind.removed, text: line))
+  }
+  for line in new->skip(column) {
+    changes = changes->push(Change(kind: ChangeKind.added, text: line))
+  }
+  return changes
+}

@@ -1,0 +1,2 @@
+/// What a payment was for.
+export enum Category { rent, food, travel, bills, fun, income }

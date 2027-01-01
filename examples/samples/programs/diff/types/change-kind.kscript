@@ -1,0 +1,2 @@
+/// What happened to a line between two versions of a text.
+export enum ChangeKind { kept, added, removed }

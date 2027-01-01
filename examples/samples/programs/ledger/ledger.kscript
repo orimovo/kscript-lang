@@ -1,0 +1,50 @@
+import "./types/payment.kscript" { Payment }
+import "./types/summary.kscript" { Summary }
+
+/// A payment's own summary: one payment, in or out.
+fn summary_of(payment: Payment): Summary => payment.amount > GBP0
+  ? Summary(paid_in: payment.amount, payments: 1)
+  : Summary(paid_out: -payment.amount, payments: 1)
+
+/// Every payment's summary added up, by whatever `key` gives for each.
+export fn summaries(payments: list<Payment>, key: function): map<Summary> {
+  var all: map<Summary> = {}
+  for payment in payments {
+    let name = key(payment)
+    let mine = summary_of(payment)
+    all = all->set(name, all->has(name) ? all->get(name, mine) + mine : mine)
+  }
+  return all
+}
+
+/// The balance after each payment, in date order, starting from `opening`.
+export fn balances(payments: list<Payment>, opening: money): list<money> {
+  var balance = opening
+  var after: list<money> = []
+  for payment in payments->sortBy(.on) {
+    balance = balance + payment.amount
+    after = after->push(balance)
+  }
+  return after
+}
+
+/// Memos that come back every month: the same memo in every month the
+/// payments cover.
+export fn regulars(payments: list<Payment>): list<string> {
+  let months = payments->map(fn(payment) => payment->month())->unique()->sortBy(fn(month) => month)
+  var paid = {}
+  for payment in payments {
+    paid = paid->set(payment.memo, paid->get(payment.memo, [])->push(payment->month()))
+  }
+  return paid->keys()
+    ->filter(fn(memo) => paid->get(memo)->unique()->sortBy(fn(month) => month) == months)
+    ->sortBy(fn(memo) => memo)
+}
+
+/// The longest gap between two payments from one account.
+export fn longest_gap(payments: list<Payment>): duration => payments
+    ->sortBy(.on)
+    ->window(2)
+    ->map(fn(pair) => pair[1].on - pair[0].on)
+    ->sortBy(fn(gap) => gap)
+    ->last()

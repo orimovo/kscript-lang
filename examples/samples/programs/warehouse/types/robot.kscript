@@ -1,0 +1,52 @@
+import "./floor.kscript" { Floor }
+import "./heading.kscript" { Heading }
+import "./move.kscript" { Move, turns, isLeft, distance }
+import "./point.kscript" { Point }
+
+/// A robot on the floor: where it is, which way it faces, and the places it has
+/// been.
+export interface Robot {
+  name: string
+  at: Point
+  facing: Heading = Heading.north
+  trail: set<Point> = []
+  bumps: int = 0
+
+  /// The step one move forward takes.
+  fn ahead(): Point => match this.facing {
+    north => Point(row: -1, column: 0)
+    east => Point(row: 0, column: 1)
+    south => Point(row: 1, column: 0)
+    west => Point(row: 0, column: -1)
+  }
+
+  /// The heading after a quarter turn.
+  fn turned(left: bool): Heading {
+    let order = [Heading.north, Heading.east, Heading.south, Heading.west]
+    let index = order->indexOf(this.facing)
+    return order[(index + (left ? 3 : 1)) % 4]
+  }
+
+  /// Runs a script of moves. A robot that meets a shelf or the wall stops that
+  /// move and counts a bump.
+  fn run(moves: list<Move>, floor: Floor): Robot {
+    var robot = this
+    for move in moves {
+      if move->turns() {
+        robot = robot->set("facing", robot->turned(move->isLeft()))
+        continue
+      }
+      var left = move->distance()
+      while left > 0 {
+        let next = robot.at + robot->ahead()
+        if not floor->open(next) {
+          robot = robot->set("bumps", robot.bumps + 1)
+          break
+        }
+        robot = robot->set("at", next)->set("trail", robot.trail->add(next))
+        left -= 1
+      }
+    }
+    return robot
+  }
+}

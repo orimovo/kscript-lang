@@ -1,0 +1,48 @@
+// The ledger program, run whole and timed in parts: summaries merged by key,
+// running balances, sets of months and gaps between dates, over a year of
+// payments.
+import "../ledger/ledger.kscript" { summaries, balances, regulars }
+import "../ledger/types/payment.kscript" { Payment }
+import "../ledger/types/category.kscript" { Category }
+import "kscript/test" as test
+
+/// Ledger › summarises the statement
+fn testLedgerSummarisesTheStatement() {
+let result = test.run('../ledger/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  20 payments from 2026-01-01 to 2026-03-30
+  By month:
+    2026-01: in GBP2450.00, out GBP1209.74, net GBP1240.26
+    2026-02: in GBP2450.00, out GBP1256.65, net GBP1193.35
+    2026-03: in GBP2600.00, out GBP1165.00, net GBP1435.00
+  Spending by category:
+    rent: GBP2875.00 over 3 payments
+    food: GBP319.15 over 5 payments
+    bills: GBP184.25 over 3 payments
+    fun: GBP144.99 over 2 payments
+    travel: GBP108.00 over 3 payments
+  Current account: lowest -GBP450.00, closing GBP4940.75
+  Every month: Flat rent, Market, Power, Rail pass, Salary
+  Longest gap on the card: P12D
+  Next rent due 2026-04-01, split three ways: GBP325.00 + GBP325.00 + GBP325.00
+  ``` + "\n")
+}
+
+/// Ledger › stays quick over a year of daily payments
+fn testLedgerStaysQuickOverAYearOfDailyPayments() {
+let start = '2026-01-01'->toDate()
+let payments: list<Payment> = (0..365)->map(fn(day) => {on: start + (day * 1d),
+  account: day % 3 == 0 ? 'current' : 'card',
+  category: day % 30 == 0 ? Category.income : Category.food,
+  amount: day % 30 == 0 ? GBP2000.00 : -GBP12.50,
+  memo: day % 30 == 0 ? 'Salary' : "Shop {day % 4}"})
+for attempt in 1..=3 {
+test.within(steps: 140000, run: fn() {
+  let months = summaries(payments, fn(payment) => payment->month())
+  assert(months.length == 12)
+  assert(balances(payments, opening: GBP0.00).length == 365)
+  assert(regulars(payments) == ['Shop 0', 'Shop 1', 'Shop 2', 'Shop 3'])
+})
+}
+}
