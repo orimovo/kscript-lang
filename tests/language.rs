@@ -879,9 +879,9 @@ echo limit
     assert_eq!(s.run(), "cap 6\n5");
     s.native(&s.0.join("main.test.kscript"), "cap 6\n5\n", 0);
     for (source, code) in [
-        // Only scalar constants are shared. Other bindings stay local.
+        // Only values that are written out are shared. Others stay local.
         (
-            "const xs = [1]\nfn f(): int => xs.length\necho f()",
+            "const xs = [1 + 2]\nfn f(): int => xs.length\necho f()",
             "KS_NAME",
         ),
         ("let n = 1\nfn f(): int => n\necho f()", "KS_NAME"),

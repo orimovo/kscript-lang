@@ -32,6 +32,7 @@ pub(crate) use derived::link_marks;
 mod builders;
 mod checks;
 mod closures;
+mod constants;
 mod contracts;
 mod crossfield;
 mod entry;
@@ -661,6 +662,10 @@ struct Context<'a> {
     // Scalar top-level `const` bindings that declared functions may read.
     // A repeated name maps to None and stays an ordinary duplicate binding.
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
+    /// The constants that a hidden function makes: its number and type.
+    hoisted: HashMap<(usize, &'a str), (usize, String)>,
+    /// Those of them that an importing file may read.
+    exported_values: std::collections::HashSet<(usize, &'a str)>,
     /// The constants of imported files that they do not export.
     private_constants: std::collections::HashSet<(usize, &'a str)>,
     /// Whether every result of a function is written: see `written.rs`.
@@ -1106,6 +1111,8 @@ impl<'a> Context<'a> {
             constants: vec![HashMap::new(); modules.len()],
             local_constants: vec![HashMap::new(); modules.len()],
             private_constants: Default::default(),
+            hoisted: Default::default(),
+            exported_values: Default::default(),
             written: Default::default(),
             databases: modules
                 .iter()
@@ -1264,9 +1271,19 @@ impl<'a> Context<'a> {
                         ),
                     ));
                 }
-                let checked = cx
-                    .check_constant(owner, ty.as_deref(), value)
-                    .map_err(|e| in_declaration(module, index, e))?;
+                let checked = match cx.check_constant(owner, ty.as_deref(), value) {
+                    Ok(checked) => checked,
+                    // It may be made of constants: see `constants.rs`.
+                    Err(_)
+                        if matches!(
+                            value.kind,
+                            E::List(_) | E::Map(..) | E::Call(..) | E::Name(_) | E::Property(..)
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(e) => return Err(in_declaration(module, index, e)),
+                };
                 cx.constants[owner].insert(key, cx.constant_values.len());
                 cx.constant_values.push(checked);
             }
@@ -1343,7 +1360,7 @@ impl<'a> Context<'a> {
             err(
                 "KS_CONST",
                 at,
-                "A constant of a module requires a scalar literal or enum member",
+                "A constant of a module is written out: a value, or a list, map or struct of constants",
             )
         })?;
         let kind = match declared {
@@ -2289,6 +2306,9 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 #[derive(Default)]
 pub(crate) struct ExpressionTypes {
     pub values: HashMap<Span, String>,
+    /// The value of each list, map or struct constant of this file: functions
+    /// see these names.
+    pub constants: std::collections::HashSet<Span>,
     pub deferred: HashMap<Span, (String, String)>,
     /// Each relation a written path names, with its model when this file
     /// declares it and the field as text.
@@ -2311,6 +2331,7 @@ impl ExpressionTypes {
             self.paths.entry(span).or_insert(path);
         }
         self.updates.extend(more.updates);
+        self.constants.extend(more.constants);
     }
 }
 
@@ -2700,6 +2721,7 @@ fn compile_with_root(
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
     let arena = std::cell::OnceCell::new();
+    let hoisting = std::cell::OnceCell::new();
     let (wrapping, declared) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
     let checking = std::cell::OnceCell::new();
     #[cfg(feature = "host")]
@@ -2896,6 +2918,13 @@ fn compile_with_root(
                     .extend(defaults.iter().map(|&(p, owner, _)| ((id, p), owner)));
             }
         }
+    }
+    let built = cx.constant_functions()?;
+    let hoisted = hoisting.get_or_init(|| built);
+    cx.add_constants(hoisted);
+    #[cfg(feature = "lsp")]
+    if let Some(types) = expression_types.as_deref_mut() {
+        cx.note_constants(hoisted, &mut types.constants);
     }
     let built = cx.wrap_functions();
     for (m, f) in wrapping.get_or_init(|| built) {
@@ -3156,6 +3185,9 @@ struct Compiler<'a, 'b> {
     facts: Facts,
     /// This body is a method that changes `this`, or is probed for that.
     takes_this: bool,
+    /// The check of the result that a `return` inside a `try` left for where
+    /// the function ends.
+    late_result: Option<(Op, Span)>,
     /// The next call is written as a method call, so it may take `this` back.
     direct: bool,
     assigned: Vec<usize>,
@@ -3245,6 +3277,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             loops: vec![],
             facts: Facts::new(),
             takes_this: false,
+            late_result: None,
             direct: false,
             assigned: vec![],
             expanding: 0,
@@ -3836,8 +3869,14 @@ impl Compiler<'_, '_> {
                 // where the source literal has a different base type.
                 // An email or uuid has no constant of its own, so the check
                 // below converts the text when it runs.
+                // Written text whose value is not text, such as money or a
+                // duration, is converted by the check when it runs.
+                let text_to_value = matches!(lit, Val::Str(_))
+                    && checked
+                        .as_ref()
+                        .is_some_and(|c| !matches!(c, Val::Str(_) | Val::Handle(_)));
                 if let Some(checked) =
-                    checked.filter(|c| !matches!(c, Val::Email(_) | Val::Uuid(_)))
+                    checked.filter(|c| !text_to_value && !matches!(c, Val::Email(_) | Val::Uuid(_)))
                 {
                     let op = match checked {
                         Val::Handle(s) => Op::Handle(self.key(&s)),
@@ -3858,7 +3897,9 @@ impl Compiler<'_, '_> {
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
-                || (base == "string" && matches!(rule.base, "handle" | "email" | "uuid"))
+                // As the type it is made on, which reads text.
+                || (base == "string"
+                    && matches!(rule.base, "handle" | "email" | "uuid" | "money" | "duration"))
                 || (text_native(base) && rule.base == "string");
             if !compatible {
                 // An exported block of another file is a function that builds it.
@@ -4281,7 +4322,13 @@ impl Compiler<'_, '_> {
                         self.bind_function(name, lambda)?;
                         continue;
                     }
-                    if mode == "const" && !self.constant(value) {
+                    let hoisted = (mode == "const")
+                        .then(|| self.declares(name, value))
+                        .flatten();
+                    if mode == "const" && hoisted.is_none() && !self.constant(value) {
+                        if let Some(error) = self.named_below(value) {
+                            return Err(error);
+                        }
                         return Err(err(
                             "KS_CONST",
                             span(value),
@@ -4290,6 +4337,9 @@ impl Compiler<'_, '_> {
                     }
                     self.place = Some((updates::node(value), false));
                     let kind = match (declared, &value.kind) {
+                        _ if hoisted.is_some() => {
+                            self.read_constant(hoisted.expect("a hoisted constant"))
+                        }
                         (Some(declared), E::Catch(input, filter, fallback)) => {
                             let expected = self.cx.checked_type(self.module, declared, self.at)?;
                             // The boundary is catchable only when the handler
@@ -5394,7 +5444,7 @@ impl Compiler<'_, '_> {
         kind
     }
     fn constant(&self, e: &Expr) -> bool {
-        if self.inline_constant(e).is_some() {
+        if self.inline_constant(e).is_some() || self.hoisted(e).is_some() {
             return true;
         }
         match &e.kind {
@@ -5479,6 +5529,9 @@ impl Compiler<'_, '_> {
         built
     }
     fn build(&mut self, e: &Expr) -> Result<String> {
+        if let Some(constant) = self.hoisted(e) {
+            return Ok(self.read_constant(constant));
+        }
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
         }
@@ -6020,6 +6073,7 @@ impl Compiler<'_, '_> {
                 let t = if let E::Name(local) = &v.kind
                     && !block
                     && self.inline_constant(v).is_none()
+                    && self.hoisted(v).is_none()
                     && (self.find(local).is_ok() || !self.model_factory(local))
                 {
                     let field = self.at;

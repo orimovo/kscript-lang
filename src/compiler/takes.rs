@@ -80,6 +80,10 @@ impl Compiler<'_, '_> {
 
     /// Return the value on the stack, beside `this` in a method that changes it.
     pub(super) fn emit_return(&mut self) -> Result<()> {
+        if let Some((check, at)) = self.late_result {
+            let pc = self.emit(check);
+            self.spans[pc] = at;
+        }
         if self.takes_this {
             let this = self.find("this")?.slot;
             self.emit(Op::Load(this));

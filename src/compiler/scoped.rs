@@ -3996,7 +3996,9 @@ impl Compiler<'_, '_> {
         // Another call may give the same literals other types.
         let checked = std::mem::take(&mut self.checked);
         match f.result {
-            Some(_) => self.handler_body(&f.body, ty.clone())?,
+            // Whoever called, or called the list method, catches a result that
+            // breaks the written type.
+            Some(_) => self.raising_body(&f.body, ty.clone())?,
             None => self.open_body(&f.body, ty.clone())?,
         }
         self.checked = checked;

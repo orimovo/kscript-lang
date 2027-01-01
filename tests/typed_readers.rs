@@ -167,22 +167,88 @@ fn a_try_inside_the_function_does_not_take_its_result() {
     .both(Ok(&["tried 12", "no 12", "tried x", "19"]));
 }
 
-// Only a type written at the function: a mistake elsewhere stays fatal.
+// Turned on purpose on 1 January 2027 (ruling on A-118): what the data of a run
+// gives back is caught, wherever the function was written and however it was
+// passed. Until then a named function and a type from the slot stayed fatal.
 #[test]
-fn a_named_function_and_a_type_from_the_slot_are_caught_where_a_try_is() {
-    // The library's own `try` takes the refused one and reads the next.
+fn a_named_function_and_a_type_from_the_slot_are_caught_by_the_caller() {
+    for source in [
+        r#"fn readAge(text: string): Age => text->toInt()
+fn call(read: fn(string): Age): string {
+    try { return "{read("12")}" } catch Type => return "caught"
+}
+echo call(readAge)"#,
+        r#"fn call(read: fn(string): Age): string {
+    try { return "{read("12")}" } catch Type => return "caught"
+}
+echo call(fn(text) => text->toInt())"#,
+    ] {
+        Script::new(source).both(Ok(&["caught"]));
+    }
+    // A caller with a `catch` of its own goes on to the next.
     Script::new(
         r#"fn readAge(text: string): Age => text->toInt()
 echo own.first(["12", "21"], readAge)"#,
     )
     .both(Ok(&["no 12", "21"]));
-    Script::new(
-        r#"fn call(read: fn(string): Age): string {
-    try { return "{read("12")}" } catch Type => return "caught"
-}
+    // Nobody catches it: the same code as before.
+    for source in [
+        r#"fn readAge(text: string): Age => text->toInt()
+echo readAge("12")"#,
+        r#"fn call(read: fn(string): Age): Age => read("12")
 echo call(fn(text) => text->toInt())"#,
+    ] {
+        Script::new(source).both(Err("KS_REFINEMENT"));
+    }
+}
+
+// The check belongs to the call: no `try` inside the function sees it, wherever
+// the function is written and however it is called.
+#[test]
+fn no_try_of_the_function_takes_its_own_result_and_every_caller_can() {
+    Script::new(
+        r#"fn give(): any => 12
+fn mine(): Age { try { return give() } catch => return 20 }
+fn typed(): Age { try { return give() } catch Type { return 20 } }
+fn held(): Age { try { let x = give()
+    return x } catch => return 20 }
+fn fin(): Age { try { return give() } finally { echo "finally" } }
+fn good(): Age { try { return 30 } catch => return 20 }
+fn named(x: int): Age => give()
+struct Box { n: int = 0
+    fn get(): Age { try { return give() } catch => return 20 } }
+for f in [mine, typed, held, fin] {
+    try { echo f() } catch Type { echo "caller" }
+}
+echo good()
+try { echo Box()->get() } catch Type { echo "method" }
+try { echo named(1) } catch Type { echo "direct" }
+try { echo [1]->map(named) } catch Type { echo "passed" }
+try { echo [1]->map(fn(x): Age => give()) } catch Type { echo "callback" }
+try { echo [1]->sortBy(fn(x): Age { return give() }) } catch Type { echo "sortBy" }
+let h = fn(): Age => give()
+try { echo h() } catch Type { echo "let" }
+let g = fn(): Age { try { return give() } catch => return 20 }
+try { echo g() } catch Type { echo "let with try" }"#,
     )
-    .both(Ok(&["caught"]));
+    .both(Ok(&[
+        "caller",
+        "caller",
+        "caller",
+        "finally",
+        "caller",
+        "30",
+        "method",
+        "direct",
+        "passed",
+        "callback",
+        "sortBy",
+        "let",
+        "let with try",
+    ]));
+    // Nobody catches it: the function's `try` does not, and the code is as before.
+    Script::new("fn give(): any => 12\nfn mine(): Age { try { return give() } catch => return 20 }\necho mine()")
+        .both(Err("KS_REFINEMENT"));
 }
 
 // A mistake that can be seen without running is still found while compiling.
