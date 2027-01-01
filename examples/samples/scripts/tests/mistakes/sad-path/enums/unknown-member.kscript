@@ -1,0 +1,5 @@
+// expect check: error KS_ENUM at 5:11: Unknown enum member
+// expect run: KS_ENUM at 5:11: Unknown enum member
+
+enum Size { small, medium, large }
+echo Size.huge

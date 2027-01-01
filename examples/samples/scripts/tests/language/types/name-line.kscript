@@ -1,0 +1,8 @@
+// A line such as 'ADA is here'. The type still knows its named groups.
+/// A name in capitals, then 'is', then the rest of the line.
+export type NameLine with [string] {
+    pattern: /(?<name>[A-Z]+) is (?<rest>.+)/
+}
+
+export fn name(self: NameLine): string => self.groups.name
+export fn rest(self: NameLine): string => self.groups.rest

@@ -1,0 +1,7 @@
+// expect check: error KS_SYNTAX at 6:30: Expected )
+// expect fix: Change to count:
+// expect run: KS_SYNTAX at 6:30: Expected )
+
+let rolls = [4, 6]
+echo mostCommon(rolls, count = 1)
+fn mostCommon(self: list<int>, count: int, least: bool = false, by?: fn(int): int): list<int> => least or by != null ? self->take(count) : self->take(count)

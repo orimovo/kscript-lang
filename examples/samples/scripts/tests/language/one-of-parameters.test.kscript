@@ -1,0 +1,32 @@
+// One-of groups: a call passes exactly one of add: and remove:, and at most
+// one of at: and after:. The members it doesn't pass are null.
+fn file(noteId: int, add|remove: string, notify: bool = true): string {
+    let change = add != null ? "added {add}": "removed {remove}"
+    let told = notify ? ", told": ""
+    return "{noteId}: {change}{told}"
+}
+
+fn remind(who: string, (text: string | minutes: int), at|after?: string): string {
+    let what = text ?? "{minutes} minutes"
+    let when = at ?? after ?? "now"
+    return "{who}: {what}, {when}"
+}
+
+/// One-of parameters › takes either member of a group
+fn testTakesEitherMemberOfAGroup() {
+    assert(file(4, add: "plan.png") == "4: added plan.png, told")
+    assert(file(4, remove: "old.png", not notify) == "4: removed old.png")
+    assert(file(remove: "old.png", noteId: 5) == "5: removed old.png, told")
+}
+
+/// One-of parameters › a member passed as null is not passed
+fn testAMemberPassedAsNullIsNotPassed() {
+    assert(file(6, add: null, remove: "x.png") == "6: removed x.png, told")
+}
+
+/// One-of parameters › members can have different types, and a group can be optional
+fn testMembersCanHaveDifferentTypes() {
+    assert(remind("ada", text: "stand up") == "ada: stand up, now")
+    assert(remind("ben", minutes: 5, after: "lunch") == "ben: 5 minutes, lunch")
+    assert(remind("cy", text: "call", at: "9am") == "cy: call, 9am")
+}

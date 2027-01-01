@@ -1,0 +1,24 @@
+import "kscript/invoice" as invoice
+import "kscript/io" as io
+import "kscript/pdf" as pdf
+import "kscript/word" as word
+
+// An invoice: line items are added one by one; subtotal, tax and total are
+// worked out for you.
+
+var bill = invoice.new(
+  number: 'INV-2026-042',
+  date: '2026-11-20',
+  due: '2026-12-20',
+  from: "**Life Lab Ltd**\n12 Grid Street\nCambridge CB1 2AB",
+  to: "Example University\nAccounts Payable\nOxford OX1 3QD",
+  tax: 20,
+  notes: 'Please pay by bank transfer to sort code 00-00-00, account 12345678, quoting the invoice number.'
+)
+bill->item('Workshop: *Cellular automata for beginners* (half day)', GBP450, quantity: 2)
+bill->item('Pattern library design', GBP85, quantity: 12.5)
+bill->item('Travel', GBP64.20)
+
+let doc = bill->document()
+io.replaceBytes('invoice.pdf', pdf.bytes(doc))
+io.replaceBytes('invoice.docx', word.bytes(doc))

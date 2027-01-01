@@ -1,0 +1,5 @@
+// expect check: error KS_LABEL at 5:22: Unknown argument label
+// expect fix: Change to width
+// expect run: KS_LABEL at 5:22: Unknown argument label
+import "kscript/collections" { padStart }
+echo 'abc'->padStart(widht: 6)

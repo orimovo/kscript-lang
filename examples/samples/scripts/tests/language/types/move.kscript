@@ -1,0 +1,6 @@
+/// A move on a grid, typed fields on one line.
+export struct Move {
+    name: string,
+    steps: int = 1,
+    tags: list<string> = ["a", "b"]
+}

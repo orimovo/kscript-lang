@@ -1,0 +1,4 @@
+export struct DispatchTicket {
+    id: int
+    queue: string
+}

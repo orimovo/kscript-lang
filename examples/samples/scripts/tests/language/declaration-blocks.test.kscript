@@ -1,0 +1,37 @@
+import "./types/line-values.kscript" { LineValues, isLong }
+import "./types/entry.kscript" { Entry }
+import "./errors/too-long.kscript" { TooLong }
+
+fn lineValuesRefused(value: any): string? {
+    let checked: LineValues? = value catch Type => return err.type
+    return null
+}
+
+/// Declaration blocks hold members, not statements › a native type keeps its rules and methods
+fn testANativeTypeKeepsItsRulesAndMethods() {
+    let short: LineValues = 80
+    assert(short->isLong() == false)
+    let long: LineValues = "81"->toInt()
+    assert(long->isLong() == true)
+    assert(lineValuesRefused(0) == "Type")
+    assert(lineValuesRefused(501) == "Type")
+}
+
+/// Declaration blocks hold members, not statements › fields named like statements stay fields
+fn testFieldsNamedLikeStatementsStayFields() {
+    let entry = Entry(value: 3)
+    assert(entry.value == 3)
+    assert(entry.log == null)
+    assert(entry->describe() == "3 (default)")
+}
+
+/// Declaration blocks hold members, not statements › an error block holds its fields
+fn testAnErrorBlockHoldsItsFields() {
+    var limit = 0
+    try {
+        throw TooLong "Too long" { limit: 80 }
+    } catch TooLong as e {
+        limit = e.limit
+    }
+    assert(limit == 80)
+}

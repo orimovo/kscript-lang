@@ -1,0 +1,7 @@
+// expect check: error KS_NAMING at 4:8: Start a type name with a capital letter
+// expect run: ok
+
+struct repo_info {
+  name: string
+}
+echo repo_info(name: 'a')

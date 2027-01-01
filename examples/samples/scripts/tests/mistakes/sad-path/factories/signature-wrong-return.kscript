@@ -1,0 +1,12 @@
+// expect check: error KS_SYNTAX at 9:3: Expected a type rule
+// expect run: KS_SYNTAX at 5:3: Expected a type rule
+
+type Coin with [string] {
+  factory: try each value |> Heads
+  fn side(): string;
+}
+type Heads with [Coin] {
+  fn side(): int => 1
+  oneOf: ["heads"]
+}
+echo Coin('heads')->side()

@@ -1,0 +1,11 @@
+// expect check: warning KS6003 at 9:4: The variable $shout is never used.
+// expect fix: Remove $shout
+// expect fix: Rename to _shout (unused on purpose)
+// expect check: error KS_NAME at 11:6: Unknown name shout
+// expect run: KS_NAME at 11:6: Unknown name shout
+
+let items = [1, 2]
+for item in items {
+  let shout = item * 2
+}
+echo shout

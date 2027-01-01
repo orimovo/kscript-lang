@@ -1,0 +1,6 @@
+// expect check: error KS_SYNTAX at 5:19: Add an `any` arm
+// expect run: KS_SYNTAX at 5:19: Add an `any` arm
+
+let x = 1
+let y = match x { }
+echo y

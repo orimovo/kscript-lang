@@ -1,0 +1,6 @@
+import "kscript/mask" as mask
+
+/// Two free seats side by side, with a taken seat on each side.
+export fn quietPair(): mask.Mask => mask.define("QuietPair", ```text
+tfft
+```, { t: "taken", f: "free" })

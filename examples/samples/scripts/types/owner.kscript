@@ -1,0 +1,5 @@
+/// The account a GitHub repository belongs to.
+export struct Owner {
+    login: string
+    id: int
+}

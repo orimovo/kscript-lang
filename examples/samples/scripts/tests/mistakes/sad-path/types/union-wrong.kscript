@@ -1,0 +1,5 @@
+// expect check: error KS_TYPE at 5:11: Value does not satisfy the declared type
+// expect run: KS_TYPE at 5:11: Value does not satisfy the declared type
+
+fn find(id: int | uuid) => id
+echo find('nope')

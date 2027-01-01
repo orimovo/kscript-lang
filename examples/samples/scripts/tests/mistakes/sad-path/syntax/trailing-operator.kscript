@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 5:1: `echo` is a reserved word, so it names nothing here
+// expect run: KS_SYNTAX at 5:1: `echo` is a reserved word, so it names nothing here
+
+let total = 5 +
+echo total

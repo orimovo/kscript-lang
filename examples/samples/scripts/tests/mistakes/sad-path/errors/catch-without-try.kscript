@@ -1,0 +1,6 @@
+// expect check: error KS_SYNTAX at 4:1: `catch` is a reserved word, so it names nothing here
+// expect run: KS_SYNTAX at 4:1: `catch` is a reserved word, so it names nothing here
+
+catch err {
+  echo 'x'
+}

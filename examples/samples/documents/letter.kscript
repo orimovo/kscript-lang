@@ -1,0 +1,24 @@
+import "kscript/document" as document
+import "kscript/io" as io
+import "kscript/pdf" as pdf
+import "kscript/word" as word
+
+// A formal letter: document.letter lays out addresses, the date, the greeting
+// and the closing.
+
+let letter = document.letter(
+  from: "Life Lab\n12 Grid Street\nCambridge CB1 2AB",
+  to: "Dr Ada Lovelace\nDepartment of Computing\nExample University",
+  date: '20 November 2026',
+  subject: 'Invitation to speak',
+  greeting: 'Dear Dr Lovelace,',
+  closing: 'Yours sincerely,',
+  name: "Alan Turing\nDirector, Life Lab",
+  body: [
+    document.part()->text("We would be delighted if you would give the opening talk at our patterns day on 14 March 2027. Your paper on gliders has been read by everyone in the lab, and we would love to hear where the work is going next."),
+    document.part()->text("The talk would be 40 minutes, with time for questions afterwards. We will of course cover your travel and a night's stay."),
+    document.part()->text("Please let me know by the end of January whether you can come.")
+  ]
+)
+io.replaceBytes('letter.pdf', pdf.bytes(letter))
+io.replaceBytes('letter.docx', word.bytes(letter))

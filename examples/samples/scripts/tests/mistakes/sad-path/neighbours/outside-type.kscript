@@ -1,0 +1,6 @@
+// expect check: error KS5010 at 5:18: .behind is read inside MicrowaveButton's own methods, such as fn next(): MicrowaveButton? => .behind, where a value knows the list it was read into.
+// expect run: KS_KEY at 5:6: Execution failed
+
+let buttons: list<MicrowaveButton> = '7 <'->split(' ')->map(fn(label) => MicrowaveButton(label: label))
+echo buttons[1].behind
+struct MicrowaveButton { label: string }

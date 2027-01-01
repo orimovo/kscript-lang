@@ -1,0 +1,57 @@
+/// List transformations › grouping orders preserves the arrival order within each shop
+fn testGroupingOrdersPreservesTheArrivalOrderWithinEachShop() {
+    let orders = [
+        { shop: "east", id: 17 },
+        { shop: "west", id: 8 },
+        { shop: "east", id: 11 },
+    ]
+    var byShop = { }
+    for order in orders {
+        byShop = byShop->set(order.shop, byShop->get(order.shop, [])->push(order))
+    }
+    assert(byShop.east->pluck("id") == [17, 11])
+    assert(byShop.west->pluck("id") == [8])
+}
+
+/// List transformations › indexing stock updates by SKU retains the latest row for each item
+fn testIndexingStockUpdatesBySkuRetainsTheLatestRowForEachItem() {
+    let updates = [
+        { sku: "A", qty: 3 },
+        { sku: "B", qty: 7 },
+        { sku: "A", qty: 0 },
+    ]
+    var latest = { }
+    for update in updates {
+        latest = latest->set(update.sku, update)
+    }
+    assert(latest["A"] == { sku: "A", qty: 0 })
+    assert(latest["B"] == { sku: "B", qty: 7 })
+    assert(latest.length == 2)
+}
+
+/// List transformations › batching keeps a partial final page and flatten restores the original
+/// order
+fn testBatchingKeepsAPartialFinalPageAndFlattenRestoresTheOriginalOrder() {
+    let ids = [4, 7, 9, 12, 15]
+    let pages = ids->chunk(2)
+    assert(pages == [[4, 7], [9, 12], [15]])
+    assert(pages->flatten() == ids)
+    assert([]->chunk(2) == [])
+}
+
+/// List transformations › zipping stops when either side runs out of values
+fn testZippingStopsWhenEitherSideRunsOutOfValues() {
+    let labels = ["high", "medium", "low"]
+    assert(labels->zip([5, 3]) == [["high", 5], ["medium", 3]])
+    assert([5, 3]->zip(labels) == [[5, "high"], [3, "medium"]])
+    assert(labels->zip([]) == [])
+}
+
+/// List transformations › a summary uses row weights and preserves an empty average
+fn testASummaryUsesRowWeightsAndPreservesAnEmptyAverage() {
+    let lines = [{ qty: 4, price: 3 }, { qty: 2, price: 9 }]
+    assert(lines->map(fn(line) => line.qty * line.price)->sum() == 30)
+    assert(lines->map(.price)->average() == 6)
+    assert([]->sum() == 0)
+    assert([]->average() == null)
+}

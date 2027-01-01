@@ -1,0 +1,8 @@
+// expect check: error KS_METHOD at 8:12: function has no method new
+// expect fix: Write Repo(...)
+// expect run: KS_METHOD at 8:12: function has no method new
+
+struct Repo {
+  name: string
+}
+echo Repo->new('a')

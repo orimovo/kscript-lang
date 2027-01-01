@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 4:13: Expected at least one member
+// expect run: KS_SYNTAX at 4:13: Expected at least one member
+
+enum Size { }
+echo Size

@@ -1,0 +1,5 @@
+// expect check: error KS_DUPLICATE at 5:22: Duplicate argument
+// expect run: KS_DUPLICATE at 5:22: Duplicate argument
+
+fn greet(who: string) => 'Hi ' + who
+echo greet(who: 'a', who: 'b')

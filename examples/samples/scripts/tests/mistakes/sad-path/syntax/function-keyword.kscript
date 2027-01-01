@@ -1,0 +1,10 @@
+// expect check: error KS_SYNTAX at 8:1: Write fn to declare a function
+// expect fix: fn
+// expect check: warning KS6002 at 8:10: The function greet is never called.
+// expect fix: Remove the function greet
+// expect fix: Rename to _greet (unused on purpose)
+// expect run: KS_SYNTAX at 8:1: Write fn to declare a function
+
+function greet() {
+  echo 'hi'
+}

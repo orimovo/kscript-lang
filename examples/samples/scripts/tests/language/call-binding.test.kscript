@@ -1,0 +1,42 @@
+fn joinParts(
+    left: string,
+    right: string,
+    separator: string = "/"
+): string => left + separator + right
+
+/// Call binding › positional values after named arguments fill the open slots in order
+fn testPositionalValuesAfterNamedArgumentsFillTheOpenSlots() {
+    assert(joinParts("readme", "md", separator: ".") == "readme.md")
+    assert(joinParts("dir", right: "file") == "dir/file")
+}
+
+/// Call binding › a pipe passes its value as the first argument to a named function
+fn testAPipePassesItsValueAsTheFirstArgument() {
+    let path = joinParts(joinParts("src", "images"), right: "logo.svg")
+    assert(path == "src/images/logo.svg")
+}
+
+/// Call binding › piped methods bind their named arguments to the receiver
+fn testPipedMethodsBindTheirNamedArgumentsToTheReceiver() {
+    let label = "  North Gate  "
+        ->trim()
+        ->replace(" ", "-")
+        ->lower()
+    assert(label == "north-gate")
+}
+
+/// Call binding › a nested call binds its own separator independently
+fn testANestedCallBindsItsOwnSeparator() {
+    let path = joinParts(
+        right: joinParts(right: "csv", separator: ".", left: "orders"),
+        left: "reports"
+    )
+    assert(path == "reports/orders.csv")
+}
+
+/// Call binding › callbacks keep their parameter names when invoked as values
+fn testCallbacksKeepTheirParameterNames() {
+    let subtract = fn(amount: int, discount: int) => amount - discount
+    assert(subtract(10, 3) == 7)
+    assert(subtract(3, 10) == -7)
+}

@@ -1,0 +1,8 @@
+// expect check: error KS_SYNTAX at 6:6: Use or instead of ||
+// expect run: KS_SYNTAX at 6:6: Use or instead of ||
+
+let a = true
+let b = false
+if a || b {
+  echo 'one'
+}

@@ -1,0 +1,8 @@
+/// Three nodes that all link to each other, whatever they are called.
+export fn triangle(): string {
+    return ```text
+      a
+     / \
+    b---c
+    ```
+}

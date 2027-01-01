@@ -1,0 +1,4 @@
+export struct Account {
+    name: string
+    fn label() => this.name->upper()
+}

@@ -1,0 +1,8 @@
+// One figure under the board: a small label over its value. The desktop
+// window draws one for each number it shows.
+import "kscript/desktop" as ui
+
+export fn stat(label: string, value: any): ui.Element => ui.column([
+  ui.text(label->upper(), size: 11, style: {color: '#64748b'}),
+  ui.text("{value}", size: 16, bold: true, style: {color: '#e2e8f0'})
+], gap: 2)

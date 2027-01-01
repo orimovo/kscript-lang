@@ -1,0 +1,26 @@
+/// Safe method calls › ?-> calls the method when there is a value
+fn testSafeArrowCallsTheMethod() {
+    let name: string? = "ada"
+    assert(name?->upper() == "ADA")
+}
+
+/// Safe method calls › ?-> gives null for a null value instead of stopping the script
+fn testSafeArrowGivesNull() {
+    let scores: map<list<int>> = { ada: [3, 5] }
+    assert(scores->get("bob")?.length == null)
+    assert((scores->get("bob")?.length ?? 0) == 0)
+    assert((scores->get("ada")?.length ?? 0) == 2)
+}
+
+/// Safe method calls › the arguments are not worked out when the value is null
+fn testArgumentsAreNotWorkedOut() {
+    let missing: string? = null
+    assert(missing?->contains(throw Validation "not worked out") == null)
+}
+
+/// Safe method calls › ?-> works inside a callback
+fn testSafeArrowWorksInsideACallback() {
+    let names: list<any> = ["ada", null, "joan"]
+    let loud = names->map(fn(name: string?) => name?->upper() ?? "none")
+    assert(loud == ["ADA", "none", "JOAN"])
+}

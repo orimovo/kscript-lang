@@ -1,0 +1,8 @@
+// expect check: error KS_FIELD at 6:15: Unknown field ahead
+// expect run: KS_FIELD at 6:15: Unknown field ahead
+
+let buttons: list<MicrowaveButton> = '7 <'->split(' ')->map(fn(label) => MicrowaveButton(label: label))
+for button in buttons {
+  echo button.ahead
+}
+struct MicrowaveButton { label: string }

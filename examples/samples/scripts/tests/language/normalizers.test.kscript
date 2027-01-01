@@ -1,0 +1,53 @@
+import "./types/login-name.kscript" { LoginName }
+
+type PasskeySessionKey with [string] {
+    trim,
+    min: 8,
+    pattern: /passkey_[a-zA-Z]+/
+}
+
+fn trimKey(self: PasskeySessionKey, key: string): string => key->trim()
+fn breakCount(self: PasskeySessionKey): int => self.length
+
+fn keySize(key: PasskeySessionKey): int => key->breakCount()
+
+fn sessionKey(text: any): PasskeySessionKey {
+    let checked: PasskeySessionKey = text catch Type => throw Type "not a PasskeySessionKey"
+    return checked
+}
+
+/// a forward-declared helper sees the raw key before validation
+fn testAForwardDeclaredHelperSeesTheRawKey() {
+    let key = sessionKey("  passkey_Login  ")
+    assert(key->toString() == "passkey_Login")
+    assert(key->breakCount() == 13)
+}
+
+/// a typed function parameter normalizes its argument
+fn testATypedParameterNormalizesItsArgument() {
+    assert(keySize(" passkey_Web ") == 11)
+}
+
+/// a cast keeps the methods of the refined value
+fn testACastKeepsTheMethods() {
+    let key: PasskeySessionKey = "passkey_Test"
+    assert(keySize(key) == 12)
+    assert(key->trimKey(" space ") == "space")
+}
+
+/// the normalized key must still match its pattern
+fn testTheNormalizedKeyMustStillMatch() {
+    assert(refused("  passkey_123  "))
+    assert(refused("     "))
+}
+
+fn refused(text: string): bool {
+    let _: PasskeySessionKey = text catch Type => return true
+    return false
+}
+
+/// a lambda can name its own input and chain string methods
+fn testALambdaCanNameItsOwnInput() {
+    let name: LoginName = "  JO  "
+    assert(name == "jo")
+}
