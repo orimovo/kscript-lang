@@ -1013,7 +1013,7 @@ n=0
 while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 "#;
         let main = "fn ask(): any => lib.ask([\"sql.query\", \"SELECT 1\", \"0\"])\n\
-             fn bad(): int {\n var n = 0\n for i in 0..40 { lib.redis([\"GET\", \"x\"]) }\n return [1][2]\n}\n\
+             fn bad(): int {\n var n = 0\n for i in 0..40 { lib.redis([\"GET\", \"x\"]) }\n return [1][1 + 1]\n}\n\
              let r = parallel { b: bad(), c: ask(), d: ask() }\n";
         let library = format!(
             "{LIBRARY}export fn redis(args: list<string>): string => hostRedisRead(args)\n"

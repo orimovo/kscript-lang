@@ -1786,7 +1786,7 @@ The output is `1`. The function-level handler returns its value.
 | [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
 | Calls nested more than 1,000 deep, a value nested too deeply to check, a pattern with too much work: `KS_RESOURCE_LIMIT` | Only one that names `Limit`. The same code from any other limit is fatal |
 
-Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. [Ctrl+C](#ctrlc) is no failure: it runs `finally` and no `catch`. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. [Ctrl+C](#ctrlc) is no failure: it runs `finally` and no `catch`. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / (1 - 1)) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / (1 - 1)) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
@@ -1879,6 +1879,8 @@ fn describe(n: int): string {
 }
 echo describe(9)
 ```
+
+`kscript check` refuses an operation on constants that fails every time it runs, with the code that running it gives: a division or remainder by zero, a number out of range, two currencies, and a missing index or key. This holds inside `try` and `catch` too (decided 1 January 2027). A `let` is no constant, and nothing is said of a part that may never run, such as the right side of `and`.
 
 A declared function can read a top-level `const` whose value is a constant: a boolean, number or text, a fenced block with no interpolation, a duration, money or handle literal, or an enum member, as `limit` shows. Other top-level bindings stay private to the script body, and a function that reads one is `KS_NAME`, which says why and points at it.
 

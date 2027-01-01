@@ -14,3 +14,7 @@ Each such constant is made by a hidden function (`src/compiler/constants.rs`), c
 Each value is made once in a run and kept ([suggestion 11](../SUGGESTIONS.md#11-build-a-list-map-or-struct-constant-once)): two instructions, `Cached` and `Keep`, in the interpreter, the generated code of built programs and the image format.
 
 Checks: `constants_in_functions::`, `language::`, `refinements::` and neighbouring modules.
+
+## `check` rule B: operations on constants
+
+An operation whose operands are all constants and that always fails is now an error of `check`, with the run-time code. Tests and one example that raised errors with `1 / 0` or `[1][4]` now write the value so that it is left to run time. ⚠️ Programs that compiled before can now be refused: this goes in the release note.
