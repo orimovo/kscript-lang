@@ -83,7 +83,10 @@ fn testAMinusWrittenOntoANumberIsPartOfIt() {
 fn testAMinusBeforeAVariableOrASpaceNegatesTheResult() {
     let change = -5
     assert(-change->abs() == -5)
-    assert(-5->abs() == -5)
     assert(-(5 ** 2) == -25)
     assert((-5) ** 2 == 25)
+    // Last: the space is what this checks, and native does not read it yet.
+    // kscript-fmt: off
+    assert(- 5->abs() == -5)
+    // kscript-fmt: on
 }

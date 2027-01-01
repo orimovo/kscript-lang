@@ -2,71 +2,37 @@
  "differences": [
   {
    "id": "A-1",
-   "kind": "gap",
-   "what": "SILENT: a `catch` whose fallback is null recovers with null; C# lets the failure through",
-   "decision": "on purpose, ruled by the design owner: a handler that returns has handled it",
+   "kind": "on purpose",
+   "what": "a `catch` whose fallback is null recovers with null; C# lets the failure through",
+   "decision": "language.md:1580",
    "files": [
     "samples/scripts/tests/language/catch-propagation.test.kscript::a caller can recover locally and continue",
     "samples/scripts/tests/language/catch-propagation.test.kscript::a null fallback logs once and the original error reaches the caller",
     "samples/scripts/tests/language/guards-and-inline-catch.test.kscript::Guards and inline catches › a null fallback propagates the original error"
    ],
-   "example": "fn read(fallback: any) {\n    throw Network \"down\"\n} catch Network {\n    return fallback\n}\necho read(null)\n",
-   "fails": {
-    "samples/scripts/tests/language/catch-propagation.test.kscript::a caller can recover locally and continue": {
-     "code": "KS_ASSERT",
-     "value": "\"starting\""
-    },
-    "samples/scripts/tests/language/catch-propagation.test.kscript::a null fallback logs once and the original error reaches the caller": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
-    },
-    "samples/scripts/tests/language/guards-and-inline-catch.test.kscript::Guards and inline catches › a null fallback propagates the original error": {
-     "code": "KS_THROW",
-     "value": "null"
-    }
-   }
+   "example": "fn read(fallback: any) {\n    throw Network \"down\"\n} catch Network {\n    return fallback\n}\necho read(null)\n"
   },
   {
    "id": "A-2",
-   "kind": "gap",
-   "what": "SILENT: `in`, contains, indexOf and countOf never match text with a number. C# does: \"07\" in [5, 7, 9] and ['1'] contains 1",
-   "decision": "on purpose, ruled by the design owner: native-types.md:58, and check is to refuse it where both types are known",
+   "kind": "on purpose",
+   "what": "`in`, contains, indexOf and countOf never match text with a number. C# does: \"07\" in [5, 7, 9] and ['1'] contains 1",
+   "decision": "native-types.md:58",
    "files": [
     "samples/scripts/tests/language/collections.test.kscript::Collections and equality › membership, counting and removal agree on numeric text",
     "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › membership checks items in a list, keys in a map and substrings in text"
    ],
-   "example": "let xs: list<any> = [5, 7, 9]\necho \"07\" in xs\nlet ys: list<any> = [\"1\"]\necho ys->contains(1)\n",
-   "fails": {
-    "samples/scripts/tests/language/collections.test.kscript::Collections and equality › membership, counting and removal agree on numeric text": {
-     "code": "KS_ASSERT",
-     "value": "2"
-    },
-    "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › membership checks items in a list, keys in a map and substrings in text": {
-     "code": "KS_ASSERT",
-     "value": "false"
-    }
-   }
+   "example": "let xs: list<any> = [5, 7, 9]\necho \"07\" in xs\nlet ys: list<any> = [\"1\"]\necho ys->contains(1)\n"
   },
   {
    "id": "A-3",
-   "kind": "gap",
-   "what": "SILENT: a reversed range such as `3..0` or `3..=1` is empty; C# counts down",
-   "decision": "on purpose, ruled by the design owner: language.md:1440, a check warning to come",
+   "kind": "on purpose",
+   "what": "a reversed range such as `3..0` or `3..=1` is empty; C# counts down",
+   "decision": "language.md:1443",
    "files": [
     "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › a range stops before its end and ..= takes the end in",
     "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › descending ranges stop before the end even when a step lands on it"
    ],
-   "example": "echo 3..=1\necho 1..=0\n",
-   "fails": {
-    "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › a range stops before its end and ..= takes the end in": {
-     "code": "KS_ASSERT",
-     "value": "[]"
-    },
-    "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › descending ranges stop before the end even when a step lands on it": {
-     "code": "KS_ASSERT",
-     "value": "[]"
-    }
-   }
+   "example": "echo 3..=1\necho 1..=0\n"
   },
   {
    "id": "A-4",
@@ -123,15 +89,15 @@
   {
    "id": "A-7",
    "kind": "gap",
-   "what": "SILENT: a relative path is taken from the project or granted folder, not the script's folder; io.info of the project folder itself is KS_GRANT",
-   "decision": "on purpose, a security rule, ruled by the design owner",
+   "what": "A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT), so how native takes a relative path is not observed here",
+   "decision": "the security rule for paths is on purpose, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path fills in values",
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path is read from the script folder",
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › quoted and relative text still work",
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › two dots go up a folder"
    ],
-   "example": "import \"kscript/io\" as io\nfn testRead() {\n // tests/a.test.kscript with tests/data.txt beside it\n assert(io.exists(\"data.txt\"))\n}\n",
+   "example": "import \"kscript/io\" as io\nfn testRead() { assert(io.exists(\"data.txt\")) }\n",
    "fails": {
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path fills in values": {
      "code": "KS_GRANT",
@@ -153,9 +119,9 @@
   },
   {
    "id": "A-9",
-   "kind": "gap",
-   "what": "Silent: a set<T> is sorted. C# keeps the order items first appear",
-   "decision": "on purpose, ruled by the design owner: native-types.md:27",
+   "kind": "on purpose",
+   "what": "a set<T> is sorted. C# keeps the order items first appear",
+   "decision": "native-types.md:27",
    "files": [
     "samples/scripts/tests/language/sets.test.kscript::Making a set › as set keeps each item once, in the order it first appears",
     "samples/scripts/tests/language/sets.test.kscript::Operators › plus joins a set and a list, each item once",
@@ -163,29 +129,7 @@
     "samples/scripts/tests/language/sets.test.kscript::Set methods › callbacks keep a set, and sort gives a list",
     "samples/scripts/tests/language/sets.test.kscript::Set methods › union, intersect and difference"
    ],
-   "example": "fn main() {\n let s: set<string> = [\"red\", \"green\", \"red\", \"blue\"]\n echo s\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/sets.test.kscript::Making a set › as set keeps each item once, in the order it first appears": {
-     "code": "KS_ASSERT",
-     "value": "[\"blue\", \"green\", \"red\"]"
-    },
-    "samples/scripts/tests/language/sets.test.kscript::Operators › plus joins a set and a list, each item once": {
-     "code": "KS_ASSERT",
-     "value": "[\"juice\", \"milk\", \"tea\"]"
-    },
-    "samples/scripts/tests/language/sets.test.kscript::Set methods › add and remove give new sets and leave the old one alone": {
-     "code": "KS_ASSERT",
-     "value": "[\"apple\", \"fig\", \"pear\"]"
-    },
-    "samples/scripts/tests/language/sets.test.kscript::Set methods › callbacks keep a set, and sort gives a list": {
-     "code": "KS_ASSERT",
-     "value": "[5, 8, 12]"
-    },
-    "samples/scripts/tests/language/sets.test.kscript::Set methods › union, intersect and difference": {
-     "code": "KS_ASSERT",
-     "value": "[\"juice\", \"milk\", \"sugar\", \"tea\"]"
-    }
-   }
+   "example": "fn main() {\n let s: set<string> = [\"red\", \"green\", \"red\", \"blue\"]\n echo s\n}\n"
   },
   {
    "id": "A-10",
@@ -205,24 +149,14 @@
   },
   {
    "id": "A-11",
-   "kind": "gap",
-   "what": "Silent: captures[0] of a match is the whole match. In C# captures hold the groups only",
-   "decision": "on purpose, ruled by the design owner",
+   "kind": "on purpose",
+   "what": "captures[0] of a match is the whole match. In C# captures hold the groups only",
+   "decision": "native-types.md:306",
    "files": [
     "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › capture slots keep their positions when an optional part is absent",
     "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › line anchors and case folding find only status lines"
    ],
-   "example": "fn main() {\n echo \"ready 7\"->find(/^ready (\\d+)$/)?.captures\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › capture slots keep their positions when an optional part is absent": {
-     "code": "KS_ASSERT",
-     "value": "[\"OPS-41-west\", \"OPS\", \"41\", \"west\"]"
-    },
-    "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › line anchors and case folding find only status lines": {
-     "code": "KS_TYPE",
-     "value": "Execution failed"
-    }
-   }
+   "example": "fn main() {\n echo \"ready 7\"->find(/^ready (\\d+)$/)?.captures\n}\n"
   },
   {
    "id": "A-12",
@@ -268,9 +202,9 @@
   },
   {
    "id": "A-14",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "`->type()` of a struct is `map`, of a list or set `list`, and a union has none; C# gives the type name",
-   "decision": "on purpose, ruled by the design owner: language.md:1251",
+   "decision": "language.md:1251",
    "files": [
     "samples/scripts/tests/language/dispatch-workflow.test.kscript::Dispatching work orders › typed JSON is normalized before priority sorting and queue lookup",
     "samples/scripts/tests/language/manifest-error-recovery.test.kscript::Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are converted",
@@ -282,152 +216,34 @@
     "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › it names the type the factory picked, not the string it is made from",
     "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › ->type() names the type the factory made, and a list of them the type they share"
    ],
-   "example": "struct T { id: int }\necho T(id: 1)->type()\n",
-   "fails": {
-    "samples/scripts/tests/language/dispatch-workflow.test.kscript::Dispatching work orders › typed JSON is normalized before priority sorting and queue lookup": {
-     "code": "KS_ASSERT",
-     "value": "\"map\""
-    },
-    "samples/scripts/tests/language/manifest-error-recovery.test.kscript::Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are converted": {
-     "code": "KS_INDEX",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/sets.test.kscript::Making a set › a variable declared as set turns a list into one": {
-     "code": "KS_ASSERT",
-     "value": "\"list\""
-    },
-    "samples/scripts/tests/language/sets.test.kscript::Making a set › as set keeps each item once, in the order it first appears": {
-     "code": "KS_ASSERT",
-     "value": "[\"blue\", \"green\", \"red\"]"
-    },
-    "samples/scripts/tests/language/sets.test.kscript::Making a set › set(of: int) converts each item before dropping repeats": {
-     "code": "KS_ASSERT",
-     "value": "\"list\""
-    },
-    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › a match on ->type() takes the arm that names that type": {
-     "code": "KS_ASSERT",
-     "value": "[\"other\", \"other\", \"other\"]"
-    },
-    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › it compares equal with the type written bare or quoted": {
-     "code": "KS_ASSERT",
-     "value": "\"map\""
-    },
-    "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › it names the type the factory picked, not the string it is made from": {
-     "code": "KS_ASSERT",
-     "value": "\"map\""
-    },
-    "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › ->type() names the type the factory made, and a list of them the type they share": {
-     "code": "KS_ASSERT",
-     "value": "\"map\""
-    }
-   }
+   "example": "struct T { id: int }\necho T(id: 1)->type()\n"
   },
   {
    "id": "A-15",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "JSON text `\"3\"` is not read into an int field",
-   "decision": "on purpose by docs/language.md, Catchable typed boundary",
+   "decision": "language.md:1841",
    "files": [
     "samples/scripts/tests/language/manifest-error-recovery.test.kscript::Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are converted",
     "samples/scripts/tests/language/string-blocks.test.kscript::String interpolation and blocks › a typed block checks and converts a packing slip as it is read"
    ],
-   "example": "struct L { units: int }\nfn main() {\n let l: L = '{\"units\":\"3\"}'->parseJson()\n echo l\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/manifest-error-recovery.test.kscript::Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are converted": {
-     "code": "KS_INDEX",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/string-blocks.test.kscript::String interpolation and blocks › a typed block checks and converts a packing slip as it is read": {
-     "code": "KS_TYPE",
-     "value": "Execution failed"
-    }
-   }
+   "example": "struct L { units: int }\nfn main() {\n let l: L = '{\"units\":\"3\"}'->parseJson()\n echo l\n}\n"
   },
   {
    "id": "A-16",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A wrong argument, type, key, method or currency is fatal, so no `catch` or test can take it; C# throws an error that can be caught",
-   "decision": "on purpose for arguments, types, keys and methods; KS_CURRENCY between run-time amounts is a gap",
+   "decision": "language.md:1813",
    "files": [
     "samples/scripts/tests/language/computed-keys.test.kscript::Computed map keys › a null key stops the script",
     "samples/scripts/tests/language/dynamic-dispatch.test.kscript::string methods on any do not convert numbers implicitly",
     "samples/scripts/tests/language/fast-calls.test.kscript::Calls straight into a function body › a value the parameter refuses is refused on a later call too",
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › combining prices requires a common currency",
     "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › invalid shares and a total with no currency have distinct outcomes",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a list total uses the first amount as the receiving balance",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing it",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › registered rates apply to existing values and can be updated",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › same-currency additions work and missing rates are reported",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › the incoming amount is converted into the balance's currency",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair",
-    "samples/scripts/tests/language/money-settings.test.kscript::Money settings across a script › a function and a list can use the same project quote",
     "samples/scripts/tests/language/record-methods.test.kscript::a bare field write keeps the declared field type",
     "samples/scripts/tests/language/sets.test.kscript::Operators › plus with one item says to use add",
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › count_by, common, take_while, skip_while, window and replace_at"
    ],
-   "example": "fn f(w: string) => w\nlet a: any = 1\ntry { echo f(a) } catch Type { echo \"caught\" }\n",
-   "fails": {
-    "samples/scripts/tests/language/computed-keys.test.kscript::Computed map keys › a null key stops the script": {
-     "code": "KS_ARGUMENT",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/dynamic-dispatch.test.kscript::string methods on any do not convert numbers implicitly": {
-     "code": "KS_METHOD",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/fast-calls.test.kscript::Calls straight into a function body › a value the parameter refuses is refused on a later call too": {
-     "code": "KS_TYPE",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › combining prices requires a common currency": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › invalid shares and a total with no currency have distinct outcomes": {
-     "code": "KS_ARGUMENT",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a list total uses the first amount as the receiving balance": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing it": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › registered rates apply to existing values and can be updated": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › same-currency additions work and missing rates are reported": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › the incoming amount is converted into the balance's currency": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair": {
-     "code": "KS_THROW",
-     "value": "null"
-    },
-    "samples/scripts/tests/language/money-settings.test.kscript::Money settings across a script › a function and a list can use the same project quote": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/record-methods.test.kscript::a bare field write keeps the declared field type": {
-     "code": "KS_TYPE",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/sets.test.kscript::Operators › plus with one item says to use add": {
-     "code": "KS_OPERATOR",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › count_by, common, take_while, skip_while, window and replace_at": {
-     "code": "KS_ARGUMENT",
-     "value": "Execution failed"
-    }
-   }
+   "example": "fn f(w: string) => w\nlet a: any = 1\ntry { echo f(a) } catch Type { echo \"caught\" }\n"
   },
   {
    "id": "A-17",
@@ -497,19 +313,13 @@
   },
   {
    "id": "A-18",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Data checked as a struct is not filled with defaults, so a missing defaulted field is one more error",
-   "decision": "on purpose, ruled by the design owner: language.md:2264",
+   "decision": "language.md:2296",
    "files": [
     "samples/scripts/tests/language/joined-types.test.kscript::Team account composition › an overbooked account reports the inherited cross-field error"
    ],
-   "example": "struct A { name: string, plan: string = \"team\" }\nfn check(d: map): list {\n let a: A = d catch Type => return err.errors\n return []\n}\nfn main() {\n echo check({name: \"x\"})\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/joined-types.test.kscript::Team account composition › an overbooked account reports the inherited cross-field error": {
-     "code": "KS_ASSERT",
-     "value": "2"
-    }
-   }
+   "example": "struct A { name: string, plan: string = \"team\" }\nfn check(d: map): list {\n let a: A = d catch Type => return err.errors\n return []\n}\nfn main() {\n echo check({name: \"x\"})\n}\n"
   },
   {
    "id": "A-19",
@@ -955,8 +765,8 @@
    "example": "fn main() {\n let found = \"12 cm\"->find(/(?<amount>[0-9]+) cm/)\n echo found?.groups?->get(\"amout\")\n echo (found?.captures ?? [])[3]\n}\n",
    "fails": {
     "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › a group the pattern does not have is an error that lists the groups it has": {
-     "code": "KS_INDEX",
-     "value": "Execution failed"
+     "code": "KS_THROW",
+     "value": "null"
     }
    }
   },
@@ -1020,19 +830,13 @@
   },
   {
    "id": "A-46",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A typed list does not convert what is written to it: `0` into `list<bool>` is KS_TYPE",
-   "decision": "on purpose: parity 01-018",
+   "decision": "01-018",
    "files": [
     "samples/scripts/tests/language/typed-loops.test.kscript::Typed loops over a range of numbers › a typed list converts what is written to it"
    ],
-   "example": "fn main() {\n var flags: list<bool> = [false]\n let written: any = 0\n flags[0] = written\n echo flags\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/typed-loops.test.kscript::Typed loops over a range of numbers › a typed list converts what is written to it": {
-     "code": "KS_TYPE",
-     "value": "Execution failed"
-    }
-   }
+   "example": "fn main() {\n var flags: list<bool> = [false]\n let written: any = 0\n flags[0] = written\n echo flags\n}\n"
   },
   {
    "id": "A-47",
@@ -1121,112 +925,55 @@
   },
   {
    "id": "A-52",
-   "kind": "gap",
-   "what": "No SHA-1, SHA-512, HMAC or constant-time comparison without kscript/crypto, which needs a service and a grant the sample run does not give (KS_GRANT at compile)",
+   "kind": "worked around",
+   "what": "Hashes and constant-time comparison are kscript/crypto with other names, and `sameSecret` takes the longer text as the hidden one",
    "decision": "",
    "files": [
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Text helpers › hashes, signatures and constant-time comparison"
    ],
-   "example": "import \"kscript/crypto\" as crypto\nfn testHash() {\n assert(crypto.sha512(\"a\").length == 128)\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Text helpers › hashes, signatures and constant-time comparison": {
-     "code": "KS_THROW",
-     "value": "SHA-1 needs kscript/crypto and its service"
-    }
-   }
+   "example": "import \"kscript/crypto\" as crypto\nfn testHash() { assert(crypto.sha512(\"a\").length == 128) }\n"
   },
   {
    "id": "A-53",
    "kind": "gap",
-   "what": "No key value that signs JSON web signatures; kscript/crypto has functions on PEM text and needs a service and a grant",
+   "what": "kscript/crypto has no JSON web signature: the tests put one together in a struct of their own, which refuses nothing. The header and payload checks test that struct",
    "decision": "",
    "files": [
-    "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains",
-    "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret",
-    "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key",
-    "samples/scripts/tests/language/signing-keys.test.kscript::a new key signs json web signatures that it verifies",
-    "samples/scripts/tests/language/signing-keys.test.kscript::a null payload signs as empty, which acme reads as post as get",
-    "samples/scripts/tests/language/signing-keys.test.kscript::compact gives header payload and signature text",
-    "samples/scripts/tests/language/signing-keys.test.kscript::naming the key with both jwk and kid is refused",
-    "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused",
-    "samples/scripts/tests/language/signing-keys.test.kscript::the protected header carries the algorithm and what it was given"
+    "samples/scripts/tests/language/signing-keys.test.kscript::naming the key with both jwk and kid is refused"
    ],
-   "example": "import \"kscript/crypto\" as crypto\nfn testHash() {\n assert(crypto.sha512(\"a\").length == 128)\n}\n",
+   "example": "import \"kscript/crypto\" as crypto\nfn testSign() {\n let pair = crypto.keyPair()\n assert(crypto.verify(pair.publicKey, \"a\", crypto.sign(pair.privateKey->reveal(), \"a\")))\n}\n",
    "fails": {
-    "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains": {
-     "code": "KS_THROW",
-     "value": "A key needs kscript/crypto and its service"
-    },
-    "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret": {
-     "code": "KS_THROW",
-     "value": "A key needs kscript/crypto and its service"
-    },
-    "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key": {
-     "code": "KS_THROW",
-     "value": "A key needs kscript/crypto and its service"
-    },
-    "samples/scripts/tests/language/signing-keys.test.kscript::a new key signs json web signatures that it verifies": {
-     "code": "KS_THROW",
-     "value": "A key needs kscript/crypto and its service"
-    },
-    "samples/scripts/tests/language/signing-keys.test.kscript::a null payload signs as empty, which acme reads as post as get": {
-     "code": "KS_THROW",
-     "value": "A key needs kscript/crypto and its service"
-    },
-    "samples/scripts/tests/language/signing-keys.test.kscript::compact gives header payload and signature text": {
-     "code": "KS_THROW",
-     "value": "A key needs kscript/crypto and its service"
-    },
     "samples/scripts/tests/language/signing-keys.test.kscript::naming the key with both jwk and kid is refused": {
-     "code": "KS_THROW",
-     "value": "A key needs kscript/crypto and its service"
-    },
-    "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused": {
-     "code": "KS_THROW",
-     "value": "Reading a key needs kscript/crypto and its service"
-    },
-    "samples/scripts/tests/language/signing-keys.test.kscript::the protected header carries the algorithm and what it was given": {
-     "code": "KS_THROW",
-     "value": "A key needs kscript/crypto and its service"
+     "code": "KS_ASSERT",
+     "value": "\"\""
     }
    }
   },
   {
    "id": "A-54",
    "kind": "gap",
-   "what": "The fake model of kscript/ai needs a service and a grant the sample run does not give",
+   "what": "A fake model of kscript/ai that has no answer left throws `ai.AiError` without the prompt in its message; C# threw `AI` with it",
    "decision": "",
    "files": [
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › a function answers each prompt, in a chat too",
     "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › answers in order and keeps the prompts"
    ],
-   "example": "import \"kscript/ai\" as ai\nfn testFake() {\n    ai.fake([\"Hello\"])\n    assert(ai.ask(\"Say hello\").text == \"Hello\")\n}\n",
+   "example": "import \"kscript/ai\" as ai\nfn testFake() {\n ai.fake([])\n try { ai.ask(\"Once more\") } catch ai.AiError as e { assert(e.message->contains(\"Once more\")) }\n}\n",
    "fails": {
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › a function answers each prompt, in a chat too": {
-     "code": "KS_THROW",
-     "value": "A fake model needs kscript/ai and its service"
-    },
     "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › answers in order and keeps the prompts": {
-     "code": "KS_THROW",
-     "value": "A fake model needs kscript/ai and its service"
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
     }
    }
   },
   {
    "id": "A-55",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Too much work is KS_STEP_LIMIT, which no `catch` takes; C# threw a catchable Limit",
-   "decision": "on purpose, ruled by the design owner",
+   "decision": "language.md:1813",
    "files": [
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › numbers, blocks, grids, products, combinations, scan, and rotate"
    ],
-   "example": "import \"kscript/test\" as test\nimport \"kscript/collections\" { permutations }\nfn testMany() {\n test.fails(fn() { let _ = (1..20)->permutations() }, \"Limit\")\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › numbers, blocks, grids, products, combinations, scan, and rotate": {
-     "code": "KS_STEP_LIMIT",
-     "value": "Execution failed"
-    }
-   }
+   "example": "import \"kscript/test\" as test\nimport \"kscript/collections\" { permutations }\nfn testMany() {\n test.fails(fn() { let _ = (1..20)->permutations() }, \"Limit\")\n}\n"
   },
   {
    "id": "A-56",
@@ -2377,6 +2124,105 @@
    "example": "type T with [string] { min: 3 }\nfn as_(v: string): T => v\nfn main() {\n try { let _ = as_(\"a\") } catch Type { echo \"caught\" }\n}\n"
   },
   {
+   "id": "A-158",
+   "kind": "gap",
+   "what": "KS_CURRENCY between amounts that are known only at run time is fatal, so no test can expect it",
+   "decision": "to be catchable, ruled by the design owner",
+   "files": [
+    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › combining prices requires a common currency",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a list total uses the first amount as the receiving balance",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing it",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › registered rates apply to existing values and can be updated",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › same-currency additions work and missing rates are reported",
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › the incoming amount is converted into the balance's currency",
+    "samples/scripts/tests/language/money-settings.test.kscript::Money settings across a script › a function and a list can use the same project quote"
+   ],
+   "example": "fn main() {\n let a: money = \"GBP1\"\n let b: money = \"EUR1\"\n try { echo a + b } catch Type { echo \"caught\" }\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › combining prices requires a common currency": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a list total uses the first amount as the receiving balance": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing it": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › registered rates apply to existing values and can be updated": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › same-currency additions work and missing rates are reported": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › the incoming amount is converted into the balance's currency": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/language/money-settings.test.kscript::Money settings across a script › a function and a list can use the same project quote": {
+     "code": "KS_CURRENCY",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-159",
+   "kind": "gap",
+   "what": "`==` on a struct with a hidden field stops with KS_HIDDEN",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key"
+   ],
+   "example": "struct P { s: hidden string }\nfn main() { echo P(s: \"a\") == P(s: \"a\") }\n",
+   "fails": {
+    "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key": {
+     "code": "KS_HIDDEN",
+     "value": "Execution failed"
+    }
+   }
+  },
+  {
+   "id": "A-160",
+   "kind": "gap",
+   "what": "`crypto.jwk` gives its keys as crv, kty, x, y; C# as kty, crv, x, y",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret"
+   ],
+   "example": "import \"kscript/crypto\" as crypto\nfn testKeys() { assert(crypto.jwk(crypto.keyPair().publicKey)->keys() == [\"kty\", \"crv\", \"x\", \"y\"]) }\n",
+   "fails": {
+    "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret": {
+     "code": "KS_ASSERT",
+     "value": "[\"crv\", \"kty\", \"x\", \"y\"]"
+    }
+   }
+  },
+  {
+   "id": "A-161",
+   "kind": "gap",
+   "what": "kscript/crypto throws CryptoService where C# threw Type or Argument",
+   "decision": "",
+   "files": [
+    "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused",
+    "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains"
+   ],
+   "example": "import \"kscript/crypto\" as crypto\nfn testKey() {\n try { let _ = crypto.publicKey(\"no key\") } catch e { assert(e.type == \"Type\") }\n}\n",
+   "fails": {
+    "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused": {
+     "code": "KS_THROW",
+     "value": "\"CryptoService\""
+    },
+    "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains": {
+     "code": "KS_THROW",
+     "value": "\"CryptoService\""
+    }
+   }
+  },
+  {
    "id": "L-1",
    "files": [
     "samples/scripts/tests/language/record-methods.test.kscript",
@@ -2472,6 +2318,32 @@
    "files": [
     "samples/scripts/tests/language/collections.test.kscript"
    ]
+  }
+ ],
+ "added": [
+  {
+   "file": "samples/scripts/tests/language/computed-keys-fatal.kscript",
+   "why": "A fatal mistake that no catch takes, for a test to run with test.run and read the code of"
+  },
+  {
+   "file": "samples/scripts/tests/language/fatal.kscript",
+   "why": "A fatal mistake that no catch takes, for a test to run with test.run and read the code of"
+  },
+  {
+   "file": "samples/scripts/tests/language/fatal/collections.kscript",
+   "why": "A fatal mistake that no catch takes, for a test to run with test.run and read the code of"
+  },
+  {
+   "file": "samples/scripts/tests/language/fatal/fast-calls.kscript",
+   "why": "A fatal mistake that no catch takes, for a test to run with test.run and read the code of"
+  },
+  {
+   "file": "samples/scripts/tests/language/money-arithmetic-fatal.kscript",
+   "why": "A fatal mistake that no catch takes, for a test to run with test.run and read the code of"
+  },
+  {
+   "file": "samples/scripts/tests/language/typed-loops-fatal.kscript",
+   "why": "A fatal mistake that no catch takes, for a test to run with test.run and read the code of"
   }
  ]
 }

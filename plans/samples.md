@@ -12,31 +12,31 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
 | Same | 266 |
-| Different on purpose | 23 |
-| Gap | 166 |
+| Different on purpose | 37 |
+| Gap | 152 |
 | Not yet converted | 124 |
 
 ## Differences
 
 | Id | Kind | What | Files |
 | --- | --- | --- | ---: |
-| A-1 | gap, on purpose, ruled by the design owner: a handler that returns has handled it | SILENT: a `catch` whose fallback is null recovers with null; C# lets the failure through | 3 |
-| A-2 | gap, on purpose, ruled by the design owner: native-types.md:58, and check is to refuse it where both types are known | SILENT: `in`, contains, indexOf and countOf never match text with a number. C# does: "07" in [5, 7, 9] and ['1'] contains 1 | 2 |
-| A-3 | gap, on purpose, ruled by the design owner: language.md:1440, a check warning to come | SILENT: a reversed range such as `3..0` or `3..=1` is empty; C# counts down | 2 |
+| A-1 | on purpose, language.md:1580 | a `catch` whose fallback is null recovers with null; C# lets the failure through | 3 |
+| A-2 | on purpose, native-types.md:58 | `in`, contains, indexOf and countOf never match text with a number. C# does: "07" in [5, 7, 9] and ['1'] contains 1 | 2 |
+| A-3 | on purpose, language.md:1443 | a reversed range such as `3..0` or `3..=1` is empty; C# counts down | 2 |
 | A-4 | on purpose, language.md:1231 | `return` inside a block arm leaves the function; C# gave it as the value of the arm. Silent: it compiles and a test that returns early passes | 1 |
 | A-5 | gap, gap only for `- 5->abs()` with a space, ruled by the design owner: language.md:78 | SILENT: `- 5->abs()` is 5, the minus joins the number across a space; C# gives -5 | 1 |
 | A-6 | gap, missing in kscript/graph, which is to define part(): language.md:1472 | SILENT: `for x in graph` gives the names of the struct's fields, `x in graph` and `graph->contains(x)` look at field names | 3 |
-| A-7 | gap, on purpose, a security rule, ruled by the design owner | SILENT: a relative path is taken from the project or granted folder, not the script's folder; io.info of the project folder itself is KS_GRANT | 4 |
-| A-9 | gap, on purpose, ruled by the design owner: native-types.md:27 | Silent: a set<T> is sorted. C# keeps the order items first appear | 5 |
+| A-7 | gap, the security rule for paths is on purpose, ruled by the design owner | A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT), so how native takes a relative path is not observed here | 4 |
+| A-9 | on purpose, native-types.md:27 | a set<T> is sorted. C# keeps the order items first appear | 5 |
 | A-10 | gap, gap, ruled by the design owner: a set beside a list is to compare as a set | Silent: a set equals a list with the same items in sorted order. In C# a set is never a list | 1 |
-| A-11 | gap, on purpose, ruled by the design owner | Silent: captures[0] of a match is the whole match. In C# captures hold the groups only | 2 |
+| A-11 | on purpose, native-types.md:306 | captures[0] of a match is the whole match. In C# captures hold the groups only | 2 |
 | A-12 | gap, gap in kscript/money, ruled by the design owner: largest remainder | Silent: allocate of kscript/money gives the left-over unit to the first part, not to the largest fraction | 1 |
 | A-13 | gap, with the security reviewer; a value is capped at 2 GB | SILENT: text grows past 100 million characters with no Limit error; one value is capped at 2 GB | 3 |
-| A-14 | gap, on purpose, ruled by the design owner: language.md:1251 | `->type()` of a struct is `map`, of a list or set `list`, and a union has none; C# gives the type name | 9 |
-| A-15 | gap, on purpose by docs/language.md, Catchable typed boundary | JSON text `"3"` is not read into an int field | 2 |
-| A-16 | gap, on purpose for arguments, types, keys and methods; KS_CURRENCY between run-time amounts is a gap | A wrong argument, type, key, method or currency is fatal, so no `catch` or test can take it; C# throws an error that can be caught | 15 |
+| A-14 | on purpose, language.md:1251 | `->type()` of a struct is `map`, of a list or set `list`, and a union has none; C# gives the type name | 9 |
+| A-15 | on purpose, language.md:1841 | JSON text `"3"` is not read into an int field | 2 |
+| A-16 | on purpose, language.md:1813 | A wrong argument, type, key, method or currency is fatal, so no `catch` or test can take it; C# throws an error that can be caught | 7 |
 | A-17 | gap | Errors of a library have their own type and message: GraphError and MaskError where C# has Argument, Type or Format, and other words | 11 |
-| A-18 | gap, on purpose, ruled by the design owner: language.md:2264 | Data checked as a struct is not filled with defaults, so a missing defaulted field is one more error | 1 |
+| A-18 | on purpose, language.md:2296 | Data checked as a struct is not filled with defaults, so a missing defaulted field is one more error | 1 |
 | A-19 | gap | There is no csv value type: a block and typed text are text, so ->type() is not csv | 3 |
 | A-20 | gap | Reading a column no row reaches is not an error: there is no csv column read | 1 |
 | A-21 | gap | A test has no temporary file or folder and writes nothing without --write: KS_GRANT | 2 |
@@ -64,16 +64,16 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | A-43 | gap | A checked text keeps no text as it was given: nothing like .group(.., raw) | 2 |
 | A-44 | gap | kscript/markdown leaves a javascript: link as its source text. C# writes a link to # | 2 |
 | A-45 | gap | Text such as PT1H30M is not a duration | 1 |
-| A-46 | gap, on purpose: parity 01-018 | A typed list does not convert what is written to it: `0` into `list<bool>` is KS_TYPE | 1 |
+| A-46 | on purpose, 01-018 | A typed list does not convert what is written to it: `0` into `list<bool>` is KS_TYPE | 1 |
 | A-47 | gap | A math.Big writes `{"digits": ..}` as JSON, not a number | 1 |
 | A-48 | gap | parseJson refuses a whole number past int (KS_TYPE), so JSON cannot carry a big number in | 1 |
 | A-49 | gap | A number too big to keep is MathError (or KS_OVERFLOW for an int), not Limit | 1 |
 | A-50 | gap | err.message of a broken rule is `Invalid value type`; the rule message is only in err.errors | 1 |
 | A-51 | gap | No type factory and no `try each`, so no error that names every type or function tried | 2 |
-| A-52 | gap | No SHA-1, SHA-512, HMAC or constant-time comparison without kscript/crypto, which needs a service and a grant the sample run does not give (KS_GRANT at compile) | 1 |
-| A-53 | gap | No key value that signs JSON web signatures; kscript/crypto has functions on PEM text and needs a service and a grant | 9 |
-| A-54 | gap | The fake model of kscript/ai needs a service and a grant the sample run does not give | 2 |
-| A-55 | gap, on purpose, ruled by the design owner | Too much work is KS_STEP_LIMIT, which no `catch` takes; C# threw a catchable Limit | 1 |
+| A-52 | worked around | Hashes and constant-time comparison are kscript/crypto with other names, and `sameSecret` takes the longer text as the hidden one | 1 |
+| A-53 | gap | kscript/crypto has no JSON web signature: the tests put one together in a struct of their own, which refuses nothing. The header and payload checks test that struct | 1 |
+| A-54 | gap | A fake model of kscript/ai that has no answer left throws `ai.AiError` without the prompt in its message; C# threw `AI` with it | 1 |
+| A-55 | on purpose, language.md:1813 | Too much work is KS_STEP_LIMIT, which no `catch` takes; C# threw a catchable Limit | 1 |
 | A-56 | gap | test.near does not say `within X of Y` | 1 |
 | A-57 | gap | No matcher for part of a map or of each list item, and no message that names the path | 1 |
 | A-58 | gap | terminal.progress draws a bar; no one-line `label (n)` and `DONE` when piped | 1 |
@@ -175,6 +175,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | A-155 | on purpose, language.md:1428 | `!x` and `x->!method()` are not written: `not` and `!=` | 1 |
 | A-156 | gap, to be catchable, ruled by the design owner | A rule broken by a value that is not a constant, at a constructor or `->set`, is fatal inside try/catch Type | 1 |
 | A-157 | worked around | So a refused result is tested with a typed `let` and its own catch | 2 |
+| A-158 | gap, to be catchable, ruled by the design owner | KS_CURRENCY between amounts that are known only at run time is fatal, so no test can expect it | 7 |
+| A-159 | gap | `==` on a struct with a hidden field stops with KS_HIDDEN | 1 |
+| A-160 | gap | `crypto.jwk` gives its keys as crv, kty, x, y; C# as kty, crv, x, y | 1 |
+| A-161 | gap | kscript/crypto throws CryptoService where C# threw Type or Argument | 2 |
 | B-1 | gap, gap, ruled by the design owner: check finds what follows from a known type | `check` accepts an operation that the type of a value does not have, and only the run stops: C# check reports it. Ruled a fault (design, part A: error from check) | 3 |
 | B-2 | gap, gap, ruled by the design owner: check finds what follows from constants | `check` accepts an operation on constants that always fails. Ruled a fault (design, part B) | 2 |
 | B-3 | gap, gap, ruled by the design owner: a warning for a written map; an error in a catch that names the error type | `check` says nothing of a key that a written map does not have. Ruled a fault (design, part C: warning) | 4 |
@@ -262,6 +266,12 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 Needed by a conversion, with no original:
 
 - `samples/components/main.kscript`: The page of the C# sample is index.html, a file page, which native has no form of
+- `samples/scripts/tests/language/computed-keys-fatal.kscript`: A fatal mistake that no catch takes, for a test to run with test.run and read the code of
+- `samples/scripts/tests/language/fatal.kscript`: A fatal mistake that no catch takes, for a test to run with test.run and read the code of
+- `samples/scripts/tests/language/fatal/collections.kscript`: A fatal mistake that no catch takes, for a test to run with test.run and read the code of
+- `samples/scripts/tests/language/fatal/fast-calls.kscript`: A fatal mistake that no catch takes, for a test to run with test.run and read the code of
+- `samples/scripts/tests/language/money-arithmetic-fatal.kscript`: A fatal mistake that no catch takes, for a test to run with test.run and read the code of
+- `samples/scripts/tests/language/typed-loops-fatal.kscript`: A fatal mistake that no catch takes, for a test to run with test.run and read the code of
 - `samples/scripts/tests/mistakes/sad-path/types/private-access-account.kscript`: private-access.kscript imports the type from it: on native a private field belongs to the file that declares it, so only a second file can be refused (B-29)
 
 ## Every sample
@@ -435,10 +445,10 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/builtin-api.test.kscript` | test | yes, 7 of 7 | yes | gap (A-21, A-22, A-23, A-74, A-88, A-89, A-90, R-10) |
 | `samples/scripts/tests/language/calendar-helpers.test.kscript` | test | yes, 8 of 8 | yes | gap (A-24, A-71, A-97, A-98, A-99, R-3) |
 | `samples/scripts/tests/language/call-binding.test.kscript` | test | yes, 5 of 5 | yes | same (A-85, A-86) |
-| `samples/scripts/tests/language/catch-propagation.test.kscript` | test | yes, 4 of 4 | yes | gap (A-1) |
+| `samples/scripts/tests/language/catch-propagation.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (A-1) |
 | `samples/scripts/tests/language/checkout-workflow.test.kscript` | test | yes, 6 of 6 | yes | gap (A-26, A-64, A-69, A-70) |
-| `samples/scripts/tests/language/collections.test.kscript` | test | yes, 8 of 8 | yes | gap (A-2, A-74, A-87, R-8, R-9) |
-| `samples/scripts/tests/language/computed-keys.test.kscript` | test | yes, 7 of 7 | yes | gap (A-16, A-82) |
+| `samples/scripts/tests/language/collections.test.kscript` | test | yes, 8 of 8 | yes | different on purpose (A-2, A-74, A-87, R-8, R-9) |
+| `samples/scripts/tests/language/computed-keys.test.kscript` | test | yes, 7 of 7 | yes | different on purpose (A-16, A-82) |
 | `samples/scripts/tests/language/computed-values.test.kscript` | test | yes, 9 of 9 | yes | different on purpose (A-64, A-70, A-80) |
 | `samples/scripts/tests/language/control-flow.test.kscript` | test | yes, 8 of 8 | yes | same |
 | `samples/scripts/tests/language/convert.test.kscript` | test | yes, 11 of 11 | yes | gap (A-19, A-92, A-93, R-1) |
@@ -446,9 +456,9 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/dates-and-durations.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (A-71, A-95, A-96, R-3, R-4) |
 | `samples/scripts/tests/language/declaration-blocks.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (A-101, A-62, A-64, A-70) |
 | `samples/scripts/tests/language/declaration-catches.test.kscript` | test | yes, 8 of 8 | yes | same |
-| `samples/scripts/tests/language/dispatch-workflow.test.kscript` | test | yes, 5 of 5 | yes | gap (A-14, A-62, A-64, A-70, A-81, R-10) |
+| `samples/scripts/tests/language/dispatch-workflow.test.kscript` | test | yes, 5 of 5 | yes | different on purpose (A-14, A-62, A-64, A-70, A-81, R-10) |
 | `samples/scripts/tests/language/documented-constants.test.kscript` | test | yes, 3 of 3 | yes | same (A-62, R-1) |
-| `samples/scripts/tests/language/dynamic-dispatch.test.kscript` | test | yes, 5 of 5 | yes | gap (A-16) |
+| `samples/scripts/tests/language/dynamic-dispatch.test.kscript` | test | yes, 5 of 5 | yes | different on purpose (A-16) |
 | `samples/scripts/tests/language/entry-function.test.kscript` | test | yes, 8 of 8 | yes | gap (A-105, A-30) |
 | `samples/scripts/tests/language/entry/greet.kscript` | file | yes | yes | same |
 | `samples/scripts/tests/language/entry/no-parameters.kscript` | file | yes | yes | same |
@@ -460,10 +470,10 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/error-fields.test.kscript` | test | yes, 4 of 4 | yes | gap (A-101, A-102, A-103, A-27, A-28, A-29) |
 | `samples/scripts/tests/language/errors-and-imports.test.kscript` | test | yes, 5 of 5 | yes | gap (A-104, A-27) |
 | `samples/scripts/tests/language/errors/too-long.kscript` | file | yes | yes | same |
-| `samples/scripts/tests/language/expression-operators.test.kscript` | test | yes, 11 of 11 | yes | gap (A-106, A-107, A-108, A-109, A-2, A-3, A-73, A-96, R-14) |
+| `samples/scripts/tests/language/expression-operators.test.kscript` | test | yes, 11 of 11 | yes | different on purpose (A-106, A-107, A-108, A-109, A-2, A-3, A-73, A-96, R-14) |
 | `samples/scripts/tests/language/extension-methods.test.kscript` | test | yes, 3 of 3 | yes | same |
 | `samples/scripts/tests/language/extensions/calendar.kscript` | file | yes | yes | same (R-3) |
-| `samples/scripts/tests/language/fast-calls.test.kscript` | test | yes, 10 of 10 | yes | gap (A-16, A-63, A-74, R-10) |
+| `samples/scripts/tests/language/fast-calls.test.kscript` | test | yes, 10 of 10 | yes | different on purpose (A-16, A-63, A-74, R-10) |
 | `samples/scripts/tests/language/fast-loops.test.kscript` | test | yes, 3 of 3 | yes | same (A-76) |
 | `samples/scripts/tests/language/fast-numbers.test.kscript` | test | yes, 9 of 9 | yes | same (A-63, A-78) |
 | `samples/scripts/tests/language/fast-record-reads.test.kscript` | test | yes, 3 of 3 | yes | same |
@@ -473,7 +483,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/grid-cells.test.kscript` | test | yes, 16 of 16 | yes | gap (A-126, A-127, A-38, A-74, R-1, R-10) |
 | `samples/scripts/tests/language/grid-shapes.test.kscript` | test | yes, 13 of 13 | yes | gap (A-125, A-126, A-128, A-17, A-39, A-40, R-1) |
 | `samples/scripts/tests/language/guarded-errors.test.kscript` | test | yes, 5 of 5 | yes | same (A-66, A-68) |
-| `samples/scripts/tests/language/guards-and-inline-catch.test.kscript` | test | yes, 7 of 7 | yes | gap (A-1, A-114) |
+| `samples/scripts/tests/language/guards-and-inline-catch.test.kscript` | test | yes, 7 of 7 | yes | different on purpose (A-1, A-114) |
 | `samples/scripts/tests/language/imported-records.test.kscript` | test | yes, 2 of 2 | yes | same |
 | `samples/scripts/tests/language/inventory-catch-filters.test.kscript` | test | yes, 5 of 5 | yes | same (A-67) |
 | `samples/scripts/tests/language/iteration-boundaries.test.kscript` | test | yes, 5 of 5 | yes | gap (A-115, A-116, A-3, A-31, A-73) |
@@ -484,14 +494,14 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/list-transformations.test.kscript` | test | yes, 5 of 5 | yes | same (R-10) |
 | `samples/scripts/tests/language/logging-levels.test.kscript` | test | yes, 3 of 3 | yes | gap (A-32) |
 | `samples/scripts/tests/language/mail-routing.test.kscript` | test | yes, 5 of 5 | yes | different on purpose (A-157, A-64, A-70) |
-| `samples/scripts/tests/language/manifest-error-recovery.test.kscript` | test | yes, 5 of 5 | yes | gap (A-14, A-15, A-64, A-66) |
+| `samples/scripts/tests/language/manifest-error-recovery.test.kscript` | test | yes, 5 of 5 | yes | different on purpose (A-14, A-15, A-64, A-66) |
 | `samples/scripts/tests/language/map-updates.test.kscript` | test | yes, 7 of 7 | yes | same (A-77, R-10) |
 | `samples/scripts/tests/language/masks.test.kscript` | test | yes, 40 of 40 | yes | gap (A-131, A-17) |
 | `samples/scripts/tests/language/methods-through-imports.test.kscript` | test | yes, 2 of 2 | yes | same |
-| `samples/scripts/tests/language/money-arithmetic.test.kscript` | test | yes, 5 of 5 | yes | gap (A-12, A-130, A-16) |
-| `samples/scripts/tests/language/money-conversion.test.kscript` | test | yes, 11 of 11 | yes | gap (A-130, A-154, A-16, A-41, A-69) |
+| `samples/scripts/tests/language/money-arithmetic.test.kscript` | test | yes, 5 of 5 | yes | gap (A-12, A-130, A-158, A-16) |
+| `samples/scripts/tests/language/money-conversion.test.kscript` | test | yes, 11 of 11 | yes | gap (A-130, A-154, A-158, A-41, A-69) |
 | `samples/scripts/tests/language/money-literals.test.kscript` | test | yes, 4 of 4 | yes | same |
-| `samples/scripts/tests/language/money-settings.test.kscript` | test | yes, 2 of 2 | yes | gap (A-16, A-69) |
+| `samples/scripts/tests/language/money-settings.test.kscript` | test | yes, 2 of 2 | yes | gap (A-158, A-69) |
 | `samples/scripts/tests/language/native-values.test.kscript` | test | yes, 7 of 7 | yes | same (A-136, R-8) |
 | `samples/scripts/tests/language/nested-strings.test.kscript` | test | yes, 7 of 7 | yes | same (A-139) |
 | `samples/scripts/tests/language/normalizers.test.kscript` | test | yes, 5 of 5 | yes | same (A-138, R-6) |
@@ -502,11 +512,11 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/pattern-groups.test.kscript` | test | yes, 9 of 9 | yes | gap (A-42, A-43, R-6) |
 | `samples/scripts/tests/language/pattern-literals.test.kscript` | test | yes, 5 of 5 | yes | same (A-137, R-6) |
 | `samples/scripts/tests/language/piped-callbacks.test.kscript` | test | yes, 4 of 4 | yes | same (R-10) |
-| `samples/scripts/tests/language/record-methods.test.kscript` | test | yes, 4 of 4 | yes | gap (A-133, A-16, L-1) |
+| `samples/scripts/tests/language/record-methods.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (A-133, A-16, L-1) |
 | `samples/scripts/tests/language/records.test.kscript` | test | yes, 7 of 7 | yes | different on purpose (A-62, A-79, A-81) |
 | `samples/scripts/tests/language/recursion-and-scope.test.kscript` | test | yes, 5 of 5 | yes | same |
 | `samples/scripts/tests/language/refined-string-values.test.kscript` | test | yes, 5 of 5 | yes | same (A-137) |
-| `samples/scripts/tests/language/regex-transformations.test.kscript` | test | yes, 5 of 5 | yes | gap (A-11) |
+| `samples/scripts/tests/language/regex-transformations.test.kscript` | test | yes, 5 of 5 | yes | different on purpose (A-11) |
 | `samples/scripts/tests/language/reservation-cleanup.test.kscript` | test | yes, 5 of 5 | yes | same |
 | `samples/scripts/tests/language/retention-periods.test.kscript` | test | yes, 5 of 5 | yes | gap (A-45, A-71, R-3) |
 | `samples/scripts/tests/language/review-scores.test.kscript` | test | yes, 5 of 5 | yes | same (A-134, A-62, R-6) |
@@ -514,18 +524,18 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/safe-calls.test.kscript` | test | yes, 4 of 4 | yes | same |
 | `samples/scripts/tests/language/safe-markdown.test.kscript` | test | yes, 6 of 6 | yes | gap (A-44) |
 | `samples/scripts/tests/language/sets.test.kscript` | test | yes, 18 of 18 | yes | gap (A-10, A-129, A-14, A-16, A-62, A-9, R-10) |
-| `samples/scripts/tests/language/signing-keys.test.kscript` | test | yes, 9 of 9 | yes | gap (A-53) |
+| `samples/scripts/tests/language/signing-keys.test.kscript` | test | yes, 9 of 9 | yes | gap (A-159, A-160, A-161, A-53) |
 | `samples/scripts/tests/language/size-limits.test.kscript` | test | yes, 5 of 5 | yes | gap (A-13, A-141) |
-| `samples/scripts/tests/language/string-blocks.test.kscript` | test | yes, 5 of 5 | yes | gap (A-143, A-15) |
+| `samples/scripts/tests/language/string-blocks.test.kscript` | test | yes, 5 of 5 | yes | different on purpose (A-143, A-15) |
 | `samples/scripts/tests/language/test-checks-and-fakes.test.kscript` | test | yes, 6 of 6 | yes | gap (A-54, A-56, A-57, A-58, A-59) |
-| `samples/scripts/tests/language/text-and-collection-helpers.test.kscript` | test | yes, 12 of 12 | yes | gap (A-152, A-153, A-16, A-52, A-55, A-77, R-10) |
+| `samples/scripts/tests/language/text-and-collection-helpers.test.kscript` | test | yes, 12 of 12 | yes | different on purpose (A-152, A-153, A-16, A-52, A-55, A-77, R-10) |
 | `samples/scripts/tests/language/throw-values.test.kscript` | test | yes, 10 of 10 | yes | different on purpose (A-4) |
 | `samples/scripts/tests/language/trailing-commas.test.kscript` | test | yes, 3 of 3 | yes | gap (A-60, A-61) |
 | `samples/scripts/tests/language/type-factories.test.kscript` | test | yes, 23 of 23 | yes | gap (A-14, A-150, A-50, A-51, R-10) |
 | `samples/scripts/tests/language/type-neighbours.test.kscript` | test | yes, 7 of 7 | yes | same (A-150, A-151) |
 | `samples/scripts/tests/language/type-operators.test.kscript` | test | yes, 3 of 3 | yes | same (A-147, R-11) |
 | `samples/scripts/tests/language/typed-key-records.test.kscript` | test | yes, 5 of 5 | yes | different on purpose (A-64, A-79) |
-| `samples/scripts/tests/language/typed-loops.test.kscript` | test | yes, 14 of 14 | yes | gap (A-141, A-148, A-46, A-73, A-76, R-7) |
+| `samples/scripts/tests/language/typed-loops.test.kscript` | test | yes, 14 of 14 | yes | different on purpose (A-141, A-148, A-46, A-73, A-76, R-7) |
 | `samples/scripts/tests/language/types/account.kscript` | file | yes | yes | same |
 | `samples/scripts/tests/language/types/big-multiplier.kscript` | file | yes | yes | same (A-80, A-83, A-84) |
 | `samples/scripts/tests/language/types/block.kscript` | file | yes | yes | same (A-131) |

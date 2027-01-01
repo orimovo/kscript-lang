@@ -71,10 +71,10 @@ fn testListsTextAndJsonKeepEveryDigit() {
     assert(product([123456789, 987654321, 1000])->text() == "121932631112635269000")
     assert([9007199254740992, 1]->sum()->toString() == "9007199254740993")
     assert(math.big("12345678901234567890")->text() == "12345678901234567890")
-    assert({ id: math.big("12345678901234567890") }->toJson() == '{"id":12345678901234567890}')
-    assert("[12345678901234567890]"->parseJson()->first()->toString() == "12345678901234567890")
     assert(two(70)->remainder(math.big(2)) == math.big(0))
     assert((two(70) + math.big(1))->remainder(math.big(7)) == math.big(3))
+    assert({ id: math.big("12345678901234567890") }->toJson() == '{"id":12345678901234567890}')
+    assert("[12345678901234567890]"->parseJson()->first()->toString() == "12345678901234567890")
 }
 
 /// Whole numbers › a number too big to keep stops with Limit

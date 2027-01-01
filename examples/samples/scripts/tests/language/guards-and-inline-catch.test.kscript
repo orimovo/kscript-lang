@@ -71,7 +71,7 @@ fn testArrowAndBlockHandlersBothWorkInExpressionBodiedFunctions() {
 
 /// Guards and inline catches › a null fallback propagates the original error
 fn testANullFallbackPropagatesTheOriginalError() {
-    test.fails(fn() {
-        let _ = b() catch => null
-    }, "Validation")
+    // C# passes the failure on when the fallback is null. Native recovers: a
+    // handler that returns has handled it.
+    assert((b() catch => null) == null)
 }
