@@ -122,9 +122,14 @@ fn broken_json(entry: &Module) -> Vec<Value> {
     }
     visit(&entry.stmts, &mut |item| {
         if let Item::Expr(expr) = item
-            && let E::Fence { label, body, .. } = &expr.kind
+            && let E::Fence {
+                label,
+                body,
+                indent,
+                ..
+            } = &expr.kind
             && label == "json"
-            && let Err(fault) = serde_json::from_str::<Value>(body)
+            && let Err(fault) = serde_json::from_str::<Value>(&syntax::block_text(body, indent))
         {
             found.push(json!({
                 "code":"KS_BAD_JSON","severity":"warning",
@@ -150,9 +155,8 @@ struct LineRule {
 /// `kind /pattern/` a line of a kind.
 fn line_rules(module: &Module) -> Vec<LineRule> {
     let text = module.stmts.iter().find_map(|s| match &s.kind {
-        S::Fn(f) if f.name == "docblockLines" => {
-            syntax::returned_fence(f).map(|(_, _, text, _)| text)
-        }
+        S::Fn(f) if f.name == "docblockLines" => syntax::returned_fence(f)
+            .map(|(_, _, text, indent)| syntax::block_text(text, indent).into_owned()),
         _ => None,
     });
     let rule = |row: &str| {
@@ -166,7 +170,11 @@ fn line_rules(module: &Module) -> Vec<LineRule> {
         })
     };
     // A row that is no rule counts too, so no list of them is read at length.
-    let rows = text.into_iter().flat_map(str::lines).take(MOST_RULES);
+    let rows = text
+        .as_deref()
+        .into_iter()
+        .flat_map(str::lines)
+        .take(MOST_RULES);
     rows.filter_map(rule).collect()
 }
 
@@ -237,9 +245,16 @@ fn broken_blocks(graph: &[Module]) -> Vec<Value> {
     let owed = crate::regex::owe(0);
     visit(&entry.stmts, &mut |item| {
         let Item::Expr(expr) = item else { return };
-        let E::Fence { label, body, .. } = &expr.kind else {
+        let E::Fence {
+            label,
+            body,
+            indent,
+            ..
+        } = &expr.kind
+        else {
             return;
         };
+        let body = &syntax::block_text(body, indent);
         let Some(&id) = entry.imports.get(label.as_str()) else {
             return;
         };
@@ -267,9 +282,16 @@ fn broken_tables(entry: &Module) -> Vec<Value> {
     }
     visit(&entry.stmts, &mut |item| {
         let Item::Expr(expr) = item else { return };
-        let E::Fence { label, body, .. } = &expr.kind else {
+        let E::Fence {
+            label,
+            body,
+            indent,
+            ..
+        } = &expr.kind
+        else {
             return;
         };
+        let body = &syntax::block_text(body, indent);
         if entry.imports.contains_key(label.as_str()) {
             return;
         }

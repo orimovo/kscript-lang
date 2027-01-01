@@ -557,6 +557,37 @@ $x: {$gap};
 }
 
 /// What `kscript serve` runs writes only new files and files that it made.
+/// The blocks of the views are read as the compiler reads them.
+#[cfg(feature = "css")]
+#[test]
+fn a_style_block_is_without_the_indentation_of_its_closing_fence() {
+    let project = Project::new();
+    let put = |text: &str| fs::write(project.0.join("v.kscript"), text).unwrap();
+    let run = |status| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript-css"));
+        cmd.env_remove("KSCRIPT_ENV").current_dir(&project.0).args([
+            "--components",
+            "components.css",
+            ".",
+            "--json",
+        ]);
+        invoke(&mut cmd, status)
+    };
+    let made = || fs::read_to_string(project.0.join("components.css")).unwrap();
+    put("view V() {\n```css\na {\n  color: red;\n}\n```\n}\n");
+    run(0);
+    let plain = made();
+    put("view V() {\n    ```css\n    a {\n      color: red;\n    }\n\n    ```\n}\n");
+    run(0);
+    assert_eq!(made().trim_end(), plain.trim_end());
+    put("view V() {\n    ```css\n  a { color: red }\n    ```\n}\n");
+    let refused = run(3).to_string();
+    assert!(
+        refused.contains("indented less") && refused.contains("\"line\":3"),
+        "{refused}"
+    );
+}
+
 #[cfg(feature = "css")]
 #[test]
 fn serving_leaves_a_stylesheet_of_your_own_alone() {
