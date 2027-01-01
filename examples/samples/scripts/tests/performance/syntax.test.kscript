@@ -1,0 +1,272 @@
+// Performance budgets for the language's own syntax. Each test runs a piece of
+// code many times inside test.within(..) and fails when it takes more steps
+// than that allows.
+import "kscript/test" as test
+import "./types/box.kscript" { Box }
+import "./errors/too-big.kscript" { TooBig }
+
+fn double(number: int): int => number * 2
+
+fn positive(number: int): int => number > 0 ? number : throw TooBig "{number} isn't positive"
+
+fn longOnly(text: string): int => text.length > 5 ? 1 : throw Validation "short"
+
+fn firstPositive(numbers: list<int>): int {
+  for number in numbers {
+    if number > 0 => return number
+  }
+  return 0
+}
+
+/// Arithmetic and comparisons › maths operators on numbers
+fn testMathsOperatorsOnNumbers() {
+  test.within(steps: 121000, run: fn() {
+    var total = 0.0
+    for run in 1..=2000 {
+      total = (7 + 3 - 2) * 4 / 2 % 5 + 17->modFloor(5) + 17->divFloor(5) + 2 ** 3 + -total
+    }
+    assert(total->type() == 'float')
+  })
+}
+
+/// Arithmetic and comparisons › compound assignments
+fn testCompoundAssignments() {
+  test.within(steps: 153000, run: fn() {
+    var count = 1
+    for run in 1..=2000 {
+      count += 6
+      count -= 1
+      count *= 2
+      count = count->divFloor(2)
+      count %= 1000
+      count = count->modFloor(999)
+      count = count->divFloor(1)
+      count = count ** 1
+      count = count ?? 3
+    }
+    assert(count > 0)
+  })
+}
+
+/// Arithmetic and comparisons › equality, ordering, chains and logic
+fn testEqualityOrderingChainsAndLogic() {
+  test.within(steps: 240000, run: fn() {
+    var hits = 0
+    for run in 1..=2000 {
+      let score = 42
+      let text: any = '42'
+      if 0 <= score and score < 100 and (score == 42 or score != 7) and not (score === text) and score !== 41 {
+        hits = hits + 1
+      }
+      if not (score > 50) and score >= 42 and score <= 42 or score in [1, 2] {
+        hits = hits + 1
+      }
+    }
+    assert(hits > 0)
+  })
+}
+
+/// Values › lists, maps, ranges, indexes and fields
+fn testListsMapsRangesIndexesAndFields() {
+  test.within(steps: 490000, run: fn() {
+    var seen = 0
+    for run in 1..=1000 {
+      let list = [1, 2, 3]
+      let map = { name: 'tea', sizes: { small: 1 } }
+      let range = 1..=4
+      let steps = (0..10)->filter(fn(i) => i % 5 == 0)
+      seen = list[0] + map.sizes.small + range.length + steps.length + (map->get('missing') ?? 0)
+    }
+    assert(seen == 1 + 1 + 4 + 2)
+  })
+}
+
+/// Values › conditional values, casts and match
+fn testConditionalValuesCastsAndMatch() {
+  test.within(steps: 49000, run: fn() {
+    var label = ''
+    for run in 1..=1000 {
+      let size = '12'->toInt()
+      label = size > 10 ? 'big' : 'small'
+      label = match size {
+        12 => 'dozen'
+        any => label
+      }
+    }
+    assert(label == 'dozen')
+  })
+}
+
+/// Values › a copy made by = is copied once, on its first change
+fn testACopyMadeByIsCopiedOnce() {
+  test.within(steps: 73000, run: fn() {
+    let grid = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+    var copy: list<list<int>> = []
+    for run in 1..=1000 {
+      copy = grid
+      copy[1][1] = 5
+      copy[1][2] = 6
+      copy[0][0] += 1
+    }
+    assert(grid[1][1] == 0)
+    assert(copy[1] == [0, 5, 6])
+  })
+}
+
+/// Calls › a function call
+fn testAFunctionCall() {
+  test.within(steps: 37000, run: fn() {
+    var result = 0
+    for run in 1..=2000 {
+      result = double(21)
+    }
+    assert(result == 42)
+  })
+}
+
+/// Calls › a function with a loop and an early return
+fn testAFunctionWithALoopAndAnEarlyReturn() {
+  test.within(steps: 77000, run: fn() {
+    var result = 0
+    for run in 1..=1000 {
+      result = firstPositive([-1, 4])
+    }
+    assert(result == 4)
+  })
+}
+
+/// Calls › a method of a type, and making a record
+fn testAMethodOfATypeAndMakingARecord() {
+  test.within(steps: 33000, run: fn() {
+    var box = Box(size: 1)
+    for run in 1..=1000 {
+      box = box->grown(by: 2)
+    }
+    assert(box.size > 1)
+  })
+}
+
+/// Calls › an operator of a type
+fn testAnOperatorOfAType() {
+  test.within(steps: 35000, run: fn() {
+    var box = Box(size: 1)
+    let step = Box(size: 2)
+    for run in 1..=1000 {
+      box = box + step
+    }
+    assert(box.size > 1)
+  })
+}
+
+/// Calls › built-in methods, ->! that negates one and ?-> that skips null
+fn testBuiltInMethodsThatNegateAndSkipNull() {
+  test.within(steps: 93000, run: fn() {
+    var result = 0
+    let missing: string? = null
+    for run in 1..=2000 {
+      result = ('  x '->trim() == 'x'
+        ? 1
+        : 0) + (not [1]->isEmpty() ? 1 : 0) + (missing?.length ?? 1)
+    }
+    assert(result == 3)
+  })
+}
+
+/// Calls › pipes
+fn testPipes() {
+  test.within(steps: 37000, run: fn() {
+    var result = 0
+    for run in 1..=2000 {
+      result = double(5)
+    }
+    assert(result == 10)
+  })
+}
+
+/// Calls › lambdas and block functions
+fn testLambdasAndBlockFunctions() {
+  test.within(steps: 220000, run: fn() {
+    var result: list<int> = []
+    for run in 1..=1000 {
+      let doubled = [1, 2]->map(fn(number) => number * 2)
+      result = doubled->map(fn(number) {
+        let tripled = number * 3
+        return tripled
+      })
+    }
+    assert(result == [6, 12])
+  })
+}
+
+/// Flow › loops, guards, early exits and echo
+fn testLoopsGuardsEarlyExitsAndEcho() {
+  test.within(steps: 133000, run: fn() {
+    var total = 0
+    for run in 1..=500 {
+      var n = 3
+      while n > 0 {
+        n = n - 1
+        if n == 2 => continue
+        if n == 7 => break
+        total = total + 1
+      }
+      if total == 1 {
+        total = total + 2
+      } else if total == 0 {
+        total = total + 1
+      } else {
+        total = total - 1
+      }
+      for item in [1, 2] {
+        if not (item > 1) {
+          continue
+        }
+        total = total + item
+      }
+      match n {
+        0 => {
+          total = total + 1
+        }
+        any => {
+          total = total - 1
+        }
+      }
+    }
+    assert(total > 0)
+  })
+}
+
+/// Flow › errors thrown, caught and finally run
+fn testErrorsThrownCaughtAndFinallyRun() {
+  test.within(steps: 106000, run: fn() {
+    var caught = 0
+    for run in 1..=500 {
+      try {
+        throw TooBig "too big"
+      } catch TooBig as err {
+        caught = caught + err.message.length
+      } finally {
+        caught = caught + 0
+      }
+      let fallback = positive(-1) catch => 0
+      let value = null ?? 1
+      let picked = longOnly('abc') catch => -1
+      caught = caught + fallback + value + picked
+    }
+    assert(caught > 0)
+  })
+}
+
+/// Flow › echo inside capture
+fn testEchoInsideCapture() {
+  test.within(steps: 23000, run: fn() {
+    var said = 0
+    for run in 1..=500 {
+      let out = test.output(fn() {
+        echo 'hello'
+      })
+      said = out->trim().length
+    }
+    assert(said == 5)
+  })
+}

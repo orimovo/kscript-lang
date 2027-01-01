@@ -1,0 +1,28 @@
+// Run with: kscript test (from samples/scripts), or kscript test
+// tests/strings.test.kscript
+import "../lib/strings.kscript" { slugify }
+
+struct Case { name: string, slug: string }
+
+fn slugs(): list<Case> => [
+  Case(name: 'One', slug: 'one'),
+  Case(name: 'Two Words', slug: 'two-words'),
+  Case(name: 'ALREADY-SLUG', slug: 'already-slug'),
+]
+
+/// slugify › lower-cases and joins words with dashes
+fn testLowerCasesAndJoins() {
+  assert(slugify('Hello World') == 'hello-world')
+}
+
+/// slugify › slug of '{}'
+@cases(slugs)
+fn testSlug(row: Case) {
+  assert(slugify(row.name) == row.slug)
+}
+
+// @titlecase is deprecated: the method it names is what new code calls.
+/// upper › upper-cases
+fn testUpperCases() {
+  assert('abc'->upper() == 'ABC')
+}

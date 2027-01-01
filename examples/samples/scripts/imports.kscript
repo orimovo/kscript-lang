@@ -1,0 +1,5 @@
+import "./lib/strings.kscript" as str
+
+let title = 'Hello World'
+echo "{ str.slugify(title) }"
+echo str.slugify(title)
