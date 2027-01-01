@@ -1,0 +1,6 @@
+import "kscript/mask" as mask
+let layout = ```mask
+    #.#
+```
+let tree = mask.define("Tree", layout, {".": null})
+echo mask.find("#.#", tree)

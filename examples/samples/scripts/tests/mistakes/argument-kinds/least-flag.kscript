@@ -1,0 +1,17 @@
+let rolls = [4, 6, 6, 2, 6, 4]
+echo mostCommon(rolls, 1, least)
+echo mostCommon(rolls, 1, not least)
+fn mostCommon(items: list<any>, count: int, least: bool = false, by?: fn(any): any): list<any> {
+  var keys: list<any> = []
+  for item in items {
+    var key = item
+    if by != null { key = by(item) }
+    keys->push(key)
+  }
+  let ranked = keys->unique()->sortBy(fn(key) => least ? keys->countOf(key) : 0 - keys->countOf(key))
+  var picked: list<any> = []
+  for key in ranked->take(count) {
+    picked->push(items[keys->indexOf(key)])
+  }
+  return picked
+}

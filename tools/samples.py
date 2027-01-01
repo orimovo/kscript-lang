@@ -267,7 +267,13 @@ def added_of(folder):
             for entry in json.loads(file.read_text(encoding="utf-8")).get("added", [])}
 
 
-def added_problems(kscript, work, added, env):
+def wrong_of(folder):
+    """The added files that are faulty on purpose: a test asks about each."""
+    return {entry["file"] for file in sorted(folder.glob("*.json"))
+            for entry in json.loads(file.read_text(encoding="utf-8")).get("added", []) if entry.get("wrong")}
+
+
+def added_problems(kscript, work, added, env, wrong=()):
     """What is wrong with the files that have no original. Nothing of C# can be
     compared with them, so each has to say why it is there and pass `check`."""
     found = []
@@ -279,7 +285,10 @@ def added_problems(kscript, work, added, env):
             found.append(f"{path}: listed as added, and not there")
             continue
         done = run([kscript, "check", file.name, "--json"], file.parent, env)
-        if done["code"] != 0:
+        if path in wrong:
+            if done["code"] == 0:
+                found.append(f"{path}: added as faulty, and passes check")
+        elif done["code"] != 0:
             found.append(f"{path}: an added file does not pass check: {(done['out'] + done['err'])[:600]}")
     return found
 
@@ -740,7 +749,8 @@ def native(kscript, root=ROOT):
                     raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
         if any(needs_service(project) for project in projects):
             kscript = with_services(kscript, work.parent / "bin", env)
-        failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env)
+        failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env,
+                                 wrong_of(root / "tests/samples/gaps"))
         converted = [(path, sample) for path, sample in sorted(csharp.items()) if (work.parent / path).is_file()]
         # Each keeps to its own program file or a copy, so they run side by side.
         with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:

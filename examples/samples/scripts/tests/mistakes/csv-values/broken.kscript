@@ -1,0 +1,2 @@
+import "kscript/convert" as formats
+echo formats.convert('a,"b', from: csv)

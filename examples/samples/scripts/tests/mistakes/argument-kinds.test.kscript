@@ -1,0 +1,171 @@
+// Every script under argument-kinds/ holds one piece of the original file: native refuses
+// a mistake when it checks, so no test file can hold them together. Each test
+// asks kscript about its own script.
+import "kscript/test" as test
+
+fn report(command: string, name: string): list<map> {
+  let done = test.cli([command, "argument-kinds/{name}.kscript", "--json"])
+  let found: map = done.output->parseJson() catch Type => {}
+  return found->get('diagnostics', found->get('result', {})->get('diagnostics', []))
+}
+
+/// The first error a run of the script stops with.
+fn stops(name: string): map {
+  let errors = report("run", name)->filter(fn(problem) => problem->get('severity', 'error') == 'error')
+  return errors->first() ?? {}
+}
+
+/// What kscript check says of the scripts.
+fn said(names: list<string>): list<string> {
+  var all: list<string> = []
+  for name in names {
+    for problem in report("check", name) {
+      all->push(problem->get('message', ''))
+    }
+  }
+  return all
+}
+
+/// A flag takes true or false › least on its own is true, and not least is false
+fn testLeastOnItsOwnIsTrueAndNotLeastIsFalse0() {
+  let ran0 = test.run("argument-kinds/least-flag.kscript")
+  assert(ran0.output == "[2]\n[6]\n")
+}
+
+/// A flag takes true or false › { } for a flag is a map, not true
+fn testForAFlagIsAMapNotTrue1() {
+  let stopped0 = stops("least-map")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Expected bool, got map")
+}
+
+/// A flag takes true or false › a { } written over two lines is still a map
+fn testAWrittenOverTwoLinesIsStillAMap2() {
+  let stopped0 = stops("least-map-lines")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Expected bool, got map")
+}
+
+/// A flag takes true or false › a number is not true or false
+fn testANumberIsNotTrueOrFalse3() {
+  let stopped0 = stops("least-number")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Value does not satisfy the declared type")
+}
+
+/// A flag takes true or false › a function is not true or false
+fn testAFunctionIsNotTrueOrFalse4() {
+  let stopped0 = stops("least-function")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Expected bool, got function")
+}
+
+/// A flag takes true or false › text that reads as true or false is converted
+fn testTextThatReadsAsTrueOrFalseIsConverted5() {
+  let ran0 = test.run("argument-kinds/least-text.kscript")
+  assert(ran0.output == "[4]\n")
+}
+
+/// A number takes a number › text that reads as a number is converted
+fn testTextThatReadsAsANumberIsConverted6() {
+  let ran0 = test.run("argument-kinds/count-text.kscript")
+  assert(ran0.output == "[3]\n")
+}
+
+/// A number takes a number › other text is not a number
+fn testOtherTextIsNotANumber7() {
+  let stopped0 = stops("count-word")
+  assert(stopped0->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped0->get('message', '') == "Execution failed")
+}
+
+/// A number takes a number › a list, a map, a block function and fn => are not numbers
+fn testAListAMapABlockFunctionAndFnAreNotNumbers8() {
+  let stopped0 = stops("count-list")
+  assert(stopped0->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped0->get('message', '') == "Execution failed")
+  let stopped1 = stops("count-map")
+  assert(stopped1->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped1->get('message', '') == "Execution failed")
+  let stopped2 = stops("count-function")
+  assert(stopped2->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped2->get('message', '') == "Execution failed")
+  let stopped3 = stops("count-block")
+  assert(stopped3->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped3->get('message', '') == "Execution failed")
+}
+
+/// A function takes a function › fn => and a block that returns both work
+fn testFnAndABlockThatReturnsBothWork9() {
+  let ran0 = test.run("argument-kinds/by-function.kscript")
+  assert(ran0.output == "[kiwi]\n[kiwi]\n")
+}
+
+/// A function takes a function › a map, a number and text are not functions
+fn testAMapANumberAndTextAreNotFunctions10() {
+  let stopped0 = stops("by-map")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Expected fn(any): any")
+  let stopped1 = stops("by-number")
+  assert(stopped1->get('code', '') == 'KS_TYPE')
+  assert(stopped1->get('message', '') == "Expected fn(any): any")
+  let stopped2 = stops("map-text")
+  assert(stopped2->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped2->get('message', '') == "Expected a function, such as fn(x) => x or .name")
+}
+
+/// A function takes a function › an empty block gives nothing for by: to use
+fn testAnEmptyBlockGivesNothingForByToUse11() {
+  let stopped0 = stops("by-empty")
+  assert(stopped0->get('message', '')->contains("This fn block is empty, so it gives null each time it is called, and 'by' uses what it gives."))
+}
+
+/// A function takes a function › a block that never returns gives nothing for map to use
+fn testABlockThatNeverReturnsGivesNothingForMapToUse12() {
+  let stopped0 = stops("map-no-return")
+  assert(stopped0->get('message', '')->contains("This fn block never returns a value, so it gives null each time it is called, and 'fn' uses what it gives."))
+}
+
+/// A function takes a function › each ignores what its block gives, so a block without return is fine
+fn testEachIgnoresWhatItsBlockGivesSoABlockWithoutReturnIsFine13() {
+  let ran0 = test.run("argument-kinds/each-no-return.kscript")
+  assert(ran0.output == "2\n")
+}
+
+/// A list takes a list › text, a number and a map are not lists
+fn testTextANumberAndAMapAreNotLists14() {
+  let stopped0 = stops("union-text")
+  assert(stopped0->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped0->get('message', '') == "Execution failed")
+  let stopped1 = stops("union-number")
+  assert(stopped1->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped1->get('message', '') == "Execution failed")
+  let stopped2 = stops("union-map")
+  assert(stopped2->get('code', '') == 'KS_ARGUMENT')
+  assert(stopped2->get('message', '') == "Execution failed")
+}
+
+/// kscript check says the same as the run › every mistake above is an error in the editor and in kscript check
+fn testEveryMistakeAboveIsAnErrorInTheEditorAndInKscriptCheck15() {
+  let messages0 = said(["least-map", "least-number", "least-function", "count-word", "count-list", "count-map", "count-function", "by-map", "by-number", "map-text", "by-empty", "map-no-return", "union-text", "union-number", "union-map"])
+  assert(messages0->contains("Expected bool, got map"))
+  assert(messages0->contains("Value does not satisfy the declared type"))
+  assert(messages0->contains("Expected bool, got function"))
+  assert(messages0->contains("The 'count' argument needs a number, but 'two' is text."))
+  assert(messages0->contains("The 'count' argument needs a number, but this is a list."))
+  assert(messages0->contains("The 'count' argument needs a number, but this is a map."))
+  assert(messages0->contains("The 'count' argument needs a number, but this is a function."))
+  assert(messages0->contains("Expected fn(any): any"))
+  assert(messages0->contains("Expected fn(any): any"))
+  assert(messages0->contains("Expected a function, such as fn(x) => x or .name"))
+  assert(messages0->contains("This fn block is empty, so it gives null each time it is called, and 'by' uses what it gives. Return a value: fn(item) \{ return ... \}, or write fn(item) => value."))
+  assert(messages0->contains("shouted is never used"))
+  assert(messages0->contains("The 'other' argument needs a list, but 'fig' is text."))
+  assert(messages0->contains("The 'other' argument needs a list, but this is a number."))
+  assert(messages0->contains("The 'other' argument needs a list, but this is a map."))
+}
+
+/// kscript check says the same as the run › the right kinds are not reported
+fn testTheRightKindsAreNotReported16() {
+  assert(test.check("argument-kinds/least-flag.kscript").length == 0)
+}

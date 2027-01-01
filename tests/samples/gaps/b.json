@@ -1357,7 +1357,8 @@
     "samples/scripts/tests/mistakes/sad-path/syntax/flag-true.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript",
-    "samples/scripts/tests/mistakes/trailing-commas.kscript"
+    "samples/scripts/tests/mistakes/trailing-commas.kscript",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript"
    ]
   },
   {
@@ -1864,12 +1865,455 @@
    "files": [
     "samples/scripts/tests/run/setup-handle.test.kscript"
    ]
+  },
+  {
+   "id": "B-62",
+   "kind": "gap",
+   "what": "Text that reads as true or false, or as a number, is not converted where a parameter asks for a bool or a number",
+   "example": "[3, 1, 3]->common('1')",
+   "fails": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false › text that reads as true or false is converted": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    },
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number › text that reads as a number is converted": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false › text that reads as true or false is converted",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number › text that reads as a number is converted"
+   ]
+  },
+  {
+   "id": "B-63",
+   "kind": "gap",
+   "what": "A callback block that is empty, or never returns a value, is accepted by check and run",
+   "example": "echo ['fig']->map(fn(word) {\n  let shouted = word->upper()\n})",
+   "fails": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › an empty block gives nothing for by: to use": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › a block that never returns gives nothing for map to use": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › an empty block gives nothing for by: to use",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › a block that never returns gives nothing for map to use"
+   ]
+  },
+  {
+   "id": "B-64",
+   "kind": "gap",
+   "what": "`not header` with `from: json` is accepted and does nothing",
+   "example": "formats.convert('[1]', from: json, not header)",
+   "fails": {
+    "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction › `not header` goes with from: csv": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction › `not header` goes with from: csv"
+   ]
+  },
+  {
+   "id": "B-65",
+   "kind": "gap",
+   "what": "The retired `->json()` and `->to_csv()` are unknown methods with no word of `->convert`",
+   "example": "echo '[1]'->json()",
+   "fails": {
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->json() says to use ->convert(from: json)": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->to_csv() says to use ->convert(to: csv)": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->json() says to use ->convert(from: json)",
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->to_csv() says to use ->convert(to: csv)"
+   ]
+  },
+  {
+   "id": "B-66",
+   "kind": "gap",
+   "what": "There is no `csv` type and no `->cells()`, `->rows()` or `->column()`: the scripts keep that spelling and are refused for it, which proves nothing",
+   "example": "prices->cells(column: 'cost')",
+   "fails": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::csv text is not a file › @read takes a path, not csv text": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a header name that is not there lists the headers": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a name needs a header line": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a row past the last": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows of different lengths under a header say to use not header": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › one of each pair: row or rows, column or columns": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and columns together, or one row and every column, make no sense": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a bare row needs a value, and kscript check points to rows": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and column are now cells": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false › header: false runs, and kscript check asks for not header": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes › the path and the quoted text": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::csv text is not a file › @read takes a path, not csv text",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a header name that is not there lists the headers",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a name needs a header line",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a row past the last",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows of different lengths under a header say to use not header",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › one of each pair: row or rows, column or columns",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and columns together, or one row and every column, make no sense",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a bare row needs a value, and kscript check points to rows",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and column are now cells",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false › header: false runs, and kscript check asks for not header",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes › the path and the quoted text"
+   ]
+  },
+  {
+   "id": "B-67",
+   "kind": "gap",
+   "what": "A grid or a text has no `->shapes()`: kscript/mask finds drawn shapes only",
+   "example": "field->shapes(square, of: '#')",
+   "fails": {
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › a grid needs of:, as its cells can hold anything": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › repeated is for a mask": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › kscript check reports the missing of: with a fix": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › a grid needs of:, as its cells can hold anything",
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › repeated is for a mask",
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › kscript check reports the missing of: with a fix"
+   ]
+  },
+  {
+   "id": "B-68",
+   "kind": "gap",
+   "what": "A `null` symbol of a mask has no word of `any`: it is refused as `Expected a scalar cell`",
+   "example": "mask.define(\"Tree\", layout, {\".\": null})",
+   "fails": {
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols › null was renamed to any, and the run says so": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes › with the words the editor shows": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols › null was renamed to any, and the run says so",
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes › with the words the editor shows"
+   ]
+  },
+  {
+   "id": "B-69",
+   "kind": "gap",
+   "what": "`check` says nothing of a wrong argument to `common` or `union`, nor of a callback with no value: only the run stops",
+   "example": "echo ['fig']->union(3)",
+   "decision": "gap, ruled by the design owner: check finds what follows from a known type",
+   "fails": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run › every mistake above is an error in the editor and in kscript check": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run › every mistake above is an error in the editor and in kscript check"
+   ]
+  },
+  {
+   "id": "B-60",
+   "kind": "worked around",
+   "what": "A mistake that native refuses when it checks cannot stand in a test file: each is a script of its own, which the test asks about with `test.cli` or `test.run`; there is no `expect_error`",
+   "example": "let found = report(\"check\", \"count-word\")",
+   "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript",
+    "samples/scripts/tests/mistakes/convert.test.kscript",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript",
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript",
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript"
+   ]
   }
  ],
  "added": [
   {
    "file": "samples/scripts/tests/mistakes/sad-path/types/private-access-account.kscript",
    "why": "private-access.kscript imports the type from it: on native a private field belongs to the file that declares it, so only a second file can be refused (B-29)"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-flag.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-map.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-map-lines.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-number.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-function.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-text.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-text.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-word.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-list.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-map.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-function.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-block.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/by-function.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/by-map.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/by-number.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/map-text.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/by-empty.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/map-no-return.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/each-no-return.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/union-text.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/union-number.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/union-map.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/json-method.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/to-csv-method.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/no-direction.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/header-json.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/read-list.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/csv-of-text.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/read-text.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/broken.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/no-column.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/name-no-header.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/row-past.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/ragged.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/row-and-rows.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/column-and-columns.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/rows-columns.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/row-columns.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/bare-row.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/old-rows.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/old-column.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/header-false.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/grid-shapes/no-of.kscript",
+   "why": "grid-shapes.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/grid-shapes/repeated.kscript",
+   "why": "grid-shapes.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/label-text.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/label-made.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/label-number.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/label-bool.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/score.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/tree-null.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original"
   }
  ]
 }

@@ -13,8 +13,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
 | Same | 274 |
 | Different on purpose | 25 |
-| Gap | 171 |
-| Not yet converted | 109 |
+| Gap | 176 |
+| Not yet converted | 104 |
 
 ## Differences
 
@@ -190,7 +190,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-14 | gap, fault, ruled by the design owner for syntax errors: the span belongs at the end of the unfinished line; other places not ruled | The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field | 59 |
 | B-15 | gap, gap, ruled by the design owner: an unknown label names the nearest parameter and offers a fix | Native offers a fix for only a few mistakes, and its errors carry other or no replacement | 131 |
 | B-20 | worked around, gap, ruled by the design owner: a list literal and a let of one get their item type; a var gets a message that says to write the type | A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function | 10 |
-| B-21 | worked around | `common` has no `by:` and no `least`: the file declares a function with the same parameters | 10 |
+| B-21 | worked around | `common` has no `by:` and no `least`: the file declares a function with the same parameters | 11 |
 | B-22 | worked around | There is no `.field` shorthand for the loop item or `this`: `row.idd`, `this.txt` | 2 |
 | B-23 | worked around | Padding is `padStart` of kscript/collections | 3 |
 | B-24 | worked around | There are no known folders (Downloads): `io.app` names the app's own folders | 1 |
@@ -230,6 +230,15 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-57 | gap | A service image must be pinned by SHA-256: `redis:7` is refused | 1 |
 | B-58 | gap, on purpose: values stay values (language.md, Methods on their own line) | A setup is a value: another variable that holds it does not see a change | 1 |
 | B-59 | worked around | A provider takes the setup and gives it back; `Setup` has no `root:` | 1 |
+| B-62 | gap | Text that reads as true or false, or as a number, is not converted where a parameter asks for a bool or a number | 2 |
+| B-63 | gap | A callback block that is empty, or never returns a value, is accepted by check and run | 2 |
+| B-64 | gap | `not header` with `from: json` is accepted and does nothing | 1 |
+| B-65 | gap | The retired `->json()` and `->to_csv()` are unknown methods with no word of `->convert` | 2 |
+| B-66 | gap | There is no `csv` type and no `->cells()`, `->rows()` or `->column()`: the scripts keep that spelling and are refused for it, which proves nothing | 11 |
+| B-67 | gap | A grid or a text has no `->shapes()`: kscript/mask finds drawn shapes only | 3 |
+| B-68 | gap | A `null` symbol of a mask has no word of `any`: it is refused as `Expected a scalar cell` | 2 |
+| B-69 | gap, gap, ruled by the design owner: check finds what follows from a known type | `check` says nothing of a wrong argument to `common` or `union`, nor of a callback with no value: only the run stops | 1 |
+| B-60 | worked around | A mistake that native refuses when it checks cannot stand in a test file: each is a script of its own, which the test asks about with `test.cli` or `test.run`; there is no `expect_error` | 5 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 10 |
@@ -286,7 +295,57 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 Needed by a conversion, with no original:
 
 - `samples/components/main.kscript`: The page of the C# sample is index.html, a file page, which native has no form of
+- `samples/scripts/tests/mistakes/argument-kinds/by-empty.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/by-function.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/by-map.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/by-number.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/count-block.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/count-function.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/count-list.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/count-map.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/count-text.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/count-word.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/each-no-return.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/least-flag.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/least-function.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/least-map-lines.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/least-map.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/least-number.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/least-text.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/map-no-return.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/map-text.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/union-map.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/union-number.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/argument-kinds/union-text.kscript`: argument-kinds.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/convert/csv-of-text.kscript`: convert.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/convert/header-json.kscript`: convert.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/convert/json-method.kscript`: convert.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/convert/no-direction.kscript`: convert.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/convert/read-list.kscript`: convert.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/convert/to-csv-method.kscript`: convert.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/bare-row.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/broken.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/column-and-columns.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/header-false.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/name-no-header.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/no-column.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/old-column.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/old-rows.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/ragged.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/read-text.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/row-and-rows.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/row-columns.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/row-past.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/csv-values/rows-columns.kscript`: csv-values.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/grid-shapes/no-of.kscript`: grid-shapes.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/grid-shapes/repeated.kscript`: grid-shapes.test.kscript checks or runs it: one script of the original
 - `samples/scripts/tests/mistakes/sad-path/types/private-access-account.kscript`: private-access.kscript imports the type from it: on native a private field belongs to the file that declares it, so only a second file can be refused (B-29)
+- `samples/scripts/tests/mistakes/text-arguments/label-bool.kscript`: text-arguments.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/text-arguments/label-made.kscript`: text-arguments.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/text-arguments/label-number.kscript`: text-arguments.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/text-arguments/label-text.kscript`: text-arguments.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/text-arguments/score.kscript`: text-arguments.test.kscript checks or runs it: one script of the original
+- `samples/scripts/tests/mistakes/text-arguments/tree-null.kscript`: text-arguments.test.kscript checks or runs it: one script of the original
 
 ## Every sample
 
@@ -599,10 +658,10 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/variables-and-functions.test.kscript` | test | yes, 8 of 8 | yes | same (A-140, A-141) |
 | `samples/scripts/tests/language/variables.test.kscript` | test | yes, 9 of 9 | yes | same (A-142, A-62) |
 | `samples/scripts/tests/language/whole-numbers.test.kscript` | test | yes, 5 of 5 | yes | gap (A-47, A-48, A-49, A-78) |
-| `samples/scripts/tests/mistakes/argument-kinds.test.kscript` | test | yes, 17 of 17 | no | not yet converted |
-| `samples/scripts/tests/mistakes/convert.test.kscript` | test | yes, 6 of 6 | no | not yet converted |
-| `samples/scripts/tests/mistakes/csv-values.test.kscript` | test | yes, 12 of 12 | no | not yet converted |
-| `samples/scripts/tests/mistakes/grid-shapes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
+| `samples/scripts/tests/mistakes/argument-kinds.test.kscript` | test | yes, 17 of 17 | yes | gap (B-21, B-60, B-62, B-63, B-69) |
+| `samples/scripts/tests/mistakes/convert.test.kscript` | test | yes, 6 of 6 | yes | gap (B-60, B-64, B-65) |
+| `samples/scripts/tests/mistakes/csv-values.test.kscript` | test | yes, 12 of 12 | yes | gap (B-60, B-66) |
+| `samples/scripts/tests/mistakes/grid-shapes.test.kscript` | test | yes, 3 of 3 | yes | gap (B-60, B-67) |
 | `samples/scripts/tests/mistakes/sad-path.test.kscript` | test | yes, 472 of 472 | yes | gap (B-1, B-10, B-11, B-12, B-13, B-14, B-15, B-16, B-17, B-2, B-29, B-3, B-4, B-5, B-6, B-7, B-8, B-9) |
 | `samples/scripts/tests/mistakes/sad-path/calls/arith-text.kscript` | file | yes | yes | gap (B-13) |
 | `samples/scripts/tests/mistakes/sad-path/calls/assign-typed-var.kscript` | file | refuses it, as meant | yes | same |
@@ -841,7 +900,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/sad-path/types/value-twice.kscript` | file | refuses it, as meant | yes | gap (B-10) |
 | `samples/scripts/tests/mistakes/sad-path/types/value-typed-param-takes-text.kscript` | file | refuses it, as meant | yes | gap (B-10) |
 | `samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript` | file | refuses it, as meant | yes | same (B-26) |
-| `samples/scripts/tests/mistakes/text-arguments.test.kscript` | test | yes, 7 of 7 | no | not yet converted |
+| `samples/scripts/tests/mistakes/text-arguments.test.kscript` | test | yes, 7 of 7 | yes | gap (B-60, B-68) |
 | `samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript` | file | yes | yes | same (B-52) |
 | `samples/scripts/tests/mistakes/trailing-commas.kscript` | file | refuses it, as meant | yes | gap (B-20, B-21, B-7) |
 | `samples/scripts/tests/performance/cache.test.kscript` | test | yes, 1 of 1 | yes | gap (B-40, P-1) |
