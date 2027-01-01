@@ -308,7 +308,9 @@ fn bootstrap(
         e
     };
     if value(named::NO_DOWNLOADS).is_some() {
-        return Err(stopped("KSCRIPT_NO_DOWNLOADS is set"));
+        return Err(stopped(
+            "KSCRIPT_NO_DOWNLOADS is set. To update anyway, unset it and run kscript update again",
+        ));
     }
     let given = named::for_update(cfg!(windows), value).map_err(stopped)?;
     let profile = if cfg!(feature = "ide") { "dev" } else { "prod" };

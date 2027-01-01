@@ -222,7 +222,11 @@ fn an_update_takes_the_names_of_the_environment_and_none_of_a_project() {
     assert_eq!(seen["https"][0], "install.sh", "{seen}");
     assert_eq!(seen["http"], json!([]), "{seen}");
     for (name, value, told) in [
-        ("KSCRIPT_NO_DOWNLOADS", "1", "KSCRIPT_NO_DOWNLOADS is set"),
+        (
+            "KSCRIPT_NO_DOWNLOADS",
+            "1",
+            "KSCRIPT_NO_DOWNLOADS is set. To update anyway, unset it",
+        ),
         (
             "CURL_CA_BUNDLE",
             "/no/such/file",
