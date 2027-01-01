@@ -4,11 +4,13 @@ mod libraries;
 // Only the embedded bootstrap is interpreted. The remote version lines are data.
 use crate::json::json;
 use crate::modules::release;
+use crate::named;
 use crate::{Result, diagnostic, usage};
 use serde_json::Value;
 use std::{
     cmp::Ordering,
     env,
+    ffi::OsString,
     path::Path,
     process::{Command, ExitCode, Stdio},
 };
@@ -292,8 +294,25 @@ fn failure() -> Value {
 }
 
 /// The bootstrap that fetches install.sh, or with a release in `target`
-/// replaces this installation with it.
-fn bootstrap(exe: &Path, target: &str, again: bool) -> Result<Command> {
+/// replaces this installation with it. `value` reads the environment of this
+/// process: a proxy and its certificates are the only things of it that go on.
+fn bootstrap(
+    exe: &Path,
+    target: &str,
+    again: bool,
+    value: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Command> {
+    let stopped = |why: &str| {
+        let mut e = failure();
+        e["message"] = json!(format!("{why}. Nothing changed."));
+        e
+    };
+    if value(named::NO_DOWNLOADS).is_some() {
+        return Err(stopped(
+            "KSCRIPT_NO_DOWNLOADS is set. To update anyway, unset it and run kscript update again",
+        ));
+    }
+    let given = named::for_update(cfg!(windows), value).map_err(stopped)?;
     let profile = if cfg!(feature = "ide") { "dev" } else { "prod" };
     let cpu = if cfg!(target_arch = "aarch64") {
         "arm64"
@@ -308,7 +327,8 @@ fn bootstrap(exe: &Path, target: &str, again: bool) -> Result<Command> {
         sh.args(["-ec", include_str!("update.sh"), "kscript"])
             .arg(exe)
             .args([current, env::consts::OS, cpu, profile, target])
-            .env_clear();
+            .env_clear()
+            .envs(given);
         if again {
             sh.arg("--again");
         }
@@ -332,7 +352,8 @@ fn bootstrap(exe: &Path, target: &str, again: bool) -> Result<Command> {
         .env("KSCRIPT_UPDATE_PROFILE", profile)
         .env("KSCRIPT_UPDATE_PID", std::process::id().to_string())
         .env("KSCRIPT_UPDATE_TARGET", target)
-        .env("KSCRIPT_UPDATE_CPU", cpu);
+        .env("KSCRIPT_UPDATE_CPU", cpu)
+        .envs(given);
         if again {
             ps.env("KSCRIPT_UPDATE_AGAIN", "1");
         } else {
@@ -409,7 +430,9 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
         e
     };
     // This also checks that setup installed the command.
-    let fetched = bootstrap(&exe, "", false)?
+    let environment = |name: &str| env::var_os(name);
+    let fetched = bootstrap(&exe, "", false, &environment)
+        .map_err(unknown)?
         .stderr(Stdio::inherit())
         .output();
     let fetched = fetched
@@ -451,8 +474,8 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
         )));
     }
     let setup = |version: &str, again: bool| {
-        let status =
-            bootstrap(&exe, version, again).and_then(|mut c| c.status().map_err(|_| failure()));
+        let status = bootstrap(&exe, version, again, &environment)
+            .and_then(|mut c| c.status().map_err(|_| failure()));
         status.is_ok_and(|status| status.success())
     };
     let current = env!("CARGO_PKG_VERSION");
@@ -618,7 +641,8 @@ mod tests {
     #[test]
     fn only_an_install_again_tells_setup_so() {
         let words = |again| {
-            let command = bootstrap(Path::new("/x/bin/kscript"), "1.0.0", again).unwrap();
+            let command =
+                bootstrap(Path::new("/x/bin/kscript"), "1.0.0", again, &|_| None).unwrap();
             let words = command
                 .get_args()
                 .map(|word| word.to_string_lossy().into_owned());

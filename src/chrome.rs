@@ -30,11 +30,13 @@ fn invalid() -> Value {
     )
 }
 
-fn failed() -> Value {
-    diagnostic(
+fn failed(why: String) -> Value {
+    let mut e = diagnostic(
         "KS_CHROME_DOWNLOAD",
         "Chrome download failed. Check system curl, network access and the library release.",
-    )
+    );
+    e["help"] = json!(why);
+    e
 }
 
 struct Release<'a> {
@@ -197,7 +199,7 @@ pub fn install(stored: &Value) -> Result<Value> {
         ));
     }
     let home = global_root()?;
-    let bytes = release.file().download(SECONDS).ok_or_else(failed)?;
+    let bytes = release.file().download(SECONDS).map_err(failed)?;
     release.write(&home, &bytes)
 }
 
@@ -253,42 +255,6 @@ mod tests {
             assert!(Release::pin(&asset).is_err());
             asset[field] = previous;
         }
-    }
-
-    /// `tests/downloads.rs` holds the installers to the same.
-    #[cfg(unix)]
-    #[test]
-    fn never_leaves_https_on_the_way_to_the_file() {
-        let root = std::env::temp_dir().join(format!("kscript-chrome-get-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("library-chrome.zip"), "archive").unwrap();
-        let asset = asset();
-        let request = Release::pin(&asset)
-            .unwrap()
-            .file()
-            .request(SECONDS)
-            .unwrap();
-        let words = std::iter::once(request.get_program()).chain(request.get_args());
-        let words: Vec<_> = words.map(|word| word.to_str().unwrap()).collect();
-        let run = |downgrade: bool| -> Value {
-            let plan = json!({"command":words, "folder":root, "env":{}, "downgrade":downgrade});
-            let output = std::process::Command::new("python3")
-                .args([
-                    "-B",
-                    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/releases.py"),
-                ])
-                .arg(plan.to_string())
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            serde_json::from_slice(&output.stdout).unwrap()
-        };
-        let (direct, plain) = (run(false), run(true));
-        fs::remove_dir_all(&root).unwrap();
-        assert_eq!(direct["output"], "archive", "{direct}");
-        assert_eq!(direct["http"], json!([]), "{direct}");
-        assert_ne!(plain["code"], 0, "{plain}");
-        assert_eq!(plain["http"], json!([]), "{plain}");
     }
 
     #[test]

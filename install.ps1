@@ -62,7 +62,9 @@ $null = New-Item -ItemType Directory -Path $temp
 
 function Get-KScriptAsset([string] $Name, [int] $Limit) {
     $file = Join-Path $temp $Name
-    $options = @('-q', '-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-redirs', '5',
+    # An update says nothing of curl's own: it can repeat a proxy with its password.
+    $quiet = if ($Update) { '-fsL' } else { '-fsSL' }
+    $options = @('-q', $quiet, '--proto', '=https', '--proto-redir', '=https', '--max-redirs', '5',
                  '--max-time', '120', '--max-filesize', "$Limit", '--user-agent', 'kscript-setup')
     # Windows curl reads no CURL_CA_BUNDLE, and refuses a certificate whose
     # revocation it cannot ask about, which the earlier downloader did not.
@@ -71,7 +73,7 @@ function Get-KScriptAsset([string] $Name, [int] $Limit) {
         if ($env:CURL_CA_BUNDLE) { $options += @('--cacert', $env:CURL_CA_BUNDLE) }
     }
     & $curl @options -o $file "$base/$Name"
-    if ($LASTEXITCODE -ne 0) { throw "Could not download $Name" }
+    if ($LASTEXITCODE -ne 0) { throw "Could not download $Name (curl error $LASTEXITCODE)" }
     if ((Get-Item -LiteralPath $file).Length -gt $Limit) { throw "Oversized $Name" }
 }
 
