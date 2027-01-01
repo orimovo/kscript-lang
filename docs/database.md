@@ -197,6 +197,8 @@ Then change a model and do both again. `SERVICES` is the path of `kscript-servic
 | `kscript db rollback` | Undoes the last one. `--steps N` undoes more |
 | `kscript db check` | For CI: fails when a file waits or a model changed |
 
+⚠️ A migration that already ran is refused as changed after the update to the [fence rule](language.md#strings), if its SQL is a block whose closing fence is indented, or any block of several lines in a file with Windows line ends. Nothing ran and no data is lost. Give the statement its old text again: move the closing fence to the start of its line. In a file with Windows line ends that does not help, so write the statement as one string, with `\r\n` between its lines and their indentation as it was.
+
 Read a file before you run it, and never change one that ran. Add `--plan` to see the SQL and change nothing. A change that deletes data is refused until you name what may go, with `--lose NAME`. Back up before a rollback.
 
 You can write the files yourself with a [`migration` block](https://kscript.orimovo.co.uk/docs/lib/migration/). `database.tables([Book])` is the migration that makes a model's table: what `Book->schema(dialect)` returns is built SQL, which `sql.migration` does not take.

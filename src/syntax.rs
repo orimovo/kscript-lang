@@ -788,7 +788,7 @@ fn under_indented(body: &str, indent: &str, from: usize) -> Result<()> {
                 at + text.len(),
             );
             error["help"] = json!(
-                "Move the closing fence left, to where the least indented line starts. A library written before this rule has a newer release: kscript update, then kscript lib update."
+                "Move the closing fence to the start of its line, which keeps the text as it was. A library written before this rule has a newer release: kscript update, then kscript lib update."
             );
             return Err(error);
         }

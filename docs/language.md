@@ -1514,6 +1514,8 @@ This prints `kscript FILE` and, indented by two spaces, `--help`.
 | Holds only spaces and tabs, and does not start with it | Empty |
 | Anything else | `KS_SYNTAX` at that line. Move the closing fence left |
 
+⚠️ A block that gave another text before this rule gives the new one now, also where the text is kept: a [migration that already ran](database.md#migrations) is refused as changed. Moving the closing fence to the start of its line keeps the old text, except that the line ends of a Windows file are now LF.
+
 A closing fence at the start of its line, or after text on its line, takes nothing off. This holds for every fence: text, `json`, `html`, `css` and a library's own. Tests: `tests/fence_indent.rs`.
 
 ### A block read as a type

@@ -187,6 +187,28 @@ class StarterUpgradeTest(unittest.TestCase):
         self.assertEqual(starter_upgrade.outcomes("test", 1, empty), {"test": "KS_TEST_EMPTY"})
         self.assertEqual(starter_upgrade.outcomes("check", 0, {"result": {}}), {"check": None})
 
+    def test_the_known_fence_break_is_the_only_refusal_that_is_stepped_over(self):
+        cause = {"code": "KS_SYNTAX", "message": starter_upgrade.FENCE_ERROR, "file": "v.kscript", "span": {}}
+        conflict = {"code": "KS_PACKAGE_CONFLICT"}
+        reply = {"diagnostics": [conflict, cause]}
+        self.assertTrue(starter_upgrade.only_the_fence("issues", "0.24.1", reply))
+        self.assertTrue(starter_upgrade.only_the_fence("issues", "0.24.1-rc.1", reply))
+        self.assertFalse(starter_upgrade.only_the_fence("issues", "0.25.0", reply))
+        self.assertFalse(starter_upgrade.only_the_fence("web", "0.24.1", reply))
+        for causes in ([], [cause, {**cause, "code": "KS_NAME"}], [{**cause, "message": "Expected )"}]):
+            other = {"diagnostics": [conflict, *causes]}
+            self.assertFalse(starter_upgrade.only_the_fence("issues", "0.24.1", other))
+
+    def test_the_documented_step_moves_only_the_fences_that_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "views.kscript").write_bytes(
+                b"view A() {\n    ```html\n<p>a</p>\n    ```\n}\nview B() {\n    ```html\n    <p>b</p>\n    ```\n}\n")
+            self.assertEqual(starter_upgrade.move_fences(folder), ["views.kscript"])
+            self.assertEqual((folder / "views.kscript").read_bytes(),
+                             b"view A() {\n    ```html\n<p>a</p>\n```\n}\nview B() {\n    ```html\n    <p>b</p>\n    ```\n}\n")
+            self.assertEqual(starter_upgrade.move_fences(folder), [])
+
     def test_the_change_list_of_the_coming_release_names_what_needs_hand_changes(self):
         with tempfile.TemporaryDirectory() as folder:
             progress = Path(folder) / "progress"
