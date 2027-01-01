@@ -1,0 +1,26 @@
+export struct Board {
+    squares: list<int> = [1, 2, 3, 4]
+    name: string = "start"
+
+    fn clearedCopy(): list<int> {
+        var copy = this.squares
+        copy[0] = 0
+        return copy
+    }
+
+    fn rename(to: string) {
+        this = this->set("name", to)
+    }
+
+    fn bump(): int {
+        this = this->set("squares", this.squares->replaceAt(0, this.squares[0] + 1))
+        return this.squares[0]
+    }
+
+    // Both bumps change this record: 1 becomes 2, then 3.
+    fn twoSteps(): int {
+        let first = this->bump()
+        this->bump()
+        return this.squares[0] * 10 + first
+    }
+}

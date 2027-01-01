@@ -1,0 +1,265 @@
+// Loops over a range of numbers run typed: numbers unboxed, list items read and
+// written in place. Anything the typed loop can't answer is run the usual way,
+// one statement at a time, so each must give what the usual way gives. A test
+// function reads no top-level variable, so each loop is a function.
+
+// The sieve of Eratosthenes: a typed list written in place.
+struct Sieve {
+    primes: int,
+    composite: list<bool>
+}
+
+fn sieve(): Sieve {
+    let limit = 100
+    var composite: list<bool> = []
+    for _i in 0 .. limit + 1 {
+        composite->push(false)
+    }
+    var primes = 0
+    for i in 2 .. limit + 1 {
+        if composite[i] => continue
+        primes += 1
+        // A step of a range is written out, so a step of i is a while loop.
+        var j = i * i
+        while j <= limit {
+            composite[j] = true
+            j += i
+        }
+    }
+    return Sieve(primes: primes, composite: composite)
+}
+
+// A list another variable holds too is copied before the loop writes to it.
+fn copied(): list<list<int>> {
+    let first = [0, 0, 0, 0]
+    var second = first
+    for i in 0 .. 4 {
+        second[i] = i * 10
+    }
+    return [first, second]
+}
+
+// A sum past the safe whole numbers carries on exactly.
+fn bigSum(): int {
+    var big = 9007199254740000
+    for i in 0 .. 2000 {
+        big += i
+    }
+    return big
+}
+
+// A variable that stops being a number half way.
+fn mixedCount(): int {
+    var mixed = 0
+    for i in 0 .. 6 {
+        mixed += 1
+        if i == 3 => break
+    }
+    return mixed
+}
+
+// Remainders of negative numbers and fractions, as the usual way gives them.
+fn remainders(): map {
+    var signs = 0
+    var halves = 0.0
+    var byNegative = 0
+    for i in -3 .. 4 {
+        signs += i % 2
+        halves += (i + 0.5) % 2
+        byNegative += i % -3
+    }
+    return { signs: signs, halves: halves, byNegative: byNegative }
+}
+
+// Counting keys into a map, with keys filled in from numbers and text.
+fn counted(): map {
+    var counts = { }
+    let prefix = "k"
+    for i in 0 .. 20 {
+        let key = "{prefix}{i % 4}"
+        counts[key] = (counts->get(key) ?? 0) + 1
+    }
+    var found = 0
+    for i in 0 .. 8 {
+        found += counts["k{i % 4}"]
+    }
+    return { counts: counts, found: found }
+}
+
+// A variable used as a key reads a map when it holds text, a list when it holds
+// a number.
+fn indexed(): map {
+    var scores = { ada: 3, bo: 4 }
+    let names = ["ada", "bo"]
+    var order = [10, 20]
+    var total = 0
+    for i in 0 .. 2 {
+        let name = names[i]
+        total += scores[name] + order[i]
+        order[i] = scores[name]
+        scores[name] = i
+    }
+    return { total: total, order: order, scores: scores }
+}
+
+// Appending to a typed list, and to a list another variable holds too.
+fn appended(): map {
+    var wholes: list<int> = []
+    var halvesSeen: list<float> = []
+    let shared = [1]
+    var alias = shared
+    for i in 0 .. 5 {
+        wholes->push(i * 2)
+        halvesSeen->push(i / 2)
+        alias->push(i)
+    }
+    return { wholes: wholes, halvesSeen: halvesSeen, shared: shared, alias: alias }
+}
+
+// A name the script already has is set, not declared again in the loop.
+fn lastTurn(): string {
+    var last = "none"
+    for i in 0 .. 3 {
+        last = "turn {i}"
+    }
+    return last
+}
+
+fn firstOver(limit: int): int {
+    for i in 0 .. 100 {
+        if i * i > limit => return i
+    }
+    return -1
+}
+
+fn countDown(from: int): int {
+    var steps = 0
+    for _i in 0 .. from {
+        steps += 1
+        if steps >= 5 => break
+    }
+    return steps
+}
+
+// A typed list converts what is written to it. It is never called outside its
+// own test, which is what it is there to check.
+fn flagged(): list<bool> {
+    var flags: list<bool> = [false, false]
+    for i in 0 .. 2 {
+        let written: any = i
+        flags[i] = written
+    }
+    return flags
+}
+
+/// Typed loops over a range of numbers › the sieve finds the primes up to 100
+fn testTheSieveFindsThePrimes() {
+    let found = sieve()
+    assert(found.primes == 25)
+    assert(found.composite[97] == false)
+    assert(found.composite[91] == true)
+}
+
+/// Typed loops over a range of numbers › a list two variables hold is copied, not shared
+fn testAListTwoVariablesHoldIsCopied() {
+    let lists = copied()
+    assert(lists[0] == [0, 0, 0, 0])
+    assert(lists[1] == [0, 10, 20, 30])
+}
+
+/// Typed loops over a range of numbers › a sum past the safe whole numbers stays exact
+fn testASumPastTheSafeWholeNumbersStaysExact() {
+    assert(bigSum() == 9007199256739000)
+}
+
+/// Typed loops over a range of numbers › break stops the loop
+fn testBreakStopsTheLoop() {
+    assert(mixedCount() == 4)
+}
+
+/// Typed loops over a range of numbers › keys filled in from numbers and text count into a map
+fn testKeysFilledInCountIntoAMap() {
+    let result = counted()
+    assert(result.counts == { k0: 5, k1: 5, k2: 5, k3: 5 })
+    assert(result.found == 40)
+}
+
+/// Typed loops over a range of numbers › the same index reads and writes a map or a list
+fn testTheSameIndexReadsAndWrites() {
+    let result = indexed()
+    assert(result.total == 37)
+    assert(result.order == [3, 4])
+    assert(result.scores == { ada: 0, bo: 1 })
+}
+
+/// Typed loops over a range of numbers › appending keeps the list to its variable and its type
+fn testAppendingKeepsTheListToItsVariable() {
+    let result = appended()
+    assert(result.wholes == [0, 2, 4, 6, 8])
+    assert(result.halvesSeen == [0, 0.5, 1, 1.5, 2])
+    assert(result.shared == [1])
+    assert(result.alias == [1, 0, 1, 2, 3, 4])
+}
+
+/// Typed loops over a range of numbers › callbacks over numbers give what the usual way gives
+fn testCallbacksOverNumbers() {
+    let picked = [-3, -2, 0, 1, 2, 9007199254740991]
+    let odd = picked->filter(fn(n) => n % 2 != 0)
+    let tripled = picked->map(fn(n) => n * 3)
+    assert(odd == [-3, 1, 9007199254740991])
+    assert(tripled == [-9, -6, 0, 3, 6, 27021597764222973])
+}
+
+/// Typed loops over a range of numbers › text set in a loop keeps to the variable the script has
+fn testTextSetInALoopKeepsToTheVariable() {
+    assert(lastTurn() == "turn 2")
+}
+
+/// Typed loops over a range of numbers › remainders of negative numbers and fractions
+fn testRemaindersOfNegativeNumbersAndFractions() {
+    let result = remainders()
+    assert(result.signs == 0)
+    assert(result.halves == 1.5)
+    assert(result.byNegative == 0)
+}
+
+/// Typed loops over a range of numbers › return inside a loop in a function
+fn testReturnInsideALoop() {
+    assert(firstOver(50) == 8)
+    assert(firstOver(100000) == -1)
+    assert(countDown(3) == 3)
+    assert(countDown(30) == 5)
+}
+
+/// Typed loops over a range of numbers › writing past the end adds to the list
+fn testWritingPastTheEndAdds() {
+    var short = [1, 2, 3]
+    for i in 0 .. 5 {
+        short[i] = 0
+    }
+    assert(short == [0, 0, 0, 0, 0])
+}
+
+/// Typed loops over a range of numbers › a typed list converts what is written to it
+fn testATypedListConvertsWhatIsWrittenToIt() {
+    assert(flagged() == [false, true])
+}
+
+// A position outside the list is KS_INDEX natively, so this reads it by hand.
+fn at(items: list<int>, index: int): int? {
+    let place = index < 0 ? items.length + index: index
+    return place >= 0 and place < items.length ? items[place]: null
+}
+
+/// Typed loops over a range of numbers › reading past the end gives null, and a negative index
+/// counts from the end
+fn testReadingPastTheEndGivesNull() {
+    let items = [5, 6, 7]
+    var seen = 0
+    for i in -3 .. 5 {
+        let item = at(items, i)
+        if item == null => continue
+        seen += item
+    }
+    assert(seen == 36)
+}

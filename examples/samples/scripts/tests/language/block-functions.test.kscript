@@ -1,0 +1,85 @@
+import "kscript/collections" { reduce }
+
+/// Block functions › map runs the block for each item and keeps what return gives
+fn testMapRunsTheBlockForEachItem() {
+    let prices = [3, 7, 12]
+    let withTax = prices->map(fn(price) {
+        let taxed = price * 1.5
+        return taxed->round()
+    })
+    assert(withTax == [5, 11, 18])
+}
+
+/// Block functions › filter keeps the items whose block returns true
+fn testFilterKeepsTheItemsWhoseBlockReturnsTrue() {
+    let scores = [42, 97, 61, 88]
+    let passed = scores->filter(fn(score) {
+        if score < 60 => return false
+        return score % 2 == 0
+    })
+    assert(passed == [88])
+}
+
+/// Block functions › reduce passes the running total and the item
+fn testReducePassesTheRunningTotalAndTheItem() {
+    let basket = [{ name: "apple", cost: 2 }, { name: "melon", cost: 5 }]
+    let total = basket->reduce(fn(sum: int, item: map) {
+        return sum + item.cost
+    }, 0)
+    assert(total == 7)
+}
+
+/// Block functions › sort by a key the block works out
+fn testSortByAKeyTheBlockWorksOut() {
+    let fruit = ["banana", "fig", "pear"]
+    let shortestFirst = fruit->sortBy(fn(word) {
+        let letters = word.length
+        return letters
+    })
+    assert(shortestFirst == ["fig", "pear", "banana"])
+}
+
+/// Block functions › the block sees and changes the variables around it
+fn testTheBlockSeesAndChangesTheVariablesAroundIt() {
+    var seen = 0
+    fn each(letter: string) {
+        seen = seen + letter.length
+    }
+    for letter in ["x", "y", "z"] {
+        each(letter)
+    }
+    assert(seen == 3)
+}
+
+/// Block functions › blocks nest, each with its own parameter
+fn testBlocksNestEachWithItsOwnParameter() {
+    let grid = [[1, 2], [3, 4]]
+    let doubled = grid->map(fn(row) {
+        return row->map(fn(cell) {
+            return cell * 2
+        })
+    })
+    assert(doubled == [[2, 4], [6, 8]])
+}
+
+/// Block functions › a block function kept in a variable is called like any function
+fn testABlockFunctionKeptInAVariable() {
+    let greet = fn(name) {
+        let greeting = "Hello, {name}"
+        return greeting
+    }
+    assert(greet("Ada") == "Hello, Ada")
+}
+
+/// Block functions › an error in the block reaches the caller
+fn testAnErrorInTheBlockReachesTheCaller() {
+    var thrown = ""
+    try {
+        let _ = [1]->map(fn(n) {
+            throw Argument "{n} isn't wanted"
+        })
+    } catch Argument as e {
+        thrown = e.type
+    }
+    assert(thrown == "Argument")
+}

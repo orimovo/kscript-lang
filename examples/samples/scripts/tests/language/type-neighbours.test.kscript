@@ -1,0 +1,189 @@
+// A value read into a typed list knows the values beside it in the C# samples.
+// Native values do not, so the list and the place in it are passed instead.
+// The buttons are the project's native types there; here each is a struct of a
+// union and a function reads the label.
+import "./types/timer-step.kscript" { TimerStep, longerThanNext }
+
+// A button on the microwave's keypad, read from its label: 7, [*2], [/3],
+// [5>8] or <.
+type Label with [string] {
+    pattern: /[^ ]*/ else "a label has no spaces"
+}
+
+struct NumberEntry {
+    kind: "number",
+    label: Label
+}
+struct MultiplierEntry {
+    kind: "multiplier",
+    label: Label
+}
+struct DivisionEntry {
+    kind: "division",
+    label: Label
+}
+struct ReplacementEntry {
+    kind: "replacement",
+    label: Label
+}
+struct BackspaceEntry {
+    kind: "backspace",
+    label: Label
+}
+type MicrowaveButton = NumberEntry | MultiplierEntry | DivisionEntry | ReplacementEntry | BackspaceEntry
+
+error Shape {
+}
+
+type Digits with [string] {
+    pattern: /[0-9]+/
+}
+type Times with [string] {
+    pattern: /\[\*[0-9]+\]/
+}
+type Divides with [string] {
+    pattern: /\[\/[0-9]+\]/
+}
+type Replaces with [string] {
+    pattern: /\[[0-9]+>[0-9]+\]/
+}
+
+fn inside(label: string): string => label->slice(2, label.length - 1)
+
+// [/3] divides the display, rounding down. Its rule divides by the number too,
+// so [/0] is a broken button, not another kind.
+fn divisionEntry(label: string): DivisionEntry {
+    let checked: Divides = label
+    let divisor = 60->divFloor(inside(checked)->toInt())
+    return DivisionEntry(label: checked)
+}
+
+fn button(text: string): MicrowaveButton {
+    let label: Label = text catch Type => throw Shape(message: err.message)
+    let number: Digits? = label catch Type => null
+    if number != null => return NumberEntry(label: label)
+    let times: Times? = label catch Type => null
+    if times != null => return MultiplierEntry(label: label)
+    let divides: Divides? = label catch Type => null
+    if divides != null => return divisionEntry(label)
+    let replaces: Replaces? = label catch Type => null
+    if replaces != null => return ReplacementEntry(label: label)
+    if label == "<" => return BackspaceEntry(label: label)
+    throw Shape "No kind of button reads '{label}'"
+}
+
+fn kindOf(button: MicrowaveButton): string => match button {
+    NumberEntry => "NumberEntry"
+    MultiplierEntry => "MultiplierEntry"
+    DivisionEntry => "DivisionEntry"
+    ReplacementEntry => "ReplacementEntry"
+    BackspaceEntry => "BackspaceEntry"
+}
+
+// The time on the display after pressing this button.
+fn apply(self: MicrowaveButton, total: int): int => match self {
+    NumberEntry => total * 10 ** self.label.length + self.label->toInt()
+    MultiplierEntry => total * inside(self.label)->toInt()
+    DivisionEntry => total->divFloor(inside(self.label)->toInt())
+    ReplacementEntry => replaced(total, self.label)
+    BackspaceEntry => total->divFloor(10)
+}
+
+fn replaced(total: int, label: string): int {
+    let parts = label->slice(1, label.length - 1)->split(">")
+    return "{total}"->replace(parts[0], parts[1])->toInt()
+}
+
+fn parseButtons(input: string): list<MicrowaveButton> {
+    return input->split(" ")->map(fn(label) => button(label))
+}
+
+fn behind(
+    buttons: list<MicrowaveButton>,
+    at: int
+): MicrowaveButton? => at > 0 ? buttons[at - 1]: null
+
+fn ahead(
+    buttons: list<MicrowaveButton>,
+    at: int
+): MicrowaveButton? => at + 1 < buttons.length ? buttons[at + 1]: null
+
+// True when the next button is a backspace, which takes these digits back.
+fn undone(buttons: list<MicrowaveButton>, at: int): bool {
+    let next: any = ahead(buttons, at)
+    if next == null => return false
+    return kindOf(buttons[at + 1]) == "BackspaceEntry"
+}
+
+fn undoneCount(buttons: list<MicrowaveButton>): int {
+    var count = 0
+    for at in 0 .. buttons.length {
+        if kindOf(buttons[at]) == "NumberEntry" and undone(buttons, at) => count += 1
+    }
+    return count
+}
+
+// The place of the button that the backspace at `at` takes back, or -1.
+fn undoesAt(at: int): int => at - 1
+
+fn labelOf(button: MicrowaveButton?): string? {
+    if button == null => return null
+    return button.label
+}
+
+/// Neighbours of a value in a typed list › .behind is the value before this one, with its own type
+fn testBehindIsTheValueBeforeThisOne() {
+    let buttons = parseButtons("7 [*2] <")
+    let undoes = behind(buttons, 2)
+    assert(labelOf(undoes) == "[*2]")
+    assert(kindOf(buttons[1]) == "MultiplierEntry")
+}
+
+/// Neighbours of a value in a typed list › .ahead is the value after this one
+fn testAheadIsTheValueAfterThisOne() {
+    let buttons = parseButtons("7 < 8")
+    assert(undone(buttons, 0))
+    assert(not undone(buttons, 2))
+}
+
+/// Neighbours of a value in a typed list › past either end they are null
+fn testPastEitherEndTheyAreNull() {
+    let buttons = parseButtons("< 7")
+    assert(behind(buttons, 0) == null)
+    assert(not undone(buttons, 1))
+}
+
+/// Neighbours of a value in a typed list › a neighbour knows its own neighbours too
+fn testANeighbourKnowsItsOwnNeighbours() {
+    let buttons = parseButtons("7 < <")
+    // The last backspace undoes the first, which undoes the 7.
+    assert(labelOf(behind(buttons, undoesAt(2))) == "7")
+}
+
+/// Neighbours of a value in a typed list › a typed variable, parameter or return type gives the
+/// values their places
+fn testATypedVariableParameterOrReturnTypeGivesPlaces() {
+    let typed: list<MicrowaveButton> = ["4", "<"]->map(fn(label) => button(label))
+    assert(labelOf(behind(typed, 1)) == "4")
+    assert(undoneCount(["1", "<", "2", "3", "<"]->map(fn(label) => button(label))) == 2)
+    assert(labelOf(behind(parseButtons("9 <"), 1)) == "9")
+}
+
+/// Neighbours of a value in a typed list › values keep the places they had when the list was typed
+fn testValuesKeepThePlacesTheyHad() {
+    let buttons = parseButtons("7 [*2] <")
+    var backspaces: list<int> = []
+    for at in 0 .. buttons.length {
+        if kindOf(buttons[at]) == "BackspaceEntry" => backspaces->push(at)
+    }
+    assert(labelOf(behind(buttons, backspaces[0])) == "[*2]")
+}
+
+/// Neighbours of a value in a typed list › a type with value: reads its neighbours as what they
+/// read as
+fn testATypeWithValueReadsItsNeighbours() {
+    let steps: list<TimerStep> = ["s90", "s30", "s45"]
+    assert(longerThanNext(steps, 0))
+    assert(not longerThanNext(steps, 1))
+    assert(not longerThanNext(steps, 2))
+}
