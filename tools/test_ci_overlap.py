@@ -51,6 +51,20 @@ class Overlap(unittest.TestCase):
             self.assertTrue(run([case(9)], 3))
             self.assertFalse(run([], 3))
 
+    def test_smoke_waits_for_a_held_file_and_fails_if_it_stays(self):
+        import runpy
+        from unittest import mock
+
+        smoke = runpy.run_path(str(WORKFLOWS.parents[1] / "tests/installer/smoke.py"))
+        wait = smoke["wait_for_windows"]
+        with mock.patch.object(smoke["time"], "sleep"):
+            brief = mock.Mock(side_effect=[PermissionError, PermissionError, "removed"])
+            self.assertEqual(wait(brief), "removed")
+            stays = mock.Mock(side_effect=PermissionError)
+            with self.assertRaises(PermissionError):
+                wait(stays)
+            self.assertEqual(stays.call_count, 51)
+
     def test_running_program_cases_keep_both_profiles_and_isolate_locks(self):
         from itertools import product
         import runpy

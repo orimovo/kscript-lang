@@ -49,6 +49,13 @@ jobs:
           # Kept now, before anything is built from the checkout.
           mkdir -p "$RUNNER_TEMP/pin/site"
           cp catalogue.json "$RUNNER_TEMP/pin/"
+      # A new kscript/server deploys the site, so a person reads it in a pull
+      # request first. Before anything is built.
+      - name: Stop for a kscript/server that the site's deployment does not name
+        run: |
+          set -euo pipefail
+          python3 -B tools/catalogue.py fetch --output target
+          python3 -B tools/site_deploy.py --check-server
       # It reads library sources, so it has no token.
       - name: Lock the site again for a newer catalogue
         if: steps.pin.outputs.moved == 'true'

@@ -1,4 +1,5 @@
 """The site's deployment: staging it, and what its workflow job may reach. Nothing is deployed."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,30 @@ class SiteDeploy(unittest.TestCase):
                              {*site_deploy.INPUTS, *site_deploy.PINNED, "nginx.conf", "libraries", "site"})
             # One configuration, the one that tools/test_site_nginx.py runs.
             self.assertEqual((output / "nginx.conf").read_bytes(), (ROOT / site_deploy.NGINX).read_bytes())
+
+    def test_a_cut_stops_for_a_server_that_nobody_has_reviewed(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root / "site/deploy").mkdir(parents=True)
+            (root / "catalogue.json").write_text('{"tag": "catalog/9.1"}', encoding="utf-8")
+            (root / "fetched").mkdir()
+            listed = catalogue(root / "fetched", "0.3.0")
+            sums = [sha256(text.encode("utf-8")).hexdigest() for text in site_deploy.package(listed).values()]
+            def locked(version, manifest, source):
+                pin = {"version": version, "manifestSha256": manifest, "sourceSha256": source}
+                (root / "site/deploy/kscript.json").write_text(
+                    json.dumps({"dependencies": {"kscript/server": {"pin": pin}}}), encoding="utf-8")
+            locked("0.3.0", *sums)
+            site_deploy.check_server(root, listed)
+            locked("0.2.9", "0" * 64, sums[1])
+            with self.assertRaisesRegex(ValueError, "0[.]3[.]0.*locks 0[.]2[.]9.*--raise catalog/9[.]1.*pull request"):
+                site_deploy.check_server(root, listed)
+        cut = (ROOT / ".github/workflows/cut-release.yml").read_text(encoding="utf-8")
+        first = cut.split("\n  catalogue:\n")[1].split("\n  plan:\n")[0]
+        # In the first job, which a dry run has too, and before anything is built.
+        self.assertLess(first.index("tools/catalogue.py release"), first.index("--check-server"))
+        self.assertLess(first.index("--check-server"), first.index("cargo build"))
+        self.assertNotIn("dry-run", first)
 
     def test_the_newest_version_has_its_files_and_latest_is_the_same_one(self):
         with TemporaryDirectory() as temp:

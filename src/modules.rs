@@ -2765,14 +2765,14 @@ impl Package {
         }
         let omit = parse_labels(&data["omit"]).ok_or_else(invalid)?;
         if !refresh && !(self.manifest.as_ref()).is_some_and(|m| *locked_sha256(m) == hash) {
-            return Err(at(
-                error(
-                    "KS_LOCK_DRIFT",
-                    "Project manifest changed. Review it and run lib get again.",
-                ),
-                &path,
-                None,
-            ));
+            let mut changed = error(
+                "KS_LOCK_DRIFT",
+                "Project manifest changed. Review it and run lib get again.",
+            );
+            // `kscript lock` alone stops here too, so the order counts.
+            changed["help"] =
+                json!("Review the change, then run kscript lib get, then kscript lock");
+            return Err(at(changed, &path, None));
         }
         Ok(omit)
     }

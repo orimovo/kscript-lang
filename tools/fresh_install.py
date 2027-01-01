@@ -72,14 +72,58 @@ def downloading(computer, files, project, *arguments, **named):
     return json.loads(done.stdout)
 
 
+def addressed(computer, project):
+    """A new application with accounts is not built or deployed for production
+    without its address, and the commands that the refusal names end well."""
+    build = ["build", "main.kscript", "--out", str(computer.home / f"unaddressed{dist.EXE}"), "--locked"]
+    refused = computer.kscript(*build, cwd=project, ok=False)
+    hold(refused.returncode != 0 and "KS_ORIGIN" in refused.stdout, "a production build asks for http.origin",
+         refused.stdout[-4000:])
+    plan = computer.result("deploy", "--env", "server", "--plan", cwd=project)
+    hold([blocker["code"] for blocker in plan.get("blockers", [])] == ["KS_ORIGIN"],
+         "a deployment plan names it as a blocker", json.dumps(plan)[:4000])
+    locked = computer.kscript("deploy", "--lock", cwd=project, ok=False)
+    hold(locked.returncode != 0 and "KS_ORIGIN" in locked.stdout, "deploy --lock stops too", locked.stdout[-4000:])
+    main = project / "main.kscript"
+    source = main.read_bytes()
+    main.write_bytes(source + b"\nfn (\n")
+    plan = computer.result("deploy", "--env", "server", "--plan", cwd=project)
+    main.write_bytes(source)
+    hold("blockers" not in plan and "was not checked for server" in " ".join(plan.get("notes", [])),
+         "a program that cannot be read is said to be unchecked", json.dumps(plan)[:4000])
+    # One of the two environments gets its own address: it is not held back by the other.
+    manifest = json.loads((project / "kscript.json").read_text(encoding="utf-8"))
+    manifest.setdefault("environments", {}).setdefault("production", {})["origin"] = "https://shop.example"
+    (project / "kscript.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    for words in (["lib", "get"], ["lock"]):
+        computer.kscript(*words, cwd=project)
+    locked = computer.kscript("deploy", "--lock", cwd=project)
+    hold("the environment server has no address" in locked.stderr,
+         "deploy --lock goes on, and names the environment that has no address", locked.stderr[-4000:])
+    plan = computer.result("deploy", "--env", "production", "--plan", cwd=project)
+    hold("blockers" not in plan, "the environment with its own address has no blocker", json.dumps(plan)[:4000])
+    plan = computer.result("deploy", "--env", "server", "--plan", cwd=project)
+    hold([blocker.get("environment") for blocker in plan.get("blockers", [])] == ["server"],
+         "the other one is named as blocked", json.dumps(plan)[:4000])
+    manifest.setdefault("http", {})["origin"] = "https://shop.example"
+    (project / "kscript.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    for words in (["lib", "get"], ["lock"], ["deploy", "--lock"]):
+        computer.kscript(*words, cwd=project)
+    computer.kscript(*build, cwd=project)
+
+
 def environments(computer, files):
     """Every command that reads the environments of a project downloads what the
     computer lacks. Reading them loads libraries, before anything else does."""
     with zipfile.ZipFile(files / "libraries" / catalogue.BUNDLE) as bundle:
         bundle.extractall(files / "libraries")
-    computer.kscript("make", "app", "server", "--fullstack", "--docker", "--deploy", "server", "--database", "sqlite")
+    made = computer.result("make", "app", "server", "--fullstack", "--docker", "--deploy", "server",
+                           "--database", "sqlite")
+    hold(any("cannot be tried in the local container" in note for note in made["notes"]),
+         "make app --docker says where sign-in can be tried", json.dumps(made["notes"])[:4000])
     project = computer.home / "server"
     (project / "hello.kscript").write_text("echo 1\n", encoding="utf-8", newline="\n")
+    addressed(computer, project)
     computer.kscript("make", "schedule", cwd=project)
     computer.kscript("lib", "add", "kscript/schedule", cwd=project)
     out = iter(range(100))
