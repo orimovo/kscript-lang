@@ -4497,6 +4497,39 @@ echo plain";
         );
         c.finish();
     }
+    // What `check` accepts inside a function, the editor shows there too.
+    #[test]
+    fn a_constant_of_any_literal_is_shown_inside_a_function() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:constants";
+        let text = "const wait = 70ms\nconst price = GBP12.50\nconst owner = @ann\nconst banner = ```\n    two\n```\nfn show() {\n    echo wait\n    echo price\n    echo owner\n    echo banner\n    echo wait->type()\n}\nshow()\n";
+        assert_eq!(c.open(uri, text), json!([]));
+        for (line, declared, name, kind) in [
+            (7, 0, "wait", "duration"),
+            (8, 1, "price", "money"),
+            (9, 2, "owner", "handle"),
+            (10, 3, "banner", "string"),
+        ] {
+            let at = point(uri, line, 10);
+            let hover = c.request("textDocument/hover", at.clone());
+            assert_eq!(hover["contents"]["value"], format!("const {name}: {kind}"));
+            let found = c.request("textDocument/definition", at.clone());
+            assert_eq!(found["range"]["start"]["line"], declared, "{name}: {found}");
+            let items = c.request("textDocument/completion", at);
+            let items = items.get("items").unwrap_or(&items);
+            let labels: Vec<_> = items
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| &i["label"])
+                .collect();
+            assert!(labels.contains(&&json!(name)), "{name}: {labels:?}");
+        }
+        c.finish();
+    }
+
     mod editor_rows;
     mod projects;
 }
