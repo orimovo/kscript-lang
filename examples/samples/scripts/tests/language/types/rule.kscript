@@ -1,0 +1,9 @@
+/// A step of a puzzle: its fields share one line, split by commas.
+export struct Rule {
+    name: any,
+    kind: any,
+    x?: any,
+    y?: any,
+    dx?: any,
+    dy?: any
+}

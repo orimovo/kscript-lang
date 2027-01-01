@@ -1,0 +1,69 @@
+// A type's rules are written with their values in place: a rule cannot name a
+// pattern, a list or an imported const.
+import "kscript/test" as test
+import "./types/name-line.kscript" { NameLine, name, rest }
+import "./types/person-name.kscript" { PersonName }
+import "./types/shirt-size.kscript" { ShirtSize }
+
+type SlugText with [string] {
+    pattern: /[a-z0-9-]+/
+}
+
+fn slugged(text: SlugText): string => text
+
+fn nameLine(value: any): NameLine {
+    let checked: NameLine = value catch Type => throw Type "not a NameLine"
+    return checked
+}
+fn personName(value: any): PersonName {
+    let checked: PersonName = value catch Type => throw Type "not a PersonName"
+    return checked
+}
+fn shirtSize(value: any): ShirtSize {
+    let checked: ShirtSize = value catch Type => throw Type "not a ShirtSize"
+    return checked
+}
+fn slugText(value: any): SlugText {
+    let checked: SlugText = value catch Type => throw Type "not a SlugText"
+    return checked
+}
+
+/// Consts in type rules › a pattern const keeps its named groups
+fn testAPatternKeepsItsNamedGroups() {
+    let line = nameLine("ADA is here")
+    assert(line->name() == "ADA")
+    assert(line->rest() == "here")
+}
+
+/// Consts in type rules › a value the const pattern does not match is refused
+fn testAValueThePatternDoesNotMatchIsRefused() {
+    let lower = "ada is here"
+    test.fails(fn() {
+        let _ = nameLine(lower)
+    }, "Type")
+}
+
+/// Consts in type rules › a number const from an imported script sets the max
+fn testANumberConstSetsTheMax() {
+    assert(personName("Ada Lovelace") == "Ada Lovelace")
+    test.fails(fn() {
+        let _ = personName("A"->repeat(41))
+    }, "Type")
+}
+
+/// Consts in type rules › a list const gives one_of its values
+fn testAListGivesOneOfItsValues() {
+    assert(shirtSize("m") == "m")
+    test.fails(fn() {
+        let _ = shirtSize("xl")
+    }, "Type")
+}
+
+/// Consts in type rules › a const in a type argument checks the parameter
+fn testAPatternChecksTheParameter() {
+    assert(slugged("hello-there") == "hello-there")
+    let spaced = "Hello There"
+    test.fails(fn() {
+        let _ = slugged(slugText(spaced))
+    }, "Type")
+}

@@ -1,0 +1,19 @@
+// The prize's type comes from a file this test never names. Its method still
+// counts as called.
+import "../../lib/awards.kscript" as awards
+
+/// a method on a record from another script counts as called
+fn testAMethodOnARecordFromAnotherScript() {
+    assert(awards.forPlace(1)->spoken() == "gold")
+}
+
+/// a list of those records keeps their type
+fn testAListOfThoseRecordsKeepsTheirType() {
+    let prizes = [awards.forPlace(2), awards.forPlace(3)]
+    assert(prizes[0]->spoken() == "silver")
+    var words = []
+    for prize in prizes {
+        words = words->push(prize->spoken())
+    }
+    assert(words == ["silver", "bronze"])
+}

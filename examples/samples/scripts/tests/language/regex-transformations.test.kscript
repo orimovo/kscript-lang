@@ -1,0 +1,48 @@
+/// Regular expressions › capture slots keep their positions when an optional part is absent
+fn testCaptureSlotsKeepTheirPositions() {
+    let ticket = /^(?<project>[A-Z]+)-(\d+)(?:-(?<zone>[a-z]+))?$/
+    let full = "OPS-41-west"->find(ticket)
+    assert(full?.captures == ["OPS", "41", "west"])
+    let short = "OPS-41"->find(ticket)
+    assert(short?.captures == ["OPS", "41", null])
+    assert(short?.groups?.zone == null)
+}
+
+/// Regular expressions › scanning returns all matches with offsets in the original text
+fn testScanningReturnsAllMatches() {
+    let mentions = /@[a-z]+/i
+    let found = "ask @jo or @KAI"->findAll(mentions)
+    assert(found->pluck("text") == ["@jo", "@KAI"])
+    assert(found->pluck("start") == [4, 11])
+    assert("no mentions"->findAll(mentions) == [])
+}
+
+/// Regular expressions › a replacement callback can transform each captured label
+fn testAReplacementCallbackTransformsEachLabel() {
+    let tag = /#(?<label>[a-z]+)/
+    let caps = fn(hit: map) => "[{hit.groups.label->upper()}]"
+    assert("see #open and #done"->replace(tag, caps) == "see [OPEN] and [DONE]")
+    assert("untagged"->replace(tag, caps) == "untagged")
+}
+
+/// Regular expressions › splitting on different delimiters retains empty end fields
+fn testSplittingRetainsEmptyEndFields() {
+    let separators = /\s*[, ;]\s*/
+    assert("tea, coffee ; milk,"->split(separators) == ["tea", "coffee", "milk", ""])
+    assert("plain"->split(separators) == ["plain"])
+}
+
+/// Regular expressions › line anchors and case folding find only status lines
+fn testLineAnchorsAndCaseFolding() {
+    let report = ```text
+title
+READY 12
+not ready 5
+ready 7
+```
+    let status = /^ready (\d+)$/im
+    let numbers = report
+        ->findAll(status)
+        ->map(fn(hit) => hit.captures[0]->toInt())
+    assert(numbers == [12, 7])
+}

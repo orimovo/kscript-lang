@@ -1,0 +1,71 @@
+import "kscript/calendar" as calendar
+import "kscript/test" as test
+
+type RetentionPeriod with [duration] {
+    min: 1h else "Retention must be between one hour and one week"
+    max: 7d else "Retention must be between one hour and one week"
+}
+
+fn billingHours(self: RetentionPeriod): float => self / 1h
+
+fn retentionPeriod(value: any): RetentionPeriod {
+    let checked: RetentionPeriod = value catch Type => throw Type "not a RetentionPeriod"
+    return checked
+}
+
+fn problem(value: any): string {
+    let _: RetentionPeriod = value catch Type => return err.errors
+        ->map(fn(e) => e->get("message", ""))
+        ->join(" ")
+    return ""
+}
+
+fn deadline(start: datetime, period: RetentionPeriod): datetime => start + period
+
+fn isoText(): string => "PT1H30M"
+
+/// Native durations as retention periods › equivalent accepted spellings have equal billing lengths
+fn testEquivalentSpellingsHaveEqualLengths() {
+    let first: RetentionPeriod = 90m
+    let second = retentionPeriod(isoText())
+    assert(first->billingHours() == 1.5)
+    assert(second->billingHours() == first->billingHours())
+}
+
+/// Native durations as retention periods › the lower and upper limits both count as valid periods
+fn testBothLimitsCountAsValid() {
+    assert(retentionPeriod(1h)->billingHours() == 1)
+    assert(retentionPeriod(7d)->billingHours() == 168)
+}
+
+/// Native durations as retention periods › a valid duration may still fall a second outside the
+/// retention policy
+fn testADurationASecondOutsideIsRefused() {
+    assert(problem(59m + 59s)->contains("between one hour and one week"))
+    test.fails(fn() {
+        let _ = retentionPeriod(7d + 1s)
+    }, "Type")
+}
+
+/// Native durations as retention periods › a typed duration parameter can move a date across the
+/// year boundary
+fn testADurationCanMoveADateAcrossTheYear() {
+    let start: datetime = "2025-12-31T23:30:00Z"
+    let end = deadline(start, "90m")
+    assert(
+        calendar.formatDateTimeAs(
+            calendar.parseDateTime("{end}"),
+            "yyyy-MM-dd HH:mm"
+        ) == "2026-01-01 01:00"
+    )
+}
+
+/// Native durations as retention periods › a malformed duration is rejected before computing a
+/// deadline
+fn testAMalformedDurationIsRejected() {
+    let start: datetime = "2025-04-01T00:00:00Z"
+    let period = "soon"
+    test.fails(fn() {
+        let _ = deadline(start, retentionPeriod(period))
+    }, "Type")
+}

@@ -1,0 +1,94 @@
+import "kscript/test" as test
+
+fn withSlot(slot: map, action: function): any {
+    if slot.busy => throw Conflict "Slot in use"
+    // The action gets the slot marked busy; the caller's slot is its own copy and
+    // stays as it was.
+    var held = slot
+    held["busy"] = true
+    try {
+        return action(held)
+    } finally {
+        echo "released {held.name}"
+    }
+}
+
+fn validateBatch(slot: map) {
+    throw Validation "Invalid batch in {slot.name}"
+}
+
+fn freeSlot(): map => { name: "intake", busy: false }
+
+/// Releasing a reserved processing slot › normal return keeps the callback result and releases
+/// exactly once
+fn testNormalReturnKeepsTheResultAndReleasesOnce() {
+    let slot = freeSlot()
+    let out = test.output(fn() {
+        assert(withSlot(slot, fn(held) => held.busy) == true)
+    })
+    assert(slot.busy == false)
+    assert(out == "released intake" + "\n")
+}
+
+/// Releasing a reserved processing slot › a callback failure unwinds before the caller sees the
+/// original error
+fn testACallbackFailureUnwinds() {
+    let slot = freeSlot()
+    let out = test.output(fn() {
+        var caught = ""
+        try {
+            let _ = withSlot(slot, validateBatch)
+        } catch Validation as err {
+            caught = err.message
+        }
+        assert(caught == "Invalid batch in intake")
+    })
+    assert(slot.busy == false)
+    assert(out == "released intake" + "\n")
+}
+
+/// Releasing a reserved processing slot › a retry can reacquire the same slot after a rejected
+/// batch
+fn testARetryCanReacquireTheSlot() {
+    let slot = freeSlot()
+    let out = test.output(fn() {
+        try {
+            let _ = withSlot(slot, validateBatch)
+        } catch Validation as err {
+            assert(err.message->contains("Invalid batch"))
+        }
+        assert(withSlot(slot, fn(held) => held.name) == "intake")
+    })
+    assert(out->trim()->lines() == ["released intake", "released intake"])
+}
+
+/// Releasing a reserved processing slot › an already held slot is left in the hands of its original
+/// owner
+fn testAnAlreadyHeldSlotIsLeftAlone() {
+    var slot = freeSlot()
+    slot["busy"] = true
+    let held = slot
+    let out = test.output(fn() {
+        test.fails(fn() {
+            let _ = withSlot(held, validateBatch)
+        }, "Conflict")
+    })
+    assert(slot.busy == true)
+    assert(out == "")
+}
+
+/// Releasing a reserved processing slot › nested acquisition unwinds only the outer reservation
+fn testNestedAcquisitionUnwindsOnlyTheOuterReservation() {
+    let slot = freeSlot()
+    let out = test.output(fn() {
+        var caught = ""
+        try {
+            let _ = withSlot(slot, fn(current) => withSlot(current, validateBatch))
+        } catch Conflict as err {
+            caught = err.message
+        }
+        assert(caught->contains("Slot in use"))
+    })
+    assert(slot.busy == false)
+    assert(out == "released intake" + "\n")
+}

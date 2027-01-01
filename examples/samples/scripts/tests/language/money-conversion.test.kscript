@@ -1,0 +1,152 @@
+import "kscript/money" as money
+import "kscript/test" as test
+
+struct Till {
+    balance: money
+}
+
+fn euroRates(rate: float): money.Rates => money.rates("GBP", { EUR: rate })
+
+fn postCredit(
+    balance: money,
+    credit: money,
+    rates: money.Rates
+): money => balance + credit->convert(balance.currency, rates)
+
+fn big(): string => "USD 10000000000000000000000000000"
+
+/// Adding money with exchange rates › the incoming amount is converted into the balance's currency
+fn testTheIncomingAmountIsConverted() {
+    let rates = euroRates(0.80)
+    let balance: money = "GBP 1.00"
+    let change: money = "EUR 0.75"
+    assert((balance + change->convert("GBP", rates))->toString() == "GBP1.60")
+    assert(balance->add(change->convert("GBP", rates))->toString() == "GBP1.60")
+    assert(balance->toString() == "GBP1.00")
+    test.fails(fn() {
+        let _ = change->add(balance)
+    }, "Type")
+}
+
+/// Adding money with exchange rates › a one-off quote overrides the stored rate for one addition
+fn testAOneOffQuoteOverridesTheStoredRate() {
+    let rates = euroRates(0.80)
+    let balance: money = "GBP 1.00"
+    let euro: money = "EUR 1.00"
+    let credited = balance->add(euro->exchange("GBP", 0.70))
+    assert(credited->toString() == "GBP1.70")
+    assert(credited->add(euro->convert("GBP", rates))->toString() == "GBP2.50")
+}
+
+/// Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing
+/// it
+fn testAnOrdinaryBalanceAcceptsAnExplicitQuote() {
+    let balance: money = "GBP 1.00"
+    let dollar: money = "USD 2.00"
+    let result = balance->add(dollar->exchange("GBP", 0.75))
+    assert(result->toString() == "GBP2.50")
+    test.fails(fn() {
+        let _ = result->add(dollar)
+    }, "Type")
+}
+
+/// Adding money with exchange rates › same-currency additions work and missing rates are reported
+fn testSameCurrencyAdditionsAndMissingRates() {
+    let rates = euroRates(0.80)
+    let balance: money = "GBP 1.00"
+    let pound: money = "GBP 1.00"
+    let dollar: money = "USD 1.00"
+    assert((balance + pound)->toString() == "GBP2.00")
+    assert(pound->add(pound)->toString() == "GBP2.00")
+    test.fails(fn() {
+        let _ = balance->add(dollar->convert("GBP", rates))
+    }, "NoRate")
+    test.fails(fn() {
+        let _ = pound->add(dollar)
+    }, "Type")
+}
+
+/// Adding money with exchange rates › conversion rounds each incoming adjustment to the receiving
+/// minor unit
+fn testConversionRoundsEachIncomingAdjustment() {
+    let rates = money.rates("GBP", { USD: 0.005 })
+    let balance: money = "GBP 1.00"
+    let debit: money = "USD -1.00"
+    let credit: money = "USD 1.00"
+    assert(balance->add(debit->convert("GBP", rates))->toString() == "GBP0.99")
+    assert(balance->add(credit->convert("GBP", rates))->toString() == "GBP1.01")
+    let yen: money = "JPY 100"
+    assert(yen->add(credit->exchange("JPY", 150.50))->toString() == "JPY251")
+}
+
+/// Adding money with exchange rates › a configured record field supplies the same rate after
+/// splitting a balance
+fn testAConfiguredRecordFieldSuppliesTheSameRate() {
+    let till = Till(balance: GBP3.00)
+    let parts: list<money> = till.balance->split(2)
+    let euro: money = "EUR 1.00"
+    assert(parts[0]->add(euro->convert("GBP", euroRates(0.80)))->toString() == "GBP2.30")
+}
+
+/// Adding money with exchange rates › two tills can use independent quotes for the same currency
+fn testTwoTillsCanUseIndependentQuotes() {
+    let morning: money = "GBP 0.00"
+    let afternoon: money = "GBP 0.00"
+    let euro: money = "EUR 1.00"
+    assert(morning->add(euro->convert("GBP", euroRates(0.80)))->toString() == "GBP0.80")
+    assert(afternoon->add(euro->convert("GBP", euroRates(0.90)))->toString() == "GBP0.90")
+}
+
+/// Adding money with exchange rates › a list total uses the first amount as the receiving balance
+fn testAListTotalUsesTheFirstAmountAsTheReceivingBalance() {
+    let rates = euroRates(0.80)
+    let balance: money = "GBP 1.00"
+    let euro: money = "EUR 1.00"
+    let mixed: list<money> = [balance, euro, euro]
+    assert(money.total(mixed, rates)->toString() == "GBP2.60")
+    let backwards: list<money> = mixed->reverse()
+    test.fails(fn() {
+        let _ = backwards->total()
+    }, "Type")
+    let local: list<money> = [balance, GBP0.25]
+    assert(local->total()?->toString() == "GBP1.25")
+}
+
+/// Adding money with exchange rates › registered rates apply to existing values and can be updated
+fn testRegisteredRatesApplyToExistingValues() {
+    let balance: money = "CAD 1.00"
+    let credit: money = "CHF 2.00"
+    var rates = money.rates("CAD", { CHF: 1.50 })
+    assert(postCredit(balance, credit, rates)->toString() == "CAD4.00")
+    rates = money.rates("CAD", { CHF: 1.60 })
+    assert(balance->add(credit->convert("CAD", rates))->toString() == "CAD4.20")
+    let amounts: list<money> = [balance, credit]
+    assert(money.total(amounts, rates)->toString() == "CAD4.20")
+
+    let quoted: money = "CAD 1.00"
+    let quotedRates = money.rates("CAD", { CHF: 1.75 })
+    assert((quoted + credit->convert("CAD", quotedRates))->toString() == "CAD4.50")
+    assert(quoted->add(credit->exchange("CAD", 2.0))->toString() == "CAD5.00")
+    test.fails(fn() {
+        let _ = credit + balance
+    }, "Type")
+}
+
+/// Adding money with exchange rates › two quoted exchange pairs do not imply a third pair
+fn testTwoQuotedExchangePairsDoNotImplyAThird() {
+    let balance: money = "JPY 100"
+    let incoming: money = "AUD 1"
+    test.fails(fn() {
+        let _ = balance + incoming
+    }, "Type")
+}
+
+/// Adding money with exchange rates › a quote too precise for money arithmetic is rejected
+fn testAQuoteTooPreciseIsRejected() {
+    let balance: money = "GBP 0"
+    let incoming: money = big()
+    let tinyQuote = 0.00000000000000000000000000006
+    test.fails(fn() {
+        let _ = balance->add(incoming->exchange("GBP", tinyQuote))
+    }, "Argument")
+}
