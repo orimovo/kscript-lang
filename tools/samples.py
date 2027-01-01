@@ -18,8 +18,12 @@ what C# did, on the VM and as a built program. It needs no C#.
   python3 -B tools/samples.py baseline --original DIR --reference KSCRIPT
   python3 -B tools/samples.py inventory [--check]
   python3 -B tools/samples.py native --kscript KSCRIPT
+
+KSCRIPT_SAMPLES_VM=1 leaves the built programs out, for the quick checks of a
+pull request. The full run, which every change needs to land, builds them.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -249,6 +253,12 @@ def refusal_problems(theirs, ours, recorded, known):
     return problems
 
 
+def added_of(folder):
+    """The files a conversion needed that have no original, each with why."""
+    return {entry["file"]: entry["why"] for file in sorted(folder.glob("*.json"))
+            for entry in json.loads(file.read_text(encoding="utf-8")).get("added", [])}
+
+
 def gaps(differences):
     """What touches each file. An entry is a file, or for a test file
     `file::test name`. A gap keeps native from doing the same; a file that is
@@ -287,9 +297,10 @@ def inventory(root=ROOT):
     record = differences_of(root / "tests/samples/gaps")
     differences = gaps(record)
     samples = csharp["samples"]
-    unknown = set(differences) - set(samples)
+    added = added_of(root / "tests/samples/gaps")
+    unknown = set(differences) - set(samples) - set(added)
     for path in (root / "examples/samples").rglob("*.kscript"):
-        if path.relative_to(root / "examples").as_posix() not in samples:
+        if path.relative_to(root / "examples").as_posix() not in {*samples, *added}:
             unknown.add(path.relative_to(root).as_posix())
     if unknown:
         raise ValueError(f"No such original: {', '.join(sorted(unknown))}")
@@ -340,6 +351,8 @@ def inventory(root=ROOT):
         *[f"| {item['id']} | {item['kind']}{', ' + item['decision'] if item.get('decision') else ''} | "
           f"{item['what']} | {len(item['files'])} |" for item in record],
         "",
+        *(["## Added files", "", "Needed by a conversion, with no original:", "",
+           *[f"- `{file}`: {why}" for file, why in sorted(added.items())], ""] if added else []),
         "## Every sample",
         "",
         "| Original | Kind | C# passes | Converted | State |",
@@ -387,20 +400,25 @@ def test_problems(kscript, work, path, sample, known, env):
 def program_problems(kscript, work, path, sample, env, known):
     """What differs in a program, on the VM and built."""
     file = work.parent / path
-    built = file.parent / ("built.exe" if os.name == "nt" else "built.bin")
-    vm = run([kscript, file.name], file.parent, env)
-    made = run([kscript, "build", file.name, "--out", str(built), "--env", "dev"], file.parent, env, 600)
-    program = run([str(built)], file.parent, env) if made["code"] == 0 else made
-    built.unlink(missing_ok=True)
+    results = [("VM", run([kscript, file.name], file.parent, env))]
+    if env.get("KSCRIPT_SAMPLES_VM") != "1":
+        built = file.parent / ("built.exe" if os.name == "nt" else "built.bin")
+        made = run([kscript, "build", file.name, "--out", str(built), "--env", "dev"], file.parent, env, 600)
+        results.append(("built", run([str(built)], file.parent, env) if made["code"] == 0 else made))
+        built.unlink(missing_ok=True)
     # Money is translated only for the files that the decision on it lists.
     money = any(item.get("prints") == "money" for item in known)
     want = (expected if money else normalised)(sample["output"])
     problems = []
-    for label, result in (("VM", vm), ("built", program)):
+    for label, result in results:
         out = result["out"].replace(str(work.parent), "<root>")
         if result["code"] != sample["code"] or normalised(out) != want:
             problems.append(f"{label}: exit {result['code']}, output differs\n{(out + result['err'])[:600]}")
     return problems
+
+
+# Another run's locks and half-built programs come and go, so no copy takes them.
+PASSING = shutil.ignore_patterns("built.*", ".kscript-*")
 
 
 def look_past(copy, known):
@@ -417,7 +435,7 @@ def unneeded(kscript, work, path, sample, known, env):
     for past in sorted(pasts) if len(pasts) > 1 else []:
         with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
             copy = Path(again).resolve() / "samples"
-            shutil.copytree(work, copy)
+            shutil.copytree(work, copy, ignore=PASSING)
             look_past(copy, [item for item in known if item.get("past") != past])
             listed = [item for item in known if item.get("past") == past]
             if sample["kind"] == "test":
@@ -428,6 +446,38 @@ def unneeded(kscript, work, path, sample, known, env):
             if stale:
                 found.append(f"{listed[0]['id']} is not needed any more: take this file off its list")
     return found
+
+
+def compare(kscript, work, path, sample, known, recorded, env):
+    """What is wrong with one converted sample, and what of it was run."""
+    file = work.parent / path
+    if sample["kind"] != "test" and (sample["kind"] == "file" or not sample["passes"]):
+        done = run([kscript, "check", file.name, "--json"], file.parent, env)
+        try:
+            ours = native_errors(work, file.parent, done["out"])
+            return refusal_problems(sample.get("errors", []), ours, recorded, known), {"checked": 1}
+        except (ValueError, KeyError):
+            return [f"did not check: {(done['out'] + done['err'])[:600]}"], {"checked": 1}
+    if sample["kind"] == "test":
+        problems, ran = test_problems(kscript, work, path, sample, known, env)
+        counted = {"tests": ran}
+    else:
+        counted = {"programs": 1}
+        problems = program_problems(kscript, work, path, sample, env, known)
+        if any(item["kind"] == "gap" for item in known):
+            problems = [] if problems else ["is the same now. Close its gap in tests/samples/gaps/"]
+    if any(item.get("past") for item in known):
+        with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
+            copy = Path(again).resolve() / "samples"
+            shutil.copytree(work, copy, ignore=PASSING)
+            look_past(copy, known)
+            unmarked = [item for item in known if not item.get("past")]
+            if sample["kind"] == "test":
+                more, _ = test_problems(kscript, copy, path, sample, unmarked, env)
+            else:
+                more = program_problems(kscript, copy, path, sample, env, known)
+            problems += [f"past its gap: {problem}" for problem in more]
+    return problems + unneeded(kscript, work, path, sample, known, env), counted
 
 
 def native(kscript, root=ROOT):
@@ -447,44 +497,16 @@ def native(kscript, root=ROOT):
             added = run([kscript, "lib", "add", library], work.parent / "samples", env, 300)
             if added["code"] != 0:
                 raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
-        for path, sample in sorted(csharp.items()):
-            file = work.parent / path
-            if not file.is_file():
-                continue
-            known = differences.get(path, [])
-            if sample["kind"] != "test" and (sample["kind"] == "file" or not sample["passes"]):
-                counted["checked"] += 1
-                done = run([kscript, "check", file.name, "--json"], file.parent, env)
-                try:
-                    ours = native_errors(work, file.parent, done["out"])
-                    problems = refusal_problems(sample.get("errors", []), ours, recorded.get(path, []), known)
-                except (ValueError, KeyError):
-                    problems = [f"did not check: {(done['out'] + done['err'])[:600]}"]
+        converted = [(path, sample) for path, sample in sorted(csharp.items()) if (work.parent / path).is_file()]
+        # Each keeps to its own program file or a copy, so they run side by side.
+        with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+            done = pool.map(lambda entry: compare(kscript, work, entry[0], entry[1], differences.get(entry[0], []),
+                                                  recorded.get(entry[0], []), env), converted)
+            for (path, _), (problems, ran) in zip(converted, done):
+                for name, count in ran.items():
+                    counted[name] += count
                 if problems:
                     failed.append(f"{path}:\n  " + "\n  ".join(problems))
-                continue
-            if sample["kind"] == "test":
-                problems, ran = test_problems(kscript, work, path, sample, known, env)
-                counted["tests"] += ran
-            else:
-                counted["programs"] += 1
-                problems = program_problems(kscript, work, path, sample, env, known)
-                if any(item["kind"] == "gap" for item in known):
-                    problems = [] if problems else ["is the same now. Close its gap in tests/samples/gaps/"]
-            if any(item.get("past") for item in known):
-                with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
-                    copy = Path(again).resolve() / "samples"
-                    shutil.copytree(work, copy)
-                    look_past(copy, known)
-                    unmarked = [item for item in known if not item.get("past")]
-                    if sample["kind"] == "test":
-                        more, _ = test_problems(kscript, copy, path, sample, unmarked, env)
-                    else:
-                        more = program_problems(kscript, copy, path, sample, env, known)
-                    problems += [f"past its gap: {problem}" for problem in more]
-            problems += unneeded(kscript, work, path, sample, known, env)
-            if problems:
-                failed.append(f"{path}:\n  " + "\n  ".join(problems))
     for line in failed:
         print(line)
     print(f"{counted['tests']} tests and {counted['programs']} programs run, {counted['checked']} other files checked, "
