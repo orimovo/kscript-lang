@@ -4,7 +4,7 @@ import "./point.kscript" { Point }
 /// The warehouse floor: shelves (#) robots can't drive through, and open floor.
 export interface Floor {
   rows: list<string>
-  shelves: set<Point> = []
+  shelves: private set set<Point>
 
   fn height(): int => this.rows.length
   fn width(): int => this.rows->first().length
