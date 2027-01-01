@@ -94,6 +94,18 @@ class Refused(unittest.TestCase):
         self.assertTrue(self.problems([self.native()], known=[gap]))
 
 
+class Added(unittest.TestCase):
+    def test_an_added_file_is_there_says_why_and_passes_check(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder).resolve() / "samples"
+            work.mkdir()
+            (work / "a.kscript").write_text("")
+            # `false` stands in for a check that refuses.
+            found = samples.added_problems("false", work, {"samples/a.kscript": " ", "samples/b.kscript": "w"}, {})
+        self.assertEqual([problem.split(": ")[1].split(" file")[0] for problem in found],
+                         ["added without saying why", "an added", "listed as added, and not there"])
+
+
 class _Text:
     def __init__(self, text):
         self.text = text

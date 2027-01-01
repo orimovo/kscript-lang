@@ -39,3 +39,7 @@ A test case listed in a gap (`file::test name`) has to fail, and the gap has to 
 | `fails`: `{"file::test name": {"code": "KS_..", "value": ".."}}` | Fails with this code and value, and no other way |
 
 For `fails`, write any value first: the run prints what it saw. The value is what the assertion or the error saw, or its message. A test of `@cases` with one `///` sentence takes `{}` for the row in its name.
+
+## A file with no original
+
+A conversion can need a file that C# never had, such as the entry of a site that was served from a page file. List it beside `differences` in the batch's gaps file: `"added": [{"file": "samples/.../main.kscript", "why": "..."}]`. It has to be there, say why and pass `kscript check`.

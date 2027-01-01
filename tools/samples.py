@@ -259,6 +259,23 @@ def added_of(folder):
             for entry in json.loads(file.read_text(encoding="utf-8")).get("added", [])}
 
 
+def added_problems(kscript, work, added, env):
+    """What is wrong with the files that have no original. Nothing of C# can be
+    compared with them, so each has to say why it is there and pass `check`."""
+    found = []
+    for path, why in sorted(added.items()):
+        file = work.parent / path
+        if not why.strip():
+            found.append(f"{path}: added without saying why")
+        if not file.is_file():
+            found.append(f"{path}: listed as added, and not there")
+            continue
+        done = run([kscript, "check", file.name, "--json"], file.parent, env)
+        if done["code"] != 0:
+            found.append(f"{path}: an added file does not pass check: {(done['out'] + done['err'])[:600]}")
+    return found
+
+
 def gaps(differences):
     """What touches each file. An entry is a file, or for a test file
     `file::test name`. A gap keeps native from doing the same; a file that is
@@ -612,6 +629,7 @@ def native(kscript, root=ROOT):
             added = run([kscript, "lib", "add", library], work.parent / "samples", env, 300)
             if added["code"] != 0:
                 raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
+        failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env)
         converted = [(path, sample) for path, sample in sorted(csharp.items()) if (work.parent / path).is_file()]
         # Each keeps to its own program file or a copy, so they run side by side.
         with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
