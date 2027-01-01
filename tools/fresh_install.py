@@ -179,10 +179,13 @@ def environments(computer, files):
          json.dumps(seen)[-4000:])
 
 
-def install_script(name, folder):
+def install_script(name, folder, release=False):
     """The install script of this checkout. catalogue.json may name a newer
     catalogue than the script pins, as between two releases: the next cut writes
-    it into the script, so a copy with those pins is run."""
+    it into the script, so a copy with those pins is run. A release commit has
+    been cut, so its scripts run as they are."""
+    if release:
+        return ROOT / name
     pin = catalogue.load_pin()
     files = {each: (ROOT / each).read_bytes().decode("utf-8") for each in ("install.sh", "install.ps1")}
     before = cut_release.catalogue_pins(files, "-" not in dist.VERSION, pin["tag"], pin["sha256"])
@@ -195,10 +198,10 @@ def install_script(name, folder):
     return copy
 
 
-def installed(files):
+def installed(files, release=False):
     """What Computer calls: the script that the install page names."""
     def install(computer):
-        command = [str(install_script(Path(part).name, computer.home))
+        command = [str(install_script(Path(part).name, computer.home, release))
                    if part.endswith(("install.sh", "install.ps1")) else part for part in script(computer.root)]
         env = {"HOME": str(computer.home), "USERPROFILE": str(computer.home)}
         plan = {"command": command, "folder": str(files), "downgrade": False, "env": env, "timeout": 600}
@@ -216,6 +219,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dist", type=Path, required=True)
     parser.add_argument("--services", type=Path, required=True)
+    parser.add_argument("--release", action="store_true", help="the checkout is a release: correct no pin")
     arguments = parser.parse_args()
     name = dist.archive_name(False).replace("kscript-", "kscript-setup-").removesuffix(".zip") + dist.EXE
     # Git and scanners leave files that Windows does not delete at once.
@@ -223,7 +227,7 @@ def main():
         work = Path(temporary).resolve()
         files = work / "releases"
         served(files, arguments.dist.resolve() / name, arguments.services.resolve())
-        computer = Computer(work, "fresh", installed(files))
+        computer = Computer(work, "fresh", installed(files, arguments.release))
         computer.env.update(https_proxy=CUT, HTTPS_PROXY=CUT, http_proxy=CUT, ALL_PROXY=CUT)
         computer.env.pop("NO_PROXY", None)
         computer.env.pop("no_proxy", None)

@@ -75,6 +75,20 @@ mod enabled {
 
     const FILE: &str = "test script.kscript";
 
+    /// A space that carries meaning stays, and so does each form of `throw if`.
+    #[test]
+    fn a_minus_apart_from_its_number_and_a_throw_if_keep_their_meaning() {
+        let project = Project::new();
+        let source = "let bad = false\necho - 5->abs()\necho -5->abs()\nthrow if bad {type: \"Bad\", message: \"no\"}\n";
+        let file = project.0.join("minus.kscript");
+        fs::write(&file, source).unwrap();
+        invoke(cli().current_dir(&project.0).arg("minus.kscript"), 0);
+        let formatted = fs::read_to_string(&file).unwrap();
+        assert!(formatted.contains("echo - 5->abs()\n"), "{formatted}");
+        assert!(formatted.contains("echo -5->abs()\n"), "{formatted}");
+        assert!(formatted.contains("throw if bad {"), "{formatted}");
+    }
+
     /// The formatter moves no closing fence, so the value of every block stays.
     #[test]
     fn a_formatted_file_has_the_same_block_values() {

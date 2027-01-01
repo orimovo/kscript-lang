@@ -1,8 +1,8 @@
-// expect check: error KS_NAME at 7:6: total is declared below. Move its line above this one
+// expect check: error KS_NAME at 7:6: total is declared below; move it above this line
 // expect check: warning KS6003 at 8:2: The variable $total is never used.
 // expect fix: Remove $total
 // expect fix: Rename to _total (unused on purpose)
-// expect run: KS_NAME at 7:6: total is declared below. Move its line above this one
+// expect run: KS_NAME at 7:6: total is declared below; move it above this line
 
 echo total
 let total = 1

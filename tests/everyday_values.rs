@@ -13,7 +13,8 @@ for i in -2..0 {
 }
 echo -9223372036854775807->abs()"#,
     )
-    .prints("[5, -3, -10, -4]\n[5, -3, -5, -5]\n-2\n-1\n9223372036854775807");
+    // Ruling A-5: a minus apart from its number is the operator.
+    .prints("[5, -3, -10, -4]\n[-5, -3, -5, -5]\n-2\n-1\n9223372036854775807");
 }
 
 #[test]
