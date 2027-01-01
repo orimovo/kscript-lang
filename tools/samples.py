@@ -100,7 +100,8 @@ PAST = {"fence-indent": dedent, "set-in-method": lists_for_sets}
 # another computer: `--service local` has no provider for one, and `--listen` is
 # a loopback address. A library of this list, and no other, gets the grant that
 # its own README asks for, in the scratch copy.
-GRANTED = {"kscript/ai": "service", "kscript/crypto": "service"}
+GRANTED = {name: "service" for name in ("kscript/ai", "kscript/auth", "kscript/crypto", "kscript/database",
+                                        "kscript/orm", "kscript/queue", "kscript/sql")}
 SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 

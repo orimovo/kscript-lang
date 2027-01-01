@@ -62,7 +62,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-17 | worked around, sent to the design owner | A callback takes one value and a `for` over a list gives no index: `row at y` and `map(fn(r, i))` are loops over indexes | 2 |
 | C-18 | worked around, sent to the design owner | A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it | 1 |
 | C-19 | worked around, sent to the design owner | The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet | 1 |
-| C-20 | worked around, sent to the design owner | The question for a number shows its default as 30.0, where C# shows 30 | 1 |
+| C-20 | worked around, sent to the design owner | A number with a default of 30.0 shows as 30.0 in the question, and in the board's title as `random 30.0%`, where C# shows 30 | 1 |
 | C-21 | on purpose, docs/documents.md:3, ruled by the design owner | A number in a table is written as it is, 12400, where C# writes 12,400: digits are grouped by asking, with i18n.number of kscript/i18n | 1 |
 | C-22 | gap, a fault of kscript/document, ruled by the design owner | A BibTeX entry loses its volume, number and pages in the references (PDF, Word and LaTeX), where C# writes 223(4):120–123 and 10:1–35. A title keeps its TeX quote marks, ``Life'' | 1 |
 | C-23 | on purpose, docs/testing.md:532 | Native needs `--read` even to ask whether a name is a file, and C# asks without. The person has to grant it: `kscript life.kscript NAME --read .`. The test gets `--read` for the folder of the sample | 2 |

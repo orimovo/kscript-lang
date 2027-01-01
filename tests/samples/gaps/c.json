@@ -230,7 +230,7 @@
   {
    "id": "C-20",
    "kind": "worked around",
-   "what": "The question for a number shows its default as 30.0, where C# shows 30",
+   "what": "A number with a default of 30.0 shows as 30.0 in the question, and in the board's title as `random 30.0%`, where C# shows 30",
    "decision": "sent to the design owner",
    "files": [
     "samples/life-lab/life.kscript"
