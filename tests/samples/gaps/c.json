@@ -110,6 +110,36 @@
     "samples/life-lab/components/stat.kscript"
    ],
    "example": "import \"kscript/desktop\" as ui\nfn main() {\n var playing = false\n ui.Button(toggle: playing)\n}\n"
+  },
+  {
+   "id": "C-9",
+   "kind": "gap",
+   "what": "kscript/cache is memory only, so nothing kept by `cache(file)` outlasts a run. The count of views is a file in the cache folder",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/storage/notes.kscript"
+   ],
+   "example": "import \"kscript/cache\" as cache\nfn main() {\n let store = cache.file()\n}\n"
+  },
+  {
+   "id": "C-10",
+   "kind": "gap",
+   "what": "No `user_config`: a person's own config.json is not laid over the settings. The script reads it from the config folder itself",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/storage/notes.kscript"
+   ],
+   "example": "fn main() {\n echo $config->get('greeting', 'Your notes')\n}\n"
+  },
+  {
+   "id": "C-11",
+   "kind": "worked around",
+   "what": "`storage(data)` is `io.app(\"data\")` of kscript/io, and it keeps text: a value with a default is read with `readOrNull` and `parseJson`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/storage/notes.kscript"
+   ],
+   "example": "import \"kscript/storage\" as storage\nfn main() {\n let data = storage.disk(\"data\")\n echo data->read(\"notes.json\", default: [])\n}\n"
   }
  ]
 }

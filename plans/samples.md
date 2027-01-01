@@ -13,8 +13,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
 | Same | 25 |
 | Different on purpose | 0 |
-| Gap | 12 |
-| Not yet converted | 542 |
+| Gap | 13 |
+| Not yet converted | 541 |
 
 ## Differences
 
@@ -47,6 +47,9 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-6 | gap, sent to the design owner | A terminal cannot be cleared: no `clear`, and kscript/terminal removes control characters. The animation prints one board under the other | 1 |
 | C-7 | worked around, sent to the design owner | Styled text is a value and not a string: a line is `terminal.row` of parts, and a menu gives the chosen label, looked up in the map | 1 |
 | C-8 | worked around, sent to the design owner | A window is `ui.window(state, view)` with a handler for each change, not a block with its own variables, `bind:`, `toggle:` and `Timer`. A component is a function that returns an element | 2 |
+| C-9 | gap, sent to the design owner | kscript/cache is memory only, so nothing kept by `cache(file)` outlasts a run. The count of views is a file in the cache folder | 1 |
+| C-10 | gap, sent to the design owner | No `user_config`: a person's own config.json is not laid over the settings. The script reads it from the config folder itself | 1 |
+| C-11 | worked around, sent to the design owner | `storage(data)` is `io.app("data")` of kscript/io, and it keeps text: a value with a default is read with `readOrNull` and `parseJson` | 1 |
 
 ## Every sample
 
@@ -625,7 +628,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/search/database/migrations/2026_12_10_011517_create_books.kscript` | file | yes | no | not yet converted |
 | `samples/search/models/book.kscript` | file | yes | no | not yet converted |
 | `samples/search/tests/book.test.kscript` | test | yes, 7 of 7 | no | not yet converted |
-| `samples/storage/notes.kscript` | file | yes | no | not yet converted |
+| `samples/storage/notes.kscript` | file | yes | yes | gap (C-10, C-11, C-9) |
 | `samples/task-board/_components/finished-count.kscript` | file | yes | no | not yet converted |
 | `samples/task-board/_components/task-board.kscript` | file | yes | no | not yet converted |
 | `samples/task-board/tests/board.test.kscript` | test | yes, 15 of 15 | no | not yet converted |

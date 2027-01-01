@@ -105,50 +105,62 @@ fn interactiveLoop() {
     draw(world)
     echo ''
     let action = actions[terminal.choose('What next?', actions->keys())]
-    if action == 'step' {
-      world = advance(world, generations: 1)
-    } else if action == 'play25' {
-      world = play(world, generations: 25)
-    } else if action == 'play100' {
-      world = play(world, generations: 100)
-    } else if action == 'pattern' {
-      let name = terminal.choose('Which pattern?', patterns()->keys())
-      terminal.print(terminal.style(patterns()[name].about, dim: true))
-      world = selectPattern(name, width: boardWidth(), height: boardHeight, wrap: world.wrap)
-    } else if action == 'random' {
-      let density = terminal.askInt('How full, in percent? [30] ', default: 30)
-      world = newWorld(
-        randomGrid(
-          width: boardWidth(),
-          height: boardHeight,
-          density: density < 1 ? 1 : density > 100 ? 100 : density
-        ),
-        wrap: world.wrap,
-        pattern: "random {density}%"
-      )
-    } else if action == 'edit' {
-      let where = terminal.ask('Cell to flip, as column row (from 1, e.g. 5 3): ')
-      let xy = where->trim()->split(' ')->filter(fn(p) => p != '')->map(fn(p) => (p->toInt() catch Type => 0) - 1)
-      if not (xy.length == 2 and xy[0] >= 0 and xy[1] >= 0 and xy[0] < width(world.grid) and xy[1] < height(world.grid)) {
-        terminal.print(terminal.style('That cell is off the board.', colour: 'red'))
-        wait(1s)
-        continue
+    match action {
+      'step' => {
+        world = advance(world, generations: 1)
       }
-      world = editWorld(world, grid: toggle(world.grid, x: xy[0], y: xy[1]))
-    } else if action == 'file' {
-      let path = terminal.ask('Pattern file: ')
-      try {
-        world = loadPattern(path->trim(), wrap: world.wrap)
-      } catch err {
-        terminal.print(terminal.style(err.message, colour: 'red'))
-        wait(1.5s)
+      'play25' => {
+        world = play(world, generations: 25)
       }
-    } else if action == 'edges' {
-      world = world->merge({ wrap: not world.wrap })
-    } else if action == 'clear' {
-      world = newWorld(blank(width: width(world.grid), height: height(world.grid)), wrap: world.wrap)
-    } else if action == 'quit' {
-      break
+      'play100' => {
+        world = play(world, generations: 100)
+      }
+      'pattern' => {
+        let name = terminal.choose('Which pattern?', patterns()->keys())
+        terminal.print(terminal.style(patterns()[name].about, dim: true))
+        world = selectPattern(name, width: boardWidth(), height: boardHeight, wrap: world.wrap)
+      }
+      'random' => {
+        let density = terminal.askInt('How full, in percent? [30] ', default: 30)
+        world = newWorld(
+          randomGrid(
+            width: boardWidth(),
+            height: boardHeight,
+            density: density < 1 ? 1 : density > 100 ? 100 : density
+          ),
+          wrap: world.wrap,
+          pattern: "random {density}%"
+        )
+      }
+      'edit' => {
+        let where = terminal.ask('Cell to flip, as column row (from 1, e.g. 5 3): ')
+        let xy = where->trim()->split(' ')->filter(fn(p) => p != '')->map(fn(p) => (p->toInt() catch Type => 0) - 1)
+        if not (xy.length == 2 and xy[0] >= 0 and xy[1] >= 0 and xy[0] < width(world.grid) and xy[1] < height(world.grid)) {
+          terminal.print(terminal.style('That cell is off the board.', colour: 'red'))
+          wait(1s)
+          continue
+      }
+        world = editWorld(world, grid: toggle(world.grid, x: xy[0], y: xy[1]))
+      }
+      'file' => {
+        let path = terminal.ask('Pattern file: ')
+        try {
+          world = loadPattern(path->trim(), wrap: world.wrap)
+        } catch err {
+          terminal.print(terminal.style(err.message, colour: 'red'))
+          wait(1.5s)
+      }
+      }
+      'edges' => {
+        world = world->merge({ wrap: not world.wrap })
+      }
+      'clear' => {
+        world = newWorld(blank(width: width(world.grid), height: height(world.grid)), wrap: world.wrap)
+      }
+      'quit' => {
+        break
+      }
+      _ => {}
     }
   }
   echo 'Bye!'
