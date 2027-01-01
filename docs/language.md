@@ -2460,7 +2460,7 @@ let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 | A typed value | Checked while compiling as any [struct value](#declared-fields-only). Extra fields are dropped |
 | Data (`map`, `any`, parsed JSON) | Checked when the call runs. Extra fields are dropped and defaults never fill it, so a missing field is `KS_FIELD`. ⚠️ A person who writes the JSON sets every field, `role` included. Name the fields, or check the data as a struct of the public ones first |
 | `null`, a number, a list, text | `KS_TYPE`. A `Note?` is `KS_NULLABLE`: unwrap it first |
-| `hidden` field | Set it by name at the call or in a `{...}` written there. ⚠️ Another struct's value cannot (`KS_HIDDEN` while compiling), and neither can a `map` or `any` given whole (`KS_HIDDEN` when it runs). The model's own value keeps it. The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
+| `hidden` field | Set it by name at the call or in a `{...}` written there. Another struct's value cannot (`KS_HIDDEN` while compiling), and neither can a `map` or `any` given whole (`KS_HIDDEN` when it runs). The model's own value keeps it. The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
 | `private` or `private set` field | A literal sets it only in the file that declares it. In data it is `KS_PRIVATE`. So is another struct's value, in every file: only the model's own value carries it. ⚠️ Arguments given by name do not check this yet |
 | Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. Only a relation given by name to `Self.Partial` reaches the library, which decides. A value's loaded relations are removed. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
 
@@ -2468,7 +2468,7 @@ let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 | --- | --- |
 | A literal | Any of the model's fields, no defaults. It names its fields at the call, so a `hidden` one is allowed |
 | A literal in a ternary, a `match` or after `??` | `KS_TYPE`. Type it first: `let edit: Edit = done ? {title: "x"} : {age: 4}` |
-| A struct | Every field must be one of the model's (`KS_FIELD`) and of its type. ⚠️ One that is `hidden` or `private` in the model is `KS_HIDDEN` or `KS_PRIVATE`: name it at the call. A field it does not hold is left out and a `null` is kept. ⚠️ A constructor call such as `Filter()` holds `null` for an optional field left out. A literal `{}` does not |
+| A struct | Every field must be one of the model's (`KS_FIELD`) and of its type. One that is `hidden` or `private` in the model is `KS_HIDDEN` or `KS_PRIVATE`: name it at the call. A field it does not hold is left out and a `null` is kept. ⚠️ A constructor call such as `Filter()` holds `null` for an optional field left out. A literal `{}` does not |
 | Data (`map`, `any`) | `KS_TYPE`: it could name any field. Check it as a struct first |
 | Nothing named | `KS_MISSING` for a required parameter, `null` for `values?: Self.Partial` |
 
@@ -2495,7 +2495,7 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 
 #### Columns from a closed list
 
-⚠️ A `Self.Field` or `list<Self.Field>` argument takes a field word, its text (`"title"`), or a value of an `enum` whose members are all fields of the model. A `string`, a typed text or `any` is `KS_TYPE`. For a sort that a visitor chooses, declare the fields you allow and read the request into that type.
+A `Self.Field` or `list<Self.Field>` argument takes a field word, its text (`"title"`), or a value of an `enum` whose members are all fields of the model. A `string`, a typed text or `any` is `KS_TYPE`. For a sort that a visitor chooses, declare the fields you allow and read the request into that type.
 
 With `enum BookSort { title, pages }` and `fn shelf(by: BookSort)`, the call `Book->sortBy(by)` sorts by a field that the visitor chose from the two.
 
@@ -2503,7 +2503,7 @@ The model's own `Book.Field` is the closed list of every visible field: its valu
 
 #### A model with a hidden field
 
-⚠️ Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. A value read or written so stays one, also after `->set("name", x)` and through `any`. `->merge` takes a `{...}` written at the call and `->set` a name in quotes. Through an `any` or `map` value, a write that touches a `hidden` or `private` field, or a key that is no field, leaves a plain map, which is refused as the model. A hook of such a model takes its row as a `map`. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
+Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. A value read or written so stays one, also after `->set("name", x)` and through `any`. `->merge` takes a `{...}` written at the call and `->set` a name in quotes. Through an `any` or `map` value, a write that touches a `hidden` or `private` field, or a key that is no field, leaves a plain map, which is refused as the model. A hook of such a model takes its row as a `map`. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
 
 #### Conditions
 
