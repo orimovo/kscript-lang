@@ -419,7 +419,9 @@ def needs_service(project):
     manifest = project / "kscript.json"
     if not manifest.is_file():
         return False
-    dependencies = json.loads(manifest.read_text(encoding="utf-8")).get("dependencies", {})
+    # A manifest can hold lines that are only a comment.
+    text = re.sub(r"(?m)^\s*//.*$", "", manifest.read_text(encoding="utf-8"))
+    dependencies = json.loads(text).get("dependencies", {})
     return any(isinstance(entry, dict) and entry.get("service") is True for entry in dependencies.values())
 
 

@@ -423,14 +423,6 @@
    "column": 3
   }
  ],
- "samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript": [
-  {
-   "file": "samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript",
-   "code": "KS_ENTRY_CALL",
-   "line": 8,
-   "column": 1
-  }
- ],
  "samples/scripts/tests/mistakes/sad-path/enums/arg-bad-text.kscript": [
   {
    "file": "samples/scripts/tests/mistakes/sad-path/enums/arg-bad-text.kscript",
