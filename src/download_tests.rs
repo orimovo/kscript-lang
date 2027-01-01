@@ -141,7 +141,7 @@ fn only_the_curl_of_windows_is_told_the_certificate_file() {
 
 /// Set in the processes that the tests below start, so that each has an
 /// environment of its own.
-const CHILD: &str = "KSCRIPT_TEST_DOWNLOAD";
+const CHILD: &str = "KS_TEST_DOWNLOAD";
 const CHILD_TEST: [&str; 3] = ["--exact", "download::tests::child", "--nocapture"];
 
 /// What such a process does: one download, told on standard output.
@@ -245,7 +245,7 @@ fn a_release_file_stays_on_https_and_the_listed_hosts() {
     };
     let asked = |seen: &serde_json::Value| seen["https"].as_array().unwrap().len();
     let allowed = "release-assets.githubusercontent.com";
-    let none = ("KSCRIPT_TEST_NONE", "");
+    let none = ("KS_TEST_NONE", "");
 
     let direct = run(allowed, false, none);
     told(&direct, "got:archive");

@@ -1055,7 +1055,7 @@ mod tests {
     /// runs it, which Linux refuses ("Text file busy") while a child that
     /// another test's thread has just forked still holds the file open.
     fn alone(name: &str) -> bool {
-        const ALONE: &str = "KSCRIPT_TEST_ALONE";
+        const ALONE: &str = "KS_TEST_ALONE";
         if env::var_os(ALONE).is_some_and(|test| test == name) {
             return true;
         }

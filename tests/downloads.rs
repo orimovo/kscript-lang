@@ -218,7 +218,7 @@ fn an_update_takes_the_names_of_the_environment_and_none_of_a_project() {
     };
     // The stand-in is reached through the proxy and trusted through the file
     // that the environment names, not the project.
-    let seen = run("KSCRIPT_TEST_NONE", "");
+    let seen = run("KS_TEST_NONE", "");
     assert_eq!(seen["https"][0], "install.sh", "{seen}");
     assert_eq!(seen["http"], json!([]), "{seen}");
     for (name, value, told) in [
