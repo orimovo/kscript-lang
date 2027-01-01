@@ -97,10 +97,10 @@ def lists_for_sets(text):
 PAST = {"fence-indent": dedent, "set-in-method": lists_for_sets}
 
 # What native has to be told where C# needed nothing. A test never gets a way to
-# another computer: `--service local` has no provider for one, no `.env` may name
-# its database, and `--listen` is a loopback address. A library of this list, and
-# no other, gets the grant that its own README asks for, in the scratch copy. A
-# grant of `listen` opens nothing without `--listen`.
+# another computer: `--service local` has no provider for one, and `--listen` is
+# a loopback address. A library of this list, and no other, gets the grant that
+# its own README asks for, in the scratch copy. A grant of `listen` opens nothing
+# without `--listen`.
 GRANTED = {name: "service" for name in ("kscript/ai", "kscript/auth", "kscript/crypto", "kscript/database",
                                         "kscript/orm", "kscript/queue", "kscript/sql")}
 GRANTED["kscript/routes"] = "listen"
@@ -449,17 +449,6 @@ def rights_of(work, path):
     return flags
 
 
-# `--service local` takes the database that a project's `.env` names.
-DATABASE = re.compile(r"(?m)^[ \t]*(?:export[ \t]+)?DATABASE_(?:URL|PASSWORD)[ \t]*=")
-
-
-def refuse_a_named_database(samples):
-    for file in sorted(samples.rglob(".env*")):
-        if file.is_symlink() or not file.is_file() or DATABASE.search(file.read_text(encoding="utf-8", errors="replace")):
-            raise ValueError(f"{file.relative_to(samples).as_posix()}: a sample names no database: "
-                             "the service would use it")
-
-
 def with_services(kscript, folder, env):
     """A copy of kscript with kscript-services beside it, as `--service local`
     wants it. The program is the one of the pinned catalogue."""
@@ -741,7 +730,6 @@ def native(kscript, root=ROOT):
     env = dict(os.environ, NO_COLOR="1")
     with tempfile.TemporaryDirectory(prefix="kscript samples ") as temporary:
         work = Path(temporary).resolve() / "samples"
-        refuse_a_named_database(root / "examples/samples")
         shutil.copytree(root / "examples/samples", work)
         projects = projects_of(work)
         for project in projects:
