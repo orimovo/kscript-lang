@@ -1506,6 +1506,18 @@
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript"
    ]
+  },
+  {
+   "id": "B-37",
+   "kind": "worked around",
+   "what": "Refused at the same place, but for the spelling of something native does not have (`variants:`, `.ahead`, a const as a `pattern:`): the file proves nothing about its mistake (as B-10, B-11, B-36)",
+   "example": "type Coin with [string] { variants: [Heads] }",
+   "files": [
+    "samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript",
+    "samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript",
+    "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript",
+    "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript"
+   ]
   }
  ],
  "added": [

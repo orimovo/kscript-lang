@@ -50,6 +50,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-18 | gap | There is no `extra:` on a struct: every value of it is refused, so the file proves nothing about a wrong one | 1 |
 | B-19 | gap | A function value has no `->call`, with any number of arguments, so the file proves nothing about their number | 1 |
 | B-36 | gap | `pattern:` takes a written regex only, never a const, so a wrong const cannot be told from a right one | 1 |
+| B-37 | worked around | Refused at the same place, but for the spelling of something native does not have (`variants:`, `.ahead`, a const as a `pattern:`): the file proves nothing about its mistake (as B-10, B-11, B-36) | 4 |
 | S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 14 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
@@ -490,7 +491,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript` | file | refuses it, as meant | yes | gap (B-10) |
 | `samples/scripts/tests/mistakes/sad-path/factories/try-each-fallback-not-last.kscript` | file | refuses it, as meant | yes | gap (B-10) |
 | `samples/scripts/tests/mistakes/sad-path/factories/try-each-missing-pipe.kscript` | file | refuses it, as meant | yes | gap (B-10) |
-| `samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript` | file | refuses it, as meant | yes | same (B-37) |
 | `samples/scripts/tests/mistakes/sad-path/flags/bool-param-number.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/flags/bool-param-text.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/flags/flag-twice.kscript` | file | refuses it, as meant | yes | same (B-20, B-21) |
@@ -527,9 +528,9 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/sad-path/names/undefined-var.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/names/used-before-declared.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/names/var-out-of-scope.kscript` | file | refuses it, as meant | yes | same |
-| `samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript` | file | refuses it, as meant | yes | same (B-37) |
 | `samples/scripts/tests/mistakes/sad-path/neighbours/made-alone.kscript` | file | refuses it, as meant | yes | gap (B-11) |
-| `samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript` | file | refuses it, as meant | yes | same (B-37) |
 | `samples/scripts/tests/mistakes/sad-path/neighbours/outside-type.kscript` | file | refuses it, as meant | yes | gap (B-11) |
 | `samples/scripts/tests/mistakes/sad-path/statements/break-with-body.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/statements/dropped-graph-result.kscript` | file | yes | yes | gap (B-13, B-15) |
@@ -618,7 +619,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/sad-path/types/new-method.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/types/optional-on-type.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
 | `samples/scripts/tests/mistakes/sad-path/types/private-access.kscript` | file | refuses it, as meant | yes | different on purpose (B-29) |
-| `samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript` | file | refuses it, as meant | yes | same (B-37) |
 | `samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript` | file | refuses it, as meant | yes | gap (B-36) |
 | `samples/scripts/tests/mistakes/sad-path/types/rule-const-variable.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/types/rule-unknown.kscript` | file | refuses it, as meant | yes | gap (B-13) |
