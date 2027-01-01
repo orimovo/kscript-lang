@@ -11,10 +11,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 22 |
+| Same | 25 |
 | Different on purpose | 0 |
-| Gap | 10 |
-| Not yet converted | 547 |
+| Gap | 12 |
+| Not yet converted | 542 |
 
 ## Differences
 
@@ -24,21 +24,29 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 8 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 5 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
-| R-1 | worked around, gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not | A top-level const holding a list or a fenced block is `Unknown name` inside a fn | 1 |
+| R-1 | worked around, gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not | A top-level const holding a list or a fenced block is `Unknown name` inside a fn | 3 |
 | R-2 | worked around, on purpose, with a better message, ruled by the design owner: language.md:24 | A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them | 1 |
 | R-3 | worked around, no format on date is on purpose (native-types.md:176); that the calendar takes no date is a gap of kscript-libraries | kscript/calendar does not take a native date, and a date has no format of its own | 2 |
 | L-1 | worked around, gap: the design owner accepts the short form (1 January) | A method cannot write a field of `this` or an item of it; it assigns `this = this->set(..)` | 2 |
 | R-4 | worked around, sent to the design owner | A duration has no `iso()`: the text is built by hand, and is right for whole days only | 1 |
 | R-5 | worked around, sent to the design owner, first of all | A `construct` of a type became a function, `floorOf`. Silent: `Floor(rows: ..)` still compiles and gives a floor with no shelves | 3 |
 | R-6 | worked around, sent to the design owner | A checked text type has no methods of its own: they are functions with `self` | 2 |
-| R-7 | worked around, on purpose: parity 03-034 | `xs[-1]` is written `xs->last()` | 1 |
-| R-8 | worked around, sent to the design owner | A list has no `min` or `max`: `sortBy` and `first` or `last` | 5 |
+| R-7 | worked around, on purpose: parity 03-034 | `xs[-1]` is written `xs->last()` | 2 |
+| R-8 | worked around, sent to the design owner | A list has no `min` or `max`: `sortBy` and `first` or `last` | 7 |
 | R-9 | worked around, sent to the design owner | Several sort keys are one stable `sortBy` each, not a list as the key | 2 |
-| R-10 | worked around, sent to the design owner | No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections | 8 |
+| R-10 | worked around, sent to the design owner | No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections | 10 |
 | R-11 | worked around, on purpose: parity 02-095 | `operator +` and `*` are `plus` and `times` on a struct | 2 |
 | R-12 | worked around, sent to the design owner | `cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let` | 1 |
 | R-13 | worked around, on purpose: parity 02-038 | No month literal `1mo`: `calendar.addMonths` | 1 |
 | R-14 | worked around, on purpose: parity 02-017 | `~/` is `->divFloor` | 1 |
+| C-1 | worked around, sent to the design owner | `%%` is `->modFloor` | 1 |
+| C-2 | worked around, sent to the design owner | Text has no `padEnd`, `trimEnd`, `count` or `capitalize`, a number no `clamp`, and `toInt` no default: kscript/collections, a regex, `chars()`, slices, comparisons and `catch` | 3 |
+| C-3 | worked around, sent to the design owner | `round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math | 1 |
+| C-4 | worked around, sent to the design owner | The rows of `@cases` all report the `///` name of the function, so a table of cases cannot name each row's test: one function for each row | 1 |
+| C-5 | gap, sent to the design owner | `log.error` writes to standard error. C# `$log->error` is in the output of the run, which the test reads | 2 |
+| C-6 | gap, sent to the design owner | A terminal cannot be cleared: no `clear`, and kscript/terminal removes control characters. The animation prints one board under the other | 1 |
+| C-7 | worked around, sent to the design owner | Styled text is a value and not a string: a line is `terminal.row` of parts, and a menu gives the chosen label, looked up in the map | 1 |
+| C-8 | worked around, sent to the design owner | A window is `ui.window(state, view)` with a handler for each change, not a block with its own variables, `bind:`, `toggle:` and `Timer`. A component is a function that returns an element | 2 |
 
 ## Every sample
 
@@ -98,11 +106,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/http-app/requests/people-query.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/routes.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/types/person.kscript` | file | yes | no | not yet converted |
-| `samples/life-lab/components/stat.kscript` | file | yes | no | not yet converted |
-| `samples/life-lab/desktop.kscript` | file | yes | no | not yet converted |
-| `samples/life-lab/lib/life.kscript` | file | yes | no | not yet converted |
-| `samples/life-lab/life.kscript` | file | yes | no | not yet converted |
-| `samples/life-lab/tests/life.test.kscript` | test | yes, 26 of 26 | no | not yet converted |
+| `samples/life-lab/components/stat.kscript` | file | yes | yes | same (C-8) |
+| `samples/life-lab/desktop.kscript` | file | yes | yes | same (C-2, C-8) |
+| `samples/life-lab/lib/life.kscript` | file | yes | yes | same (C-1, C-2, C-3, R-1, R-10, R-7, R-8) |
+| `samples/life-lab/life.kscript` | file | yes | yes | gap (C-2, C-5, C-6, C-7, R-1, R-10, R-8) |
+| `samples/life-lab/tests/life.test.kscript` | test | yes, 26 of 26 | yes | gap (C-4, C-5) |
 | `samples/programs/calculator/evaluator.kscript` | file | yes | no | not yet converted |
 | `samples/programs/calculator/main.kscript` | program | yes | no | not yet converted |
 | `samples/programs/calculator/parser.kscript` | file | yes | no | not yet converted |

@@ -1,0 +1,173 @@
+// Life Lab in the terminal.
+//
+//   kscript life.kscript                      interactive: step, play, pick
+// patterns, edit cells
+//   kscript life.kscript glider 60            play a pattern for 60
+// generations, then stop
+//   kscript life.kscript my-pattern.cells 200 the same with a pattern file in
+// the plaintext .cells format
+//
+// The rules live in lib/life.kscript, shared with the browser and Mac versions.
+import "kscript/io" as io
+import "kscript/log" as log
+import "kscript/terminal" as terminal
+import "./lib/life.kscript" { Pattern, aliveCell, patterns, blank, width, height, population, place, toggle, randomGrid, parseCells, newWorld, patternWorld, selectPattern, editWorld, advance, summary }
+
+// Two characters per cell keeps the board roughly square in most terminal
+// fonts.
+fn boardWidth(): int {
+  let fits = ((terminal.width() - 4) / 2)->floor()
+  return fits < 40 ? fits : 40
+}
+const boardHeight = 20
+fn frameTime(): duration => 70ms
+
+fn cellText(c: string): terminal.Text => c == aliveCell
+  ? terminal.style('██', colour: 'green')
+  : terminal.style('· ', dim: true)
+
+fn draw(world: map, title: string = '') {
+  // No way to clear the screen yet: a blank line stands where C# has `clear`.
+  if terminal.interactive() => echo ''
+  let s = summary(world)
+  var head = [terminal.style('Life Lab', bold: true), terminal.style('·', dim: true), terminal.text(world.pattern)]
+  if title != '' => head->push(terminal.style("· {title}", dim: true))
+  terminal.print(terminal.row(head))
+  for row in world.grid {
+    var cells = [terminal.text('  ')]
+    for c in row->chars() { cells->push(cellText(c)) }
+    terminal.print(terminal.row(cells, gap: ''))
+  }
+  terminal.print(terminal.row([
+    terminal.text('  Generation'), terminal.style("{s.generation}", bold: true),
+    terminal.text("  Alive {s.population} ({s.density}%)   Born {s.births}   Died {s.deaths}")
+  ]))
+  terminal.print(terminal.row([
+    terminal.text(' '),
+    terminal.style(s.status, colour: s.status == 'Extinct' ? 'red' : s.status == 'Evolving' ? 'cyan' : 'yellow'),
+    terminal.text(' '),
+    terminal.style("{s.size}, edges {s.edges}", dim: true)
+  ]))
+}
+
+fn play(world: map, generations: int): map {
+  // Animates at a terminal; when the output is redirected only the last frame
+  // is printed.
+  var w = world
+  for i in 0..generations {
+    w = advance(w, generations: 1)
+    if terminal.interactive() {
+      draw(w, "playing {i + 1}/{generations}")
+      wait(frameTime())
+    }
+    if population(w.grid) == 0 => break
+  }
+  return w
+}
+
+fn loadPattern(nameOrPath: string, wrap: bool = true): map {
+  if nameOrPath in patterns() {
+    return patternWorld(nameOrPath, width: boardWidth(), height: boardHeight, wrap: wrap)
+  }
+  if io.info(nameOrPath) == null {
+    throw Pattern "'{nameOrPath}' isn't a pattern name or a file. Patterns: {patterns()->keys()->join(', ')}."
+  }
+  let rows = parseCells(io.readText(nameOrPath))
+  return newWorld(
+    place(
+      blank(
+        width: width(rows) + 2 > boardWidth() ? width(rows) + 2 : boardWidth(),
+        height: height(rows) + 2 > boardHeight ? height(rows) + 2 : boardHeight
+      ),
+      rows: rows
+    ),
+    wrap: wrap,
+    pattern: nameOrPath->split('/')->last()
+  )
+}
+
+fn interactiveLoop() {
+  var world = selectPattern('glider', width: boardWidth(), height: boardHeight)
+  let actions = {
+    'Step one generation': 'step',
+    'Play 25 generations': 'play25',
+    'Play 100 generations': 'play100',
+    'Choose a pattern': 'pattern',
+    'Random soup': 'random',
+    'Flip a cell': 'edit',
+    'Load a .cells file': 'file',
+    'Switch edges (wrap / walls)': 'edges',
+    'Clear the board': 'clear',
+    'Quit': 'quit'
+  }
+
+  while true {
+    draw(world)
+    echo ''
+    let action = actions[terminal.choose('What next?', actions->keys())]
+    if action == 'step' {
+      world = advance(world, generations: 1)
+    } else if action == 'play25' {
+      world = play(world, generations: 25)
+    } else if action == 'play100' {
+      world = play(world, generations: 100)
+    } else if action == 'pattern' {
+      let name = terminal.choose('Which pattern?', patterns()->keys())
+      terminal.print(terminal.style(patterns()[name].about, dim: true))
+      world = selectPattern(name, width: boardWidth(), height: boardHeight, wrap: world.wrap)
+    } else if action == 'random' {
+      let density = terminal.askInt('How full, in percent? [30] ', default: 30)
+      world = newWorld(
+        randomGrid(
+          width: boardWidth(),
+          height: boardHeight,
+          density: density < 1 ? 1 : density > 100 ? 100 : density
+        ),
+        wrap: world.wrap,
+        pattern: "random {density}%"
+      )
+    } else if action == 'edit' {
+      let where = terminal.ask('Cell to flip, as column row (from 1, e.g. 5 3): ')
+      let xy = where->trim()->split(' ')->filter(fn(p) => p != '')->map(fn(p) => (p->toInt() catch Type => 0) - 1)
+      if not (xy.length == 2 and xy[0] >= 0 and xy[1] >= 0 and xy[0] < width(world.grid) and xy[1] < height(world.grid)) {
+        terminal.print(terminal.style('That cell is off the board.', colour: 'red'))
+        wait(1s)
+        continue
+      }
+      world = editWorld(world, grid: toggle(world.grid, x: xy[0], y: xy[1]))
+    } else if action == 'file' {
+      let path = terminal.ask('Pattern file: ')
+      try {
+        world = loadPattern(path->trim(), wrap: world.wrap)
+      } catch err {
+        terminal.print(terminal.style(err.message, colour: 'red'))
+        wait(1.5s)
+      }
+    } else if action == 'edges' {
+      world = world->merge({ wrap: not world.wrap })
+    } else if action == 'clear' {
+      world = newWorld(blank(width: width(world.grid), height: height(world.grid)), wrap: world.wrap)
+    } else if action == 'quit' {
+      break
+    }
+  }
+  echo 'Bye!'
+}
+
+// kscript life.kscript <pattern> [generations]: play and stop.
+fn main(pattern?: string, generations?: string): int {
+  if pattern != null {
+    try {
+      var world = loadPattern(pattern)
+      let frames = generations == null ? 100 : generations->toInt() catch Type => 100
+      world = play(world, generations: frames)
+      draw(world, 'done')
+    } catch Pattern as err {
+      log.error(err.message)
+      return 3
+    }
+    return 0
+  }
+  interactiveLoop()
+  return 0
+}

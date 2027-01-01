@@ -1,0 +1,115 @@
+{
+ "differences": [
+  {
+   "id": "R-1",
+   "files": [
+    "samples/life-lab/lib/life.kscript",
+    "samples/life-lab/life.kscript"
+   ]
+  },
+  {
+   "id": "R-7",
+   "files": [
+    "samples/life-lab/lib/life.kscript"
+   ]
+  },
+  {
+   "id": "R-8",
+   "files": [
+    "samples/life-lab/lib/life.kscript",
+    "samples/life-lab/life.kscript"
+   ]
+  },
+  {
+   "id": "R-10",
+   "files": [
+    "samples/life-lab/lib/life.kscript",
+    "samples/life-lab/life.kscript"
+   ]
+  },
+  {
+   "id": "C-1",
+   "kind": "worked around",
+   "what": "`%%` is `->modFloor`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/lib/life.kscript"
+   ],
+   "example": "fn main() {\n echo -1 %% 5\n}\n"
+  },
+  {
+   "id": "C-2",
+   "kind": "worked around",
+   "what": "Text has no `padEnd`, `trimEnd`, `count` or `capitalize`, a number no `clamp`, and `toInt` no default: kscript/collections, a regex, `chars()`, slices, comparisons and `catch`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/lib/life.kscript",
+    "samples/life-lab/life.kscript",
+    "samples/life-lab/desktop.kscript"
+   ],
+   "example": "fn main() {\n echo 'ab'->padEnd(4, '.')\n}\n"
+  },
+  {
+   "id": "C-3",
+   "kind": "worked around",
+   "what": "`round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/lib/life.kscript"
+   ],
+   "example": "fn main() {\n echo (1 / 3.0)->round(1)\n}\n"
+  },
+  {
+   "id": "C-4",
+   "kind": "worked around",
+   "what": "The rows of `@cases` all report the `///` name of the function, so a table of cases cannot name each row's test: one function for each row",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/tests/life.test.kscript"
+   ],
+   "example": "import \"kscript/test\" as test\nstruct R { name: string }\nfn rows(): list<R> => [R(name: \"a\"), R(name: \"b\")]\n/// group › case\n@cases(rows)\nfn testIt(row: R) { assert(row.name != \"\") }\n"
+  },
+  {
+   "id": "C-5",
+   "kind": "gap",
+   "what": "`log.error` writes to standard error. C# `$log->error` is in the output of the run, which the test reads",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/life.kscript",
+    "samples/life-lab/tests/life.test.kscript::front ends › the terminal version reports unknown patterns"
+   ],
+   "example": "import \"kscript/log\" as log\nfn main() { log.error(\"nope\") }\n"
+  },
+  {
+   "id": "C-6",
+   "kind": "gap",
+   "what": "A terminal cannot be cleared: no `clear`, and kscript/terminal removes control characters. The animation prints one board under the other",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/life.kscript"
+   ],
+   "example": "fn main() {\n clear\n}\n"
+  },
+  {
+   "id": "C-7",
+   "kind": "worked around",
+   "what": "Styled text is a value and not a string: a line is `terminal.row` of parts, and a menu gives the chosen label, looked up in the map",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/life.kscript"
+   ],
+   "example": "import \"kscript/terminal\" as terminal\nfn main() {\n echo \"a {terminal.style('b', bold: true)}\"\n}\n"
+  },
+  {
+   "id": "C-8",
+   "kind": "worked around",
+   "what": "A window is `ui.window(state, view)` with a handler for each change, not a block with its own variables, `bind:`, `toggle:` and `Timer`. A component is a function that returns an element",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/life-lab/desktop.kscript",
+    "samples/life-lab/components/stat.kscript"
+   ],
+   "example": "import \"kscript/desktop\" as ui\nfn main() {\n var playing = false\n ui.Button(toggle: playing)\n}\n"
+  }
+ ]
+}

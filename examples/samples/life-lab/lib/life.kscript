@@ -1,0 +1,325 @@
+// Life Lab: the rules and the bookkeeping of Conway's Game of Life, shared by
+// every front end. life.kscript (terminal), index.html (browser) and the Mac
+// app all import this file and call the same functions, so a rule changed here
+// changes everywhere.
+//
+// A grid is a list of rows, each a string: 'O' is a live cell, '.' a dead one.
+// A world is a map of grid, generation, history, wrap, pattern, births, deaths.
+import "kscript/collections" { padEnd }
+import "kscript/log" as log
+import "kscript/math" as math
+import "kscript/random" as random
+
+/// A pattern that can't be read or loaded.
+export error Pattern { }
+
+export const aliveCell = 'O'
+export const deadCell = '.'
+const historySize = 12
+
+// Each pattern is drawn with O and . (the plaintext .cells format).
+export fn patterns(): map => {
+  glider: { about: 'The smallest spaceship: it walks one cell diagonally every 4 generations.',
+    rows: ['.O.', '..O', 'OOO'] },
+  blinker: { about: 'The smallest oscillator, period 2.', rows: ['OOO'] },
+  toad: { about: 'A period 2 oscillator.', rows: ['.OOO', 'OOO.'] },
+  beacon: {
+    about: 'Two blocks that blink at each other, period 2.',
+    rows: ['OO..', 'OO..', '..OO', '..OO']
+  },
+  pulsar: { about: 'A large period 3 oscillator.', rows: [
+    '..OOO...OOO..',
+    '.............',
+    'O....O.O....O',
+    'O....O.O....O',
+    'O....O.O....O',
+    '..OOO...OOO..',
+    '.............',
+    '..OOO...OOO..',
+    'O....O.O....O',
+    'O....O.O....O',
+    'O....O.O....O',
+    '.............',
+    '..OOO...OOO..'] },
+  spaceship: { about: 'A lightweight spaceship: it flies sideways, 2 cells every 4 generations.',
+    rows: ['.O..O', 'O....', 'O...O', 'OOOO.'] },
+  r_pentomino: {
+    about: 'Five cells that keep changing for over a thousand generations.',
+    rows: ['.OO', 'OO.', '.O.']
+  },
+  acorn: {
+    about: 'Seven cells that grow into a large, long-lived mess.',
+    rows: ['.O.....', '...O...', 'OO..OOO']
+  },
+  diehard: {
+    about: 'Vanishes completely after 130 generations.',
+    rows: ['......O.', 'OO......', '.O...OOO']
+  },
+  glider_gun: { about: 'Fires a new glider every 30 generations. Needs a board at least 40 wide.', rows: [
+    '........................O...........',
+    '......................O.O...........',
+    '............OO......OO............OO',
+    '...........O...O....OO............OO',
+    'OO........O.....O...OO..............',
+    'OO........O...O.OO....O.O...........',
+    '..........O.....O.......O...........',
+    '...........O...O....................',
+    '............OO......................'] }
+}
+
+// Grids
+/// An empty grid.
+export fn blank(width: int, height: int): list<string> {
+  return (0..height)->map(fn(_y) => deadCell->repeat(width))
+}
+
+/// How many cells wide a grid is.
+export fn width(grid: list<string>): int => grid.length == 0 ? 0 : grid[0].length
+
+/// How many cells high a grid is.
+export fn height(grid: list<string>): int => grid.length
+
+/// yes if the cell at x, y is alive.
+export fn isAlive(grid: list<string>, x: int, y: int): bool => grid[y][x] == aliveCell
+
+/// How many cells are alive.
+export fn population(grid: list<string>): int {
+  var count = 0
+  for row in grid { count += row->chars()->count(fn(c) => c == aliveCell) }
+  return count
+}
+
+/// A copy of the grid with one cell made alive or dead.
+export fn setCell(grid: list<string>, x: int, y: int, alive: bool): list<string> {
+  let row = grid[y]
+  let cell = alive ? aliveCell : deadCell
+  return (0..grid.length)->map(fn(i) => i == y ? row->slice(0, x) + cell + row->slice(x + 1) : grid[i])
+}
+
+/// A copy of the grid with one cell flipped.
+export fn toggle(grid: list<string>, x: int, y: int): list<string> {
+  return setCell(grid, x: x, y: y, alive: not isAlive(grid, x: x, y: y))
+}
+
+/// Draws a pattern onto a grid, centred unless left and top are given. Cells
+/// off the edge are dropped.
+export fn place(grid: list<string>, rows: list<string>, left: int? = null, top: int? = null): list<string> {
+  let x0 = left ?? ((width(grid) - width(rows)) / 2)->floor()
+  let y0 = top ?? ((height(grid) - height(rows)) / 2)->floor()
+  var out = grid
+  for dy in 0..rows.length {
+    let marks = rows[dy]->chars()
+    for dx in 0..marks.length {
+      let x = x0 + dx
+      let y = y0 + dy
+      if marks[dx] == aliveCell and x >= 0 and y >= 0 and x < width(grid) and y < height(grid) {
+        out = setCell(out, x: x, y: y, alive: true)
+      }
+    }
+  }
+  return out
+}
+
+/// A grid where about density percent of the cells are alive.
+export fn randomGrid(width: int, height: int, density: int = 30): list<string> {
+  return (0..height)
+    ->map(fn(_y) => (0..width)->map(fn(_x) => random.between(1, 100) <= density ? aliveCell : deadCell)->join(''))
+}
+
+/// Reads a pattern in the plaintext .cells format: lines of O and ., with !
+/// comment lines. Any of O, o, *, # or X counts as alive.
+export fn parseCells(text: string): list<string> {
+  let lines = text->lines()->map(fn(line) => line->replace(/\s+$/, ''))->filter(fn(line) => not line->startsWith('!'))
+  let widths = lines->map(fn(line) => line.length)
+  let w = widths.length == 0 ? 0 : widths->sortBy(fn(n) => n)->last()
+  if w == 0 => throw Pattern "That pattern has no cells in it."
+  let padded = lines->map(fn(line: string) => line->padEnd(w, '.'))
+  let alive = padded->map(fn(line) => line->replace(/[oO*#X]/, aliveCell))
+  return alive->map(fn(line) => line->replace(/[^O]/, deadCell))
+}
+
+// The rules
+/// How many of the 8 cells around x, y are alive. With wrap, the edges join up
+/// like a torus.
+export fn neighbours(grid: list<string>, x: int, y: int, wrap: bool = true): int {
+  let w = width(grid)
+  let h = height(grid)
+  var count = 0
+  for dy in [-1, 0, 1] {
+    for dx in [-1, 0, 1] {
+      if dx != 0 or dy != 0 {
+        var nx = x + dx
+        var ny = y + dy
+        if wrap {
+          nx = nx->modFloor(w)
+          ny = ny->modFloor(h)
+        }
+        if nx >= 0 and ny >= 0 and nx < w and ny < h and grid[ny][nx] == aliveCell {
+          count += 1
+        }
+      }
+    }
+  }
+  return count
+}
+
+/// Conway's rule: a live cell with 2 or 3 neighbours lives on; a dead cell with
+/// exactly 3 comes alive.
+export fn nextState(alive: bool, neighbours: int): bool {
+  return neighbours == 3 or (alive and neighbours == 2)
+}
+
+/// The next generation of a grid.
+export fn nextGeneration(grid: list<string>, wrap: bool = true): list<string> {
+  // Adds up each column of three cells once, then each cell's neighbours are
+  // three of those sums minus itself.
+  let w = width(grid)
+  let h = height(grid)
+  let ones = grid->map(fn(row) => row->chars()->map(fn(c) => c == aliveCell ? 1 : 0))
+  let none = (0..w)->map(fn(_x) => 0)
+  let rowAt = fn(y: int) => wrap ? ones[y->modFloor(h)] : (y >= 0 and y < h ? ones[y] : none)
+  return (0..h)
+    ->map(fn(y) => nextRow(
+      above: rowAt(y - 1),
+      row: ones[y],
+      below: rowAt(y + 1),
+      w: w,
+      wrap: wrap
+    ))
+}
+
+/// One row of the next generation, from the rows above and below it.
+fn nextRow(above: list<int>, row: list<int>, below: list<int>, w: int, wrap: bool): string {
+  let sums = (0..w)->map(fn(x) => above[x] + row[x] + below[x])
+  let sumAt = fn(x: int) => wrap ? sums[x->modFloor(w)] : (x >= 0 and x < w ? sums[x] : 0)
+  return (0..w)->map(fn(x) => nextState(
+      alive: row[x] == 1,
+      neighbours: sumAt(x - 1) + sums[x] + sumAt(x + 1) - row[x]
+    ) ? aliveCell : deadCell
+  )->join('')
+}
+
+// Worlds: a grid plus what happened to it
+/// A world at generation 0.
+export fn newWorld(grid: list<string>, wrap: bool = true, pattern: string = 'custom'): map {
+  return {
+    grid: grid,
+    generation: 0,
+    history: [grid->join('')],
+    wrap: wrap,
+    pattern: pattern,
+    births: 0,
+    deaths: 0
+  }
+}
+
+/// A world with a named pattern from patterns() in the middle.
+export fn patternWorld(name: string, width: int, height: int, wrap: bool = true): map {
+  if name not in patterns() {
+    throw Pattern "There's no pattern called '{name}'. Try one of: {patterns()->keys()->join(', ')}."
+  }
+  return newWorld(
+    place(blank(width: width, height: height), rows: patterns()[name].rows),
+    wrap: wrap,
+    pattern: name
+  )
+}
+
+/// Chooses a preset for an interactive board. A missing preset leaves the user
+/// a blank board to draw on.
+export fn selectPattern(name: string, width: int, height: int, wrap: bool = true): map {
+  try {
+    return patternWorld(name, width, height, wrap)
+  } catch Pattern as err {
+    log.warn(err.message)
+    return newWorld(blank(width, height), wrap: wrap)
+  }
+}
+
+/// The world with its grid replaced by hand (a click or a typed cell). Starts
+/// the history again.
+export fn editWorld(world: map, grid: list<string>): map {
+  return world->merge({
+    grid: grid,
+    history: [grid->join('')],
+    pattern: 'custom'
+  })
+}
+
+/// The world with one cell flipped, where is "column,row" from 0 (what a board
+/// button sends). Anything else leaves the world as it is.
+export fn flip(world: map, where: string?): map {
+  let xy = (where ?? '')->split(',')->map(fn(part: string) => part->trim()->toInt() catch Type => -1)
+  if xy.length != 2 or xy[0] < 0 or xy[1] < 0 or xy[0] >= width(world.grid) or xy[1] >= height(world.grid) {
+    return world
+  }
+  return editWorld(world, grid: toggle(world.grid, x: xy[0], y: xy[1]))
+}
+
+/// Runs a world forward, counting births and deaths and keeping a short history
+/// for spotting cycles. Stops early once nothing is left alive.
+export fn advance(world: map, generations: int = 1): map {
+  var w = world
+  for _i in 0..generations {
+    if population(w.grid) == 0 => break
+    let before = w.grid->join('')
+    let next = nextGeneration(w.grid, wrap: w.wrap)
+    let after = next->join('')
+    let born = (0..after.length)
+      ->count(fn(k) => after[k] == aliveCell and before[k] != aliveCell)
+    let died = (0..after.length)
+      ->count(fn(k) => before[k] == aliveCell and after[k] != aliveCell)
+    w = w->merge({
+      grid: next,
+      generation: w.generation + 1,
+      history: w.history->push(after)->slice(-historySize),
+      births: w.births + born,
+      deaths: w.deaths + died })
+  }
+  return w
+}
+
+/// The length of the cycle the world is in (1 for a still life), or 0 if it
+/// hasn't repeated within the history.
+export fn period(world: map): int {
+  let h = world.history
+  let now = h->last()
+  for back in 1..h.length {
+    if h[h.length - 1 - back] == now => return back
+  }
+  return 0
+}
+
+/// A short description of what the world is doing.
+export fn status(world: map): string {
+  let p = period(world)
+  return match true {
+    population(world.grid) == 0 => 'Extinct',
+    p == 1 => 'Still life',
+    p > 1 => "Oscillating, period {p}",
+    _ => 'Evolving'
+  }
+}
+
+/// The numbers both front ends show under the grid.
+export fn summary(world: map): map {
+  let pop = population(world.grid)
+  let cells = width(world.grid) * height(world.grid)
+  return {
+    generation: world.generation,
+    population: pop,
+    density: math.round(pop / cells * 100, places: 1),
+    births: world.births,
+    deaths: world.deaths,
+    status: status(world),
+    size: "{width(world.grid)} × {height(world.grid)}",
+    edges: world.wrap ? 'wrap around' : 'walls'
+  }
+}
+
+/// The grid as lines of text, for terminals and tests.
+export fn toText(grid: list<string>, alive: string = '█', dead: string = '·'): string {
+  return grid
+    ->map(fn(row) => row->replace(aliveCell, alive)->replace(deadCell, dead))
+    ->join("\n")
+}

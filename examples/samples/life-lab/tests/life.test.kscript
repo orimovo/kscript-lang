@@ -1,0 +1,180 @@
+// Tests for the shared rules. Run with: kscript test samples/life-lab
+import "../lib/life.kscript" { Pattern, patterns, blank, population, toggle, place, toText, parseCells, patternWorld, neighbours, nextState, nextGeneration, advance, flip, newWorld, status, summary, selectPattern }
+import "kscript/test" as test
+
+/// grids › blank grids are empty
+fn testBlankGrids() {
+  let g = blank(width: 4, height: 3)
+  assert(g == ['....', '....', '....'])
+  assert(population(g) == 0)
+}
+
+/// grids › toggle flips one cell and leaves the original alone
+fn testToggle() {
+  let g = blank(width: 3, height: 3)
+  let t = toggle(g, x: 1, y: 2)
+  assert(t == ['...', '...', '.O.'])
+  assert(toggle(t, x: 1, y: 2) == g)
+  assert(population(g) == 0)
+}
+
+/// grids › patterns are centred
+fn testCentred() {
+  assert(place(blank(width: 5, height: 5), rows: ['OOO']) == ['.....', '.....', '.OOO.', '.....', '.....'])
+}
+
+/// grids › cells placed off the edge are dropped
+fn testOffTheEdge() {
+  assert(place(
+    blank(width: 3, height: 2),
+    rows: ['OOOO'],
+    left: 1,
+    top: 1
+  ) == ['...', '.OO'])
+}
+
+/// grids › grids print as text
+fn testPrint() {
+  assert(toText(['O.', '.O'], alive: '#', dead: '-') == '#-' + "\n" + '-#')
+}
+
+/// grids › the .cells format is read, comments and all
+fn testCellsFormat() {
+  let nl = "\n"
+  assert(parseCells('!Name: glider' + nl + '.O' + nl + '..*' + nl + 'ooo') == ['.O.', '..O', 'OOO'])
+}
+
+/// grids › an empty pattern is an error
+fn testEmptyPattern() {
+  test.fails(fn() { let rows = parseCells('!just a comment') }, 'Pattern')
+}
+
+/// grids › every built-in pattern fits a 40 by 24 board
+fn testEveryPatternFits() {
+  for name in patterns()->keys() {
+    assert(population(patternWorld(name, width: 40, height: 24).grid) > 0)
+  }
+}
+
+/// rules › neighbours count the 8 cells around, wrapping or not
+fn testNeighbours() {
+  let g = ['O..', '...', '..O']
+  assert(neighbours(g, x: 1, y: 1) == 2)
+  assert(neighbours(g, x: 0, y: 0, wrap: false) == 0)
+  assert(neighbours(g, x: 0, y: 0, wrap: true) == 1)
+}
+
+fn checkNext(alive: bool, n: int, next: bool) {
+  assert(nextState(alive: alive, neighbours: n) == next)
+}
+
+/// rules › next_state: live cell with 1 neighbours
+fn testNextStateLive1() { checkNext(true, 1, false) }
+
+/// rules › next_state: live cell with 2 neighbours
+fn testNextStateLive2() { checkNext(true, 2, true) }
+
+/// rules › next_state: live cell with 3 neighbours
+fn testNextStateLive3() { checkNext(true, 3, true) }
+
+/// rules › next_state: live cell with 4 neighbours
+fn testNextStateLive4() { checkNext(true, 4, false) }
+
+/// rules › next_state: dead cell with 3 neighbours
+fn testNextStateDead3() { checkNext(false, 3, true) }
+
+/// rules › next_state: dead cell with 2 neighbours
+fn testNextStateDead2() { checkNext(false, 2, false) }
+
+/// rules › a blinker flips between a row and a column
+fn testBlinker() {
+  let row = ['.....', '.....', '.OOO.', '.....', '.....']
+  let col = ['.....', '..O..', '..O..', '..O..', '.....']
+  assert(nextGeneration(row) == col)
+  assert(nextGeneration(col) == row)
+}
+
+/// rules › a glider moves one cell diagonally every 4 generations
+fn testGlider() {
+  let w = patternWorld('glider', width: 8, height: 8)
+  let moved = advance(w, generations: 4)
+  assert(moved.grid == place(
+    blank(width: 8, height: 8),
+    rows: patterns().glider.rows,
+    left: 3,
+    top: 3
+  ))
+  assert(moved.generation == 4)
+}
+
+/// rules › with walls, life at the edge dies instead of wrapping
+fn testWalls() {
+  let g = ['O..', 'O..', 'O..']
+  assert(population(nextGeneration(g, wrap: true)) == 9)
+  assert(nextGeneration(g, wrap: false) == ['...', 'OO.', '...'])
+}
+
+/// worlds › flip takes the column,row a board button sends
+fn testFlip() {
+  let w = flip(newWorld(blank(width: 3, height: 3)), where: '2,0')
+  assert(w.grid == ['..O', '...', '...'])
+  assert(flip(w, where: 'nonsense') == w)
+  assert(flip(w, where: '9,9') == w)
+  assert(flip(w, where: null) == w)
+}
+
+/// worlds › status spots still lifes, oscillators and extinction
+fn testStatus() {
+  assert(status(advance(newWorld(['....', '.OO.', '.OO.', '....']), generations: 2)) == 'Still life')
+  assert(status(advance(patternWorld('blinker', width: 5, height: 5), generations: 3)) == 'Oscillating, period 2')
+  assert(status(advance(patternWorld('pulsar', width: 17, height: 17), generations: 4)) == 'Oscillating, period 3')
+  assert(status(advance(newWorld(['...', '.O.', '...']), generations: 1)) == 'Extinct')
+  assert(status(patternWorld('glider', width: 10, height: 10)) == 'Evolving')
+}
+
+/// worlds › advance counts births and deaths and stops when nothing is alive
+fn testAdvance() {
+  let w = advance(patternWorld('blinker', width: 5, height: 5), generations: 2)
+  assert([w.births, w.deaths] == [4, 4])
+  let dead = advance(newWorld(['...', '.O.', '...']), generations: 10)
+  assert(dead.generation == 1)
+}
+
+/// worlds › summary has what both front ends show
+fn testSummary() {
+  let s = summary(patternWorld('glider', width: 10, height: 10))
+  assert(s.population == 5)
+  assert(s.density == 5)
+  assert(s.size == '10 × 10')
+  assert(s.edges == 'wrap around')
+}
+
+/// front ends › an unknown interactive preset opens a blank board
+fn testUnknownPreset() {
+  let world = selectPattern('unknown', width: 4, height: 3, wrap: false)
+  assert(world.grid == ['....', '....', '....'])
+  assert(world.wrap == false)
+}
+
+/// front ends › the terminal version plays a pattern and exits
+fn testTerminalPlays() {
+  let run = test.run('../life.kscript', args: ['blinker', '3'])
+  assert(run.code == 0)
+  test.contains(run.output, 'Generation 3')
+  test.contains(run.output, 'Oscillating, period 2')
+}
+
+/// front ends › the terminal version reports unknown patterns
+fn testTerminalReports() {
+  let run = test.run('../life.kscript', args: ['no-such-pattern'])
+  assert(run.code == 3)
+  test.contains(run.output, 'a pattern name or a file')
+}
+
+/// front ends › the menu works with typed answers
+fn testMenu() {
+  let run = test.run('../life.kscript', input: '4' + "\n" + '2' + "\n" + '1' + "\n" + '10' + "\n")
+  assert(run.code == 0)
+  test.contains(run.output, 'Life Lab · blinker')
+  test.contains(run.output, 'Bye!')
+}
