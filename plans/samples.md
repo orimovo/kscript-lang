@@ -26,16 +26,16 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-4 | gap, fault, ruled by the design owner: fix now (language.md, Declared fields only) | `->set` of a field that a struct does not declare is accepted and the field is dropped without a word. Ruled a fault, fix now (design) | 6 |
 | B-5 | gap, on purpose, ruled by the design owner: .name is a function value (language.md:129) and the parameters of main are the arguments of the command | `check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses | 5 |
 | B-6 | gap, gap, ruled by the design owner: check warns when a catch names an error that nothing declares or throws | A retired error name is accepted in `catch` | 3 |
-| B-7 | gap, on purpose, ruled by the design owner: native spellings (language.md:935, :1493, :2621); `total + 1` alone is still open | Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own | 17 |
-| B-8 | gap, ruled by the design owner: a wrong @param name should warn; two types in a file, an unhandled throw and a deprecated comment are on purpose | Where C# warns, native says nothing, or warns of something else: unused loop variables and parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types | 34 |
+| B-7 | gap, on purpose, ruled by the design owner: native spellings (language.md:935, :1493, :2621); `total + 1` alone is still open | Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own | 15 |
+| B-8 | gap, ruled by the design owner: a wrong @param name should warn; two types in a file, an unhandled throw and a deprecated comment are on purpose | Where C# warns, native says nothing, or warns of something else: unused parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types | 34 |
 | B-9 | gap, ruled by the design owner: -2 ** 2 should warn (language.md:78); the rest is on purpose (native-types.md:58, language.md:1493, :28) | Where C# warns of a trap in the spelling, native says nothing: a duration in quotes, `//` read as division, single quotes with `$name`, needless double quotes, `flag: true`, `-2 ** 2`, and adding before `%` | 7 |
 | B-10 | gap, on purpose, ruled by the design owner: language.md:2517; methods inside a type are R-6 | There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing | 19 |
 | B-11 | gap, on purpose, ruled by the design owner: language.md:2517 | A value has no neighbours (`.ahead`, `.behind`): the files read a field the struct does not have | 3 |
 | B-12 | gap, on purpose, ruled by the design owner: language.md:2517; render is a library matter | There are no `extend` blocks and no planned statements such as `render` | 6 |
 | B-13 | gap, on purpose, ruled by the design owner: native-types.md:58, and text takes no minus | Native refuses, at check and at run, what C# only warned about or ran | 44 |
-| B-14 | gap, fault, ruled by the design owner for syntax errors: the span belongs at the end of the unfinished line; other places not ruled | The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field | 58 |
+| B-14 | gap, fault, ruled by the design owner for syntax errors: the span belongs at the end of the unfinished line; other places not ruled | The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field | 59 |
 | B-15 | gap, gap, ruled by the design owner: an unknown label names the nearest parameter and offers a fix | Native offers a fix for only a few mistakes, and its errors carry other or no replacement | 131 |
-| B-20 | worked around, fault, ruled by the design owner: a self function called as a method takes named parameters as the plain call does | A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function | 9 |
+| B-20 | worked around, gap, ruled by the design owner: a list literal and a let of one get their item type; a var gets a message that says to write the type | A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function | 9 |
 | B-21 | worked around | `common` has no `by:` and no `least`: the file declares a function with the same parameters | 9 |
 | B-22 | worked around | There is no `.field` shorthand for the loop item or `this`: `row.idd`, `this.txt` | 2 |
 | B-23 | worked around | Padding is `padStart` of kscript/collections | 3 |
@@ -45,6 +45,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-27 | worked around | An imported file may not run statements at its top level: the files of an import cycle declare `main` | 2 |
 | B-28 | worked around | There is no `->each`: a `for` loop | 1 |
 | B-29 | on purpose, language.md:498 | A private field belongs to the file that declares it (language.md, Private fields; security.md), where C# binds it to the methods of the type. The type is in a second file, which native refuses with KS_PRIVATE | 2 |
+| B-16 | gap, gap, ruled by the design owner: a warning (language.md, A statement that is only a value) | A line that computes a value and drops it says nothing (`total + 1`) | 2 |
+| B-17 | gap | `wait` takes no names, so a misspelt argument name of it cannot be made: `wait(duration: 2s)` is refused too, and the fix `duration` does not run | 1 |
+| B-18 | gap | There is no `extra:` on a struct: every value of it is refused, so the file proves nothing about a wrong one | 1 |
+| B-19 | gap | A function value has no `->call`, with any number of arguments, so the file proves nothing about their number | 1 |
+| B-36 | gap | `pattern:` takes a written regex only, never a const, so a wrong const cannot be told from a right one | 1 |
 | S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 14 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
@@ -390,7 +395,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/convert.test.kscript` | test | yes, 6 of 6 | no | not yet converted |
 | `samples/scripts/tests/mistakes/csv-values.test.kscript` | test | yes, 12 of 12 | no | not yet converted |
 | `samples/scripts/tests/mistakes/grid-shapes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path.test.kscript` | test | yes, 472 of 472 | yes | gap (B-1, B-10, B-11, B-12, B-13, B-14, B-15, B-2, B-29, B-3, B-4, B-5, B-6, B-7, B-8, B-9) |
+| `samples/scripts/tests/mistakes/sad-path.test.kscript` | test | yes, 472 of 472 | yes | gap (B-1, B-10, B-11, B-12, B-13, B-14, B-15, B-16, B-17, B-2, B-29, B-3, B-4, B-5, B-6, B-7, B-8, B-9) |
 | `samples/scripts/tests/mistakes/sad-path/calls/arith-text.kscript` | file | yes | yes | gap (B-13) |
 | `samples/scripts/tests/mistakes/sad-path/calls/assign-typed-var.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15, B-24) |
@@ -408,12 +413,12 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/sad-path/calls/flag-map.kscript` | file | refuses it, as meant | yes | same (B-20, B-21) |
 | `samples/scripts/tests/mistakes/sad-path/calls/flag-on-non-bool.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/calls/index-on-number.kscript` | file | yes | yes | same |
-| `samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript` | file | refuses it, as meant | yes | gap (B-19) |
 | `samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript` | file | refuses it, as meant | yes | gap (B-14) |
 | `samples/scripts/tests/mistakes/sad-path/calls/list-plus-number.kscript` | file | yes | yes | gap (B-13) |
 | `samples/scripts/tests/mistakes/sad-path/calls/map-on-number.kscript` | file | yes | yes | gap (B-13) |
 | `samples/scripts/tests/mistakes/sad-path/calls/method-on-number.kscript` | file | yes | yes | gap (B-13) |
-| `samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript` | file | refuses it, as meant | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript` | file | refuses it, as meant | yes | gap (B-13, B-14) |
 | `samples/scripts/tests/mistakes/sad-path/calls/named-twice.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/calls/null-field.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript` | file | refuses it, as meant | yes | gap (B-14) |
@@ -596,7 +601,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-paren.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript` | file | refuses it, as meant | yes | gap (B-14) |
 | `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-string.kscript` | file | refuses it, as meant | yes | same |
-| `samples/scripts/tests/mistakes/sad-path/syntax/useless-expr.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/useless-expr.kscript` | file | refuses it, as meant | yes | gap (B-15, B-16) |
 | `samples/scripts/tests/mistakes/sad-path/syntax/var.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
 | `samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript` | file | refuses it, as meant | yes | gap (B-14) |
 | `samples/scripts/tests/mistakes/sad-path/syntax/wrap-mod.kscript` | file | yes | yes | same |
@@ -607,19 +612,19 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript` | file | refuses it, as meant | yes | gap (B-15, B-25, B-8) |
 | `samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript` | file | refuses it, as meant | yes | gap (B-14, B-25) |
 | `samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript` | file | refuses it, as meant | yes | gap (B-15, B-25, B-8) |
-| `samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript` | file | refuses it, as meant | yes | gap (B-18) |
 | `samples/scripts/tests/mistakes/sad-path/types/field-type-lowercase-typo.kscript` | file | refuses it, as meant | yes | gap (B-13, B-15) |
 | `samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript` | file | refuses it, as meant | yes | same (B-26) |
 | `samples/scripts/tests/mistakes/sad-path/types/new-method.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/types/optional-on-type.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
 | `samples/scripts/tests/mistakes/sad-path/types/private-access.kscript` | file | refuses it, as meant | yes | different on purpose (B-29) |
 | `samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript` | file | refuses it, as meant | yes | same |
-| `samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript` | file | refuses it, as meant | yes | gap (B-36) |
 | `samples/scripts/tests/mistakes/sad-path/types/rule-const-variable.kscript` | file | refuses it, as meant | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/types/rule-unknown.kscript` | file | refuses it, as meant | yes | gap (B-13) |
 | `samples/scripts/tests/mistakes/sad-path/types/two-types-file.kscript` | file | yes | yes | same |
 | `samples/scripts/tests/mistakes/sad-path/types/union-wrong.kscript` | file | refuses it, as meant | yes | same |
-| `samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript` | file | refuses it, as meant | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript` | file | refuses it, as meant | yes | gap (B-13, B-14) |
 | `samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript` | file | refuses it, as meant | yes | gap (B-14) |
 | `samples/scripts/tests/mistakes/sad-path/types/value-callback-two-params.kscript` | file | refuses it, as meant | yes | gap (B-10) |
 | `samples/scripts/tests/mistakes/sad-path/types/value-on-record.kscript` | file | refuses it, as meant | yes | gap (B-10) |

@@ -199,10 +199,6 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › the run stops with the same mistake": {
      "code": "KS_THROW",
      "value": "expected Syntax at 6:13: Wrap an interpolated value in { } inside a double-quoted string., got ok"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/useless-expr.kscript › kscript check reports each mistake where it is, in its words": {
-     "code": "KS_THROW",
-     "value": "expected error KS2003 at 6:1: This statement does nothing. Assign it ($x = ...) or call something., got []"
     }
    },
    "files": [
@@ -220,15 +216,13 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/optional-on-type.kscript › the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path/syntax/unbraced-interp.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › the run stops with the same mistake",
-    "samples/scripts/tests/mistakes/sad-path/syntax/useless-expr.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/useless-expr.kscript › kscript check reports each mistake where it is, in its words"
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › the run stops with the same mistake"
    ]
   },
   {
    "id": "B-8",
    "kind": "gap",
-   "what": "Where C# warns, native says nothing, or warns of something else: unused loop variables and parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types",
+   "what": "Where C# warns, native says nothing, or warns of something else: unused parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types",
    "decision": "ruled by the design owner: a wrong @param name should warn; two types in a file, an unhandled throw and a deprecated comment are on purpose",
    "example": "fn f(a: int) => 1",
    "fails": {
@@ -726,17 +720,23 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unclosed-single.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
      "value": "expected error KS2001 at 5:9: This string is missing its closing '., got [error KS_SYNTAX at 5:12: Unterminated string]"
+    },
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/missing-return.kscript › the run stops with the same mistake": {
+     "code": "KS_THROW",
+     "value": "expected ok, got KS_RETURN at 5:3: Function must return a value on every path"
+    },
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/unknown-field-type.kscript › the run stops with the same mistake": {
+     "code": "KS_THROW",
+     "value": "expected ok, got KS_TYPE at 4:1: Unknown or private type"
     }
    },
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/bad-word-value.kscript › kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript",
-    "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript",
     "samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript",
     "samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript",
     "samples/scripts/tests/mistakes/sad-path/calls/too-many-args.kscript",
-    "samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript",
     "samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript",
     "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript",
     "samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript",
@@ -784,9 +784,12 @@
     "samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/as-unknown-type.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript",
-    "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript",
-    "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript",
-    "samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript"
+    "samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript",
+    "samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript",
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/missing-return.kscript › the run stops with the same mistake",
+    "samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript",
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/unknown-field-type.kscript › the run stops with the same mistake",
+    "samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript"
    ]
   },
   {
@@ -1323,7 +1326,7 @@
    "id": "B-20",
    "kind": "worked around",
    "what": "A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function",
-   "decision": "fault, ruled by the design owner: a self function called as a method takes named parameters as the plain call does",
+   "decision": "gap, ruled by the design owner: a list literal and a let of one get their item type; a var gets a message that says to write the type",
    "example": "fn f(self: list<int>, by?: int): int => 1\necho [1]->f(by: 3)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/callback-number.kscript",
@@ -1433,6 +1436,75 @@
    "files": [
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/private-access.kscript › kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/types/private-access.kscript"
+   ],
+   "fails": {
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/private-access.kscript › kscript check reports each mistake where it is, in its words": {
+     "code": "KS_THROW",
+     "value": "expected warning KS6002 at 10:6: The function show is never called., got [error KS_PRIVATE at 12:17: This field is private to the file that declares it, error KS_PRIVATE at 13:13: This field is private to the file that declares it]"
+    }
+   }
+  },
+  {
+   "id": "B-16",
+   "kind": "gap",
+   "what": "A line that computes a value and drops it says nothing (`total + 1`)",
+   "decision": "gap, ruled by the design owner: a warning (language.md, A statement that is only a value)",
+   "example": "total + 1",
+   "files": [
+    "samples/scripts/tests/mistakes/sad-path/syntax/useless-expr.kscript",
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/useless-expr.kscript › kscript check reports each mistake where it is, in its words"
+   ],
+   "fails": {
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/useless-expr.kscript › kscript check reports each mistake where it is, in its words": {
+     "code": "KS_THROW",
+     "value": "expected error KS2003 at 6:1: This statement does nothing. Assign it ($x = ...) or call something., got []"
+    }
+   }
+  },
+  {
+   "id": "B-17",
+   "kind": "gap",
+   "what": "`wait` takes no names, so a misspelt argument name of it cannot be made: `wait(duration: 2s)` is refused too, and the fix `duration` does not run",
+   "decision": "",
+   "example": "wait(duration: 2s)",
+   "files": [
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/unknown-stmt-arg.kscript › kscript check reports each mistake where it is, in its words"
+   ],
+   "fails": {
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/unknown-stmt-arg.kscript › kscript check reports each mistake where it is, in its words": {
+     "code": "KS_THROW",
+     "value": "expected warning KS3003 at 6:6: wait has no 'duraton' argument. Did you mean 'duration'?, got [error KS_ARGUMENT at 6:1: wait takes no names]"
+    }
+   }
+  },
+  {
+   "id": "B-18",
+   "kind": "gap",
+   "what": "There is no `extra:` on a struct: every value of it is refused, so the file proves nothing about a wrong one",
+   "decision": "",
+   "example": "struct Repo(extra: drop) { name: string }",
+   "files": [
+    "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript"
+   ]
+  },
+  {
+   "id": "B-19",
+   "kind": "gap",
+   "what": "A function value has no `->call`, with any number of arguments, so the file proves nothing about their number",
+   "decision": "",
+   "example": "let f = fn(a) => a\necho f->call(1)",
+   "files": [
+    "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript"
+   ]
+  },
+  {
+   "id": "B-36",
+   "kind": "gap",
+   "what": "`pattern:` takes a written regex only, never a const, so a wrong const cannot be told from a right one",
+   "decision": "",
+   "example": "const p = /a+/\ntype T with [string] { pattern: p }",
+   "files": [
+    "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript"
    ]
   }
  ],

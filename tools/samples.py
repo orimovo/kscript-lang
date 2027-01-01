@@ -630,9 +630,11 @@ def native(kscript, root=ROOT):
         work = Path(temporary).resolve() / "samples"
         shutil.copytree(root / "examples/samples", work)
         refused = {path for path, sample in csharp.items() if not sample["passes"]}
-        for library in libraries_of(work, refused):
+        needed = set(libraries_of(work, refused))
+        for library in libraries_of(work):
             added = run([kscript, "lib", "add", library], work.parent / "samples", env, 300)
-            if added["code"] != 0:
+            # A file that C# refuses can name a library there is not, on purpose.
+            if added["code"] != 0 and library in needed:
                 raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
         failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env)
         converted = [(path, sample) for path, sample in sorted(csharp.items()) if (work.parent / path).is_file()]
