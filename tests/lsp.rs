@@ -3173,6 +3173,30 @@ echo plain";
         c.finish();
     }
 
+    /// A view in a file with Windows line ends: what is offered inside the
+    /// block stands at the column of the file.
+    #[test]
+    fn a_view_with_crlf_line_ends_completes_at_the_column_of_the_file() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let main = "file:///folder/app.kscript";
+        let source = "import './view.kscript' as view\r\nview List(items: list) {\r\n    ```html\r\n    <p>{}</p>\r\n    <di\r\n    ```\r\n}\r\n";
+        c.open(main, source);
+        let at = column(source, 3, "{}", 1);
+        let slot = c.request("textDocument/completion", point(main, 3, at));
+        assert_eq!(labels(&slot), ["items"], "{slot}");
+        let at = column(source, 4, "<di", 3);
+        let tags = c.request("textDocument/completion", point(main, 4, at));
+        assert!(labels(&tags).iter().any(|l| l == "div"), "{tags}");
+        assert_eq!(
+            tags["items"][0]["textEdit"]["range"],
+            span(4, at - 2, at),
+            "{tags}"
+        );
+        c.finish();
+    }
+
     #[test]
     fn view_locals_before_the_fence_resolve_and_complete() {
         let Some(mut c) = Client::editor() else {
@@ -3628,7 +3652,7 @@ echo plain";
 
     const COMPONENT: &str = "export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Comp { members: int }\nexport fn block(name: string): Comp => {members: 0}\nexport fn field(self: Comp, name: string, type: FieldType): Comp => self\nexport fn member(self: Comp, name: string): Comp => self\n";
     const HTML: &str = "export sealed type Html with [string] {}\nexport fn escapeValue(value: any): string => \"{value}\"\nexport fn escapeUrl(value: any, attribute: string, next: string): string => \"{value}\"\nexport fn escapePath(value: any): string => \"{value}\"\nexport fn control(action: string): string => action\n";
-    const CARD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ntype Step with [int] { min: 1 }\nexport component Card {\n    count: int\n    computed caption(): string => \"n {count}\"\n    computed twice(): string => caption() + caption()\n    action add(by: Step) => {count: count + by}\n    fn reset() => {count: 0}\n    ```html\n    <p>{twice()}</p><button on={add}>+</button>\n    ```\n}\nfn one(c: Card): Card => Card.apply(c, Card.Action.add, {by: 1})\nfn two(c: Card): Card => Card.reset(c)\ncomponent Draft { n: int }\nview Note(n: int) {\n    ```html\n<i>{n}</i>\n    ```\n}\n";
+    const CARD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ntype Step with [int] { min: 1 }\nexport component Card {\n    count: int\n    computed caption(): string => \"n {count}\"\n    computed twice(): string => caption() + caption()\n    action add(by: Step) => {count: count + by}\n    fn reset() => {count: 0}\n    ```html\n    <p>{twice()}</p><button on={add}>+</button>\n    ```\n}\nfn one(c: Card): Card => Card.apply(c, Card.Action.add, {by: 1})\nfn two(c: Card): Card => Card.reset(c)\ncomponent Draft { n: int }\nview Note(n: int) {\n    ```html\n<i>{n}</i>\n```\n}\n";
 
     #[test]
     fn component_bodies_navigate_and_rename_only_what_is_not_data() {
@@ -3718,7 +3742,7 @@ echo plain";
     #[test]
     fn a_route_segment_links_to_the_page_of_a_refused_form() {
         use crate::typed_forms::{HTTP, ROUTES, VIEW};
-        let source = "import './routes.kscript' as routes\nimport './view.kscript' as view\nstruct New { pages: int }\nview Shown(id: int) {\n    ```html\n<p>{id}</p>\n    ```\n}\nfn store(input: New, id: int): string => \"{id}\"\nfn page(form: routes.Form, id: int): view.Html => Shown(id)\nlet book = New.fromForm({pages: \"4\"})\necho routes('/books/7') {\n    post(/books/:id<int>, store)->refused(page)\n}\n";
+        let source = "import './routes.kscript' as routes\nimport './view.kscript' as view\nstruct New { pages: int }\nview Shown(id: int) {\n    ```html\n<p>{id}</p>\n```\n}\nfn store(input: New, id: int): string => \"{id}\"\nfn page(form: routes.Form, id: int): view.Html => Shown(id)\nlet book = New.fromForm({pages: \"4\"})\necho routes('/books/7') {\n    post(/books/:id<int>, store)->refused(page)\n}\n";
         let parts = [
             ("routes.kscript", ROUTES),
             ("http.kscript", HTTP),

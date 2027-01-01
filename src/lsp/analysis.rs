@@ -1824,7 +1824,7 @@ impl<'a> Analysis<'a> {
         if !self.imported("view") && !self.bundled.iter().any(|(a, _)| a.ends_with(".view")) {
             return;
         }
-        let Some(("html", base, text)) = syntax::returned_fence(f) else {
+        let Some(("html", base, text, _)) = syntax::returned_fence(f) else {
             return;
         };
         if f.result.as_deref().is_some_and(|t| !syntax::view_html(t))

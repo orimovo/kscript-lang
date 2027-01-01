@@ -175,7 +175,7 @@ fn redundant_types(module: &Module, found: &mut Vec<Value>) {
     };
     for stmt in &tree {
         let S::Fn(f) = &stmt.kind else { continue };
-        let Some((label, from, _)) = crate::syntax::returned_fence(f) else {
+        let Some((label, from, ..)) = crate::syntax::returned_fence(f) else {
             continue;
         };
         // With `let` lines the type is what makes it a view.

@@ -5650,7 +5650,7 @@ struct Fences<'a> {
 impl Fences<'_> {
     fn lower(&mut self, f: &mut syntax::Function, at: (usize, usize)) {
         self.layout = None;
-        let Some((label, from, body)) = syntax::returned_fence(f) else {
+        let Some((label, from, body, indent)) = syntax::returned_fence(f) else {
             return;
         };
         // A block language of a library's own reads its fences itself.
@@ -5667,7 +5667,7 @@ impl Fences<'_> {
             return;
         };
         let slots: Vec<&str> = self.scope.iter().map(String::as_str).collect();
-        match crate::view_html::lower(body, from, &slots, None, alias, at) {
+        match crate::view_html::lower(body, indent, from, &slots, None, alias, at) {
             Ok(crate::view_html::Lowered { body, layout, .. }) => {
                 // The lowered markup replaces the fence, never a guard, an
                 // add-on or a local.
@@ -5805,7 +5805,7 @@ fn lower_view_declaration(
             (other.start, other.end),
         );
     }
-    let (offset, source) = fence_text(fence);
+    let (offset, source, indent) = fence_text(fence);
     let mut locals: Vec<Stmt> = children
         .iter()
         .filter(|c| c.name == "#let")
@@ -5817,7 +5817,7 @@ fn lower_view_declaration(
         .chain(locals.iter().filter_map(syntax::local))
         .collect();
     let at = (start, end);
-    let lowered = crate::view_html::lower(&source, offset, &slots, None, alias, at);
+    let lowered = crate::view_html::lower(&source, &indent, offset, &slots, None, alias, at);
     Some(lowered.map(|made| {
         let (body, layout) = (made.body, made.layout);
         locals.extend(body);
@@ -5835,17 +5835,19 @@ fn lower_view_declaration(
 }
 
 /// The byte offset and the text of an html fence child.
-fn fence_text(fence: &syntax::Child) -> (usize, String) {
+/// Where the text of a view starts, the text and the indent of its closing fence.
+fn fence_text(fence: &syntax::Child) -> (usize, String, String) {
     use syntax::E;
-    let (mut offset, mut source) = (0, String::new());
+    let (mut offset, mut source, mut indent) = (0, String::new(), String::new());
     for arg in &fence.args {
         match (&arg.label.as_deref(), &arg.value.kind) {
             (Some("offset"), E::Int(n)) => offset = *n as usize,
             (Some("source"), E::Str(text)) => source = text.clone(),
+            (Some("indent"), E::Str(text)) => indent = text.clone(),
             _ => {}
         }
     }
-    (offset, source)
+    (offset, source, indent)
 }
 
 /// The members a page may call: only those written `action`.
@@ -6554,7 +6556,7 @@ fn view_plan(
             (fence.start, fence.end),
         ));
     };
-    let (offset, source) = fence_text(fence);
+    let (offset, source, indent) = fence_text(fence);
     let fields: Vec<&str> = children
         .iter()
         .filter(|c| c.property.is_some())
@@ -6562,8 +6564,16 @@ fn view_plan(
         .collect();
     let component = view_component(name, children, drawn);
     let at = (start, fence.end);
-    let built = crate::view_html::lower(&source, offset, &fields, Some(&component), alias, at)
-        .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
+    let built = crate::view_html::lower(
+        &source,
+        &indent,
+        offset,
+        &fields,
+        Some(&component),
+        alias,
+        at,
+    )
+    .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
     if let Some(layout) = built.layout {
         return Err(reject(
             "A component has no layout. Give its view to a page",

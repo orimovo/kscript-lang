@@ -1,7 +1,7 @@
 //! KScript syntax. Spans use zero-based byte offsets and exclusive ends.
 use crate::json::json;
 use serde_json::Value;
-use std::{fs::File, io::Read, path::Path};
+use std::{borrow::Cow, fs::File, io::Read, path::Path};
 
 #[path = "syntax/derive.rs"]
 mod derive;
@@ -440,7 +440,11 @@ pub enum E {
         start: usize,
         /// Where `body` starts.
         from: usize,
+        /// The lines as the file has them, so that positions in it are the
+        /// file's. The value of the block is `block_text` of it.
         body: String,
+        /// The whitespace before the closing fence.
+        indent: Box<str>,
         /// The type written after `json` on the fence line, and where.
         shape: Option<Box<(String, usize, usize)>>,
     },
@@ -770,10 +774,52 @@ pub(crate) fn view_html(ty: &str) -> bool {
         .is_some_and(|from| from.is_empty() || from.ends_with('.'))
 }
 
+/// Every line of a block that holds text is indented at least as the closing
+/// fence is.
+fn under_indented(body: &str, indent: &str, from: usize) -> Result<()> {
+    let mut at = from;
+    for line in body.split('\n') {
+        let text = line.trim_end_matches('\r');
+        if !text.trim_start_matches([' ', '\t']).is_empty() && !text.starts_with(indent) {
+            let mut error = diagnostic_at(
+                "KS_SYNTAX",
+                "This line is indented less than the closing fence of its block",
+                at,
+                at + text.len(),
+            );
+            error["help"] = json!(
+                "Move the closing fence to the start of its line, which keeps the text as it was. A library written before this rule has a newer release: kscript update, then kscript lib update."
+            );
+            return Err(error);
+        }
+        at += line.len() + 1;
+    }
+    Ok(())
+}
+
+/// The value of a block: its lines without the indentation of the closing
+/// fence, joined by LF. A line of only spaces and tabs that does not have that
+/// indentation is empty.
+pub(crate) fn block_text<'a>(body: &'a str, indent: &str) -> Cow<'a, str> {
+    if indent.is_empty() && !body.contains('\r') {
+        return Cow::Borrowed(body);
+    }
+    let mut text = String::with_capacity(body.len());
+    for (number, line) in body.split('\n').enumerate() {
+        if number > 0 {
+            text.push('\n');
+        }
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        // Only a line of spaces and tabs is without the indentation here.
+        text.push_str(line.strip_prefix(indent).unwrap_or_default());
+    }
+    text.into()
+}
+
 /// The label, body offset and body of a function whose whole body returns one
 /// labelled fence, such as `fn page() => ```html …```. A function that says it
 /// returns `view.Html` may have `let` lines first.
-pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str)> {
+pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str, &str)> {
     let (last, first) = f.body[prefix_count(f)..].split_last()?;
     let S::Return(Some(value)) = &last.kind else {
         return None;
@@ -785,8 +831,12 @@ pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str)> {
     }
     match &value.kind {
         E::Fence {
-            label, from, body, ..
-        } if f.builder.is_none() && f.generic.is_none() => Some((label, *from, body)),
+            label,
+            from,
+            body,
+            indent,
+            ..
+        } if f.builder.is_none() && f.generic.is_none() => Some((label, *from, body, indent)),
         _ => None,
     }
 }
@@ -5591,18 +5641,27 @@ impl<'a> Parser<'a> {
                     .or_else(|| body.strip_suffix('\n'))
                     .unwrap_or(raw);
                 let label = label.trim_end_matches('\r');
+                // A closing fence that stands alone on its line sets the indent.
+                let lines = raw.trim_end_matches([' ', '\t']);
+                let indent = match lines.is_empty() || lines.ends_with('\n') {
+                    true => &raw[lines.len()..],
+                    false => "",
+                };
+                let from = t.start + marks + 1 + s[marks..].find('\n').unwrap_or_default();
+                under_indented(body, indent, from)?;
                 let (label, shape) = match label.strip_prefix("json ") {
                     Some(written) => ("json", Some(self.fence_type(t.start + marks + 5, written)?)),
                     None => (label, None),
                 };
                 Ok(if label.is_empty() {
-                    E::Str(body.into())
+                    E::Str(block_text(body, indent).into_owned())
                 } else {
                     E::Fence {
                         label: label.into(),
                         start: t.start + marks,
-                        from: t.start + marks + 1 + s[marks..].find('\n').unwrap_or_default(),
+                        from,
                         body: body.into(),
+                        indent: indent.into(),
                         shape,
                     }
                 })
@@ -5835,13 +5894,17 @@ impl<'a> Parser<'a> {
                     // child keeps the text and the byte offset where it starts.
                     // Markup written directly in a view block is the same text.
                     let token = self.peek();
-                    let (from, body) = if markup {
+                    let (from, body, indent) = if markup {
                         self.bump();
-                        (token.start, token.text.to_owned())
+                        (token.start, token.text.to_owned(), Box::default())
                     } else {
                         let value = self.expr(0)?;
                         let E::Fence {
-                            label, from, body, ..
+                            label,
+                            from,
+                            body,
+                            indent,
+                            ..
                         } = value.kind
                         else {
                             return Err(token.error("Expected an html view"));
@@ -5849,7 +5912,7 @@ impl<'a> Parser<'a> {
                         if label != "html" {
                             return Err(token.error("Expected an html view"));
                         }
-                        (from, body)
+                        (from, body, indent)
                     };
                     // `#html` cannot be spelled, so no library hook can take its name.
                     let mut child = Child::new("#html".into(), start, self.end());
@@ -5870,6 +5933,12 @@ impl<'a> Parser<'a> {
                             start: from,
                             end: from + body.len(),
                             value: source(E::Str(body.clone()), &body),
+                        },
+                        Arg {
+                            label: Some("indent".into()),
+                            start: from,
+                            end: from,
+                            value: source(E::Str(indent.into()), ""),
                         },
                     ];
                     child
@@ -7272,11 +7341,11 @@ mod tests {
     fn raw_fences_preserve_data_and_suppress_editor_suggestions() {
         for eol in ["\n", "\r\n"] {
             let markup = r#"<p title="friend">{name} {assert(false)} 🦀</p>"#;
-            let program = format!("echo ```html{eol}{markup}{eol}  ```");
+            let program = format!("echo ```html{eol}  {markup}{eol}  ```");
             let stmts = parse(&program).unwrap();
             assert!(matches!(&stmts[0].kind, S::Echo(Expr {
                     kind: E::Fence { label, start: 8, body, .. }, ..
-                }) if label == "html" && body == markup));
+                }) if label == "html" && body == &format!("  {markup}")));
             assert_eq!(format(&program).unwrap(), program);
             assert!(cursor(&program[..program.len() - 3]).is_none());
         }

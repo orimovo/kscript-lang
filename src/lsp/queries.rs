@@ -505,11 +505,17 @@ impl Analysis<'_> {
 
     /// Tags, attributes and style properties of an html block.
     fn markup_complete(&self, at: usize) -> Option<Value> {
-        let &(start, _) = self
-            .tokens
-            .iter()
-            .find(|&&(i, t)| t.starts_with("```html\n") && i < at && at + 3 <= i + t.len())?;
-        let before = self.source.get(start + "```html\n".len()..at)?;
+        // The opening line, with either line end.
+        let opening = |t: &str| {
+            let rest = t.strip_prefix("```html")?;
+            let rest = rest.strip_prefix('\r').unwrap_or(rest);
+            rest.strip_prefix('\n').map(|rest| t.len() - rest.len())
+        };
+        let (start, from) = self.tokens.iter().find_map(|&(i, t)| {
+            let from = opening(t)?;
+            (i < at && at + 3 <= i + t.len()).then_some((i, from))
+        })?;
+        let before = self.source.get(start + from..at)?;
         let (typed, found) = super::markup::names(before)?;
         let items: Vec<_> = found
             .iter()

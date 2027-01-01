@@ -31,7 +31,7 @@ component Counter {
     action add() => {n: n + 1}
     ```html
 <button on:click={add}>{n}</button>
-    ```
+```
 }
 "#;
 
