@@ -388,7 +388,13 @@ impl Compiler<'_, '_> {
             "null".into()
         };
         if let Some(t) = expected {
-            self.cast(&actual, &t, v)?
+            let before = self.body.ops.len();
+            self.cast(&actual, &t, v)?;
+            // What the data of a run gives back is caught as `Type`, as at
+            // other typed boundaries.
+            if self.body.ops.len() > before {
+                self.catchable(self.body.ops.len() - 1, &t);
+            }
         }
         self.finish_exit(Exit::Return)
     }
