@@ -386,6 +386,15 @@ impl Rule {
         mark != 0 && proof > 1 && (proof == mark || self.numbers[1..].contains(&i64::from(proof)))
     }
 
+    /// Whether `items` is data where only a value of the model may stand: a
+    /// model with a hidden field is read through its library or written in
+    /// code, and either gives it the model's shape.
+    fn foreign(&self, items: &Shared<crate::values::Entries, crate::runtime::Methods>) -> bool {
+        self.base == "map"
+            && items.shape() != self.shape
+            && self.text.iter().any(|entry| entry.starts_with("sealed "))
+    }
+
     /// Whether data gives a plain value for a hidden field of a model. A
     /// model's own value holds it covered.
     fn unsealed(&self, key: &str, raw: &Val) -> bool {
@@ -743,6 +752,9 @@ impl Rule {
             // graph alone. Bound the stack even for a deeply nested input.
             if depth >= 48 {
                 return Err(crate::memory::marked(DEEPEST).into());
+            }
+            if self.foreign(items) {
+                return Err("KS_HIDDEN".into());
             }
             let mut copy = None;
             let mut present = 0;
@@ -1211,6 +1223,9 @@ fn fault(
         Ok(_) => return report(found, name(ty, rules), "KS_TYPE".into()),
         Err(code) => return report(found, name(ty, rules), code),
     };
+    if rule.foreign(&items) {
+        return report(found, name(ty, rules), "KS_HIDDEN".into());
+    }
     for (key, kind) in rule.fields.iter() {
         if found.len() >= MAX_FAILURES {
             return;

@@ -3572,8 +3572,11 @@ impl Compiler<'_, '_> {
             self.spans.pop();
             self.self_checks.pop();
         }
-        let key = self.key(record);
         self.cx.decodable(record, at)?;
+        // The row is the library's own, so a hidden field is no reason to
+        // refuse it.
+        let opened = rule_id(record).map(|id| format!("#{}", self.cx.opened(id)));
+        let key = self.key(opened.as_deref().unwrap_or(record));
         let pc = self.emit(Op::Parse(key));
         self.spans[pc] = at;
         Ok(())

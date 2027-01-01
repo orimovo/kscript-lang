@@ -2472,7 +2472,7 @@ The model's own `Book.Field` is the closed list of every visible field: its valu
 
 #### A model with a hidden field
 
-⚠️ Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
+⚠️ Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. A value read or written so stays one, also after `->set("name", x)` and through `any`. `->merge` takes a `{...}` written at the call and `->set` a name in quotes. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
 
 #### Conditions
 

@@ -3,6 +3,7 @@
 use crate::model_records::Project;
 
 const LIB: &str = r#"
+export fn give(self: Model, row: map): Self => row
 export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, hidden?: bool }
 export interface Model { table: string }
 export enum Filled { Id }
@@ -206,5 +207,62 @@ fn raw(v: any): any => v
 let m: Open = raw({id: 1, name: \"a\"})
 echo m.name",
         &["a"],
+    );
+}
+
+/// A value keeps that it came from the library or from code, whatever is
+/// written to it by name.
+#[test]
+fn a_row_stays_the_model_and_data_never_does() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
+fn raw(v: any): any => v
+fn put(m: Member): string => Member->save(m)
+";
+    p.parity(
+        &format!(
+            "{MEMBER}let row = Member->give({{id: 1, name: \"a\", note: null}})
+echo put(row)
+let held: Member = raw(row)
+echo put(held)
+echo put(row->set(\"name\", \"b\"))
+let written: Member = {{id: 2, name: \"c\", note: \"n\"}}
+let again: Member = raw(written)
+echo put(again)"
+        ),
+        &[
+            "id:1 name:a note:null",
+            "id:1 name:a note:null",
+            "id:1 name:b note:null",
+            "id:2 name:c note:hidden",
+        ],
+    );
+    for data in [
+        "raw({id: 1, name: \"a\", note: null})",
+        "raw({id: 1, name: \"a\"})",
+    ] {
+        for body in [
+            format!("let m: Member = {data}\necho 1"),
+            format!("echo put({data})"),
+            format!("fn made(): Member => {data}\necho made()"),
+        ] {
+            p.main(&format!("{MEMBER}{body}"));
+            let (status, said) = p.invoke(&["run", "main.kscript"]);
+            let code = &said["diagnostics"][0]["code"];
+            assert_eq!((status, code), (Some(3), &"KS_HIDDEN".into()), "{body}");
+        }
+    }
+    // A write whose fields data chooses is no write of the model.
+    let row = "let row = Member->give({id: 1, name: \"a\", note: null})\nlet sent: map = {}\n";
+    p.refused(
+        &format!("{MEMBER}{row}echo row->merge(sent)"),
+        "KS_HIDDEN",
+        "row->merge(sent)",
+    );
+    p.refused(
+        &format!("{MEMBER}{row}let key: string = \"note\"\necho row->set(key, null)"),
+        "KS_HIDDEN",
+        "row->set(key, null)",
     );
 }

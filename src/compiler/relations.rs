@@ -134,17 +134,57 @@ impl Context<'_> {
         }
         let relations = self.relations(record);
         let mut copy = record;
-        // The library's own rows may set what data never does.
-        let closed = |text: &str| text.starts_with("sealed ");
-        if !relations.is_empty() || self.program.rules[record].text.iter().any(|t| closed(t)) {
+        if !relations.is_empty() {
             let mut rule = self.program.rules[record].clone();
-            rule.text.retain(|t| !closed(t));
             rule.optional.extend(relations);
             copy = self.program.rules.len();
             self.program.rules.push(rule);
         }
         self.returned.push((record, copy));
         copy
+    }
+
+    /// Whether data cannot become a value of the record `id`.
+    pub(super) fn closed(&self, id: usize) -> bool {
+        let text = &self.program.rules[id].text;
+        text.iter().any(|entry| entry.starts_with("sealed "))
+    }
+
+    /// The copy of the rule `id` for a value that the library returns or that
+    /// code writes: at every depth it takes a model with a hidden field, and
+    /// marks it with that model's shape.
+    pub(super) fn opened(&mut self, id: usize) -> usize {
+        if !self.reaches_sealed(id, &mut HashSet::new()) {
+            return id;
+        }
+        if let Some(&(_, copy)) = self.opened.iter().find(|(from, _)| *from == id) {
+            return copy;
+        }
+        // Reserve the ID first, so a field naming this rule again ends.
+        let copy = self.program.rules.len();
+        self.program.rules.push(instances::placeholder());
+        self.opened.push((id, copy));
+        self.opened.push((copy, copy));
+        let mut rule = self.program.rules[id].clone();
+        rule.text.retain(|entry| !entry.starts_with("sealed "));
+        for kind in rule.fields.values_mut() {
+            if let Some((start, end, held)) = named_rule(kind) {
+                let to = self.opened(held);
+                kind.replace_range(start..end, &to.to_string());
+            }
+        }
+        self.program.rules[copy] = rule;
+        copy
+    }
+
+    fn reaches_sealed(&self, id: usize, seen: &mut HashSet<usize>) -> bool {
+        seen.insert(id)
+            && (self.closed(id)
+                || self.program.rules.get(id).is_some_and(|rule| {
+                    rule.fields.values().any(|kind| {
+                        named_rule(kind).is_some_and(|(.., held)| self.reaches_sealed(held, seen))
+                    })
+                }))
     }
 
     /// The rule of `Paged<Self>` whose records of the model `record` follow
@@ -572,4 +612,13 @@ impl Compiler<'_, '_> {
         };
         Ok(E::Property(Box::new(alias), plain, false, at.0))
     }
+}
+
+/// The rule that a field's kind names, and where its number stands.
+fn named_rule(kind: &str) -> Option<(usize, usize, usize)> {
+    let start = kind.find('#')? + 1;
+    let digits = &kind[start..];
+    let end = digits.find(|c: char| !c.is_ascii_digit());
+    let end = start + end.unwrap_or(digits.len());
+    Some((start, end, kind[start..end].parse().ok()?))
 }

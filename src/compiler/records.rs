@@ -471,6 +471,33 @@ impl Compiler<'_, '_> {
         Err(err("KS_HIDDEN", at, &text))
     }
 
+    /// A write that keeps a value a model with a hidden field names the
+    /// fields in code, so data never chooses them.
+    pub(super) fn chosen_fields(
+        &self,
+        base: &str,
+        method: &str,
+        args: &[Arg],
+        at: Span,
+    ) -> Result<()> {
+        let Some(record) = rule_id(base.trim_end_matches('?')).filter(|&id| self.cx.closed(id))
+        else {
+            return Ok(());
+        };
+        let written = args.first().is_some_and(|arg| match method {
+            "set" => matches!(arg.value.kind, E::Str(_)),
+            _ => matches!(arg.value.kind, E::Map(..)),
+        });
+        if written {
+            return Ok(());
+        }
+        let model = &self.cx.declarations[record].name;
+        let text = format!(
+            "{model} has a hidden field, so {method} names its fields in code, as in set(\"name\", value)"
+        );
+        Err(err("KS_HIDDEN", at, &text))
+    }
+
     /// Another struct's value, which may be data, names no hidden or private
     /// field of the model.
     fn refuse_sealed(&self, record: usize, actual: &str, at: Span) -> Result<()> {
