@@ -65,6 +65,12 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | R-13 | worked around, on purpose: parity 02-038 | No month literal `1mo`: `calendar.addMonths` | 1 |
 | R-14 | worked around, on purpose: parity 02-017 | `~/` is `->divFloor` | 1 |
 
+## Added files
+
+Needed by a conversion, with no original:
+
+- `samples/scripts/tests/mistakes/sad-path/types/private-access-account.kscript`: private-access.kscript imports the type from it: on native a private field belongs to the file that declares it, so only a second file can be refused (B-29)
+
 ## Every sample
 
 | Original | Kind | C# passes | Converted | State |

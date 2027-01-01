@@ -41,6 +41,8 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       KSCRIPT_TEST_NO_OPT: '1'
+      # The converted samples run on the VM here; the full run also builds them.
+      KSCRIPT_SAMPLES_VM: '1'
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -577,5 +577,11 @@
     "samples/scripts/tests/mistakes/sad-path/types/private-access.kscript"
    ]
   }
+ ],
+ "added": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/private-access-account.kscript",
+   "why": "private-access.kscript imports the type from it: on native a private field belongs to the file that declares it, so only a second file can be refused (B-29)"
+  }
  ]
 }
