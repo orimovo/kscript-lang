@@ -6162,6 +6162,19 @@ impl Compiler<'_, '_> {
                 {
                     return self.callback_method(&t, name, args);
                 }
+                // A number has a `min` and a `max` of its own, which take a
+                // number, so an unknown receiver is a list only with no key or
+                // with a function.
+                if matches!(name.as_str(), "max" | "min")
+                    && matches!(receiver(&base), "list" | "any")
+                {
+                    if args.is_empty() {
+                        return self.extreme(&t, name);
+                    }
+                    if receiver(&base) == "list" || self.is_check(&args[0].value)? {
+                        return self.callback_method(&t, name, args);
+                    }
+                }
                 if matches!(name.as_str(), "countOf" | "indexOf" | "split")
                     && matches!(receiver(&base), "list" | "any")
                     && let Some(kind) = self.checked_search(&t, name, args)?
