@@ -1,0 +1,60 @@
+// Whole scripts can be tested too: test.run runs one on its own and returns
+// its output and exit code.
+import "kscript/test" as test
+
+/// oldest.kscript finds Joan
+fn testOldestFindsJoan() {
+  let result = test.run('../oldest.kscript')
+  assert(result.code == 0)
+  assert(result.output->trim()->lines() == ['Joan is the oldest at 82 years old.', 'Joan again.'])
+}
+
+/// imports.kscript prints the slug twice
+fn testImportsPrintsTheSlugTwice() {
+  let result = test.run('../imports.kscript')
+  assert(result.output->trim()->lines().length == 2)
+  assert(result.output->contains('hello-world'))
+}
+
+fn beforeEach(): list<string> => ['apple']
+
+/// a shopping cart › starts with one item
+fn testStartsWithOneItem(cart: list<string>) {
+  assert(cart.length == 1)
+}
+
+/// a shopping cart › adds items
+fn testAddsItems(start: list<string>) {
+  var cart = start
+  fn add(item: string) {
+    cart = cart->push(item)
+  }
+  add('pear')
+  assert(cart == ['apple', 'pear'])
+}
+
+fn refuse() {
+  throw Validation "An item can't be empty"
+}
+
+/// a shopping cart › rejects an empty item
+fn testRejectsAnEmptyItem(cart: list<string>) {
+  var seen = ''
+  try {
+    refuse()
+  } catch Validation as err {
+    assert(err.message->contains('empty'))
+    seen = err.type
+  }
+  assert(seen == 'Validation')
+}
+
+/// a shopping cart › prints the cart
+fn testPrintsTheCart(cart: list<string>) {
+  let out = test.output(fn() {
+    for item in cart {
+      echo "- {item}"
+    }
+  })
+  assert(out->trim() == '- apple')
+}

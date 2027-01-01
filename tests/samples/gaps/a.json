@@ -1051,27 +1051,12 @@
    "example": "fn main() { echo [1, 2,] }\n",
    "fails": {
     "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › one before the closing bracket on the same line is an error everywhere": {
-     "code": "KS_TEST_FILE",
-     "value": "Execution failed"
+     "code": "KS_ASSERT",
+     "value": "[]"
     },
     "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › the run stops on the same error before it starts": {
-     "code": "KS_TEST_FILE",
-     "value": "Execution failed"
-    }
-   }
-  },
-  {
-   "id": "A-61",
-   "kind": "gap",
-   "what": "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript is not converted (outside batch A); drop this row when it is",
-   "decision": "on purpose, ruled by the design owner",
-   "files": [
-    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma"
-   ],
-   "fails": {
-    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma": {
-     "code": "KS_TEST_FILE",
-     "value": "Execution failed"
+     "code": "KS_ASSERT",
+     "value": "0"
     }
    }
   },
