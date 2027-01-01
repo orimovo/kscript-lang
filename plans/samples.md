@@ -12,8 +12,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
 | Same | 266 |
-| Different on purpose | 22 |
-| Gap | 167 |
+| Different on purpose | 23 |
+| Gap | 166 |
 | Not yet converted | 124 |
 
 ## Differences
@@ -27,7 +27,6 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | A-5 | gap, gap only for `- 5->abs()` with a space, ruled by the design owner: language.md:78 | SILENT: `- 5->abs()` is 5, the minus joins the number across a space; C# gives -5 | 1 |
 | A-6 | gap, missing in kscript/graph, which is to define part(): language.md:1472 | SILENT: `for x in graph` gives the names of the struct's fields, `x in graph` and `graph->contains(x)` look at field names | 3 |
 | A-7 | gap, on purpose, a security rule, ruled by the design owner | SILENT: a relative path is taken from the project or granted folder, not the script's folder; io.info of the project folder itself is KS_GRANT | 4 |
-| A-8 | gap, a fault, ruled by the design owner: native-types.md:58 | Silent: text given to a type made from duration stays text, so a sum with a datetime joins text | 1 |
 | A-9 | gap, on purpose, ruled by the design owner: native-types.md:27 | Silent: a set<T> is sorted. C# keeps the order items first appear | 5 |
 | A-10 | gap, gap, ruled by the design owner: a set beside a list is to compare as a set | Silent: a set equals a list with the same items in sorted order. In C# a set is never a list | 1 |
 | A-11 | gap, on purpose, ruled by the design owner | Silent: captures[0] of a match is the whole match. In C# captures hold the groups only | 2 |
@@ -137,7 +136,6 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | A-115 | worked around | No loop.index or loop.last: a loop over 0..length | 1 |
 | A-116 | worked around | A for loop has no else: ask for the length first | 1 |
 | A-117 | worked around | No `Type->is(value)`: a typed let with catch; whether one type is another is asked with a value | 1 |
-| A-118 | gap, a fault, ruled by the design owner: language.md:1804 | A value that breaks the written result type of a declared fn is fatal inside try/catch Type, though language.md says a caller can catch it | 1 |
 | A-119 | worked around | A member named `for`, `catch` or `not` cannot be a bare word: `K.for` | 1 |
 | A-120 | worked around | A lazy pipeline has no skip, sum, any, find, sort or combinations: ->toList() first | 1 |
 | A-121 | worked around | A type cannot be made on email(domains: ..): a pattern | 1 |
@@ -485,7 +483,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/license-issuer-guards.test.kscript` | test | yes, 5 of 5 | yes | same (A-68) |
 | `samples/scripts/tests/language/list-transformations.test.kscript` | test | yes, 5 of 5 | yes | same (R-10) |
 | `samples/scripts/tests/language/logging-levels.test.kscript` | test | yes, 3 of 3 | yes | gap (A-32) |
-| `samples/scripts/tests/language/mail-routing.test.kscript` | test | yes, 5 of 5 | yes | gap (A-118, A-157, A-64, A-70) |
+| `samples/scripts/tests/language/mail-routing.test.kscript` | test | yes, 5 of 5 | yes | different on purpose (A-157, A-64, A-70) |
 | `samples/scripts/tests/language/manifest-error-recovery.test.kscript` | test | yes, 5 of 5 | yes | gap (A-14, A-15, A-64, A-66) |
 | `samples/scripts/tests/language/map-updates.test.kscript` | test | yes, 7 of 7 | yes | same (A-77, R-10) |
 | `samples/scripts/tests/language/masks.test.kscript` | test | yes, 40 of 40 | yes | gap (A-131, A-17) |
@@ -510,7 +508,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/refined-string-values.test.kscript` | test | yes, 5 of 5 | yes | same (A-137) |
 | `samples/scripts/tests/language/regex-transformations.test.kscript` | test | yes, 5 of 5 | yes | gap (A-11) |
 | `samples/scripts/tests/language/reservation-cleanup.test.kscript` | test | yes, 5 of 5 | yes | same |
-| `samples/scripts/tests/language/retention-periods.test.kscript` | test | yes, 5 of 5 | yes | gap (A-45, A-71, A-8, R-3) |
+| `samples/scripts/tests/language/retention-periods.test.kscript` | test | yes, 5 of 5 | yes | gap (A-45, A-71, R-3) |
 | `samples/scripts/tests/language/review-scores.test.kscript` | test | yes, 5 of 5 | yes | same (A-134, A-62, R-6) |
 | `samples/scripts/tests/language/rule-constants.test.kscript` | test | yes, 5 of 5 | yes | same (A-135) |
 | `samples/scripts/tests/language/safe-calls.test.kscript` | test | yes, 4 of 4 | yes | same |

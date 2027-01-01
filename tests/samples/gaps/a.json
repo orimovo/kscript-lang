@@ -152,22 +152,6 @@
    }
   },
   {
-   "id": "A-8",
-   "kind": "gap",
-   "what": "Silent: text given to a type made from duration stays text, so a sum with a datetime joins text",
-   "decision": "a fault, ruled by the design owner: native-types.md:58",
-   "files": [
-    "samples/scripts/tests/language/retention-periods.test.kscript::Native durations as retention periods › a typed duration parameter can move a date across the year boundary"
-   ],
-   "example": "type Period with [duration] { min: 1h }\nfn main() {\n let p: Period = \"90m\"\n let d: datetime = \"2025-12-31T23:30:00Z\"\n echo p->type()\n echo d + p\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/retention-periods.test.kscript::Native durations as retention periods › a typed duration parameter can move a date across the year boundary": {
-     "code": "KS_ASSERT",
-     "value": "null"
-    }
-   }
-  },
-  {
    "id": "A-9",
    "kind": "gap",
    "what": "Silent: a set<T> is sorted. C# keeps the order items first appear",
@@ -1964,22 +1948,6 @@
     "samples/scripts/tests/language/joined-types.test.kscript"
    ],
    "example": "struct A { a: int }\nfn main() {\n echo A->is({a: 1})\n}\n"
-  },
-  {
-   "id": "A-118",
-   "kind": "gap",
-   "what": "A value that breaks the written result type of a declared fn is fatal inside try/catch Type, though language.md says a caller can catch it",
-   "decision": "a fault, ruled by the design owner: language.md:1804",
-   "files": [
-    "samples/scripts/tests/language/mail-routing.test.kscript::Mail routing with domain-limited email addresses › valid addresses outside the team domain are refused"
-   ],
-   "example": "type T with [string] { min: 3 }\nfn as_(v: string): T => v\nfn main() {\n try { let _ = as_(\"a\") } catch Type { echo \"caught\" }\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/mail-routing.test.kscript::Mail routing with domain-limited email addresses › valid addresses outside the team domain are refused": {
-     "code": "KS_REFINEMENT",
-     "value": "Execution failed"
-    }
-   }
   },
   {
    "id": "A-119",
