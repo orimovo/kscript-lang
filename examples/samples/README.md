@@ -38,6 +38,8 @@ A test case listed in a gap (`file::test name`) has to fail, and the gap has to 
 | `instead`: `[["what C# printed", "what native prints"]]` | Passes with that text changed in it |
 | `fails`: `{"file::test name": {"code": "KS_..", "value": ".."}}` | Fails with this code and value, and no other way |
 
+A decision (`on purpose`) that the test cannot be written around takes `fails` in the same way.
+
 For `fails`, write any value first: the run prints what it saw. The value is what the assertion or the error saw, or its message. A test of `@cases` with one `///` sentence takes `{}` for the row in its name.
 
 ## A file with no original
