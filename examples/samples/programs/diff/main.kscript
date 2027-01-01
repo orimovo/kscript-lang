@@ -1,0 +1,55 @@
+import "./distance.kscript" { editDistance, closest }
+import "./lines.kscript" { diffLines }
+import "./packing.kscript" { pack }
+import "./types/parcel.kscript" { Parcel }
+import "./types/change-kind.kscript" { ChangeKind }
+
+fn main() {
+  for pair in [['kitten', 'sitting'], ['flaw', 'lawn'], ['same', 'same']] {
+    echo "{ pair[0] } to { pair[1] }: { editDistance(pair[0], pair[1]) } " +
+    "edits"
+  }
+
+  let commands = ['build', 'check', 'format', 'release', 'test']
+  for typed in ['chekc', 'relase', 'tset', 'deploy'] {
+    echo "{ typed }: did you mean " +
+    "{ closest(typed, commands) ?? 'nothing close' }?"
+  }
+
+  let before = ```text
+    Preheat the oven
+    Mix the flour and sugar
+    Add two eggs
+    Bake for 20 minutes
+    Leave to cool
+    ```
+  let after = ```text
+    Preheat the oven
+    Mix the flour, sugar and salt
+    Add two eggs
+    Add the milk
+    Bake for 25 minutes
+    Leave to cool
+    ```
+  let changes = diffLines(before->lines(), after->lines())
+  echo 'Recipe changes:'
+  for change in changes {
+    echo "  { change->line() }"
+  }
+  echo "{ changes->count(fn(change) => change.kind != ChangeKind.kept) } lines " +
+    "changed"
+
+  let parcels: list<Parcel> = [
+    {label: 'books', kilos: 12, worth: 40},
+    {label: 'lamp', kilos: 7, worth: 30},
+    {label: 'rug', kilos: 15, worth: 45},
+    {label: 'clock', kilos: 4, worth: 25},
+    {label: 'mirror', kilos: 9, worth: 35},
+    {label: 'chair', kilos: 11, worth: 38},
+  ]
+  for capacity in [20, 35] {
+    let cargo = pack(parcels, capacity)
+    echo "Van for { capacity } kg: { cargo->map(fn(item) => item.label)->join(', ') } " +
+    "({ cargo->map(fn(item) => item.kilos)->sum() } kg, worth { cargo->map(fn(item) => item.worth)->sum() })"
+  }
+}

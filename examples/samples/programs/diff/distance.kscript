@@ -1,0 +1,30 @@
+/// How many single letters must be added, removed or changed to turn one word
+/// into another (Levenshtein distance), worked out a row at a time.
+export fn editDistance(from: string, to: string): int {
+  let source = from->chars()
+  let target = to->chars()
+  var previous = (0..=target.length)->map(fn(column) => column)
+  for row in 1..=source.length {
+    var current = [row]
+    for column in 1..=target.length {
+      let change = source[row - 1] == target[column - 1] ? 0 : 1
+      current = current->push(
+        (previous[column] + 1)
+        ->min(current[column - 1] + 1)
+        ->min(previous[column - 1] + change)
+      )
+    }
+    previous = current
+  }
+  return previous->last()
+}
+
+/// The known word closest to what was typed, when it is close enough to be a
+/// likely slip: at most half of its letters out.
+export fn closest(typed: string, words: list<string>): string? {
+  let best = words
+    ->sortBy(fn(word) => word)
+    ->sortBy(fn(word) => editDistance(typed, word))
+    ->first()
+  return editDistance(typed, best) * 2 <= typed.length ? best : null
+}

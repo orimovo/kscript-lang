@@ -1,0 +1,28 @@
+/// Disjoint sets (union-find): which names have been joined into one group,
+/// with path halving and union by size so each look is close to constant.
+export interface Groups {
+  parent: map = {}
+  size: map = {}
+
+  /// The name that stands for the group `name` is in. Union by size keeps
+  /// the paths short.
+  fn root(name: string): string {
+    var at = name
+    while this.parent->get(at, at) != at {
+      at = this.parent->get(at, at)
+    }
+    return at
+  }
+
+  /// Puts two names in one group, when they were apart.
+  fn join(first: string, second: string) {
+    let a = this->root(first)
+    let b = this->root(second)
+    if a == b => return
+    // The smaller group goes under the bigger one, so paths stay short.
+    let big = this.size->get(a, 1) >= this.size->get(b, 1) ? a : b
+    let small = big == a ? b : a
+    this = this->set("parent", this.parent->set(small, big))
+      ->set("size", this.size->set(big, this.size->get(big, 1) + this.size->get(small, 1)))
+  }
+}

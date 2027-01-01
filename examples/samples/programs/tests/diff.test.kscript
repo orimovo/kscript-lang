@@ -1,0 +1,70 @@
+// Edit distance, a line diff and van packing: three dynamic programming
+// tables, run whole and timed on bigger inputs.
+import "../diff/distance.kscript" { editDistance }
+import "../diff/lines.kscript" { diffLines }
+import "../diff/packing.kscript" { pack }
+import "../diff/types/parcel.kscript" { Parcel }
+import "../diff/types/change-kind.kscript" { ChangeKind }
+import "kscript/test" as test
+
+/// Text diff › finds distances, a recipe diff and a van load
+fn testTextDiffFindsDistancesARecipeDiffAndAVanLoad() {
+let result = test.run('../diff/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  kitten to sitting: 3 edits
+  flaw to lawn: 2 edits
+  same to same: 0 edits
+  chekc: did you mean check?
+  relase: did you mean release?
+  tset: did you mean test?
+  deploy: did you mean nothing close?
+  Recipe changes:
+      Preheat the oven
+    - Mix the flour and sugar
+    + Mix the flour, sugar and salt
+      Add two eggs
+    - Bake for 20 minutes
+    + Add the milk
+    + Bake for 25 minutes
+      Leave to cool
+  5 lines changed
+  Van for 20 kg: lamp, clock, mirror (20 kg, worth 90)
+  Van for 35 kg: lamp, rug, clock, mirror (35 kg, worth 135)
+  ``` + "\n")
+}
+
+/// Text diff › stays quick on long words
+fn testTextDiffStaysQuickOnLongWords() {
+let from = 'the quick brown fox jumps over the lazy dog'
+let to = 'the quack brown box jumped over a lazy cat'
+for attempt in 1..=5 {
+test.within(steps: 150000, run: fn() {
+  assert(editDistance(from, to) == 10)
+})
+}
+}
+
+/// Text diff › stays quick diffing a long text
+fn testTextDiffStaysQuickDiffingALongText() {
+let old = (1..=120)->map(fn(line) => "line { line }")
+let new = old->filter(fn(line) => not line->endsWith('7'))->push('the end')
+for attempt in 1..=3 {
+test.within(steps: 1300000, run: fn() {
+  let changes = diffLines(old, new)
+  assert(changes->count(fn(change) => change.kind == ChangeKind.removed) == 12)
+})
+}
+}
+
+/// Text diff › stays quick packing many parcels
+fn testTextDiffStaysQuickPackingManyParcels() {
+let parcels: list<Parcel> = (1..=30)->map(fn(number) => {label: "parcel {number}",
+  kilos: number % 7 + 2, worth: number % 11 + 5})
+for attempt in 1..=3 {
+test.within(steps: 100000, run: fn() {
+  assert(pack(parcels, 50)->map(.kilos)->sum() <= 50)
+})
+}
+}
+

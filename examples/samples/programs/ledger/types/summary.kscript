@@ -1,0 +1,16 @@
+/// Money in and out over some payments. Two summaries add up to the summary
+/// of both lots.
+export struct Summary {
+  paid_in: money = GBP0
+  paid_out: money = GBP0
+  payments: int = 0
+
+  fn plus(other: Summary): Summary => Summary(
+    paid_in: this.paid_in + other.paid_in,
+    paid_out: this.paid_out + other.paid_out,
+    payments: this.payments + other.payments
+  )
+
+  /// What is left once everything paid out is taken from everything paid in.
+  fn net(): money => this.paid_in - this.paid_out
+}

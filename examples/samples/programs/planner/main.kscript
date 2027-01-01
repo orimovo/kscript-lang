@@ -1,0 +1,63 @@
+import "./order.kscript" { build_order, critical_path }
+import "./types/step.kscript" { Step }
+import "./types/groups.kscript" { Groups }
+
+fn main() {
+  let plan = ```text
+    fetch takes 2
+    configure takes 1 after fetch
+    codegen takes 3 after configure
+    compile takes 6 after configure, codegen
+    assets takes 4 after fetch
+    test takes 5 after compile
+    docs takes 2 after codegen
+    package takes 2 after compile, assets, docs
+    publish takes 1 after package, test
+    ```
+  let steps: list<Step> = plan->lines()
+  echo "Build order: { build_order(steps)->join(' > ') }"
+  let path = critical_path(steps)
+  echo "Fastest build: { path.hours } hours, along " +
+    "{ path.chain->join(' > ') }"
+
+  let looped: list<Step> = [
+    'lint takes 1 after format',
+    'format takes 1 after lint',
+    'ship takes 1'
+  ]
+  try {
+    build_order(looped)
+  } catch Validation as problem {
+    echo "Looped plan: { problem.message }"
+  }
+
+  // Which machines can reach each other over the links given.
+  let links = [
+    ['ash', 'birch'],
+    ['cedar', 'dogwood'],
+    ['birch', 'elm'],
+    ['fir', 'fir'],
+    ['dogwood', 'ash'],
+    ['gum', 'holly'],
+  ]
+  var machines = Groups()
+  var joined = 0
+  for link in links {
+    if machines->root(link[0]) != machines->root(link[1]) => joined += 1
+    machines->join(link[0], link[1])
+  }
+  let names = links->flatten()->unique()->sortBy(fn(name) => name)
+  var grouped = {}
+  for name in names {
+    let root = machines->root(name)
+    grouped = grouped->set(root, grouped->get(root, [])->push(name))
+  }
+  let clusters = grouped->values()
+    ->map(fn(cluster) => cluster->join('/'))
+    ->sortBy(fn(cluster) => cluster)
+  echo "{ joined } links joined something: { clusters->join(', ') }"
+  echo "ash and elm connected: " +
+    "{ machines->root('ash') == machines->root('elm') }"
+  echo "ash and gum connected: " +
+    "{ machines->root('ash') == machines->root('gum') }"
+}

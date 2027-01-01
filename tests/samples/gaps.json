@@ -1,0 +1,39 @@
+{
+ "differences": [
+  {
+   "id": "S-1",
+   "kind": "gap",
+   "what": "A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less",
+   "files": [
+    "samples/programs/diff/main.kscript",
+    "samples/programs/tests/diff.test.kscript::Text diff › finds distances, a recipe diff and a van load",
+    "samples/programs/ledger/main.kscript",
+    "samples/programs/tests/ledger.test.kscript::Ledger › summarises the statement",
+    "samples/programs/planner/main.kscript",
+    "samples/programs/tests/planner.test.kscript::Build planner › orders a plan, finds its critical path and groups machines"
+   ],
+   "past": "fence-indent"
+  },
+  {
+   "id": "P-1",
+   "kind": "on purpose",
+   "what": "A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds",
+   "decision": "15-115",
+   "files": [
+    "samples/programs/tests/diff.test.kscript",
+    "samples/programs/tests/ledger.test.kscript",
+    "samples/programs/tests/planner.test.kscript"
+   ]
+  },
+  {
+   "id": "P-2",
+   "kind": "on purpose",
+   "what": "Money prints as its literal, GBP12.50 and -GBP12.50",
+   "decision": "02-021",
+   "files": [
+    "samples/programs/ledger/main.kscript",
+    "samples/programs/tests/ledger.test.kscript"
+   ]
+  }
+ ]
+}

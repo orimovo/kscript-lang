@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Every sample of the C# KScript, and what native makes of it.
+
+The originals are samples/ of orimovo/kscript at REVISION. They are read, never
+changed and never copied here. A converted sample keeps its path below
+examples/samples/. tests/samples/ holds the rest:
+
+  csharp.json  what C# VERSION does with each file: `baseline` writes it
+  gaps.json    each difference, and the files it keeps from being the same
+
+`inventory` writes plans/samples.md from those and the converted files, so no
+row is counted by hand. `native` runs the converted samples and compares with
+what C# did, on the VM and as a built program. It needs no C#.
+
+  python3 -B tools/samples.py baseline --original DIR --reference KSCRIPT
+  python3 -B tools/samples.py inventory [--check]
+  python3 -B tools/samples.py native --kscript KSCRIPT
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+CONVERTED = ROOT / "examples/samples"
+RECORD = ROOT / "tests/samples"
+INVENTORY = ROOT / "plans/samples.md"
+REVISION = "86248ad2"
+VERSION = "0.72.0"
+# The one place where two right outputs are made equal. Each rule names why.
+NORMALISE = (
+    # A test of `budget(..)` prints how long it took.
+    (re.compile(r"\b\d+(?:\.\d+)? ?ms\b"), "<time>"),
+)
+
+
+# What a test checks, so that a conversion cannot quietly check less.
+CHECKS = re.compile(r"\b(?:expect|budget)\s*\(")
+NATIVE_CHECKS = re.compile(r"\bassert\s*\(|\btest\.(?:equal|different|contains|startsWith|endsWith|near|matches|"
+                           r"length|has|fails|within|expect)\s*\(")
+TEXT = re.compile(r"```.*?```|'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|//[^\n]*|/\*.*?\*/", re.S)
+
+
+def checks(pattern, path):
+    """How many checks a file writes, outside its text and comments."""
+    return len(pattern.findall(TEXT.sub(" ", path.read_text(encoding="utf-8"))))
+
+
+# What native prints differently by a decision: applied to what C# printed only.
+AS_NATIVE_PRINTS = (
+    # 02-021: money prints as its literal, GBP12.50 and -GBP12.50.
+    (re.compile(r"\b([A-Z]{3}) -(?=\d)"), r"-\1"),
+    (re.compile(r"\b([A-Z]{3}) (?=\d+\.\d\d\b)"), r"\1"),
+)
+
+
+def expected(text):
+    for pattern, shown in AS_NATIVE_PRINTS:
+        text = pattern.sub(shown, text)
+    return normalised(text)
+
+
+def dedent(text):
+    """Takes the closing fence's indentation off each fenced block, as C# does."""
+    def cut(block):
+        opening, body, indent = block.groups()
+        body = "".join(line[len(indent):] if line.startswith(indent) else line for line in body.splitlines(True))
+        return opening + body + indent + "```"
+    return re.sub(r"(```[a-z]*\n)(.*?\n)([ \t]*)```", cut, text, flags=re.S)
+
+
+# A gap that many samples meet can be looked past in the scratch copy, so that it
+# hides no second difference. The samples themselves are never rewritten.
+PAST = {"fence-indent": dedent}
+
+
+def normalised(text):
+    for pattern, shown in NORMALISE:
+        text = pattern.sub(shown, text)
+    return text
+
+
+def load(name, root=RECORD):
+    return json.loads((root / name).read_text(encoding="utf-8"))
+
+
+def originals(root):
+    return sorted(path.relative_to(root).as_posix() for path in (root / "samples").rglob("*.kscript"))
+
+
+def project_of(root, path):
+    """The folder of the nearest kscript.json, else the file's own."""
+    for folder in (root / path).parents:
+        if (folder / "kscript.json").is_file():
+            return folder
+        if folder == root:
+            break
+    return (root / path).parent
+
+
+def kind_of(root, path):
+    if path.endswith(".test.kscript"):
+        return "test"
+    return "program" if Path(path).name == "main.kscript" else "file"
+
+
+def run(command, cwd, env=None, timeout=120):
+    try:
+        done = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"code": None, "out": "", "err": "timeout"}
+    return {"code": done.returncode, "out": done.stdout, "err": done.stderr}
+
+
+def junit(path):
+    cases = []
+    for case in ET.parse(path).getroot().iter("testcase"):
+        bad = case.find("failure") is not None or case.find("error") is not None
+        state = "failed" if bad else "skipped" if case.find("skipped") is not None else "passed"
+        cases.append([case.get("name"), state])
+    return cases
+
+
+def baseline(original, reference):
+    """What C# does. Run it with no network: a sample may name a host."""
+    found = {}
+    with tempfile.TemporaryDirectory(prefix="kscript samples ") as temporary:
+        root = Path(temporary).resolve()
+        shutil.copytree(original / "samples", root / "samples")
+        shutil.copytree(original / "libraries", root / "libraries")
+        env = dict(os.environ, HOME=str(root), NO_COLOR="1")
+        for path in originals(root):
+            kind = kind_of(root, path)
+            row = {"kind": kind}
+            if kind == "test":
+                report = root / "report.xml"
+                report.unlink(missing_ok=True)
+                done = run([reference, "test", path, "--junit", str(report)], root, env)
+                row["cases"] = junit(report) if report.is_file() else []
+                row["checks"] = checks(CHECKS, root / path)
+                row["passes"] = done["code"] == 0 and all(state != "failed" for _, state in row["cases"])
+            else:
+                checked = run([reference, "check", path], root, env)
+                row["passes"] = checked["code"] == 0
+                if kind == "program":
+                    done = run([reference, Path(path).name], (root / path).parent, env)
+                    row.update(code=done["code"], output=done["out"].replace(str(root), "<root>"),
+                               passes=row["passes"] and done["code"] == 0)
+            found[path] = row
+    return {"revision": REVISION, "version": VERSION, "samples": found}
+
+
+def gaps(record):
+    """The gaps and decisions of each file that has one. An entry is a file, or
+    for a test file `file::test name`."""
+    of = {}
+    for item in record["differences"]:
+        if not re.fullmatch(r"gap|on purpose", item["kind"]) or not item["what"]:
+            raise ValueError(f"{item['id']}: a difference is a gap or on purpose, and says what")
+        if item["kind"] == "on purpose" and not re.search(r"\b\d\d-\d\d\d\b", item["decision"]):
+            raise ValueError(f"{item['id']}: on purpose names its plans/parity row")
+        for entry in item["files"]:
+            path, _, case = entry.partition("::")
+            of.setdefault(path, []).append(dict(item, case=case))
+    return of
+
+
+def state_of(path, converted, differences):
+    if any(item["kind"] == "gap" for item in differences.get(path, [])):
+        return "gap"
+    if not converted:
+        return "not yet converted"
+    return "different on purpose" if differences.get(path) else "same"
+
+
+def kept_mistake(path, sample):
+    """A file that is wrong on purpose, which the tests beside it ask about."""
+    return "/mistakes/" in path and sample["kind"] != "test" and not sample["passes"]
+
+
+def inventory(root=ROOT):
+    csharp = load("csharp.json", root / "tests/samples")
+    record = load("gaps.json", root / "tests/samples")
+    differences = gaps(record)
+    samples = csharp["samples"]
+    unknown = set(differences) - set(samples)
+    for path in (root / "examples/samples").rglob("*.kscript"):
+        if path.relative_to(root / "examples").as_posix() not in samples:
+            unknown.add(path.relative_to(root).as_posix())
+    if unknown:
+        raise ValueError(f"No such original: {', '.join(sorted(unknown))}")
+
+    rows, states = [], {}
+    for path, sample in sorted(samples.items()):
+        converted = (root / "examples" / path).is_file()
+        state = state_of(path, converted, differences)
+        states[state] = states.get(state, 0) + 1
+        cases = sample.get("cases")
+        passes = "yes" if sample["passes"] else "no"
+        if kept_mistake(path, sample):
+            passes = "refuses it, as meant"
+        if cases is not None:
+            passes += f", {sum(state == 'passed' for _, state in cases)} of {len(cases)}"
+        names = ", ".join(sorted({item["id"] for item in differences.get(path, [])}))
+        rows.append(f"| `{path}` | {sample['kind']} | {passes} | {'yes' if converted else 'no'} | "
+                    f"{state}{' (' + names + ')' if names else ''} |")
+
+    tests = [sample for sample in samples.values() if sample["kind"] == "test"]
+    cases = [state for sample in tests for _, state in sample["cases"]]
+    lines = [
+        "# The C# samples on native",
+        "",
+        f"Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand. Originals: `samples/` of "
+        f"[orimovo/kscript](https://github.com/orimovo/kscript) at `{csharp['revision']}`, run with C# "
+        f"{csharp['version']}. A converted sample has the same path under [examples](../examples/samples).",
+        "",
+        "| | Count |",
+        "| --- | ---: |",
+        f"| Sample files | {len(samples)} |",
+        f"| C# passes: tests run and pass, other files check | {sum(s['passes'] for s in samples.values())} |",
+        f"| Mistakes kept on purpose, which C# refuses | {sum(kept_mistake(p, s) for p, s in samples.items())} |",
+        f"| Anything else that C# fails | "
+        f"{sum(not s['passes'] and not kept_mistake(p, s) for p, s in samples.items())} |",
+        f"| Test files, and their tests that C# passes | {len(tests)}, {cases.count('passed')} of {len(cases)} |",
+        *[f"| {name.capitalize()} | {states.get(name, 0)} |"
+          for name in ("same", "different on purpose", "gap", "not yet converted")],
+        "",
+        "## Differences",
+        "",
+        "| Id | Kind | What | Files |",
+        "| --- | --- | --- | ---: |",
+        *[f"| {item['id']} | {item['kind']}{', ' + item['decision'] if item.get('decision') else ''} | "
+          f"{item['what']} | {len(item['files'])} |" for item in record["differences"]],
+        "",
+        "## Every sample",
+        "",
+        "| Original | Kind | C# passes | Converted | State |",
+        "| --- | --- | --- | --- | --- |",
+        *rows,
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def native_cases(report):
+    data = json.loads(report)["result"]
+    return data["cases"]
+
+
+def libraries_of(root):
+    found = set()
+    for path in root.rglob("*.kscript"):
+        found.update(re.findall(r"""(?m)^import ["'](kscript/[a-z0-9-]+)["']""", path.read_text(encoding="utf-8")))
+    return sorted(found)
+
+
+def test_problems(kscript, work, path, sample, known, env):
+    """What differs in a test file, and how many of its tests ran."""
+    done = run([kscript, "test", path, "--json"], work.parent, env)
+    try:
+        cases = native_cases(done["out"])
+        failing = {case.get("about", case["name"]) for case in cases if not case["passed"]}
+        names = sorted(case.get("about", case["name"]) for case in cases)
+    except (ValueError, KeyError):
+        return [f"did not run: {(done['out'] + done['err'])[:600]}"], 0
+    problems = []
+    wanted = sorted(name for name, _ in sample["cases"])
+    if names != wanted:
+        problems.append(f"tests {names}, C# has {wanted}")
+    written = checks(NATIVE_CHECKS, work.parent / path)
+    if written < sample["checks"]:
+        problems.append(f"{written} checks, C# has {sample['checks']}")
+    recorded = {item["case"] for item in known if item["kind"] == "gap"}
+    problems += [f"{name}: failed" for name in sorted(failing - recorded)]
+    problems += [f"{name}: passes now. Close its gap in tests/samples/gaps.json" for name in sorted(recorded - failing)]
+    return problems, len(cases)
+
+
+def program_problems(kscript, work, path, sample, env):
+    """What differs in a program, on the VM and built."""
+    file = work.parent / path
+    built = file.parent / ("built.exe" if os.name == "nt" else "built.bin")
+    vm = run([kscript, file.name], file.parent, env)
+    made = run([kscript, "build", file.name, "--out", str(built), "--env", "dev"], file.parent, env, 600)
+    program = run([str(built)], file.parent, env) if made["code"] == 0 else made
+    built.unlink(missing_ok=True)
+    problems = []
+    for label, result in (("VM", vm), ("built", program)):
+        out = result["out"].replace(str(work.parent), "<root>")
+        if result["code"] != sample["code"] or normalised(out) != expected(sample["output"]):
+            problems.append(f"{label}: exit {result['code']}, output differs\n{(out + result['err'])[:600]}")
+    return problems
+
+
+def look_past(copy, known):
+    for item in known:
+        if item.get("past"):
+            for file in (f for f in copy.rglob("*.kscript") if f.is_file() and ".kscript" not in f.parts[:-1]):
+                file.write_text(PAST[item["past"]](file.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+
+
+def native(kscript, root=ROOT):
+    """Runs every converted sample and compares. What has a gap has to fail or
+    differ: when it no longer does, its gap is to be closed."""
+    csharp = load("csharp.json", root / "tests/samples")["samples"]
+    differences = gaps(load("gaps.json", root / "tests/samples"))
+    failed, counted = [], {"tests": 0, "programs": 0}
+    env = dict(os.environ, NO_COLOR="1")
+    with tempfile.TemporaryDirectory(prefix="kscript samples ") as temporary:
+        work = Path(temporary).resolve() / "samples"
+        shutil.copytree(root / "examples/samples", work)
+        for library in libraries_of(work):
+            added = run([kscript, "lib", "add", library], work.parent / "samples", env, 300)
+            if added["code"] != 0:
+                raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
+        for path, sample in sorted(csharp.items()):
+            file = work.parent / path
+            if sample["kind"] == "file" or not file.is_file():
+                continue
+            known = differences.get(path, [])
+            if sample["kind"] == "test":
+                problems, ran = test_problems(kscript, work, path, sample, known, env)
+                counted["tests"] += ran
+            else:
+                counted["programs"] += 1
+                problems = program_problems(kscript, work, path, sample, env)
+                if any(item["kind"] == "gap" for item in known):
+                    problems = [] if problems else ["is the same now. Close its gap in tests/samples/gaps.json"]
+            if any(item.get("past") for item in known):
+                with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
+                    copy = Path(again).resolve() / "samples"
+                    shutil.copytree(work, copy)
+                    look_past(copy, known)
+                    unmarked = [item for item in known if not item.get("past")]
+                    if sample["kind"] == "test":
+                        more, _ = test_problems(kscript, copy, path, sample, unmarked, env)
+                    else:
+                        more = program_problems(kscript, copy, path, sample, env)
+                        if any(item["kind"] == "gap" for item in unmarked):
+                            more = []
+                    problems += [f"past its gap: {problem}" for problem in more]
+            if problems:
+                failed.append(f"{path}:\n  " + "\n  ".join(problems))
+    for line in failed:
+        print(line)
+    print(f"{counted['tests']} tests and {counted['programs']} programs run, {len(failed)} files not as recorded")
+    return 1 if failed else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=("baseline", "inventory", "native"))
+    parser.add_argument("--original", type=Path, help="a checkout of orimovo/kscript")
+    parser.add_argument("--reference", help="the C# kscript")
+    parser.add_argument("--kscript", help="the native kscript")
+    parser.add_argument("--check", action="store_true", help="fail if plans/samples.md is not up to date")
+    args = parser.parse_args(argv)
+    if args.command == "baseline":
+        if not args.original or not args.reference:
+            parser.error("baseline needs --original and --reference")
+        head = subprocess.check_output(["git", "-C", str(args.original), "rev-parse", "HEAD"], text=True)
+        if not head.startswith(REVISION):
+            parser.error(f"--original is not at {REVISION}")
+        found = baseline(args.original.resolve(), str(Path(args.reference).resolve()))
+        text = json.dumps(found, indent=1, ensure_ascii=False) + "\n"
+        (RECORD / "csharp.json").write_text(text, encoding="utf-8", newline="\n")
+        return 0
+    if args.command == "native":
+        if not args.kscript:
+            parser.error("native needs --kscript")
+        return native(str(Path(args.kscript).resolve()))
+    text = inventory()
+    if args.check:
+        if not INVENTORY.is_file() or INVENTORY.read_text(encoding="utf-8") != text:
+            print("plans/samples.md is not up to date. Run python3 -B tools/samples.py inventory")
+            return 1
+        return 0
+    INVENTORY.write_text(text, encoding="utf-8", newline="\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
