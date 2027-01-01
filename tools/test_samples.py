@@ -142,6 +142,18 @@ class Rights(unittest.TestCase):
             with self.assertRaises(ValueError):
                 samples.with_services("kscript", Path(folder, "bin"), {})
 
+    def test_a_sample_cannot_name_a_database(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = self.work(folder, None, "")
+            (work / "app" / ".env").write_text("NAME=Shop\n")
+            samples.refuse_a_named_database(work)
+            for name, text in ((".env", "DATABASE_URL=postgresql://a@db.example.org/x\n"),
+                               (".env.local", "export DATABASE_PASSWORD = x\n")):
+                (work / "app" / name).write_text(text)
+                with self.assertRaises(ValueError):
+                    samples.refuse_a_named_database(work)
+                (work / "app" / name).unlink()
+
     def test_only_a_named_test_of_a_decided_difference_gets_read(self):
         item = {"id": "X", "kind": "on purpose", "what": "w", "decision": "a.md:1", "gives": "read",
                 "files": ["samples/a/a.test.kscript::One", "samples/a/a.kscript"]}
