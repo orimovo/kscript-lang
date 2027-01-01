@@ -3087,6 +3087,9 @@ struct Compiler<'a, 'b> {
     facts: Facts,
     /// This body is a method that changes `this`, or is probed for that.
     takes_this: bool,
+    /// The check of the result that a `return` inside a `try` left for where
+    /// the function ends.
+    late_result: Option<(Op, Span)>,
     /// The next call is written as a method call, so it may take `this` back.
     direct: bool,
     assigned: Vec<usize>,
@@ -3176,6 +3179,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             loops: vec![],
             facts: Facts::new(),
             takes_this: false,
+            late_result: None,
             direct: false,
             assigned: vec![],
             expanding: 0,

@@ -319,10 +319,11 @@ impl Compiler<'_, '_> {
                 f.result.as_deref().unwrap_or("any"),
                 self.at,
             )?;
-            match lambda.typed {
-                true => child.raising_body(&f.body, result)?,
-                false if f.result.is_none() => child.open_body(&f.body, result)?,
-                false => child.handler_body(&f.body, result)?,
+            // A result type written here or given by the slot is checked, and
+            // whoever calls can catch it. Without one there is nothing to check.
+            match !lambda.typed && f.result.is_none() {
+                true => child.open_body(&f.body, result)?,
+                false => child.raising_body(&f.body, result)?,
             }
         }
         child.emit(Op::Return);
@@ -594,7 +595,12 @@ impl Compiler<'_, '_> {
         }
         let saved = self.at;
         self.at = at;
+        let before = self.body.ops.len();
         self.cast("any", result, None)?;
+        // Caught as `Type`, like any result of a run.
+        if self.body.ops.len() > before {
+            self.catchable(self.body.ops.len() - 1, result);
+        }
         self.at = saved;
         Ok(())
     }
