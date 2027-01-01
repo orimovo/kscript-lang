@@ -11,33 +11,37 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 24 |
-| Different on purpose | 4 |
-| Gap | 4 |
-| Not yet converted | 547 |
+| Same | 28 |
+| Different on purpose | 5 |
+| Gap | 11 |
+| Not yet converted | 535 |
 
 ## Differences
 
 | Id | Kind | What | Files |
 | --- | --- | --- | ---: |
-| S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 8 |
-| P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 5 |
+| S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
+| S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
+| P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 7 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
 | R-1 | worked around, gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not | A top-level const holding a list or a fenced block is `Unknown name` inside a fn | 1 |
 | R-2 | worked around, on purpose, with a better message, ruled by the design owner: language.md:24 | A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them | 1 |
 | R-3 | worked around, no format on date is on purpose (native-types.md:176); that the calendar takes no date is a gap of kscript-libraries | kscript/calendar does not take a native date, and a date has no format of its own | 2 |
-| L-1 | worked around, gap: the design owner accepts the short form (1 January) | A method cannot write a field of `this` or an item of it; it assigns `this = this->set(..)` | 2 |
-| R-4 | worked around, sent to the design owner | A duration has no `iso()`: the text is built by hand, and is right for whole days only | 1 |
-| R-5 | worked around, sent to the design owner, first of all | A `construct` of a type became a function, `floorOf`. Silent: `Floor(rows: ..)` still compiles and gives a floor with no shelves | 3 |
-| R-6 | worked around, sent to the design owner | A checked text type has no methods of its own: they are functions with `self` | 2 |
+| L-1 | worked around, gap: the design owner accepts the short form (1 January) | A method cannot write a field of `this` or an item of it; it assigns `this = this->set(..)`. The C# samples write a field directly on 18 lines and an item of one on 8, in 10 files (counted by pattern) | 8 |
+| R-4 | on purpose, parity 02-034, ruled by the design owner; a better message is to come | A duration has no `iso()`: ISO text is written "PT{d.seconds}S", the same length of time spelled another way | 2 |
+| R-5 | worked around, on purpose, ruled by the design owner: language.md:518 | No `construct`: a function builds the value, and the field it computes is `private set` with no default, so no other file can skip it | 3 |
+| R-6 | worked around, gap to close, ruled by the design owner | A checked text type has no methods of its own: they are functions with `self` | 2 |
 | R-7 | worked around, on purpose: parity 03-034 | `xs[-1]` is written `xs->last()` | 1 |
-| R-8 | worked around, sent to the design owner | A list has no `min` or `max`: `sortBy` and `first` or `last` | 5 |
-| R-9 | worked around, sent to the design owner | Several sort keys are one stable `sortBy` each, not a list as the key | 2 |
-| R-10 | worked around, sent to the design owner | No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections | 8 |
+| R-8 | worked around, gap to close, ruled by the design owner, who overturns parity 03-049 | A list has no `min` or `max`: `sortBy` and `first` or `last` | 6 |
+| R-9 | worked around, gap to close, ruled by the design owner | Several sort keys are one stable `sortBy` each, not a list as the key | 2 |
+| R-10 | worked around, helpers go to kscript/collections; `sum(.field)` and `as set` are on purpose and get better messages | No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `all`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections | 11 |
 | R-11 | worked around, on purpose: parity 02-095 | `operator +` and `*` are `plus` and `times` on a struct | 2 |
-| R-12 | worked around, sent to the design owner | `cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let` | 1 |
+| R-12 | worked around, on purpose, ruled by the design owner: language.md:2556 | `cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let` | 1 |
 | R-13 | worked around, on purpose: parity 02-038 | No month literal `1mo`: `calendar.addMonths` | 1 |
-| R-14 | worked around, on purpose: parity 02-017 | `~/` is `->divFloor` | 1 |
+| R-14 | worked around, on purpose: parity 02-017 | `~/` and `%%` are `->divFloor` and `->modFloor` | 3 |
+| R-15 | worked around, on purpose: parity 02-014 | `->sqrt()` and `->round(places)` are `sqrt` and `round` of kscript/math | 2 |
+| R-16 | worked around, on purpose: parity 02-091 | A factory choosing among subtypes is one checked type with a function for each question; a token's neighbour, C# `.behind`, is passed in | 6 |
+| R-17 | worked around, on purpose: parity 03-034 | Native stops where C# gave null, past the end of a list or on a nullable result, so a bound check or `??` is written | 2 |
 
 ## Every sample
 
@@ -102,11 +106,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/life-lab/lib/life.kscript` | file | yes | no | not yet converted |
 | `samples/life-lab/life.kscript` | file | yes | no | not yet converted |
 | `samples/life-lab/tests/life.test.kscript` | test | yes, 26 of 26 | no | not yet converted |
-| `samples/programs/calculator/evaluator.kscript` | file | yes | no | not yet converted |
-| `samples/programs/calculator/main.kscript` | program | yes | no | not yet converted |
-| `samples/programs/calculator/parser.kscript` | file | yes | no | not yet converted |
-| `samples/programs/calculator/types/node-kind.kscript` | file | yes | no | not yet converted |
-| `samples/programs/calculator/types/node.kscript` | file | yes | no | not yet converted |
+| `samples/programs/calculator/evaluator.kscript` | file | yes | yes | same (R-10, R-14, R-15, R-8) |
+| `samples/programs/calculator/main.kscript` | program | yes | yes | gap (L-1, R-15, S-3) |
+| `samples/programs/calculator/parser.kscript` | file | yes | yes | same (L-1, R-16, R-17) |
+| `samples/programs/calculator/types/node-kind.kscript` | file | yes | yes | same |
+| `samples/programs/calculator/types/node.kscript` | file | yes | yes | same |
 | `samples/programs/diff/distance.kscript` | file | yes | yes | same (R-8, R-9) |
 | `samples/programs/diff/lines.kscript` | file | yes | yes | same (R-8) |
 | `samples/programs/diff/main.kscript` | program | yes | yes | same (R-10) |
@@ -127,19 +131,19 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/models/loan.kscript` | file | yes | no | not yet converted |
 | `samples/programs/natives/cell.kscript` | file | yes | no | not yet converted |
 | `samples/programs/natives/copy-cell.kscript` | file | yes | no | not yet converted |
-| `samples/programs/natives/mark-token.kscript` | file | yes | no | not yet converted |
-| `samples/programs/natives/name-token.kscript` | file | yes | no | not yet converted |
+| `samples/programs/natives/mark-token.kscript` | file | yes | no | not yet converted (R-16) |
+| `samples/programs/natives/name-token.kscript` | file | yes | no | not yet converted (R-16) |
 | `samples/programs/natives/number-cell.kscript` | file | yes | no | not yet converted |
-| `samples/programs/natives/number-token.kscript` | file | yes | no | not yet converted |
-| `samples/programs/natives/operator-token.kscript` | file | yes | no | not yet converted |
+| `samples/programs/natives/number-token.kscript` | file | yes | no | not yet converted (R-16) |
+| `samples/programs/natives/operator-token.kscript` | file | yes | no | not yet converted (R-16) |
 | `samples/programs/natives/range-cell.kscript` | file | yes | no | not yet converted |
 | `samples/programs/natives/sum-cell.kscript` | file | yes | no | not yet converted |
-| `samples/programs/natives/token.kscript` | file | yes | no | not yet converted |
-| `samples/programs/pathfinder/main.kscript` | program | yes | no | not yet converted |
-| `samples/programs/pathfinder/search.kscript` | file | yes | no | not yet converted |
-| `samples/programs/pathfinder/types/heap.kscript` | file | yes | no | not yet converted |
-| `samples/programs/pathfinder/types/terrain.kscript` | file | yes | no | not yet converted |
-| `samples/programs/planner/main.kscript` | program | yes | yes | same (R-10) |
+| `samples/programs/natives/token.kscript` | file | yes | yes | same (R-16) |
+| `samples/programs/pathfinder/main.kscript` | program | yes | yes | same (L-1) |
+| `samples/programs/pathfinder/search.kscript` | file | yes | yes | same (R-10, R-17) |
+| `samples/programs/pathfinder/types/heap.kscript` | file | yes | yes | same (L-1, R-14) |
+| `samples/programs/pathfinder/types/terrain.kscript` | file | yes | yes | same |
+| `samples/programs/planner/main.kscript` | program | yes | yes | same (L-1, R-10) |
 | `samples/programs/planner/order.kscript` | file | yes | yes | same (R-10, R-9) |
 | `samples/programs/planner/types/groups.kscript` | file | yes | yes | same (L-1) |
 | `samples/programs/planner/types/step.kscript` | file | yes | yes | same (R-6) |
@@ -154,26 +158,26 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/spreadsheet/types/address.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/tally.kscript` | file | yes | no | not yet converted |
 | `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-2) |
-| `samples/programs/sudoku/reader.kscript` | file | yes | yes | same (R-10) |
-| `samples/programs/sudoku/solver.kscript` | file | yes | yes | same |
-| `samples/programs/sudoku/types/board.kscript` | file | yes | yes | same (R-14) |
-| `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | same |
-| `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
+| `samples/programs/sudoku/reader.kscript` | file | yes | yes | gap (R-10, S-2) |
+| `samples/programs/sudoku/solver.kscript` | file | yes | yes | gap (S-2) |
+| `samples/programs/sudoku/types/board.kscript` | file | yes | yes | gap (R-10, R-14, S-2) |
+| `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | gap (S-2) |
+| `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-3) |
 | `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (P-1) |
-| `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1, P-2) |
+| `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1, P-2, R-4) |
 | `samples/programs/tests/library.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
+| `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-2) |
 | `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-2) |
-| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (R-10, R-5, S-2) |
+| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (L-1, R-10, R-5, S-2) |
 | `samples/programs/warehouse/types/floor.kscript` | file | yes | yes | same (R-10, R-5) |
 | `samples/programs/warehouse/types/heading.kscript` | file | yes | yes | same |
 | `samples/programs/warehouse/types/move.kscript` | file | yes | yes | same (R-6) |
 | `samples/programs/warehouse/types/point.kscript` | file | yes | yes | same (R-11) |
-| `samples/programs/warehouse/types/robot.kscript` | file | yes | yes | same (L-1) |
+| `samples/programs/warehouse/types/robot.kscript` | file | yes | yes | gap (L-1, S-2) |
 | `samples/queue-app/jobs/orders.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/jobs/send-welcome.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/signup.kscript` | file | yes | no | not yet converted |

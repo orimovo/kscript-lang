@@ -14,7 +14,28 @@
     "samples/programs/tests/warehouse.test.kscript::Warehouse › adds and scales points with their operators",
     "samples/programs/tests/warehouse.test.kscript::Warehouse › drives the robots and spreads the spill",
     "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick driving a long script",
-    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick spreading a spill over a big floor"
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick spreading a spill over a big floor",
+    "samples/programs/sudoku/reader.kscript",
+    "samples/programs/sudoku/solver.kscript",
+    "samples/programs/sudoku/types/board.kscript",
+    "samples/programs/sudoku/types/solution.kscript",
+    "samples/programs/warehouse/types/robot.kscript"
+   ]
+  },
+  {
+   "id": "S-3",
+   "kind": "gap",
+   "what": "A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value",
+   "decision": "a gap in the message, agreed; it must never show a hidden value",
+   "instead": [
+    [
+     "The value doesn't fit Token[] (1 problem):\n  $[3]: Unexpected '$'.",
+     "Invalid value type"
+    ]
+   ],
+   "files": [
+    "samples/programs/calculator/main.kscript",
+    "samples/programs/tests/calculator.test.kscript::Calculator › parses and works out the program"
    ]
   },
   {
@@ -27,7 +48,9 @@
     "samples/programs/tests/ledger.test.kscript",
     "samples/programs/tests/planner.test.kscript",
     "samples/programs/tests/sudoku.test.kscript",
-    "samples/programs/tests/warehouse.test.kscript"
+    "samples/programs/tests/warehouse.test.kscript",
+    "samples/programs/tests/pathfinder.test.kscript",
+    "samples/programs/tests/calculator.test.kscript"
    ]
   },
   {
@@ -75,29 +98,42 @@
   {
    "id": "L-1",
    "kind": "worked around",
-   "what": "A method cannot write a field of `this` or an item of it; it assigns `this = this->set(..)`",
+   "what": "A method cannot write a field of `this` or an item of it; it assigns `this = this->set(..)`. The C# samples write a field directly on 18 lines and an item of one on 8, in 10 files (counted by pattern)",
    "decision": "gap: the design owner accepts the short form (1 January)",
    "files": [
     "samples/programs/planner/types/groups.kscript",
-    "samples/programs/warehouse/types/robot.kscript"
+    "samples/programs/warehouse/types/robot.kscript",
+    "samples/programs/planner/main.kscript",
+    "samples/programs/pathfinder/main.kscript",
+    "samples/programs/calculator/main.kscript",
+    "samples/programs/warehouse/main.kscript",
+    "samples/programs/calculator/parser.kscript",
+    "samples/programs/pathfinder/types/heap.kscript"
    ],
    "example": "struct Box { count: int = 0\n fn bump() { this.count += 1 } }\nfn main() {\n var b = Box()\n b->bump()\n echo b\n}\n"
   },
   {
    "id": "R-4",
-   "kind": "worked around",
-   "what": "A duration has no `iso()`: the text is built by hand, and is right for whole days only",
-   "decision": "sent to the design owner",
+   "kind": "on purpose",
+   "what": "A duration has no `iso()`: ISO text is written \"PT{d.seconds}S\", the same length of time spelled another way",
+   "decision": "parity 02-034, ruled by the design owner; a better message is to come",
    "files": [
-    "samples/programs/ledger/main.kscript"
+    "samples/programs/ledger/main.kscript",
+    "samples/programs/tests/ledger.test.kscript"
    ],
-   "example": "fn main() {\n let d: duration = 288h\n echo d->iso()\n}\n"
+   "example": "fn main() {\n let d: duration = 288h\n echo d->iso()\n}\n",
+   "instead": [
+    [
+     "P12D",
+     "PT1036800S"
+    ]
+   ]
   },
   {
    "id": "R-5",
    "kind": "worked around",
-   "what": "A `construct` of a type became a function, `floorOf`. Silent: `Floor(rows: ..)` still compiles and gives a floor with no shelves",
-   "decision": "sent to the design owner, first of all",
+   "what": "No `construct`: a function builds the value, and the field it computes is `private set` with no default, so no other file can skip it",
+   "decision": "on purpose, ruled by the design owner: language.md:518",
    "files": [
     "samples/programs/warehouse/types/floor.kscript",
     "samples/programs/warehouse/main.kscript",
@@ -109,7 +145,7 @@
    "id": "R-6",
    "kind": "worked around",
    "what": "A checked text type has no methods of its own: they are functions with `self`",
-   "decision": "sent to the design owner",
+   "decision": "gap to close, ruled by the design owner",
    "files": [
     "samples/programs/planner/types/step.kscript",
     "samples/programs/warehouse/types/move.kscript"
@@ -130,13 +166,14 @@
    "id": "R-8",
    "kind": "worked around",
    "what": "A list has no `min` or `max`: `sortBy` and `first` or `last`",
-   "decision": "sent to the design owner",
+   "decision": "gap to close, ruled by the design owner, who overturns parity 03-049",
    "files": [
     "samples/programs/diff/distance.kscript",
     "samples/programs/diff/lines.kscript",
     "samples/programs/diff/packing.kscript",
     "samples/programs/ledger/main.kscript",
-    "samples/programs/ledger/ledger.kscript"
+    "samples/programs/ledger/ledger.kscript",
+    "samples/programs/calculator/evaluator.kscript"
    ],
    "example": "fn main() {\n let xs = [2, 1]\n echo xs->max()\n}\n"
   },
@@ -144,7 +181,7 @@
    "id": "R-9",
    "kind": "worked around",
    "what": "Several sort keys are one stable `sortBy` each, not a list as the key",
-   "decision": "sent to the design owner",
+   "decision": "gap to close, ruled by the design owner",
    "files": [
     "samples/programs/diff/distance.kscript",
     "samples/programs/planner/order.kscript"
@@ -154,8 +191,8 @@
   {
    "id": "R-10",
    "kind": "worked around",
-   "what": "No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections",
-   "decision": "sent to the design owner",
+   "what": "No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `all`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections",
+   "decision": "helpers go to kscript/collections; `sum(.field)` and `as set` are on purpose and get better messages",
    "files": [
     "samples/programs/diff/main.kscript",
     "samples/programs/ledger/ledger.kscript",
@@ -164,7 +201,10 @@
     "samples/programs/planner/main.kscript",
     "samples/programs/sudoku/reader.kscript",
     "samples/programs/warehouse/types/floor.kscript",
-    "samples/programs/warehouse/main.kscript"
+    "samples/programs/warehouse/main.kscript",
+    "samples/programs/sudoku/types/board.kscript",
+    "samples/programs/calculator/evaluator.kscript",
+    "samples/programs/pathfinder/search.kscript"
    ],
    "example": "fn main() {\n let xs = [2, 1]\n echo xs->scan(fn(a, x) => a + x, 0)\n}\n"
   },
@@ -183,7 +223,7 @@
    "id": "R-12",
    "kind": "worked around",
    "what": "`cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let`",
-   "decision": "sent to the design owner",
+   "decision": "on purpose, ruled by the design owner: language.md:2556",
    "files": [
     "samples/programs/ledger/main.kscript"
    ],
@@ -202,10 +242,46 @@
   {
    "id": "R-14",
    "kind": "worked around",
-   "what": "`~/` is `->divFloor`",
+   "what": "`~/` and `%%` are `->divFloor` and `->modFloor`",
    "decision": "on purpose: parity 02-017",
    "files": [
-    "samples/programs/sudoku/types/board.kscript"
+    "samples/programs/sudoku/types/board.kscript",
+    "samples/programs/calculator/evaluator.kscript",
+    "samples/programs/pathfinder/types/heap.kscript"
+   ]
+  },
+  {
+   "id": "R-15",
+   "kind": "worked around",
+   "what": "`->sqrt()` and `->round(places)` are `sqrt` and `round` of kscript/math",
+   "decision": "on purpose: parity 02-014",
+   "files": [
+    "samples/programs/calculator/evaluator.kscript",
+    "samples/programs/calculator/main.kscript"
+   ]
+  },
+  {
+   "id": "R-16",
+   "kind": "worked around",
+   "what": "A factory choosing among subtypes is one checked type with a function for each question; a token's neighbour, C# `.behind`, is passed in",
+   "decision": "on purpose: parity 02-091",
+   "files": [
+    "samples/programs/natives/token.kscript",
+    "samples/programs/natives/number-token.kscript",
+    "samples/programs/natives/name-token.kscript",
+    "samples/programs/natives/operator-token.kscript",
+    "samples/programs/natives/mark-token.kscript",
+    "samples/programs/calculator/parser.kscript"
+   ]
+  },
+  {
+   "id": "R-17",
+   "kind": "worked around",
+   "what": "Native stops where C# gave null, past the end of a list or on a nullable result, so a bound check or `??` is written",
+   "decision": "on purpose: parity 03-034",
+   "files": [
+    "samples/programs/calculator/parser.kscript",
+    "samples/programs/pathfinder/search.kscript"
    ]
   }
  ]

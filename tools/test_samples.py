@@ -18,6 +18,18 @@ class Samples(unittest.TestCase):
         item["decision"] = "02-021"
         self.assertEqual(samples.gaps([item])["a"][0]["case"], "one")
 
+    def test_a_budget_is_divided_to_see_that_it_is_not_loose(self):
+        self.assertEqual(samples.tightened("test.within(steps: 1000, run: fn() {"), "test.within(steps: 400, run: fn() {")
+
+    def test_a_gapped_test_says_how_it_fails(self):
+        item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a.test.kscript::One"]}
+        with self.assertRaises(ValueError):
+            samples.gaps([item])
+        how = {"code": "KS_ASSERT", "value": "2"}
+        listed = samples.gaps([dict(item, fails={"samples/a.test.kscript::One": how})])
+        self.assertEqual(listed["samples/a.test.kscript"][0]["fails"], how)
+        samples.gaps([dict(item, past="set-in-method")])
+
     def test_a_gap_of_a_program_cannot_accept_any_output(self):
         item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a/main.kscript"]}
         with self.assertRaises(ValueError):
@@ -37,6 +49,58 @@ class Samples(unittest.TestCase):
     def test_checks_in_text_and_comments_do_not_count(self):
         written = "assert(a) // assert(b)\nlet t = 'assert(c)'\ntest.fails(f, 'Type')\n"
         self.assertEqual(samples.checks(samples.NATIVE_CHECKS, _Text(written)), 2)
+
+
+class Refused(unittest.TestCase):
+    """A file that C# refuses is refused at the same place, once."""
+
+    error = {"file": "samples/a.kscript", "code": "KS5012", "line": 4, "column": 15, "at": "abc"}
+
+    def native(self, **changed):
+        return dict(self.error, code="KS_TYPE", column=9, **changed)
+
+    def recorded(self, errors):
+        return [{name: error[name] for name in ("file", "code", "line", "column")} for error in errors]
+
+    def problems(self, ours, theirs=None, known=()):
+        theirs = [self.error] if theirs is None else theirs
+        return samples.refusal_problems(theirs, ours, self.recorded(ours), list(known))
+
+    def test_the_same_place_passes_whatever_the_code_and_column(self):
+        self.assertEqual(self.problems([self.native()]), [])
+
+    def test_a_wrong_line_or_word_fails(self):
+        self.assertTrue(self.problems([self.native(line=5)]))
+        self.assertTrue(self.problems([self.native(at="n")]))
+
+    def test_a_second_error_fails(self):
+        self.assertTrue(self.problems([self.native(), self.native(line=6)]))
+
+    def test_an_accepted_mistake_and_a_refused_sound_file_fail(self):
+        self.assertTrue(self.problems([]))
+        self.assertTrue(self.problems([self.native()], theirs=[]))
+
+    def test_another_code_than_the_recorded_one_fails(self):
+        ours = [self.native()]
+        self.assertTrue(samples.refusal_problems([self.error], ours, [dict(self.recorded(ours)[0], code="KS_NAME")], []))
+
+    def test_a_listed_difference_allows_only_what_is_recorded(self):
+        gap = {"id": "X", "kind": "gap"}
+        self.assertEqual(self.problems([], known=[gap]), [])
+        self.assertTrue(samples.refusal_problems([self.error], [self.native(line=9)], [], [gap]))
+        self.assertTrue(self.problems([self.native()], known=[gap]))
+
+
+class Added(unittest.TestCase):
+    def test_an_added_file_is_there_says_why_and_passes_check(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder).resolve() / "samples"
+            work.mkdir()
+            (work / "a.kscript").write_text("")
+            # `false` stands in for a check that refuses.
+            found = samples.added_problems("false", work, {"samples/a.kscript": " ", "samples/b.kscript": "w"}, {})
+        self.assertEqual([problem.split(": ")[1].split(" file")[0] for problem in found],
+                         ["added without saying why", "an added", "listed as added, and not there"])
 
 
 class _Text:

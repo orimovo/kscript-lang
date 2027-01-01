@@ -24,7 +24,7 @@ assert(result.output == ```text
     travel: GBP108.00 over 3 payments
   Current account: lowest -GBP450.00, closing GBP4940.75
   Every month: Flat rent, Market, Power, Rail pass, Salary
-  Longest gap on the card: P12D
+  Longest gap on the card: PT1036800S
   Next rent due 2026-04-01, split three ways: GBP325.00 + GBP325.00 + GBP325.00
   ``` + "\n")
 }
