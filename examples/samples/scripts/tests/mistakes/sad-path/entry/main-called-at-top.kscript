@@ -3,6 +3,6 @@
 // expect run: ok
 
 fn main() {
-    echo 'main ran'
+  echo 'main ran'
 }
 main()
