@@ -140,6 +140,49 @@
     "samples/storage/notes.kscript"
    ],
    "example": "import \"kscript/storage\" as storage\nfn main() {\n let data = storage.disk(\"data\")\n echo data->read(\"notes.json\", default: [])\n}\n"
+  },
+  {
+   "id": "C-12",
+   "kind": "worked around",
+   "what": "A document is built by calls and saved by hand with kscript/pdf, kscript/word and kscript/io, which needs `--edit .`. There is no `Document(template:, to:) { .. }` block",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/documents/invoice.kscript",
+    "samples/documents/letter.kscript",
+    "samples/documents/report.kscript",
+    "samples/documents/paper.kscript"
+   ],
+   "example": "fn main() {\n Document(to: ['a.pdf']) { Paragraph 'a' }\n}\n"
+  },
+  {
+   "id": "C-13",
+   "kind": "gap",
+   "what": "kscript/invoice prints the Markdown marks of a description or an address as they are",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/documents/invoice.kscript"
+   ],
+   "example": "import \"kscript/invoice\" as invoice\nfn main() {\n let bill = invoice.new(number: '1', date: '2026-11-20', from: '**Ann**', to: 'Joe')\n echo bill->document()->toText()\n}\n"
+  },
+  {
+   "id": "C-14",
+   "kind": "gap",
+   "what": "kscript/invoice takes a date only as 2026-11-20, not as `20 November 2026`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/documents/invoice.kscript"
+   ],
+   "example": "import \"kscript/invoice\" as invoice\nfn main() {\n echo invoice.new(number: '1', date: '20 November 2026', from: 'a', to: 'b').number\n}\n"
+  },
+  {
+   "id": "C-15",
+   "kind": "gap",
+   "what": "The abstract of a document is plain text: it takes no maths",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/documents/paper.kscript"
+   ],
+   "example": "import \"kscript/document\" as document\nfn main() {\n echo document.article(title: 'a', abstract: 'so $p = 4$')->toText()\n}\n"
   }
  ]
 }

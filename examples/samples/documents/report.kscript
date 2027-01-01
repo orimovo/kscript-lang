@@ -1,0 +1,71 @@
+import "kscript/document" as document
+import "kscript/io" as io
+import "kscript/math" as math
+import "kscript/pdf" as pdf
+import "kscript/word" as word
+
+// A report with a title page, contents, chapters on new pages, a table built
+// from data and Markdown content.
+
+struct Quarter { quarter: string, visitors: int, signups: int }
+
+fn main() {
+  let quarters: list<Quarter> = [
+    { quarter: 'Q1', visitors: 12400, signups: 610 },
+    { quarter: 'Q2', visitors: 15100, signups: 790 },
+    { quarter: 'Q3', visitors: 17800, signups: 1020 },
+    { quarter: 'Q4', visitors: 21300, signups: 1310 },
+  ]
+  let total = quarters->map(.signups)->sum()
+
+  var report = document.report(
+    title: 'Annual Report 2026',
+    subtitle: 'Life Lab: a year in numbers',
+    author: 'The Life Lab team',
+    date: 'December 2026'
+  )
+
+  report->heading('Summary')
+  report->markdown("Life Lab grew every quarter this year. **{total} people** signed up, and visits rose by $72\\%$ from the first quarter to the last.")
+  report->list([
+    ["Visitors went up every quarter (Table ", document.ref('tab-growth'), ")."],
+    "Sign-ups more than doubled.",
+    "The desktop app shipped in the third quarter."
+  ])
+
+  report->heading('Growth')
+  report->table(
+    ['Quarter', 'Visitors', 'Sign-ups'],
+    quarters->map(fn(q: Quarter) => [q.quarter, q.visitors, q.signups]),
+    align: ['left', 'right', 'right'],
+    caption: 'Visitors and sign-ups by quarter.',
+    id: 'tab-growth'
+  )
+  report->text("The conversion rate is the share of visitors who sign up:")
+  report->formula('r = \frac{\text{sign-ups}}{\text{visitors}}')
+
+  report->heading('By quarter', level: 2)
+  for q in quarters {
+    report->markdown("**{q.quarter}:** {q.visitors} visitors, {q.signups} sign-ups, a rate of {math.round(q.signups / q.visitors * 100, places: 1)}%.")
+  }
+
+  report->heading('Next year')
+  report->markdown(```text
+We plan three things for next year:
+
+1. A **pattern library** that people can share.
+2. Faster simulation for grids over 1000 cells across.
+3. A guide for teachers.
+
+> Life is what happens when you're busy making other plans.
+
+| Goal | Target |
+|------|-------:|
+| Sign-ups | 6000 |
+| Shared patterns | 500 |
+```)
+
+  io.replaceBytes('report.pdf', pdf.bytes(report))
+  io.replaceBytes('report.docx', word.bytes(report))
+  echo "Wrote report.pdf ({pdf.pages(report)} pages, {report->words()} words) and report.docx."
+}

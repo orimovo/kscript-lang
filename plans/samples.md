@@ -11,10 +11,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 25 |
+| Same | 27 |
 | Different on purpose | 0 |
-| Gap | 13 |
-| Not yet converted | 541 |
+| Gap | 15 |
+| Not yet converted | 537 |
 
 ## Differences
 
@@ -50,6 +50,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-9 | gap, sent to the design owner | kscript/cache is memory only, so nothing kept by `cache(file)` outlasts a run. The count of views is a file in the cache folder | 1 |
 | C-10 | gap, sent to the design owner | No `user_config`: a person's own config.json is not laid over the settings. The script reads it from the config folder itself | 1 |
 | C-11 | worked around, sent to the design owner | `storage(data)` is `io.app("data")` of kscript/io, and it keeps text: a value with a default is read with `readOrNull` and `parseJson` | 1 |
+| C-12 | worked around, sent to the design owner | A document is built by calls and saved by hand with kscript/pdf, kscript/word and kscript/io, which needs `--edit .`. There is no `Document(template:, to:) { .. }` block | 4 |
+| C-13 | gap, sent to the design owner | kscript/invoice prints the Markdown marks of a description or an address as they are | 1 |
+| C-14 | gap, sent to the design owner | kscript/invoice takes a date only as 2026-11-20, not as `20 November 2026` | 1 |
+| C-15 | gap, sent to the design owner | The abstract of a document is plain text: it takes no maths | 1 |
 
 ## Every sample
 
@@ -98,10 +102,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/data/shop.kscript` | file | yes | no | not yet converted |
 | `samples/data/tests/product.test.kscript` | test | yes, 6 of 6 | no | not yet converted |
 | `samples/data/types/order-status.kscript` | file | yes | no | not yet converted |
-| `samples/documents/invoice.kscript` | file | yes | no | not yet converted |
-| `samples/documents/letter.kscript` | file | yes | no | not yet converted |
-| `samples/documents/paper.kscript` | file | yes | no | not yet converted |
-| `samples/documents/report.kscript` | file | yes | no | not yet converted |
+| `samples/documents/invoice.kscript` | file | yes | yes | gap (C-12, C-13, C-14) |
+| `samples/documents/letter.kscript` | file | yes | yes | same (C-12) |
+| `samples/documents/paper.kscript` | file | yes | yes | gap (C-12, C-15) |
+| `samples/documents/report.kscript` | file | yes | yes | same (C-12) |
 | `samples/http-app/api.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/controllers/people.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/middleware/security.kscript` | file | yes | no | not yet converted |
