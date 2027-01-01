@@ -351,11 +351,17 @@ impl Parts<'_> {
         if programs::is_offline() {
             return Err(lost());
         }
-        let sums = releases::own("SHA256SUMS", 65536, SECONDS).ok_or_else(lost)?;
+        let unreached = |why: String| {
+            let mut error = lost();
+            let help = error["help"].as_str().unwrap_or_default().to_owned();
+            error["help"] = format!("{why}. {help}").into();
+            error
+        };
+        let sums = releases::own("SHA256SUMS", 65536, SECONDS).map_err(unreached)?;
         let sums = String::from_utf8(sums).map_err(|_| lost())?;
         let hash = listed(&sums, &name).ok_or_else(lost)?;
         eprintln!("Getting the KScript runtime for {system}");
-        let bytes = releases::own(&name, RUNTIME, SECONDS).ok_or_else(lost)?;
+        let bytes = releases::own(&name, RUNTIME, SECONDS).map_err(unreached)?;
         if format!("{:x}", Sha256::digest(&bytes)) != hash {
             return Err(failed(&format!(
                 "The KScript runtime for {system} is not the one its release names"

@@ -1311,6 +1311,21 @@ fn an_app_is_refused_with_the_reason() {
     assert!(!output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["diagnostics"][0]["code"], "KS_APP", "{report}");
+    // A build that cannot get the runtime says why.
+    let output = project
+        .command(env!("CARGO_BIN_EXE_kscript"))
+        .env("KSCRIPT_NO_DOWNLOADS", "1")
+        .args(["build", "main.kscript", "--app"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let help = report["diagnostics"][0]["help"].as_str().unwrap();
+    assert!(
+        help.starts_with("KSCRIPT_NO_DOWNLOADS is set. "),
+        "{report}"
+    );
     let manifest = project.0.join("kscript.json");
     let text = fs::read_to_string(&manifest).unwrap();
     let mut data: Value = serde_json::from_str(&text).unwrap();

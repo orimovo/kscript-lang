@@ -1,11 +1,22 @@
 //! Files of published releases, for the commands that get one.
 use serde_json::Value;
-use std::{
-    io::Read,
-    process::{Command, Stdio},
-};
 
 const RELEASES: &str = "https://github.com/orimovo/kscript-libraries/releases";
+
+/// An address of KScript's own repository, whose name stands here alone.
+#[cfg(any(feature = "ide", feature = "fast-build"))]
+macro_rules! own {
+    ($before:literal, $after:literal) => {
+        concat!($before, "orimovo/kscript-lang", $after)
+    };
+}
+
+/// Before the version of a release and the name of a file of it.
+#[cfg(any(feature = "ide", feature = "fast-build"))]
+pub(crate) const DOWNLOADS: &str = own!("https://github.com/", "/releases/download/v");
+/// The list of releases.
+#[cfg(feature = "ide")]
+pub(crate) const LIST: &str = own!("https://api.github.com/repos/", "/releases?per_page=100");
 
 /// One file of a release, as the signed catalogue names it.
 #[derive(Clone, Copy)]
@@ -46,61 +57,28 @@ impl<'a> File<'a> {
         format!("{RELEASES}/tag/{}", self.tag)
     }
 
-    pub(crate) fn request(&self, seconds: u32) -> Option<Command> {
+    /// All of it, or why not. Its digest is for the caller to check.
+    pub(crate) fn download(&self, seconds: u32) -> Result<Vec<u8>, String> {
         let url = format!("{RELEASES}/download/{}/{}", self.tag, self.name);
-        request(&url, self.size, seconds)
-    }
-
-    /// All of it, or nothing. Its digest is for the caller to check.
-    pub(crate) fn download(&self, seconds: u32) -> Option<Vec<u8>> {
-        received(self.request(seconds)?, self.size)
+        crate::download::within(&url, self.size, seconds)
     }
 }
 
 /// What KScript's own publisher serves over HTTPS, of at most `size` bytes.
 #[cfg(feature = "ide")]
-pub(crate) fn fetch(url: &str, size: usize) -> Option<Vec<u8>> {
-    received(request(url, size, 120)?, size)
+pub(crate) fn fetch(url: &str, size: usize) -> Result<Vec<u8>, String> {
+    crate::download::within(url, size, 120)
+}
+
+/// The list of releases that GitHub's API gives, of at most `size` bytes.
+#[cfg(feature = "ide")]
+pub(crate) fn list(url: &str, size: usize) -> Result<Vec<u8>, String> {
+    crate::download::list(url, size, 120)
 }
 
 /// A file of the release this command came from, of at most `size` bytes.
 #[cfg(feature = "fast-build")]
-pub(crate) fn own(name: &str, size: usize, seconds: u32) -> Option<Vec<u8>> {
-    const OWN: &str = "https://github.com/orimovo/kscript-lang/releases/download/v";
-    let url = format!("{OWN}{}/{name}", env!("CARGO_PKG_VERSION"));
-    received(request(&url, size, seconds)?, size)
-}
-
-/// The test runner sets this for the programs that it starts.
-pub(crate) const NO_DOWNLOADS: &str = "KSCRIPT_NO_DOWNLOADS";
-
-/// The system's own curl with nothing of the caller's environment, held to
-/// HTTPS through every redirect.
-fn request(url: &str, size: usize, seconds: u32) -> Option<Command> {
-    // A program that a test started downloads only when the run allows it.
-    if std::env::var_os(NO_DOWNLOADS).is_some() {
-        return None;
-    }
-    let mut curl = crate::curl::system()?;
-    curl.args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https"])
-        .args(["--max-redirs", "5", "--max-time", &seconds.to_string()])
-        .args(["--max-filesize", &size.to_string()])
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped());
-    Some(curl)
-}
-
-fn received(mut command: Command, size: usize) -> Option<Vec<u8>> {
-    let mut child = command.spawn().ok()?;
-    let mut bytes = Vec::new();
-    let read = child
-        .stdout
-        .take()?
-        .take(size as u64 + 1)
-        .read_to_end(&mut bytes);
-    if read.is_err() || bytes.len() > size {
-        let _ = child.kill();
-    }
-    (child.wait().is_ok_and(|status| status.success()) && read.is_ok()).then_some(bytes)
+pub(crate) fn own(name: &str, size: usize, seconds: u32) -> Result<Vec<u8>, String> {
+    let url = format!("{DOWNLOADS}{}/{name}", env!("CARGO_PKG_VERSION"));
+    crate::download::within(&url, size, seconds)
 }

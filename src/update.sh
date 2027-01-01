@@ -13,8 +13,22 @@ d=$(mktemp -d "$root/.kscript-update.XXXXXXXX")
 trap 'rm -rf "$d"' EXIT
 trap 'exit 1' HUP INT TERM
 cd "$d"
+# curl says nothing itself: what it says can repeat a proxy with its password.
+lost() {
+    case $1 in
+        5) why="the proxy cannot be found or read" ;;
+        6) why="the name was not found" ;;
+        7) why="no connection" ;;
+        22) why="the file is not published or was refused" ;;
+        28) why="it took too long" ;;
+        35) why="no secure connection" ;;
+        60) why="the certificate is not trusted" ;;
+        *) why="the download broke off" ;;
+    esac
+    fail "Cannot download $2: $why (curl error $1)"
+}
 get() {
-    curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$1" "$3"
+    curl -q -fsL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$1" "$3" || lost "$?" "${3##*/}"
     [ "$(wc -c < "$1")" -le "$2" ] || fail "Oversized $1"
 }
 # Without a release, install.sh is printed for the command to read.

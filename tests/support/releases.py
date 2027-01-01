@@ -5,7 +5,8 @@ The one argument is JSON: `command`, `folder` with the files to serve, `env` and
 certificate made for this run, so nothing leaves the machine. A file of
 kscript-libraries is taken from `folder`/libraries when that is there, the
 package.kspkg of a library from NAME-VERSION.kspkg if that is there, and
-`timeout` gives a command more than a minute. With `redirect` false nothing is
+`timeout` gives a command more than a minute. `to` names the host that a
+redirect goes to. With `redirect` false nothing is
 redirected, for a command that takes no other host than GitHub's. Otherwise
 every file is
 first redirected: to another HTTPS host, as GitHub does, or with `downgrade` to
@@ -22,10 +23,12 @@ import sys
 import tempfile
 import threading
 
-HOSTS = ["github.com", "raw.githubusercontent.com", "files.example.test"]
+HOSTS = ["github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "files.example.test"]
 plan = json.loads(sys.argv[1])
 folder = Path(plan["folder"])
 asked = {"https": [], "http": []}
+# Where a redirect goes: an unknown host, unless the command takes only the real ones.
+to = plan.get("to", HOSTS[-1])
 
 
 def head(stream):
@@ -60,7 +63,7 @@ def serve(stream):
             if not request:
                 return
             target, host = request[1], request[-1]
-            kind, first = "https", host != HOSTS[-1]
+            kind, first = "https", host != to
         name = target.rsplit("/", 1)[-1]
         asked[kind].append(name)
         of = folder / "libraries" if "/kscript-libraries/" in target else folder
@@ -74,7 +77,7 @@ def serve(stream):
             scheme = "http" if plan["downgrade"] else "https"
             # The whole path, which says whose release the file is of.
             path = "/" + target.split("://", 1)[-1].split("/", 1)[-1].lstrip("/")
-            reply(stream, "302 Found", extra=f"Location: {scheme}://{HOSTS[-1]}{path}\r\n")
+            reply(stream, "302 Found", extra=f"Location: {scheme}://{to}{path}\r\n")
         elif (of / name).is_file():
             reply(stream, "200 OK", (of / name).read_bytes())
         else:
