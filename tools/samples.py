@@ -21,6 +21,9 @@ what C# did, on the VM and as a built program. It needs no C#.
 
 KSCRIPT_SAMPLES_VM=1 leaves the built programs out, for the quick checks of a
 pull request. The full run, which every change needs to land, builds them.
+
+A sample whose project grants a library the service needs kscript-services of
+the pinned catalogue beside KSCRIPT_CATALOG: tools/catalogue.py fetch --services.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +32,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -91,6 +95,14 @@ def lists_for_sets(text):
 
 
 PAST = {"fence-indent": dedent, "set-in-method": lists_for_sets}
+
+# What native has to be told where C# needed nothing. A test never gets a way to
+# another computer: `--service local` has no provider for one, and `--listen` is
+# a loopback address. A library of this list, and no other, gets the grant that
+# its own README asks for, in the scratch copy.
+GRANTED = {"kscript/ai": "service", "kscript/crypto": "service"}
+SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
+SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 
 
 def normalised(text):
@@ -248,7 +260,9 @@ def refusal_problems(theirs, ours, recorded, known):
     if not same and not listed:
         problems.append(f"C# reports {len(theirs)} at {place(theirs)}, native {len(ours)} at {place(ours)}: "
                         "a gap or a decision has to list the file")
-    if same and any(item["kind"] == "gap" for item in listed):
+    # `check` says nothing of how a file that C# accepts behaves, so a gap of
+    # such a file is not closed by it.
+    if same and theirs and any(item["kind"] == "gap" for item in listed):
         problems.append("checks as on C# now. Close its gap in tests/samples/gaps/")
     return problems
 
@@ -289,6 +303,11 @@ def gaps(differences):
         for entry in item["files"]:
             path, _, case = entry.partition("::")
             how = item.get("fails", {}).get(entry)
+            if "gives" in item:
+                if item["gives"] != "read" or item["kind"] == "gap":
+                    raise ValueError(f"{item['id']}: only a difference that is no gap gives a test `read`")
+                if path.endswith(".test.kscript") and not case:
+                    raise ValueError(f"{item['id']}: {entry} names the test that gets `read`")
             if item["kind"] == "gap":
                 # Without one of these, any other failure or output would do.
                 looked_past = {"past", "instead"} & set(item)
@@ -390,28 +409,106 @@ def native_cases(report):
     return data["cases"]
 
 
-def libraries_of(root):
+def projects_of(work):
+    """The samples' folder, and each folder in it with a kscript.json of its own."""
+    return [work, *sorted(file.parent for file in work.rglob("kscript.json") if file.parent != work
+                          and not {"libraries", ".kscript"} & set(file.relative_to(work).parts))]
+
+
+def project_in(work, path):
+    """The project of a file of the scratch copy: its nearest."""
+    file = work.parent / path
+    return next(folder for folder in file.parents if folder == work or (folder / "kscript.json").is_file())
+
+
+def needs_service(project):
+    manifest = project / "kscript.json"
+    if not manifest.is_file():
+        return False
+    dependencies = json.loads(manifest.read_text(encoding="utf-8")).get("dependencies", {})
+    return any(isinstance(entry, dict) and entry.get("service") is True for entry in dependencies.values())
+
+
+def free_port():
+    with socket.socket() as found:
+        found.bind(("127.0.0.1", 0))
+        return found.getsockname()[1]
+
+
+def rights_of(work, path):
+    """The flags a test file is run with: fresh data where its project has a
+    grant for the service, and a loopback listener where it serves a site."""
+    flags = []
+    if needs_service(project_in(work, path)):
+        flags += ["--service", "local"]
+    if SOCKETS.search((work.parent / path).read_text(encoding="utf-8")):
+        flags += ["--listen", f"127.0.0.1:{free_port()}"]
+    return flags
+
+
+def with_services(kscript, folder, env):
+    """A copy of kscript with kscript-services beside it, as `--service local`
+    wants it. The program is the one of the pinned catalogue."""
+    source = Path(env.get("KSCRIPT_CATALOG", "")).parent / SERVICES
+    if not env.get("KSCRIPT_CATALOG") or not source.is_file():
+        raise ValueError("A sample needs the service: run tools/catalogue.py fetch --services --output DIR "
+                         "and set KSCRIPT_CATALOG to the catalogue in DIR")
+    folder.mkdir()
+    for name, file in ((Path(kscript).name, Path(kscript)), (SERVICES, source)):
+        shutil.copyfile(file, folder / name)
+        (folder / name).chmod(0o700)
+    return str(folder / Path(kscript).name)
+
+
+def libraries_of(root, others=()):
+    """The libraries the files below a project import, leaving out the projects
+    inside it."""
     found = set()
     for path in root.rglob("*.kscript"):
+        if any(other != root and other in path.parents and root in other.parents for other in others):
+            continue
         found.update(re.findall(r"""(?m)^import ["'](kscript/[a-z0-9-]+)["']""", path.read_text(encoding="utf-8")))
     return sorted(found)
 
 
-def test_cases(kscript, work, path, env):
-    """The tests of a file by name, and how each failing one failed: its code
-    and the value it saw, or the message where it saw none."""
-    done = run([kscript, "test", path, "--json"], work.parent, env)
+def run_cases(kscript, work, path, env, flags):
+    """The tests of a file as native reports them, each with its name."""
+    done = run([kscript, "test", path, *flags, "--json"], work.parent, env)
     try:
         cases = native_cases(done["out"])
     except (ValueError, KeyError):
         raise ValueError(f"did not run: {(done['out'] + done['err'])[:600]}")
-    names, failing = [], {}
+    named = []
     for case in cases:
         name = case.get("about", case["name"])
         # One sentence for every row of `@cases`: `{}` stands for the row.
         row = re.search(r"\[(.*)\]$", case["name"])
         if row:
             name = name.replace("{}", row[1])
+        named.append((name, case))
+    return named
+
+
+def test_cases(kscript, work, path, env, reads=()):
+    """The tests of a file by name, and how each failing one failed: its code
+    and the value it saw, or the message where it saw none. A test in `reads`
+    runs again, alone, with `--read` for the folder of its sample."""
+    cases = run_cases(kscript, work, path, env, rights_of(work, path))
+    for wanted_name in sorted(reads):
+        folder = work / Path(path).parts[1]
+        if not folder.is_dir():
+            raise ValueError(f"{path} is in no sample's folder, so it gets no read")
+        before = [case for name, case in cases if name == wanted_name]
+        # Choices stand before rights on the command line.
+        again = run_cases(kscript, work, path, env,
+                          ["--filter", wanted_name, *rights_of(work, path), "--read", str(folder)])
+        if len(before) != 1 or [name for name, _ in again] != [wanted_name]:
+            raise ValueError(f"{wanted_name}: is not one test of {path}, so it gets no read")
+        if before[0]["passed"]:
+            raise ValueError(f"{wanted_name}: passes without its read. Take `gives` off it")
+        cases = [(name, again[0][1] if name == wanted_name else case) for name, case in cases]
+    names, failing = [], {}
+    for name, case in cases:
         names.append(name)
         if not case["passed"]:
             said = case.get("diagnostic", {})
@@ -420,11 +517,16 @@ def test_cases(kscript, work, path, env):
     return sorted(names), failing
 
 
-def test_problems(kscript, work, path, sample, failing_as, env):
+def reads_of(known):
+    """The tests that a difference gives `--read`."""
+    return [item["case"] for item in known if item.get("gives") == "read" and item["case"]]
+
+
+def test_problems(kscript, work, path, sample, failing_as, env, reads=()):
     """What differs in a test file, and how many of its tests ran. `failing_as`
     names the tests that have to fail, each with how, or None for any way."""
     try:
-        names, failing = test_cases(kscript, work, path, env)
+        names, failing = test_cases(kscript, work, path, env, reads)
     except ValueError as error:
         return [str(error)], 0
     problems = []
@@ -519,7 +621,7 @@ def unneeded(kscript, work, path, sample, known, env):
             listed = [item for item in known if item.get("past") == past]
             if sample["kind"] == "test":
                 set_aside(copy, path, [item for item in known if item.get("past") != past])
-                _, failing = test_cases(kscript, copy, path, env)
+                _, failing = test_cases(kscript, copy, path, env, reads_of(known))
                 stale = any(item["case"] not in failing for item in listed)
             else:
                 stale = not program_problems(kscript, copy, path, sample, env, known)
@@ -559,7 +661,7 @@ def loose(kscript, work, path, known, env):
         set_aside(copy, path, known)
         test = copy.parent / path
         test.write_text(tightened(test.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
-        _, failing = test_cases(kscript, copy, path, env)
+        _, failing = test_cases(kscript, copy, path, env, reads_of(known))
     over = {name for name, how in failing.items() if how["code"] == "KS_THROW"}
     return [f"{name}: its step budget is more than {LOOSEST} times what it takes" for name in sorted(timed - over)]
 
@@ -567,14 +669,15 @@ def loose(kscript, work, path, known, env):
 def test_file(kscript, work, path, sample, known, env):
     """A test file as it is, where each test of a gap has to fail, and then in a
     copy past its gaps, where only a test that names how it fails may."""
-    problems, ran = test_problems(kscript, work, path, sample, gapped(known), env)
+    reads = reads_of(known)
+    problems, ran = test_problems(kscript, work, path, sample, gapped(known), env, reads)
     if any(item["kind"] == "gap" for item in known):
         with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
             copy = Path(again).resolve() / "samples"
             shutil.copytree(work, copy, ignore=PASSING)
             set_aside(copy, path, known)
             exact = {item["case"]: item["fails"] for item in known if item.get("fails")}
-            more, _ = test_problems(kscript, copy, path, sample, exact, env)
+            more, _ = test_problems(kscript, copy, path, sample, exact, env, reads)
             problems += [f"past its gap: {problem}" for problem in more]
     problems += unneeded(kscript, work, path, sample, known, env)
     return (problems or loose(kscript, work, path, known, env)), ran
@@ -625,10 +728,15 @@ def native(kscript, root=ROOT):
     with tempfile.TemporaryDirectory(prefix="kscript samples ") as temporary:
         work = Path(temporary).resolve() / "samples"
         shutil.copytree(root / "examples/samples", work)
-        for library in libraries_of(work):
-            added = run([kscript, "lib", "add", library], work.parent / "samples", env, 300)
-            if added["code"] != 0:
-                raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
+        projects = projects_of(work)
+        for project in projects:
+            for library in libraries_of(project, projects):
+                allow = ["--allow", GRANTED[library]] if library in GRANTED else []
+                added = run([kscript, "lib", "add", library, *allow], project, env, 300)
+                if added["code"] != 0:
+                    raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
+        if any(needs_service(project) for project in projects):
+            kscript = with_services(kscript, work.parent / "bin", env)
         failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env)
         converted = [(path, sample) for path, sample in sorted(csharp.items()) if (work.parent / path).is_file()]
         # Each keeps to its own program file or a copy, so they run side by side.

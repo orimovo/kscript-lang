@@ -168,7 +168,7 @@ fn testTerminalPlays() {
 fn testTerminalReports() {
   let run = test.run('../life.kscript', args: ['no-such-pattern'])
   assert(run.code == 3)
-  test.contains(run.output, 'a pattern name or a file')
+  test.contains(run.errors, 'a pattern name or a file')
 }
 
 /// front ends › the menu works with typed answers

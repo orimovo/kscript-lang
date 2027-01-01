@@ -72,9 +72,9 @@
   },
   {
    "id": "C-5",
-   "kind": "gap",
-   "what": "`log.error` writes to standard error. C# `$log->error` is in the output of the run, which the test reads",
-   "decision": "sent to the design owner",
+   "kind": "on purpose",
+   "what": "A log line is on standard error and not in the output: the test reads `run.errors`, where C# reads the output",
+   "decision": "docs/debugging.md:52, ruled by the design owner",
    "files": [
     "samples/life-lab/life.kscript",
     "samples/life-lab/tests/life.test.kscript::front ends › the terminal version reports unknown patterns"
@@ -256,6 +256,17 @@
     "samples/documents/paper.kscript"
    ],
    "example": "import \"kscript/document\" as document\nfn main() {\n let works = document.bibtex('@article{a, author = {Ann Lee}, title = {On ``Life\\'\\'}, journal = {J}, volume = {10}, number = {4}, pages = {1--35}, year = {1984}}')\n echo document.new()->markdown('Seen [@a].', sources: works)->references()->toText()\n}\n"
+  },
+  {
+   "id": "C-23",
+   "kind": "on purpose",
+   "what": "Native needs `--read` even to ask whether a name is a file, and C# asks without. The person has to grant it: `kscript life.kscript NAME --read .`. The test gets `--read` for the folder of the sample",
+   "decision": "docs/testing.md:532",
+   "gives": "read",
+   "files": [
+    "samples/life-lab/life.kscript",
+    "samples/life-lab/tests/life.test.kscript::front ends › the terminal version reports unknown patterns"
+   ]
   }
  ]
 }
