@@ -137,17 +137,17 @@ pub(crate) fn found(
     }
     let size = file.size.div_ceil(1_000_000);
     eprintln!("Getting the KScript {called} for {target} ({size} MB)");
-    let Some(bytes) = file.download(SECONDS) else {
-        return Err(refused(
+    let bytes = file.download(SECONDS).map_err(|why| {
+        refused(
             "KS_WINDOW",
             &format!("The {called} could not be downloaded"),
             format!(
-                "Check the network, or get it from {} and {}",
+                "{why}. Check the network, or get it from {} and {}",
                 file.page(),
                 by_hand(name)
             ),
-        ));
-    };
+        )
+    })?;
     stored(&folder, &path, &file, &bytes, name)?;
     Ok(path)
 }

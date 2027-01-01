@@ -50,7 +50,7 @@ mod docs;
 #[cfg(feature = "docs")]
 mod docs_guide;
 mod domain;
-#[cfg(all(feature = "host", feature = "ide"))]
+#[cfg(feature = "host")]
 mod download;
 mod editor;
 mod email;
@@ -119,6 +119,7 @@ mod modules;
 mod naming;
 mod native;
 // The commands that use it come next: `lib add`, `lib update` and `update`.
+mod named;
 #[cfg(any(feature = "host", feature = "lsp"))]
 #[allow(dead_code, unused_imports)]
 mod newest;

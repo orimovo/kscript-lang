@@ -30,7 +30,7 @@ const DOWNLOADS: &str = "https://github.com/orimovo/kscript-lang/releases/downlo
 const RELEASES: &str = "https://api.github.com/repos/orimovo/kscript-lang/releases?per_page=100";
 
 /// The text of a URL or a file of at most that many bytes.
-type Fetch<'a> = &'a dyn Fn(&str, usize) -> Option<Vec<u8>>;
+type Fetch<'a> = &'a dyn Fn(&str, usize) -> std::result::Result<Vec<u8>, String>;
 
 fn missing(message: &str) -> Value {
     diagnostic("KS_VERSION_MISSING", message)
@@ -43,6 +43,13 @@ fn failed(reason: &str) -> Value {
         "The versions on this computer were not changed",
     );
     e["reason"] = json!(reason);
+    e
+}
+
+/// A download that failed, with its sentence.
+fn unreached(why: String) -> Value {
+    let mut e = failed("download");
+    e["help"] = json!(why);
     e
 }
 
@@ -506,7 +513,7 @@ fn published(spec: &str, fetch: Fetch) -> Result<String> {
     if release(spec).is_some() {
         return Ok(spec.to_owned());
     }
-    let list = fetch(RELEASES, 8 << 20).ok_or_else(|| failed("download"))?;
+    let list = fetch(RELEASES, 8 << 20).map_err(unreached)?;
     let list: Value = serde_json::from_slice(&list).map_err(|_| failed("download"))?;
     let versions = list.as_array().ok_or_else(|| failed("download"))?;
     let versions = versions
@@ -552,10 +559,10 @@ fn fill(stage: &Path, version: &str, fetch: Fetch) -> Result<()> {
         env::consts::EXE_SUFFIX
     );
     let base = format!("{DOWNLOADS}{version}/");
-    let sums = fetch(&format!("{base}SHA256SUMS"), 64 << 10).ok_or_else(|| failed("download"))?;
+    let sums = fetch(&format!("{base}SHA256SUMS"), 64 << 10).map_err(unreached)?;
     let sums = String::from_utf8(sums).map_err(|_| failed("sums"))?;
     let hash = listed(&sums, &asset).ok_or_else(|| failed("sums"))?;
-    let bytes = fetch(&format!("{base}{asset}"), 32 << 20).ok_or_else(|| failed("download"))?;
+    let bytes = fetch(&format!("{base}{asset}"), 32 << 20).map_err(unreached)?;
     if crate::sha256::digest(&bytes) != hash {
         return Err(failed("checksum"));
     }
@@ -585,8 +592,12 @@ fn fill(stage: &Path, version: &str, fetch: Fetch) -> Result<()> {
     Ok(())
 }
 
-fn download(url: &str, size: usize) -> Option<Vec<u8>> {
-    crate::releases::fetch(url, size)
+fn download(url: &str, size: usize) -> std::result::Result<Vec<u8>, String> {
+    if url == RELEASES {
+        crate::releases::list(url, size)
+    } else {
+        crate::releases::fetch(url, size)
+    }
 }
 
 /// Whether the command is about the user's own tools, which no project's pin
@@ -1070,13 +1081,14 @@ mod tests {
             files.insert(format!("{base}{asset}"), script);
         }
 
-        fn fetch(&self) -> impl Fn(&str, usize) -> Option<Vec<u8>> {
+        fn fetch(&self) -> impl Fn(&str, usize) -> std::result::Result<Vec<u8>, String> {
             |url, size| {
                 self.0
                     .borrow()
                     .get(url)
                     .filter(|b| b.len() <= size)
                     .cloned()
+                    .ok_or_else(|| "The file is not published".to_owned())
             }
         }
     }
@@ -1277,14 +1289,17 @@ mod tests {
             item("../../x", false),
         ])
         .to_string();
-        let fetch = |url: &str, _: usize| (url == RELEASES).then(|| list.clone().into_bytes());
+        let fetch = |url: &str, _: usize| {
+            let listed = (url == RELEASES).then(|| list.clone().into_bytes());
+            listed.ok_or_else(|| "not the list".to_owned())
+        };
         assert_eq!(published("0.66", &fetch).unwrap(), "0.66.2");
         assert_eq!(published("latest", &fetch).unwrap(), "0.66.2");
         // An exact release needs no list.
         assert_eq!(published("0.67.0-rc.1", &fetch).unwrap(), "0.67.0-rc.1");
         let error = published("0.67", &fetch).unwrap_err();
         assert_eq!(error["code"], "KS_VERSION_MISSING");
-        let error = published("latest", &|_, _| None).unwrap_err();
+        let error = published("latest", &|_, _| Err("offline".into())).unwrap_err();
         assert_eq!(error["code"], "KS_VERSION_INSTALL");
     }
 

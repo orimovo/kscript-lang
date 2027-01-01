@@ -111,6 +111,20 @@ A release candidate, such as `0.19.0-rc.1`, is something you join. The next fina
 | A candidate of X, and no final release of X or later | The newest candidate of the same X |
 | A candidate of X, and a final release of X or later | The newest final release, and final releases from then on |
 
+### Proxy and certificate file
+
+⚠️ Every download that KScript makes of itself takes a proxy and a certificate file from your environment: `kscript update`, [switching versions](#switching-versions), the libraries, and the runtime that `kscript build` gets for another system.
+
+| Name | What it does |
+| --- | --- |
+| `https_proxy`, `HTTPS_PROXY` | The proxy |
+| `no_proxy`, `NO_PROXY` | Hosts reached without it |
+| `CURL_CA_BUNDLE`, else `SSL_CERT_FILE` | The certificate file to trust instead of the system's. One that is missing or cannot be read stops the download |
+
+Only the environment of the command says these, never `.env` or `kscript.json`. Certificate checks cannot be switched off. The value of a proxy is not printed. `KSCRIPT_NO_DOWNLOADS` stops every download. On Windows `kscript update` runs PowerShell with your whole environment, so `curl.exe` also sees what else it reads there, such as `ALL_PROXY`.
+
+The installers are your own scripts: they run `curl` with your environment.
+
 ### The libraries
 
 The developer profile of a released `kscript` then takes the newest signed libraries. It needs no new `kscript` for that.

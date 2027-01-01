@@ -4,6 +4,7 @@
 //! (`tests/support/releases.py`). `install.ps1` has its own test,
 //! `tests/installer/powershell.py`.
 #![cfg(unix)]
+use crate::support;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -174,4 +175,71 @@ fn an_update_downloads_over_https_only() {
         assert!(!release.mark().exists(), "{seen}");
     }
     release.stays_on_https(&command("9.9.9"), None, "SHA256SUMS");
+}
+
+/// `kscript update` takes the proxy and certificate file of the person's
+/// environment, and of nothing that a project's files say.
+#[test]
+fn an_update_takes_the_names_of_the_environment_and_none_of_a_project() {
+    let release = Release::new("names");
+    let bin = release.0.join("home/bin");
+    let project = release.0.join("project");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let cli = bin.join("kscript");
+    support::copy_program(env!("CARGO_BIN_EXE_kscript"), &cli);
+    let version = concat!(env!("CARGO_PKG_VERSION"), "\n");
+    fs::write(bin.join(".kscript-install"), version).unwrap();
+    let elsewhere = "https_proxy=http://127.0.0.1:1\nCURL_CA_BUNDLE=/no/such/file\nSSL_CERT_FILE=/no/such/file\n";
+    fs::write(project.join(".env"), elsewhere).unwrap();
+    fs::write(
+        project.join("kscript.json"),
+        json!({"environments": {"dev": {"default": true,
+            "settings": {"https_proxy": "http://127.0.0.1:1"}}}})
+        .to_string(),
+    )
+    .unwrap();
+    let run = |name: &str, value: &str| -> Value {
+        let mut env = json!({"KSCRIPT_HOME": release.0.join("home")});
+        env[name] = value.into();
+        let plan = json!({"command": [cli, "update", "--check", "--json"], "cwd": project,
+            "folder": release.0.join("files"), "env": env, "downgrade": false});
+        let output = Command::new("python3")
+            .arg("-B")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/support/releases.py"
+            ))
+            .arg(plan.to_string())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    // The stand-in is reached through the proxy and trusted through the file
+    // that the environment names, not the project.
+    let seen = run("KSCRIPT_TEST_NONE", "");
+    assert_eq!(seen["https"][0], "install.sh", "{seen}");
+    assert_eq!(seen["http"], json!([]), "{seen}");
+    for (name, value, told) in [
+        ("KSCRIPT_NO_DOWNLOADS", "1", "KSCRIPT_NO_DOWNLOADS is set"),
+        (
+            "CURL_CA_BUNDLE",
+            "/no/such/file",
+            "CURL_CA_BUNDLE names a file",
+        ),
+    ] {
+        let seen = run(name, value);
+        assert!(seen["output"].as_str().unwrap().contains(told), "{seen}");
+        assert_eq!(seen["https"], json!([]), "{seen}");
+        assert_ne!(seen["code"], 0, "{seen}");
+    }
+    // curl's own reason is told, and nothing of the proxy's address.
+    let seen = run("https_proxy", "http://me:hunter2@127.0.0.1:1");
+    let output = seen["output"].as_str().unwrap();
+    assert!(output.contains("(curl error 7)"), "{seen}");
+    assert!(
+        !output.contains("hunter2") && !output.contains("127.0.0.1"),
+        "{seen}"
+    );
 }
