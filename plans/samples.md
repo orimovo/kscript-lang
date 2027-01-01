@@ -12,8 +12,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
 | Same | 22 |
-| Different on purpose | 7 |
-| Gap | 13 |
+| Different on purpose | 6 |
+| Gap | 14 |
 | Not yet converted | 537 |
 
 ## Differences
@@ -41,7 +41,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | R-14 | worked around, on purpose: parity 02-017 | `~/` is `->divFloor` | 1 |
 | C-1 | on purpose, docs/language.md:28, ruled by the design owner | `%%` is `->modFloor` | 1 |
 | C-2 | worked around, ruled by the design owner: libraries. trimEnd and capitalize for kscript/collections, clamp for kscript/math; padEnd is there on purpose | Text has no `padEnd`, `trimEnd`, `count` or `capitalize`, a number no `clamp`, and `toInt` no default: kscript/collections, a regex, `chars()`, slices, comparisons and `catch` | 3 |
-| C-3 | worked around, gap, ruled by the design owner: float gets round(places) | `round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math | 1 |
+| C-3 | worked around, gap, ruled by the design owner: float gets round(places) | `round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math | 2 |
 | C-4 | worked around, gap in the test report, ruled by the design owner. The runner of #989 fills {} in the sentence with the row | The rows of `@cases` all report the `///` name of the function, so a table of cases cannot name each row's test: one function for each row | 1 |
 | C-5 | gap, sent to the design owner | `log.error` writes to standard error. C# `$log->error` is in the output of the run, which the test reads | 2 |
 | C-6 | gap, a gap of kscript-libraries, ruled by the design owner: terminal.clear() | A terminal cannot be cleared: no `clear`, and kscript/terminal removes control characters. The animation prints one board under the other | 1 |
@@ -59,6 +59,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-18 | worked around, sent to the design owner | A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it | 1 |
 | C-19 | worked around, sent to the design owner | The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet | 1 |
 | C-20 | worked around, sent to the design owner | The question for a number shows its default as 30.0, where C# shows 30 | 1 |
+| C-21 | gap, sent to the design owner | A number in a table of kscript/document has no thousands separators: 12400 and 1020, where C# writes 12,400 and 1,020 | 1 |
+| C-22 | gap, sent to the design owner | A BibTeX entry loses its volume, number and pages in the references (PDF, Word and LaTeX), where C# writes 223(4):120–123 and 10:1–35. A title keeps its TeX quote marks, ``Life'' | 1 |
 
 ## Every sample
 
@@ -109,8 +111,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/data/types/order-status.kscript` | file | yes | no | not yet converted |
 | `samples/documents/invoice.kscript` | file | yes | yes | different on purpose (C-12, C-13, C-14, C-16) |
 | `samples/documents/letter.kscript` | file | yes | yes | different on purpose (C-12, C-16) |
-| `samples/documents/paper.kscript` | file | yes | yes | gap (C-12, C-15) |
-| `samples/documents/report.kscript` | file | yes | yes | different on purpose (C-12) |
+| `samples/documents/paper.kscript` | file | yes | yes | gap (C-12, C-15, C-22) |
+| `samples/documents/report.kscript` | file | yes | yes | gap (C-12, C-21, C-3) |
 | `samples/http-app/api.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/controllers/people.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/middleware/security.kscript` | file | yes | no | not yet converted |

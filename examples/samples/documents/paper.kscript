@@ -46,7 +46,8 @@ fn main() {
     alt: 'A glider over four generations',
     caption: ['A glider over four generations: after ', document.math('p = 4'), ' steps it has moved one cell down and to the right.'],
     width: 0.8,
-    id: 'fig-glider'
+    id: 'fig-glider',
+    path: 'glider.png'
   )
   paper->markdown('A pattern with period $p$ that moves $(\Delta x, \Delta y)$ cells has speed')
   // kscript: allow KS_PLAIN_BRACES
