@@ -1,0 +1,2 @@
+/// What a node of a parsed calculator program is.
+export enum NodeKind { number, name, negate, binary, call, assign }

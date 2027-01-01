@@ -21,6 +21,18 @@ class Samples(unittest.TestCase):
         item["decision"] = "02-021"
         self.assertEqual(samples.gaps([item])["a"][0]["case"], "one")
 
+    def test_a_budget_is_divided_to_see_that_it_is_not_loose(self):
+        self.assertEqual(samples.tightened("test.within(steps: 1000, run: fn() {"), "test.within(steps: 400, run: fn() {")
+
+    def test_a_gapped_test_says_how_it_fails(self):
+        item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a.test.kscript::One"]}
+        with self.assertRaises(ValueError):
+            samples.gaps([item])
+        how = {"code": "KS_ASSERT", "value": "2"}
+        listed = samples.gaps([dict(item, fails={"samples/a.test.kscript::One": how})])
+        self.assertEqual(listed["samples/a.test.kscript"][0]["fails"], how)
+        samples.gaps([dict(item, past="fence-indent")])
+
     def test_a_gap_of_a_program_cannot_accept_any_output(self):
         item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a/main.kscript"]}
         with self.assertRaises(ValueError):
@@ -40,12 +52,6 @@ class Samples(unittest.TestCase):
     def test_checks_in_text_and_comments_do_not_count(self):
         written = "assert(a) // assert(b)\nlet t = 'assert(c)'\ntest.fails(f, 'Type')\n"
         self.assertEqual(samples.checks(samples.NATIVE_CHECKS, _Text(written)), 2)
-
-
-    def test_a_row_of_a_table_is_named_in_the_sentence(self):
-        case = {"about": "Scripts › {} › runs", "name": "testRun[sad-path/a.kscript]"}
-        self.assertEqual(samples.case_name(case), "Scripts › sad-path/a.kscript › runs")
-        self.assertEqual(samples.case_name({"name": "testRun"}), "testRun")
 
 
 class Refused(unittest.TestCase):
@@ -86,6 +92,18 @@ class Refused(unittest.TestCase):
         self.assertEqual(self.problems([], known=[gap]), [])
         self.assertTrue(samples.refusal_problems([self.error], [self.native(line=9)], [], [gap]))
         self.assertTrue(self.problems([self.native()], known=[gap]))
+
+
+class Added(unittest.TestCase):
+    def test_an_added_file_is_there_says_why_and_passes_check(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder).resolve() / "samples"
+            work.mkdir()
+            (work / "a.kscript").write_text("")
+            # `false` stands in for a check that refuses.
+            found = samples.added_problems("false", work, {"samples/a.kscript": " ", "samples/b.kscript": "w"}, {})
+        self.assertEqual([problem.split(": ")[1].split(" file")[0] for problem in found],
+                         ["added without saying why", "an added", "listed as added, and not there"])
 
 
 class _Text:

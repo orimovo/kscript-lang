@@ -28,4 +28,18 @@ Native's codes differ, so each batch records them once in `tests/samples/refused
 
 Keep the lines of the original, so that the places can be compared. A place or a count that differs needs a gap or a decision that lists the file, and what is recorded still has to hold.
 
-A sentence above a test with `@cases` can hold `{}` for the name of the row, so that each case has the name of the original.
+## A test that a gap stops
+
+A test case listed in a gap (`file::test name`) has to fail, and the gap has to say what still may differ. Anything else fails the run.
+
+| The gap has | The test, past the gap |
+| --- | --- |
+| `past` | Passes |
+| `instead`: `[["what C# printed", "what native prints"]]` | Passes with that text changed in it |
+| `fails`: `{"file::test name": {"code": "KS_..", "value": ".."}}` | Fails with this code and value, and no other way |
+
+For `fails`, write any value first: the run prints what it saw. The value is what the assertion or the error saw, or its message. A test of `@cases` with one `///` sentence takes `{}` for the row in its name.
+
+## A file with no original
+
+A conversion can need a file that C# never had, such as the entry of a site that was served from a page file. List it beside `differences` in the batch's gaps file: `"added": [{"file": "samples/.../main.kscript", "why": "..."}]`. It has to be there, say why and pass `kscript check`.
