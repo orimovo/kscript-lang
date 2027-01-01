@@ -1,0 +1,26 @@
+import "kscript/io" as io
+import "../types/repo.kscript" { Repo, RepoApi }
+
+/// Repo › maps the saved response
+fn testMapsTheSavedResponse() {
+  let repos: list<Repo> = io.readText('scripts/data/repos.json')->parseJson([RepoApi])
+  assert(repos.length == 2)
+  assert(repos[0].stars == 12)
+  assert(repos[0].license == 'MIT License')
+  assert(repos[1].license == null)
+  assert(repos[0]->type() == 'Repo')
+}
+
+fn problems(text: string): int {
+  try {
+    let found: Repo = text->parseJson(RepoApi)
+    return 0
+  } catch Type as err {
+    return err.errors.length
+  }
+}
+
+/// Repo › reports every problem
+fn testReportsEveryProblem() {
+  assert(problems('{"stargazers_count": "lots"}') == 5)
+}

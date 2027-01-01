@@ -1,0 +1,32 @@
+// Performance budgets for building graphs. A graph grows one edge at a time
+// in a loop, so each ->connect() has to cost the same however big the graph
+// already is: one that copied or re-read the whole graph (as graph(directed)
+// once did on every connect) makes the later runs slower and fails here.
+import "kscript/graph" as graph
+import "kscript/test" as test
+
+/// Building graphs › connecting edges one at a time to a one-way graph
+fn testConnectingEdgesOneAtATimeToAOneWayGraph() {
+  test.within(steps: 840000, run: fn() {
+    var jobs = graph.fromEdges([], directed: true)
+    var step = 0
+    for run in 1..=500 {
+      step = step + 1
+      jobs->connect("job {step}", "job {step + 1}")
+    }
+    assert(jobs.nodes.length > 500)
+  })
+}
+
+/// Building graphs › connecting edges one at a time to a two-way graph
+fn testConnectingEdgesOneAtATimeToATwoWayGraph() {
+  test.within(steps: 1010000, run: fn() {
+    var roads = graph.fromEdges([])
+    var step = 0
+    for run in 1..=500 {
+      step = step + 1
+      roads->connect("town {step}", "town {step + 1}", step)
+    }
+    assert(roads.nodes.length > 500)
+  })
+}

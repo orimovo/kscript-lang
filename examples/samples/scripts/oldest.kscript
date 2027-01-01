@@ -1,0 +1,14 @@
+let people = [
+  { name: 'Joseph', age: 28 },
+  { name: 'Joan',   age: 82 },
+  { name: 'Ellie',  age: 12 },
+]
+let oldest = people->max(.age)
+echo "{oldest.name} is the oldest at {oldest.age} years old."
+
+// Or the loop, if you want one
+var eldest = people[0]
+for p in people {
+  if p.age > eldest.age => eldest = p
+}
+echo "{ eldest.name } again."
