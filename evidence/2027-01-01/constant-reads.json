@@ -1,0 +1,42 @@
+{
+ "host": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+ "build": "cargo build --release --features host,fast-build, no profile-guided optimisation",
+ "milliseconds": {
+  "const built": [
+   4651.1,
+   3475.2,
+   3693.3,
+   3800.6,
+   3006.5
+  ],
+  "const vm": [
+   2778.8,
+   2823.9,
+   2820.0,
+   4073.5,
+   3591.3
+  ],
+  "param built": [
+   51.4,
+   49.4,
+   41.3,
+   50.6,
+   42.0
+  ],
+  "param vm": [
+   29.8,
+   32.2,
+   29.2,
+   32.5,
+   40.8
+  ]
+ },
+ "sources": {
+  "const": "const table = [0, 1, .. 999]\nfn read(i: int): int => table[i % 1000]\nvar sum = 0\nfor i in 0..100000 { sum += read(i) }\necho sum\n",
+  "param": "let table = [0, 1, .. 999]\nfn read(xs: list<int>, i: int): int => xs[i % 1000]\nvar sum = 0\nfor i in 0..100000 { sum += read(table, i) }\necho sum\n"
+ },
+ "executableBytesFencedBlockInOneAndTenFunctions": [
+  1301072,
+  1301072
+ ]
+}
