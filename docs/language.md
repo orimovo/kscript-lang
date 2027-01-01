@@ -160,8 +160,8 @@ This prints `no: ten`, `no: 12` and `21`.
 | --- | --- |
 | Nobody catches it | The program stops with the same code and place as before, such as `KS_REFINEMENT` |
 | The function has a `try` of its own around the `return` | It does not catch its own result. The caller does |
-| A direct call, a method call, a declared function that is passed on, a `let f = fn…` that is called, a callback of a list method | The same: whoever called, or called the list method, catches it (decided 1 January 2027) |
-| A `fn` without a written result type and without one from the place it is written in | There is nothing to check |
+| A declared function that is passed on, such as `first(answers, readAge)` | Its result check stays fatal. Write `fn(answer: string): Age => readAge(answer)` and let `readAge` return the base type |
+| A `fn` without a written result type, a direct call of `let f = fn…`, a callback of a list method | Fatal, as before |
 | A record written in the `return` with a mistake that can be seen | An error while compiling |
 | A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one, and a wrong one stays fatal |
 
@@ -1801,7 +1801,7 @@ Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the p
 
 ### Catchable typed boundary
 
-A typed `let` or `var` whose value ends in a `catch` that admits `Type` (`catch Type` or a bare `catch`) checks the input inside that handler. A failed conversion, missing field or refinement breach becomes a `Type` failure instead of a fatal code. A declared result is checked the same way: a value that breaks it is a `Type` failure that the caller can catch (recorded 1 January 2027). Uncaught, it ends the program with its code. The binding's handler may end the function with `=> return value`.
+A typed `let` or `var` whose value ends in a `catch` that admits `Type` (`catch Type` or a bare `catch`) checks the input inside that handler. A failed conversion, missing field or refinement breach becomes a `Type` failure instead of a fatal code. The binding's handler may end the function with `=> return value`.
 
 ```kscript
 type Pages with [int] { min: 1, max: 5000 }

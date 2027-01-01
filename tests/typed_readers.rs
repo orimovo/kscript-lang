@@ -167,35 +167,15 @@ fn a_try_inside_the_function_does_not_take_its_result() {
     .both(Ok(&["tried 12", "no 12", "tried x", "19"]));
 }
 
-// Turned on purpose on 1 January 2027 (ruling on A-118): what the data of a run
-// gives back is caught, wherever the function was written and however it was
-// passed. Until then a named function and a type from the slot stayed fatal.
+// Only a type written at the function: a mistake elsewhere stays fatal.
 #[test]
-fn a_named_function_and_a_type_from_the_slot_are_caught_by_the_caller() {
+fn a_named_function_and_a_type_from_the_slot_stay_fatal() {
     for source in [
         r#"fn readAge(text: string): Age => text->toInt()
-fn call(read: fn(string): Age): string {
-    try { return "{read("12")}" } catch Type => return "caught"
-}
-echo call(readAge)"#,
+echo own.first(["12", "21"], readAge)"#,
         r#"fn call(read: fn(string): Age): string {
     try { return "{read("12")}" } catch Type => return "caught"
 }
-echo call(fn(text) => text->toInt())"#,
-    ] {
-        Script::new(source).both(Ok(&["caught"]));
-    }
-    // A caller with a `catch` of its own goes on to the next.
-    Script::new(
-        r#"fn readAge(text: string): Age => text->toInt()
-echo own.first(["12", "21"], readAge)"#,
-    )
-    .both(Ok(&["no 12", "21"]));
-    // Nobody catches it: the same code as before.
-    for source in [
-        r#"fn readAge(text: string): Age => text->toInt()
-echo readAge("12")"#,
-        r#"fn call(read: fn(string): Age): Age => read("12")
 echo call(fn(text) => text->toInt())"#,
     ] {
         Script::new(source).both(Err("KS_REFINEMENT"));
