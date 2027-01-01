@@ -489,7 +489,7 @@ impl Compiler<'_, '_> {
             _ => matches!(arg.value.kind, E::Map(..)),
         });
         if written {
-            return Ok((method == "set").then_some(record));
+            return Ok(Some(record));
         }
         let model = &self.cx.declarations[record].name;
         let text = format!(
@@ -498,7 +498,7 @@ impl Compiler<'_, '_> {
         Err(err("KS_HIDDEN", at, &text))
     }
 
-    /// `row->set("name", x)` on a value typed as the model names its field in
+    /// `row->set("name", x)`, or a `merge` written so, on a value typed as the model names its field in
     /// code, so what it gives is the model still. Every write takes the shape
     /// off, and this is the one that puts it back.
     pub(super) fn restamp(&mut self, record: usize, at: Span) {

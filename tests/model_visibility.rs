@@ -319,3 +319,33 @@ orm Member(created: announce) { id: orm.Id, note: hidden string? }",
     );
     assert!(found["message"].as_str().unwrap().contains("row: map"));
 }
+
+/// The check looks at the value when it runs, whatever type the code gave it.
+#[test]
+fn a_write_by_data_is_refused_however_the_row_was_typed() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
+fn raw(v: any): any => v
+fn change<T>(row: T, sent: map): T => row->merge(sent)
+let row = Member->give({id: 1, name: \"a\", note: null})
+";
+    for write in [
+        "echo Member->save(change(row, raw({note: null})))",
+        "let all = [row]->map(fn(r) => r->merge(raw({note: null})))\necho Member->save(all[0])",
+        "echo Member->save((true ? row : row)->merge(raw({name: \"b\"})))",
+    ] {
+        p.main(&format!("{MEMBER}{write}"));
+        let (status, said) = p.invoke(&["run", "main.kscript"]);
+        assert_ne!(status, Some(0), "{write}\n{said}");
+        assert_eq!(
+            said["diagnostics"][0]["code"], "KS_HIDDEN",
+            "{write}\n{said}"
+        );
+    }
+    // Fields written at the call keep the row, as for `set`.
+    p.parity(
+        &format!("{MEMBER}echo Member->save(row->merge({{name: \"b\"}}))"),
+        &["id:1 name:b note:null"],
+    );
+}
