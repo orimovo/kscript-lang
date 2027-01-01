@@ -288,7 +288,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/names/used-before-declared.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below. Move its line above this one]"
+     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below; move it above this line]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/break-with-body.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -964,7 +964,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/names/used-before-declared.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below. Move its line above this one]"
+     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below; move it above this line]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/break-with-body.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
