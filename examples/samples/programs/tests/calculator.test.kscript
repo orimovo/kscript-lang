@@ -1,0 +1,60 @@
+// The calculator program, run whole and timed in parts. Its tokens are pattern
+// types made by a factory, and its parser climbs operator precedence, so a long
+// program exercises both on every token.
+import "../calculator/evaluator.kscript" { run }
+import "../calculator/parser.kscript" { tokenize, Parser }
+import "kscript/test" as test
+
+/// Calculator › parses and works out the program
+fn testCalculatorParsesAndWorksOutTheProgram() {
+let result = test.run('../calculator/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  82 tokens, 16 operators
+  rate = 0.04
+  years = 10
+  start = 2500
+  grown = (start * ((1 + rate) ^ years))
+  spread = (max(grown, (start * 1.5)) - min(grown, (start * 1.5)))
+  middle = avg(start, grown, 3000)
+  check = (-(2 ^ 2) + ((2 ^ (3 ^ 2)) % 7))
+  ((sqrt((spread * spread)) + check) - -1)
+  answer = 47.389
+  check = -3
+  grown = 3700.611
+  middle = 3066.87
+  rate = 0.04
+  spread = 49.389
+  start = 2500
+  years = 10
+  x = (1 + 2; fails: Expected ')', but found ';'
+  y = 1 / 0; fails: Division by zero
+  z = nope(1); fails: There is no function called nope
+  w = 3 $ 4; fails: The value doesn't fit Token[] (1 problem):
+    $[3]: Unexpected '$'.
+  ``` + "\n")
+}
+
+/// Calculator › binds powers tighter than signs and products
+fn testCalculatorBindsPowersTighterThanSignsAndProducts() {
+var parser = Parser(tokens: tokenize('a = -2 ^ 2 * 3 + 10 % 4;'))
+let names = run(parser->statements())
+assert(names['a'] == -10)
+}
+
+/// Calculator › stays quick on a long program
+fn testCalculatorStaysQuickOnALongProgram() {
+let lines = (1..=60)
+  ->map(
+    fn(step) => "v{ step } = max({ step }, { step } * 2) + avg(1, 2, 3) ^ 2 - { step } % 7;"
+  )
+let program = lines->join(' ')
+for attempt in 1..=5 {
+test.within(steps: 530000, run: fn() {
+  var parser = Parser(tokens: tokenize(program))
+  let names = run(parser->statements())
+  assert(names['v60'] == 120 + 4 - 4)
+})
+}
+}
+

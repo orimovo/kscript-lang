@@ -1,0 +1,49 @@
+import "./types/node.kscript" { Node }
+import "./types/node-kind.kscript" { NodeKind }
+import "kscript/math" as math
+
+/// The value of a node, with `names` holding the variables set so far.
+fn evaluate(node: Node, names: map): int|float => match node.kind {
+  number => node.number ?? 0
+  name => names->get(node.name ?? '', null) ?? throw NotFound "{ node.name } has no value yet"
+  negate => -evaluate(node.parts[0], names)
+  binary => combine(
+    node.name ?? '',
+    evaluate(node.parts[0], names),
+    evaluate(node.parts[1], names)
+  )
+  call => apply(
+    node.name ?? '',
+    node.parts->map(fn(part: Node) => evaluate(part, names))
+  )
+  assign => throw Value "An assignment has no value of its own"
+}
+
+fn combine(operator: string, left: int|float, right: int|float): int|float => match operator {
+  '+' => left + right
+  '-' => left - right
+  '*' => left * right
+  '/' => right == 0 ? throw Value "Division by zero" : left / right
+  '%' => left->modFloor(right)
+  any => left ** right
+}
+
+fn apply(name: string, values: list): int|float => match name {
+  'max' => values->sortBy(fn(value) => value)->last()
+  'min' => values->sortBy(fn(value) => value)->first()
+  'sqrt' => math.sqrt(values[0])
+  'avg' => values->average()
+  any => throw NotFound "There is no function called { name }"
+}
+
+/// Runs every statement in turn and gives back the variables it set, plus
+/// `answer` for the last statement that wasn't an assignment.
+export fn run(statements: list<Node>): map {
+  var names = {}
+  for statement in statements {
+    names = statement.kind == NodeKind.assign
+      ? names->set(statement.name ?? '', evaluate(statement.parts[0], names))
+      : names->set('answer', evaluate(statement, names))
+  }
+  return names
+}

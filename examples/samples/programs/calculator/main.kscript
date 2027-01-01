@@ -1,0 +1,37 @@
+import "./parser.kscript" { Parser, tokenize }
+import "./evaluator.kscript" { run }
+import "../natives/token.kscript" { isOperator }
+import "kscript/math" as math
+
+fn main() {
+  let program = ```text
+    rate = 0.04;
+    years = 10;
+    start = 2500;
+    grown = start * (1 + rate) ^ years;
+    spread = max(grown, start * 1.5) - min(grown, start * 1.5);
+    middle = avg(start, grown, 3000);
+    check = -2 ^ 2 + 2 ^ 3 ^ 2 % 7;
+    sqrt(spread * spread) + check - -1;
+    ```
+  let tokens = tokenize(program)
+  echo "{ tokens.length } tokens, " +
+    "{ tokens->filter(fn(token) => token->isOperator()).length } operators"
+  var parser = Parser(tokens: tokens)
+  let statements = parser->statements()
+  for statement in statements {
+    echo statement->show()
+  }
+  let names = run(statements)
+  for name in names->keys()->sortBy(fn(name) => name) {
+    echo "{ name } = { math.round(names->get(name), 3) }"
+  }
+  for broken in ['x = (1 + 2;', 'y = 1 / 0;', 'z = nope(1);', 'w = 3 $ 4;'] {
+    try {
+      var reader = Parser(tokens: tokenize(broken))
+      run(reader->statements())
+    } catch err {
+      echo "{ broken } fails: { err.message }"
+    }
+  }
+}

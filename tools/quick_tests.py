@@ -11,6 +11,9 @@ def selected(paths, tests=Path("tests")):
             stem = Path(path).stem
             if re.fullmatch(r"[A-Za-z0-9_]+", stem) and (tests / f"{stem}.rs").is_file():
                 names.add(stem)
+    samples = ("examples/samples/", "tests/samples/", "tools/samples.py")
+    if any(path.startswith(samples) for path in paths) and (tests / "sample_parity.rs").is_file():
+        names.add("sample_parity")
     return "kind(bin) | test(/^(" + "|".join(sorted(names)) + ")::/)"
 
 

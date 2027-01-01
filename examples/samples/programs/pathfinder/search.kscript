@@ -1,0 +1,55 @@
+import "./types/heap.kscript" { Heap }
+import "./types/terrain.kscript" { Terrain }
+
+/// The cheapest way across `ground` from one square to another. With
+/// `guided`, A*: the queue is ordered by cost so far plus the straight-line
+/// steps still to go, which never overestimates as every square costs at
+/// least 1. Without it, Dijkstra's search. Gives the cost, the squares on the
+/// way and how many squares the search had to settle.
+export fn cheapest(ground: Terrain, from: list<int>, to: list<int>, guided: bool): map {
+  let key = fn(square) => "{ square[0] },{ square[1] }"
+  let guess = fn(square) => guided
+    ? (square[0] - to[0])->abs() + (square[1] - to[1])->abs()
+    : 0
+  var best = {}->set(key(from), 0)
+  var came: map = {}
+  var settled: set<string> = []
+  var queue = Heap()
+  queue->push(guess(from), from)
+  while queue->count() > 0 {
+    let here = queue->pop()
+    let at = key(here)
+    if at in settled => continue
+    settled = settled->add(at)
+    if here == to {
+      var path = [here]
+      while came->has(key(path->first())) {
+        path = path->prepend(came->get(key(path->first())))
+      }
+      return { cost: best[at], path: path, settled: settled.length }
+    }
+    for next in ground->stepsFrom(here[0], here[1]) {
+      let cost = best[at] + (ground->cost(next[0], next[1]) ?? 0)
+      let to_next = key(next)
+      if cost < (best->get(to_next, cost + 1)) {
+        best[to_next] = cost
+        came[to_next] = here
+        queue->push(cost + guess(next), next)
+      }
+    }
+  }
+  return { cost: null, path: [], settled: settled.length }
+}
+
+/// The map with the path drawn on it in `*`.
+export fn draw(ground: Terrain, path: list<list<int>>): list<string> {
+  let on_path = path->map(fn(square) => "{ square[0] },{ square[1] }") ->unique()
+  return (0..ground->height())->map(fn(row) => (0..ground->width())
+      ->map(
+        fn(column) => "{ row },{ column }" in on_path
+          ? '*'
+          : ground.rows[row][column]
+      )
+      ->join('')
+  )
+}
