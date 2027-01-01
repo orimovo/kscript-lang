@@ -8,6 +8,8 @@ examples/samples/. tests/samples/ holds the rest:
   csharp.json  what C# VERSION does with each file: `baseline` writes it
   gaps/*.json  each difference and the files it touches, one file for each
                batch of conversions, so that batches do not meet
+  refused/*.json  what native's `check` says of each converted file that it
+               refuses, reviewed once, one file for each batch
 
 `inventory` writes plans/samples.md from those and the converted files, so no
 row is counted by hand. `native` runs the converted samples and compares with
@@ -154,8 +156,10 @@ def baseline(original, reference):
                 row["checks"] = checks(CHECKS, root / path)
                 row["passes"] = done["code"] == 0 and all(state != "failed" for _, state in row["cases"])
             else:
-                checked = run([reference, "check", path], root, env)
+                checked = run([reference, "check", path, "--output", "json"], root, env)
                 row["passes"] = checked["code"] == 0
+                if not row["passes"]:
+                    row["errors"] = csharp_errors(root, checked["out"])
                 if kind == "program":
                     done = run([reference, Path(path).name], (root / path).parent, env)
                     row.update(code=done["code"], output=done["out"].replace(str(root), "<root>"),
@@ -181,6 +185,68 @@ def differences_of(folder):
                 raise ValueError(f"{entry['id']}: add only files to a difference that is defined")
             found[entry["id"]]["files"] += entry["files"]
     return list(found.values())
+
+
+def word_at(root, file, line, column):
+    """The word a mistake points at, without the old `$` and `@`: the same in
+    both spellings, where the column is not."""
+    try:
+        text = (root / file).read_text(encoding="utf-8").split("\n")[line - 1][column - 1:]
+    except (OSError, IndexError):
+        return ""
+    found = re.match(r"""[$@'"`]*(\w+|\S?)""", text)
+    return found[1]
+
+
+def csharp_errors(root, output):
+    """The errors of `kscript check --output json` of the C# program."""
+    return [{"file": problem["file"].replace("\\", "/"), "code": problem["code"], "line": problem["line"],
+             "column": problem["column"], "at": word_at(root, problem["file"], problem["line"], problem["column"]),
+             "message": problem["message"].replace(str(root), "<root>")}
+            for problem in json.loads(output)["problems"] if problem["severity"] == "error"]
+
+
+def native_errors(work, cwd, output):
+    """The errors of `kscript check --json`, with the word each points at."""
+    data = json.loads(output)
+    found = []
+    for problem in data.get("diagnostics") or data.get("result", {}).get("diagnostics", []):
+        if problem.get("severity", "error") != "error":
+            continue
+        file = (cwd / problem["file"]).resolve().relative_to(work.parent).as_posix() if "file" in problem else ""
+        line, column = problem.get("span", {}).get("line", 0), problem.get("span", {}).get("column", 0)
+        found.append({"file": file, "code": problem["code"], "line": line, "column": column,
+                      "at": word_at(work.parent, file, line, column)})
+    return found
+
+
+def refused_of(folder):
+    """What native says of the files it refuses, from every batch."""
+    found = {}
+    for file in sorted(folder.glob("*.json")):
+        for path, errors in json.loads(file.read_text(encoding="utf-8")).items():
+            if path in found:
+                raise ValueError(f"{path} is recorded as refused twice")
+            found[path] = errors
+    return found
+
+
+def refusal_problems(theirs, ours, recorded, known):
+    """What is wrong with how native checks a file: theirs and ours are the
+    errors of C# and of native. A file that C# accepts has none."""
+    problems = []
+    said = [{name: error[name] for name in ("file", "code", "line", "column")} for error in ours]
+    if said != recorded:
+        problems.append(f"check is not as recorded. Native says {json.dumps(said)}")
+    place = lambda errors: sorted((Path(e["file"]).name, e["line"], e["at"]) for e in errors)
+    same = place(theirs) == place(ours)
+    listed = [item for item in known if item["kind"] in ("gap", "on purpose")]
+    if not same and not listed:
+        problems.append(f"C# reports {len(theirs)} at {place(theirs)}, native {len(ours)} at {place(ours)}: "
+                        "a gap or a decision has to list the file")
+    if same and any(item["kind"] == "gap" for item in listed):
+        problems.append("checks as on C# now. Close its gap in tests/samples/gaps/")
+    return problems
 
 
 def gaps(differences):
@@ -369,7 +435,10 @@ def native(kscript, root=ROOT):
     differ: when it no longer does, its gap is to be closed."""
     csharp = load("csharp.json", root / "tests/samples")["samples"]
     differences = gaps(differences_of(root / "tests/samples/gaps"))
-    failed, counted = [], {"tests": 0, "programs": 0}
+    recorded = refused_of(root / "tests/samples/refused")
+    failed, counted = [], {"tests": 0, "programs": 0, "checked": 0}
+    stale = sorted(path for path in recorded if not (root / "examples" / path).is_file())
+    failed += [f"{path}: recorded as refused, and not converted" for path in stale]
     env = dict(os.environ, NO_COLOR="1")
     with tempfile.TemporaryDirectory(prefix="kscript samples ") as temporary:
         work = Path(temporary).resolve() / "samples"
@@ -380,9 +449,20 @@ def native(kscript, root=ROOT):
                 raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
         for path, sample in sorted(csharp.items()):
             file = work.parent / path
-            if sample["kind"] == "file" or not file.is_file():
+            if not file.is_file():
                 continue
             known = differences.get(path, [])
+            if sample["kind"] != "test" and (sample["kind"] == "file" or not sample["passes"]):
+                counted["checked"] += 1
+                done = run([kscript, "check", file.name, "--json"], file.parent, env)
+                try:
+                    ours = native_errors(work, file.parent, done["out"])
+                    problems = refusal_problems(sample.get("errors", []), ours, recorded.get(path, []), known)
+                except (ValueError, KeyError):
+                    problems = [f"did not check: {(done['out'] + done['err'])[:600]}"]
+                if problems:
+                    failed.append(f"{path}:\n  " + "\n  ".join(problems))
+                continue
             if sample["kind"] == "test":
                 problems, ran = test_problems(kscript, work, path, sample, known, env)
                 counted["tests"] += ran
@@ -407,7 +487,8 @@ def native(kscript, root=ROOT):
                 failed.append(f"{path}:\n  " + "\n  ".join(problems))
     for line in failed:
         print(line)
-    print(f"{counted['tests']} tests and {counted['programs']} programs run, {len(failed)} files not as recorded")
+    print(f"{counted['tests']} tests and {counted['programs']} programs run, {counted['checked']} other files checked, "
+          f"{len(failed)} files not as recorded")
     return 1 if failed else 0
 
 

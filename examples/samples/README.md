@@ -10,3 +10,20 @@ kscript test programs/tests/planner.test.kscript
 ```
 
 A sample is not rewritten to hide a difference. Where native still differs, the sample stays as it should work and the files in [tests/samples/gaps](../../tests/samples/gaps/batch-1.json) name it.
+
+## Files that are wrong on purpose
+
+`native` runs `kscript check` on every converted file that is not a test or a running program.
+
+| The original | The converted file has to |
+| --- | --- |
+| Passes C# `check` | Pass native `check` |
+| Is refused by C# | Be refused with as many errors, on the same lines, at the same words |
+
+Native's codes differ, so each batch records them once in `tests/samples/refused/<batch>.json`, and a reader reviews them. Convert the file, run `python3 -B tools/samples.py native --kscript KSCRIPT`, and copy what it says native reports:
+
+```json
+{"samples/scripts/tests/mistakes/x.kscript": [{"file": "samples/scripts/tests/mistakes/x.kscript", "code": "KS_TYPE", "line": 4, "column": 18}]}
+```
+
+Keep the lines of the original, so that the places can be compared. A place or a count that differs needs a gap or a decision that lists the file, and what is recorded still has to hold.
