@@ -516,9 +516,23 @@ pub fn deep() -> String {
     crate::runtime::LIMIT.into()
 }
 
+thread_local! {
+    /// The types of two keys that the last `KS_TYPE` found no order between.
+    static UNORDERED: std::cell::Cell<Option<(&'static str, &'static str)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The failure of keys with no order. No handler catches it.
+#[cold]
+pub fn unordered(types: (&'static str, &'static str)) -> String {
+    UNORDERED.set(Some(types));
+    "KS_TYPE".into()
+}
+
 /// The failure was taken, so a later one is not told as this.
 pub fn taken() {
     DEEP.set(false);
+    UNORDERED.set(None);
 }
 
 thread_local! {
@@ -547,6 +561,14 @@ pub fn said(code: &str) -> Option<String> {
         return Some(format!(
             "Too much recursion: at most {} calls can be inside each other",
             crate::runtime::FRAMES
+        ));
+    }
+    if code == "KS_TYPE"
+        && let Some((a, b)) = UNORDERED.take()
+    {
+        return Some(format!(
+            "A key cannot be ordered ({a} and {b}). Give every item the same kind of key: a \
+             number, a text, a date or a list of these, such as fn(x) => [x.name, x.age]"
         ));
     }
     (code == CODE).then(|| {
