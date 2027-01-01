@@ -16,6 +16,9 @@ Each starter is checked and tested with the released kscript first. After
 `lib update`, what passed there must pass, and a test that failed there, such
 as one that needs a service this computer lacks, may only fail in the same way.
 
+One known break has its documented step applied here (FENCE_BREAK), and then
+owes everything that any other starter owes.
+
 A starter that needs hand changes is named in the change list of the coming
 release, `progress/DATE-release-X-Y-Z.md`, under `# KScript X.Y.Z: changes since
 LAST`, as `Starters to change by hand: web, api.` Its libraries must still move.
@@ -51,6 +54,13 @@ HAND = re.compile(r"^Starters to change by hand: (.+?)\.?$", re.M)
 ROOT = Path(__file__).resolve().parents[1]
 # The tests that a library carries, where a starter keeps its copy.
 LIBRARY = re.compile(r"(\./)?(libraries/|kscript-)")
+# A break that is known, intended and stated in the release note: a block of
+# these starters, made by these releases, holds lines left of its indented
+# closing fence, which this build refuses. The documented step is to move that
+# fence to the start of its line. Nothing else is allowed by this.
+FENCE_BREAK = {"issues": (0, 24, 1)}
+FENCE_ERROR = "This line is indented less than the closing fence of its block"
+OPENING = re.compile(r"(?<!`)(`{3,})[^`]*$")
 
 
 def last_release(refs):
@@ -111,6 +121,49 @@ def worse(before, after):
         elif after[key] not in (None, *([before[key]] if key in before else known)):
             found.append(key)
     return sorted(found)
+
+
+def only_the_fence(name, version, reply):
+    """Whether `lib update` refused this starter for the known break and for nothing else."""
+    last = FENCE_BREAK.get(name)
+    if not last or tuple(map(int, version.split("-")[0].split("."))) > last:
+        return False
+    # The reply names the refusal first, and then what caused it.
+    problems = reply.get("diagnostics") or []
+    if not problems or problems[0].get("code") != "KS_PACKAGE_CONFLICT":
+        return False
+    causes = problems[1:]
+    return bool(causes) and all(cause.get("code") == "KS_SYNTAX" and cause.get("message") == FENCE_ERROR
+                                and cause.get("file") and "span" in cause for cause in causes)
+
+
+def move_fences(folder):
+    """The documented step: each closing fence with lines of its block left of it
+    goes to the start of its line. Gives the files that changed."""
+    changed = []
+    for path in sorted(folder.rglob("*.kscript")):
+        if ".kscript" in path.relative_to(folder).parts[:-1] or path.is_symlink() or not path.is_file():
+            continue
+        lines = path.read_bytes().decode("utf-8").split("\n")
+        at, moved = 0, False
+        while at < len(lines):
+            opened = OPENING.search(lines[at].rstrip("\r"))
+            if not opened or lines[at].lstrip().startswith("//"):
+                at += 1
+                continue
+            closing = re.compile(rf"[ \t]*`{{{len(opened[1])},}}")
+            end = next((i for i in range(at + 1, len(lines)) if closing.match(lines[i])), None)
+            if end is None:
+                break
+            indent = lines[end][:len(lines[end]) - len(lines[end].lstrip(" \t"))]
+            if any(line.strip(" \t\r") and not line.startswith(indent) for line in lines[at + 1:end]):
+                lines[end] = lines[end][len(indent):]
+                moved = True
+            at = end + 1
+        if moved:
+            path.write_bytes("\n".join(lines).encode("utf-8"))
+            changed.append(path.relative_to(folder).as_posix())
+    return changed
 
 
 def fetch(url, limit):
@@ -269,9 +322,14 @@ def lost_rights(before, after):
                   for right in rights if right not in after.get(name, []))
 
 
-def upgrade(new, before, by_hand):
+def upgrade(new, before, by_hand, name="", version=""):
     """What `lib update` owes a project of the last release."""
     code, reply = new.run("lib", "update")
+    stepped = []
+    if not by_hand and only_the_fence(name, version, reply):
+        if not (stepped := move_fences(new.folder)):
+            raise ValueError(f"The documented step finds nothing to change: {json.dumps(reply)[:3000]}")
+        code, reply = new.run("lib", "update")
     says_yes = code == 0 and reply["result"]["compiles"] is True
     if not says_yes and not by_hand:
         raise ValueError(f"lib update: expected yes, got {json.dumps(reply)[:3000]}")
@@ -289,7 +347,8 @@ def upgrade(new, before, by_hand):
         raise ValueError(f"Worse than with the release: {broken} {new.outcomes()}")
     failing = sorted({code for code in before.values() if code})
     note = f" (with the release already: {', '.join(failing)})" if failing else ""
-    return f"updated, checks and tests as with the release{note}"
+    step = f" after the documented step in {', '.join(stepped)}" if stepped else ""
+    return f"updated{step}, checks and tests as with the release{note}"
 
 
 def main(argv=None):
@@ -344,7 +403,7 @@ def main(argv=None):
                 # A released starter that does not check proves nothing.
                 if before["check"] and name not in by_hand:
                     raise ValueError(f"v{version} does not check its own starter: {before['check']}")
-                said = upgrade(project, before, name in by_hand)
+                said = upgrade(project, before, name in by_hand, name, version)
                 if held:
                     if lost := lost_rights(held, listed_rights(project)):
                         raise ValueError(f"the update lost listed rights: {', '.join(lost)}")

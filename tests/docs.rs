@@ -756,8 +756,8 @@ export fn page(site: map, path: string, text: string): string => site.libraries-
         let view = "export sealed type Html with [string] {}\n\
             export fn escapeValue(value: any): string => \"{value}\"\n";
         let page = "import \"kscript/view\" as view\n\
-            view Hidden(title: string) {\n    ```html\n<p>{title}</p>\n    ```\n}\n\
-            export view Card(title: string) {\n    ```html\n<b>{title}</b>\n    ```\n}\n\
+            view Hidden(title: string) {\n    ```html\n<p>{title}</p>\n```\n}\n\
+            export view Card(title: string) {\n    ```html\n<b>{title}</b>\n```\n}\n\
             export fn show(title: string): view.Html => Hidden(title)\n";
         let catalogue = json!({"schemaVersion":1,"files":{
             "kscript-view/kscript.json": manifest("kscript/view", json!({})),

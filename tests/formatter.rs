@@ -75,6 +75,29 @@ mod enabled {
 
     const FILE: &str = "test script.kscript";
 
+    /// The formatter moves no closing fence, so the value of every block stays.
+    #[test]
+    fn a_formatted_file_has_the_same_block_values() {
+        use crate::fence_indent::{PRINTED, VALUES};
+        for (name, source) in [
+            ("lf", VALUES.to_owned()),
+            ("crlf", VALUES.replace('\n', "\r\n")),
+        ] {
+            let project = Project::new();
+            fs::write(project.0.join("blocks.kscript"), source).unwrap();
+            let printed = || {
+                let mut run = Command::new(env!("CARGO_BIN_EXE_kscript"));
+                run.env_remove("KSCRIPT_ENV").current_dir(&project.0);
+                let out = run.arg("blocks.kscript").output().unwrap();
+                assert!(out.status.success(), "{name} {out:?}");
+                String::from_utf8_lossy(&out.stdout).replace('\r', "")
+            };
+            assert_eq!(printed(), PRINTED, "{name}");
+            invoke(cli().current_dir(&project.0).arg("blocks.kscript"), 0);
+            assert_eq!(printed(), PRINTED, "{name} formatted");
+        }
+    }
+
     fn standalone() -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript-fmt"));
         cmd.env_remove("KSCRIPT_ENV");

@@ -52,7 +52,7 @@
 | 03-046 | Running totals | ✅ Works |  | No method. A two-line loop |  |  |
 | 03-047 | Sum, product and average, of the items or of a field | ✅ Works |  | src/values.rs:129,168,169. A field first: `->pluck("price")->sum()` Test: tests/methods.rs::list_transformations_and_map_updates_leave_sources_unchanged |  |  |
 | 03-048 | Exact totals past 9,223,372,036,854,775,807 | ✅ Works, written differently | low | int is 64 bits. `math.big` and `math.Big` of `kscript/math` 0.2.0 add, take away and multiply exactly past it, up to 1,000 digits, with `+` or `plus` (kscript-libraries #273). Test: libraries/kscript-math/src/math.test.kscript | | |
-| 03-049 | Largest and smallest item, also by a field | ✅ Works |  | No method. `sortBy(fn)->last()` and `->first()` |  |  |
+| 03-049 | Largest and smallest item, also by a field | ✅ Works |  | `->max()` and `->min()`, with a key such as `->max(.price)`. The first of equal items ([decided 1 January 2027](../../docs/collections.md#filter-sort-and-summarise)) |  |  |
 | 03-050 | Sort: by value, by a field, largest first, with a compare function | ✅ Works |  | src/values.rs:173 `sortBy(key, descending)`. Compare function: library:collections sortWith. Text sorts by case now, so ignore it with `sortBy(->lower())` Test: kscript-collections/src/collections.test.kscript |  |  |
 | 03-051 | Group items, count them per group, or key them by a field | ✅ Works |  | No method. A two-line loop over a map |  |  |
 | 03-052 | Split a list in two by a check | ✅ Works |  | No method. Two filters |  |  |

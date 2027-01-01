@@ -236,7 +236,7 @@ fn markup_names_only_a_declared_action_on_a_button() {
     assert_eq!(p.refused(&local).0, "KS_VIEW");
     assert_eq!(
         p.refused(
-            "import './view.kscript' as view\nview Page(close: string) {\n    ```html\n<button on={close}>x</button>\n    ```\n}\n"
+            "import './view.kscript' as view\nview Page(close: string) {\n    ```html\n<button on={close}>x</button>\n```\n}\n"
         )
         .0,
         "KS_VIEW"
@@ -558,7 +558,7 @@ fn no_component_moves_where_a_form_posts() {
         "<button>formaction</button><!-- formmethod=\"get\" -->",
     ));
     // A plain view prints no token of its own, so it keeps them.
-    p.output("import './view.kscript' as view\nview Page(title: string) {\n    ```html\n<form><button formmethod=\"get\">{title}</button></form>\n    ```\n}\n");
+    p.output("import './view.kscript' as view\nview Page(title: string) {\n    ```html\n<form><button formmethod=\"get\">{title}</button></form>\n```\n}\n");
 }
 
 const RENAME: &str = r#"import './component.kscript' as component
@@ -585,7 +585,7 @@ fn stars(n: int): string => "*"->repeat(n)
 fn bound_inputs_clicks_and_computed_values_render_on_both_backends() {
     let p = forms("bind");
     let show = "let s: Rename = {title: \"<Tea>\", count: 2}\nlet html: string = Rename.view(s)\necho html\nlet next: Rename = Rename.apply(s, Rename.Action.rename, {title: \"Milk\", by: \"3\"})\nlet after: string = Rename.view(next)\necho after->contains(\"Rename Milk*****\")";
-    let expected = "<form method=\"post\" data-files=\"0\"><input type=\"hidden\" name=\"_call\" value=\"rename\">\n    <label>Rename &lt;Tea>** <input class=\"wide\" name=\"title\" data-kind=\"text\" data-value=\"&quot;&lt;Tea>&quot;\"></label><select name=\"by\" data-kind=\"select\" data-value=\"null\"><option value=\"1\" name=\"by\" data-kind=\"option\" data-value=\"null\" data-choice=\"1\">1</option></select>\n    </form>\n    <button data-call=\"clear\">Rename &lt;Tea>**</button>\ntrue";
+    let expected = "<form method=\"post\" data-files=\"0\"><input type=\"hidden\" name=\"_call\" value=\"rename\">\n<label>Rename &lt;Tea>** <input class=\"wide\" name=\"title\" data-kind=\"text\" data-value=\"&quot;&lt;Tea>&quot;\"></label><select name=\"by\" data-kind=\"select\" data-value=\"null\"><option value=\"1\" name=\"by\" data-kind=\"option\" data-value=\"null\" data-choice=\"1\">1</option></select>\n</form>\n<button data-call=\"clear\">Rename &lt;Tea>**</button>\ntrue";
     p.put("main.test.kscript", &format!("{RENAME}{show}"));
     p.ok(&["lock", "main.test.kscript"]);
     assert_eq!(
@@ -974,7 +974,7 @@ fn a_view_takes_the_state_of_an_imported_component() {
     p.put("lines.kscript", LINES);
     for export in ["", "export "] {
         let source = format!(
-            "import './lines.kscript' as lines\nimport './view.kscript' as view\n{export}view Page(line: lines.Line) {{\n    ```html\n<p>{{line.count}}</p>\n    ```\n}}\nlet html: string = Page({{title: \"a\", count: 3}})\necho html"
+            "import './lines.kscript' as lines\nimport './view.kscript' as view\n{export}view Page(line: lines.Line) {{\n    ```html\n<p>{{line.count}}</p>\n```\n}}\nlet html: string = Page({{title: \"a\", count: 3}})\necho html"
         );
         assert_eq!(p.output(&source).trim(), "<p>3</p>");
     }

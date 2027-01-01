@@ -101,7 +101,7 @@ A dot reads a property. An arrow calls a method. The example prints `[Ann, Cy]`.
 
 ### Function values and callbacks
 
-A list's `filter`, `map` and `sortBy` take a function of one value. `filter` keeps the items for which it returns `true`. `sortBy` orders the items by the key it returns, with a stable sort. Add the `descending` option to reverse the order. Keys must be comparable with each other, or the call fails with `KS_TYPE`. A typed list such as `list<int>` keeps its type through `filter` and `sortBy`.
+A list's `filter`, `map` and `sortBy` take a function of one value. `filter` keeps the items for which it returns `true`. `sortBy` orders the items by the key it returns, with a stable sort. Add the `descending` option to reverse the order. Keys must be comparable with each other, or the call fails with `KS_TYPE`. A list of such values is a key too, compared item by item, and [`min` and `max`](collections.md#filter-sort-and-summarise) take the same keys. A typed list such as `list<int>` keeps its type through `filter` and `sortBy`.
 
 Pass the function in any of these forms.
 
@@ -1494,6 +1494,30 @@ Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, 
 
 A text block ends at the same number of backticks that opened it. Open it with four to hold a block of three, such as a Markdown file with code in it. A source file may start with a byte order mark and may have Windows line ends.
 
+⚠️ The value of a block is without the indentation of its closing fence, so a block can be indented with the code around it. The value has LF line ends, also from a file with Windows line ends.
+
+````kscript
+fn usage(): string {
+    return ```text
+        kscript FILE
+          --help
+        ```
+}
+echo usage()
+````
+
+This prints `kscript FILE` and, indented by two spaces, `--help`.
+
+| A line of the block | In the value |
+| --- | --- |
+| Starts with the whitespace of the closing fence, character for character | What follows it |
+| Holds only spaces and tabs, and does not start with it | Empty |
+| Anything else | `KS_SYNTAX` at that line. Move the closing fence left |
+
+⚠️ A block that gave another text before this rule gives the new one now, also where the text is kept: a [migration that already ran](database.md#migrations) is refused as changed. Moving the closing fence to the start of its line keeps the old text, except that the line ends of a Windows file are now LF.
+
+A closing fence at the start of its line, or after text on its line, takes nothing off. This holds for every fence: text, `json`, `html`, `css` and a library's own. Tests: `tests/fence_indent.rs`.
+
 ### A block read as a type
 
 Write a type after `json` on the fence line. The value of the block is that type, not text.
@@ -1882,7 +1906,9 @@ fn describe(n: int): string {
 echo describe(9)
 ```
 
-A declared function can read a top-level `const` whose value is a scalar literal, as `limit` shows. Other top-level bindings stay private to the script body.
+A declared function can read a top-level `const` whose value is a constant: a boolean, number or text, a fenced block with no interpolation, a duration, money or handle literal, or an enum member, as `limit` shows. Other top-level bindings stay private to the script body, and a function that reads one is `KS_NAME`, which says why and points at it.
+
+Decision, 1 January 2027: a constant is a value that is written out, so reading one runs nothing. Lists, maps, structs, sets and names of other constants are also constants by that decision, and are not yet visible inside a function.
 
 ## Guards on functions
 
@@ -2618,7 +2644,7 @@ fn status(request: http.Request): http.StatusCode {
 
 An imported file can also have a `const` that it does not export, under the same literal rules (decided 29 December 2026). Its own functions and defaults read it, another file gets `KS_PRIVATE`, and the editor does not offer it there. `let`, `var` and statements stay `KS_MODULE_BODY`. Test: `an_imported_file_keeps_a_constant_of_its_own`.
 
-In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with a scalar literal value. It cannot capture any other binding from the top-level script body.
+In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, a fenced block with no interpolation, a duration, money or handle literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with one of these values. It cannot capture any other binding from the top-level script body.
 
 A declared field must be present even when its value may be null, unless it is declared optional: `interface Reply { status: int, location?: string }`. A literal or input may omit an optional field, or give `null`. The checked value stays without the field, and `r.location` has type `string?` and reads `null` when absent (`r.location ?? "/"`). A given optional field keeps its declared type, which a failed check reports as `expected`. The interface description lists optional fields under `optional`. Only interface fields can be optional. A checked value holds [only its declared fields](#declared-fields-only). Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. A named [union](#unions-of-structs) joins structs. An inline union of user-defined types remains unsupported.
 

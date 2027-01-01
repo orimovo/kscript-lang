@@ -541,7 +541,7 @@ impl Compiler<'_, '_> {
     }
 
     // Whether a value is known to be a function while the script is compiled.
-    fn is_check(&mut self, e: &Expr) -> Result<bool> {
+    pub(super) fn is_check(&mut self, e: &Expr) -> Result<bool> {
         if let E::Name(name) = &e.kind
             && self.scopes.iter().any(|scope| scope.contains_key(name))
         {
@@ -621,7 +621,31 @@ impl Compiler<'_, '_> {
         Ok(format!("{item}?"))
     }
 
+    /// `items->max()` and `->min()` without a key: each item is its own.
+    pub(super) fn extreme(&mut self, t: &str, name: &str) -> Result<String> {
+        self.cast(t, "list", None)?;
+        let start = self.live;
+        let items = self.slot()?;
+        self.emit(Op::Store(items));
+        self.best(items, items, name);
+        self.clear_from(start);
+        self.live = start;
+        Ok("any".into())
+    }
+
+    fn best(&mut self, items: usize, keys: usize, name: &str) {
+        self.emit(Op::Load(items));
+        self.emit(Op::Load(keys));
+        self.emit(Op::Bool(name == "max"));
+        let best = self.key("#best");
+        self.emit(Op::Method(best as u32, 2));
+    }
+
     pub(super) fn callback_method(&mut self, t: &str, name: &str, args: &[Arg]) -> Result<String> {
+        // A failure of the call as a whole is told at the call, not at the
+        // last thing that its function does.
+        let at = self.at;
+        let extreme = matches!(name, "max" | "min");
         let most = if name == "sortBy" { 2 } else { 1 };
         if args.is_empty() || args.len() > most {
             return Err(err(
@@ -641,7 +665,9 @@ impl Compiler<'_, '_> {
         let underlying = self.cx.underlying(t).into_owned();
         let base = underlying.trim_end_matches('?');
         let element = base.strip_suffix("[]").unwrap_or("any").to_owned();
-        let result = if name == "count" {
+        let result = if extreme {
+            "any".to_owned()
+        } else if name == "count" {
             "int".to_owned()
         } else if !matches!(name, "map" | "#found" | "#split") && base.ends_with("[]") {
             base.to_owned()
@@ -716,10 +742,14 @@ impl Compiler<'_, '_> {
         self.emit(Op::Jump(begin));
         self.patch(end);
         self.patch(advance);
-        if name == "sortBy" {
+        if extreme {
+            self.at = at;
+            self.best(items, out, name);
+        } else if name == "sortBy" {
             self.emit(Op::Load(items));
             self.emit(Op::Load(out));
             self.descending(args.get(1))?;
+            self.at = at;
             let sort = self.key("#sortBy");
             self.emit(Op::Method(sort as u32, 2));
         } else if name == "#split" {

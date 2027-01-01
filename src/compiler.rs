@@ -425,9 +425,12 @@ fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, Str
         E::Fence {
             label,
             body,
+            indent,
             shape: None,
             ..
-        } if !blocks.contains_key(label.as_str()) => Ok(Val::Str(body.as_str().into())),
+        } if !blocks.contains_key(label.as_str()) => Ok(Val::Str(
+            crate::syntax::block_text(body, indent).as_ref().into(),
+        )),
         E::Money(s) | E::Duration(s) | E::Handle(s) => Val::literal(s),
         _ => Val::literal(patterns::pattern_text(e)?),
     })
@@ -588,6 +591,8 @@ struct Constant {
     value: Val,
     kind: String,
     op: Option<Op>,
+    /// The text of a duration, money or handle literal, which its code reads.
+    written: Option<String>,
 }
 
 struct DeferredBody {
@@ -1301,12 +1306,22 @@ impl<'a> Context<'a> {
     // interpolation or construct collections when importing a package.
     fn check_constant(&self, owner: usize, declared: Option<&str>, e: &Expr) -> Result<Constant> {
         let at = span(e);
+        let written = match &e.kind {
+            E::Handle(s) | E::Duration(s) | E::Money(s) => Some(s.clone()),
+            _ => None,
+        };
         let value = match &e.kind {
-            E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Unary(..) => {
-                rule_literal(e, &self.blocks[owner])
-                    .transpose()
-                    .map_err(|code| err(&code, at, "Invalid constant literal"))?
-            }
+            E::Int(_)
+            | E::Float(_)
+            | E::Bool(_)
+            | E::Str(_)
+            | E::Unary(..)
+            | E::Handle(_)
+            | E::Duration(_)
+            | E::Money(_)
+            | E::Fence { .. } => rule_literal(e, &self.blocks[owner])
+                .transpose()
+                .map_err(|code| err(&code, at, "Invalid constant literal"))?,
             E::Property(_, member, false, _) if self.enum_member(owner, e)?.is_some() => {
                 Some(Val::Str(member.as_str().into()))
             }
@@ -1358,6 +1373,7 @@ impl<'a> Context<'a> {
             value,
             kind,
             op: None,
+            written,
         })
     }
 
@@ -5343,7 +5359,11 @@ impl Compiler<'_, '_> {
                 Val::Float(n) => Op::Float(n),
                 Val::Bool(b) => Op::Bool(b),
                 Val::Str(s) => Op::String(self.key(&s)),
-                _ => unreachable!("checked scalar constant"),
+                // A duration, money or a handle is read from its own text.
+                _ => {
+                    let written = self.cx.constant_values[index].written.clone();
+                    Op::Literal(self.key(&written.expect("checked scalar constant")))
+                }
             };
             self.cx.constant_values[index].op = Some(op);
             op
@@ -5472,13 +5492,14 @@ impl Compiler<'_, '_> {
             start,
             from,
             body,
+            indent,
             shape,
         } = &e.kind
         {
             if let Some(shape) = shape {
                 return self.typed_block(e, (body, *from), shape);
             }
-            let key = self.key(body);
+            let key = self.key(&crate::syntax::block_text(body, indent));
             self.emit(Op::String(key));
             let Some(&owner) = self.blocks().get(label.as_str()) else {
                 return Ok("string".into());
@@ -5973,6 +5994,7 @@ impl Compiler<'_, '_> {
                 let block = false;
                 let t = if let E::Name(local) = &v.kind
                     && !block
+                    && self.inline_constant(v).is_none()
                     && (self.find(local).is_ok() || !self.model_factory(local))
                 {
                     let field = self.at;
@@ -6289,6 +6311,19 @@ impl Compiler<'_, '_> {
                     && matches!(receiver(&base), "list" | "any")
                 {
                     return self.callback_method(&t, name, args);
+                }
+                // A number has a `min` and a `max` of its own, which take a
+                // number, so an unknown receiver is a list only with no key or
+                // with a function.
+                if matches!(name.as_str(), "max" | "min")
+                    && matches!(receiver(&base), "list" | "any")
+                {
+                    if args.is_empty() {
+                        return self.extreme(&t, name);
+                    }
+                    if receiver(&base) == "list" || self.is_check(&args[0].value)? {
+                        return self.callback_method(&t, name, args);
+                    }
                 }
                 if matches!(name.as_str(), "countOf" | "indexOf" | "split")
                     && matches!(receiver(&base), "list" | "any")

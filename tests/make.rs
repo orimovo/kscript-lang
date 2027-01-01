@@ -107,13 +107,50 @@ fn every_template_can_be_generated_and_checked() {
             }));
             // A .md file is no program.
             if kind != "markdown" {
-                project.call(&project.0, &["check", file], false);
+                // It lacks its libraries here, but it must still be KScript.
+                let refused = project.call(&project.0, &["check", file], false);
+                assert_ne!(refused["code"], "KS_SYNTAX", "{kind} {refused}");
             }
         } else {
             project.call(&project.0, &["check", file], true);
         }
     }
 }
+/// The templates that write a model's fields, as text that parses.
+#[cfg(feature = "fmt")]
+#[test]
+fn templates_with_the_fields_of_a_model_parse() {
+    // A model names libraries of the catalogue.
+    if crate::support::catalogue().is_none() {
+        return;
+    }
+    let project = Work::new();
+    let fields = ["title:string", "pages:int"];
+    let made = [
+        &["model", "Book"][..],
+        &["component", "Card", "--model", "Book", "--add"],
+        &["component", "Edit", "--model", "Book", "--form"],
+        &["view", "Shelf", fields[0], fields[1]],
+        &["component", "Tally", fields[0], fields[1]],
+    ];
+    for (number, args) in made.into_iter().enumerate() {
+        // The model brings its libraries with it.
+        let args = match number {
+            0 => [args, &fields[..], &["--add"]].concat(),
+            _ => args.to_vec(),
+        };
+        for file in project.make(&args, true)["files"].as_array().unwrap() {
+            let file = file.as_str().unwrap();
+            if file.ends_with(".kscript") {
+                let text = fs::read_to_string(project.0.join(file)).unwrap();
+                // `fmt` reads the file alone, without its imports.
+                let said = project.call(&project.0, &["fmt", file, "--check"], true);
+                assert!(!text.is_empty(), "{said}");
+            }
+        }
+    }
+}
+
 #[test]
 fn custom_source_never_controls_paths_or_runs_at_generation() {
     let project = Work::new();

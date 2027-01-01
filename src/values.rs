@@ -193,6 +193,10 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("list", "map", 1, "list"),
     ("list", "sortBy", 1, "list"),
     ("list", "sortBy", 2, "list"),
+    ("list", "max", 0, "any"),
+    ("list", "max", 1, "any"),
+    ("list", "min", 0, "any"),
+    ("list", "min", 1, "any"),
     ("map", "keys", 0, "list"),
     ("map", "values", 0, "list"),
     ("map", "contains", 1, "bool"),
@@ -1806,12 +1810,13 @@ impl Val {
 
     /// `#items` gives a loop's elements: list items, sorted map keys or the
     /// characters of text. `#pairs` gives `[key, value]` map entries.
-    /// `#sortBy` orders a list by a parallel list of keys, stably.
+    /// `#sortBy` orders a list by a parallel list of keys, stably, and `#best`
+    /// takes the item that would then come first.
     pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
         match (self, name, args) {
             (v, "#own", []) => Ok(v.unseal()),
             (Hidden(_), _, _) => Err(SECRET.into()),
-            (_, "#sortBy", [keys, _]) if keys.holds_hidden() => Err(covered().into()),
+            (_, "#sortBy" | "#best", [keys, _]) if keys.holds_hidden() => Err(covered().into()),
             (v @ List(_), "#items", []) => Ok(v),
             (Map(xs), "#items", []) => made(&mut xs.keys().map(|k| Str(k.as_str().into()))),
             (Str(s), "#items", []) => characters(&s),
@@ -1826,10 +1831,10 @@ impl Val {
                 room::items(n * 2)?;
                 room::work((size + n * 8).saturating_mul(n.max(1).ilog2() as usize))?;
                 let mut order: Vec<usize> = (0..n).collect();
-                let mut failed = false;
+                let mut failed = None;
                 arrange(&mut order, &mut |a, b| {
-                    let ordering = keys[a].compare(&keys[b]).unwrap_or_else(|| {
-                        failed = true;
+                    let ordering = order_keys(&keys[a], &keys[b]).unwrap_or_else(|types| {
+                        failed = Some(types);
                         Ordering::Equal
                     });
                     if *descending {
@@ -1838,12 +1843,30 @@ impl Val {
                         ordering
                     }
                 });
-                if failed {
-                    return Err("KS_TYPE".into());
+                if let Some(types) = failed {
+                    return Err(crate::memory::unordered(types));
                 }
                 Ok(List(Shared::new(
                     order.into_iter().map(|i| xs[i].clone()).collect(),
                 )))
+            }
+            (List(xs), "#best", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
+                room::work(keys.iter().map(room::heft).sum::<usize>() + xs.len())?;
+                let wanted = if *descending {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                };
+                let mut best = 0;
+                for i in 1..xs.len() {
+                    // Only a better one replaces it, so the first of equal ones stays.
+                    if order_keys(&keys[i], &keys[best]).map_err(crate::memory::unordered)?
+                        == wanted
+                    {
+                        best = i;
+                    }
+                }
+                Ok(xs.get(best).cloned().unwrap_or(Null))
             }
             (Str(s), "#round" | "#replaced", _) => crate::regex::method(&s, name, args),
             // `split` with a check: `found` marks the items that part the list.
@@ -2245,6 +2268,26 @@ fn characters(s: &str) -> ValueResult {
 #[inline(never)]
 fn made(items: &mut dyn Iterator<Item = Val>) -> ValueResult {
     list(items)
+}
+
+/// The order of two keys of `sortBy`, `min` and `max`, or the types of the
+/// two values that have none. Lists are compared item by item, and one that
+/// runs out first is smaller. The operators `<` and `>` take no lists.
+fn order_keys(a: &Val, b: &Val) -> Result<Ordering, (&'static str, &'static str)> {
+    let (Val::List(left), Val::List(right)) = (a, b) else {
+        return a.compare(b).ok_or_else(|| (a.ty(), b.ty()));
+    };
+    for (a, b) in left.iter().zip(right.iter()) {
+        // After a `false` the run stops, so the answer means nothing.
+        if !room::walk() {
+            return Ok(Ordering::Equal);
+        }
+        match order_keys(a, b)? {
+            Ordering::Equal => {}
+            found => return Ok(found),
+        }
+    }
+    Ok(left.len().cmp(&right.len()))
 }
 
 /// Sorts the numbers of items. Equal ones stay as they stand. The one stable sort
