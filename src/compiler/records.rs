@@ -23,10 +23,6 @@ pub(super) enum View {
     Named,
     /// A generic record that holds this model's, which may lack relations.
     Returned(usize),
-    /// A `Value` read from a `map` or `any`, which sets no hidden field.
-    Data,
-    /// The same for `Self.New`.
-    FreshData,
 }
 
 /// The enum in which a library names the types it fills in.
@@ -108,7 +104,7 @@ impl Context<'_> {
             _ => self.relations(record),
         };
         let mut rule = self.program.rules[record].clone();
-        if matches!(view, View::Fresh | View::New | View::FreshData) {
+        if matches!(view, View::Fresh | View::New) {
             // The database has not made these yet, so no rule reads them.
             let filled = self.filled(record);
             let mut checks = vec![];
@@ -125,21 +121,11 @@ impl Context<'_> {
             without.extend(filled);
         }
         let mut changed = !without.is_empty();
-        if matches!(view, View::Data | View::FreshData) {
-            let hidden = rule.fields.iter().filter(|(_, kind)| is_hidden(kind));
-            let marks: Vec<_> = hidden.map(|(name, _)| format!("sealed {name}")).collect();
-            changed |= !marks.is_empty();
-            rule.text
-                .extend(marks.iter().map(|mark| mark.as_str().into()));
-        }
         for name in &without {
             rule.fields.remove(name);
             rule.optional.remove(name);
         }
-        if !matches!(
-            view,
-            View::Value | View::Fresh | View::Data | View::FreshData
-        ) {
+        if !matches!(view, View::Value | View::Fresh) {
             changed |= !rule.numbers.is_empty() || !rule.optional.is_empty();
             rule.numbers.clear();
             rule.text.clear();
@@ -435,7 +421,6 @@ impl Compiler<'_, '_> {
         let expected = format!("#{view}");
         let actual = self.expr_for(value, &expected)?;
         let base = self.cx.underlying(&actual);
-        let data = matches!(base.trim_end_matches('?'), "map" | "any") || base.contains('|');
         if !is_hidden(&actual)
             && !matches!(base.trim_end_matches('?'), "map" | "any" | "null")
             && !base.contains('|')
@@ -443,22 +428,13 @@ impl Compiler<'_, '_> {
             return Err(err("KS_TYPE", span(value), "Expected one record"));
         }
         let mut actual = actual;
-        let mut view = view;
-        let shaped = self.refuse_sealed(record, &actual, span(value))?;
+        self.refuse_sealed(record, &actual, span(value))?;
         if view == self.cx.view(record, View::Fresh)
             && form == View::New
             && self.fill_new(record, view, &actual, span(value))?
         {
             actual = "map".into();
         }
-        if data && !shaped && !self.same_model(&actual, record) {
-            let kind = match form {
-                View::Written => View::Data,
-                _ => View::FreshData,
-            };
-            view = self.cx.view(record, kind);
-        }
-        let expected = format!("#{view}");
         let before = self.body.ops.len();
         self.cast(&actual, &expected, Some(value))?;
         if self.body.ops.len() == before || !matches!(self.body.ops.last(), Some(Op::Refine(..))) {
@@ -470,10 +446,34 @@ impl Compiler<'_, '_> {
         self.check(Check { view, empty, at }, place)
     }
 
+    /// A struct of another type never becomes a model with a hidden field:
+    /// the model's own value is read from the library or written in code.
+    pub(super) fn other_shape(&self, actual: &str, expected: &str, at: Span) -> Result<()> {
+        let Some(record) = rule_id(expected.trim_end_matches('?')) else {
+            return Ok(());
+        };
+        let rules = &self.cx.program.rules;
+        let closed = rules[record].text.iter().any(|t| t.starts_with("sealed "));
+        let shaped = closed
+            && rule_id(actual.trim_end_matches('?')).is_some_and(|id| {
+                let given = &rules[id];
+                given.base == "map"
+                    && !given.fields.is_empty()
+                    && !self.same_model(actual.trim_end_matches('?'), record)
+            });
+        if !shaped {
+            return Ok(());
+        }
+        let model = &self.cx.declarations[record].name;
+        let text = format!(
+            "A value of another type cannot become a {model}, which has a hidden field. Write its fields, as in {{name: value.name}}"
+        );
+        Err(err("KS_HIDDEN", at, &text))
+    }
+
     /// Another struct's value, which may be data, names no hidden or private
-    /// field of the model. Says whether `actual` is such a struct.
-    fn refuse_sealed(&self, record: usize, actual: &str, at: Span) -> Result<bool> {
-        let mut shaped = false;
+    /// field of the model.
+    fn refuse_sealed(&self, record: usize, actual: &str, at: Span) -> Result<()> {
         for part in actual.trim_end_matches('?').split('|') {
             let Some(id) = rule_id(part.trim_end_matches('?')) else {
                 continue;
@@ -484,16 +484,15 @@ impl Compiler<'_, '_> {
             let given = &self.cx.program.rules[id];
             if given.base == UNION {
                 for kind in given.fields.values() {
-                    shaped |= self.refuse_sealed(record, kind, at)?;
+                    self.refuse_sealed(record, kind, at)?;
                 }
             } else if given.base == "map" && !given.fields.is_empty() {
-                shaped = true;
                 for name in given.fields.keys() {
                     self.sealed_field(record, name, at)?;
                 }
             }
         }
-        Ok(shaped)
+        Ok(())
     }
 
     /// A record of another shape cannot reach this field of the model.

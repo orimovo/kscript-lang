@@ -134,8 +134,11 @@ impl Context<'_> {
         }
         let relations = self.relations(record);
         let mut copy = record;
-        if !relations.is_empty() {
+        // The library's own rows may set what data never does.
+        let closed = |text: &str| text.starts_with("sealed ");
+        if !relations.is_empty() || self.program.rules[record].text.iter().any(|t| closed(t)) {
             let mut rule = self.program.rules[record].clone();
+            rule.text.retain(|t| !closed(t));
             rule.optional.extend(relations);
             copy = self.program.rules.len();
             self.program.rules.push(rule);

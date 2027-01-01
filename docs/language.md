@@ -2464,14 +2464,15 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 
 #### Columns from a closed list
 
-⚠️ A `Self.Field` or `list<Self.Field>` argument takes a field word, its text (`"title"`), or a value of an `enum` whose members are all fields of the model. A `string`, a typed text or `any` is `KS_TYPE`. For a sort that a visitor chooses, declare the fields you allow and read the request into that type:
+⚠️ A `Self.Field` or `list<Self.Field>` argument takes a field word, its text (`"title"`), or a value of an `enum` whose members are all fields of the model. A `string`, a typed text or `any` is `KS_TYPE`. For a sort that a visitor chooses, declare the fields you allow and read the request into that type.
 
-```kscript fragment
-enum BookSort { title, pages }
-fn shelf(by: BookSort): list<Book> => Book->sortBy(by)->take(20)->rows()
-```
+With `enum BookSort { title, pages }` and `fn shelf(by: BookSort)`, the call `Book->sortBy(by)` sorts by a field that the visitor chose from the two.
 
-A `hidden` field is no column (`KS_HIDDEN`), and neither is a `private` one, also as a member of an enum. A member that the model lacks is `KS_FIELD`.
+The model's own `Book.Field` is the closed list of every visible field: its values, also decoded ones, never hold a `hidden` or `private` name. An enum of your own whose member is such a field is `KS_HIDDEN` or `KS_PRIVATE`, and one whose member the model lacks is `KS_FIELD`. A `hidden` field is named only by a word written at the call, and the library still decides what that may do.
+
+#### A model with a hidden field
+
+⚠️ Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
 
 #### Conditions
 

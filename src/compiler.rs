@@ -1149,6 +1149,11 @@ impl<'a> Context<'a> {
             let rule = if decl.params.is_empty() {
                 make_rule(&cx, owner, decl, at).and_then(|mut rule| {
                     cx.mark_private(id, at, &mut rule)?;
+                    if exposure::library(&modules[owner], &decl.name).is_some() {
+                        let hidden = rule.fields.iter().filter(|(_, kind)| is_hidden(kind));
+                        let marks: Vec<_> = hidden.map(|(n, _)| format!("sealed {n}")).collect();
+                        rule.text.extend(marks);
+                    }
                     Ok(rule)
                 })
             } else {
@@ -1164,6 +1169,7 @@ impl<'a> Context<'a> {
             }
             cx.program.rules.push(rule);
         }
+        cx.close_field_enums();
         cx.kept()?;
         cx.finish_instances()?;
         cx.finish_checks(first)?;
@@ -1650,6 +1656,24 @@ impl<'a> Context<'a> {
             Some(method) if self.self_only.contains(method) => None,
             Some(&method) => Some((module, method)),
             None => stamp,
+        }
+    }
+    /// A `Book.Field` value is any visible field. A hidden one is only named
+    /// as a word at a call, so data read into the type cannot choose it.
+    fn close_field_enums(&mut self) {
+        for id in 0..self.program.rules.len() {
+            let rule = &self.program.rules[id];
+            let closed = |text: &str| text.strip_prefix("sealed ").map(str::to_owned);
+            let hidden: Vec<String> = rule.text.iter().filter_map(|t| closed(t)).collect();
+            if hidden.is_empty() {
+                continue;
+            }
+            let owner = self.owner_of(id);
+            let name = format!("{}.Field", self.declarations[id].name);
+            if let Some(&fields) = self.type_ids[owner].get(name.as_str()) {
+                let variants = &mut self.program.rules[fields].variants;
+                variants.retain(|v| !hidden.iter().any(|h| h.as_str() == v.as_str()));
+            }
         }
     }
     /// What `Book.Query` names: the model `Book` and the type `Model` of the
@@ -3597,6 +3621,9 @@ impl Compiler<'_, '_> {
         value: Option<&Expr>,
         choice: bool,
     ) -> Result<()> {
+        if let Some(value) = value {
+            self.other_shape(actual, expected, span(value))?;
+        }
         let where_ = value.map_or(self.at, span);
         if let Some(value) = value {
             self.strict_literal(value, expected)?;

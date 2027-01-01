@@ -58,7 +58,11 @@ echo Member->sortBy(.name)
 echo Member->sortBy(\"name\")
 echo Member->pick([.name, id])
 fn chosen(by: Sort): string => Member->sortBy(by)
-echo chosen(Sort.id)"
+echo chosen(Sort.id)
+echo Member->sortBy(.token)
+echo Member->pick([token])
+fn any_visible(by: Member.Field): string => Member->sortBy(by)
+echo any_visible(name)"
         ),
         &[
             "token:x",
@@ -74,6 +78,9 @@ echo chosen(Sort.id)"
             "sort name",
             "pick [name, id]",
             "sort id",
+            "sort token",
+            "pick [token]",
+            "sort name",
         ],
     );
 }
@@ -119,6 +126,20 @@ fn data_sets_no_hidden_field() {
     stops(&format!("echo Plain->save({data})"), data);
     let data = "raw({name: \"a\", token: \"x\"})";
     stops(&format!("echo Plain->create({data})"), data);
+    // Text decoded into `Field` takes a hidden name as it takes an unknown one.
+    p.stops(
+        &format!("{MODELS}let by: Member.Field = raw(\"token\")\necho 1"),
+        "KS_ENUM",
+        "raw(\"token\")",
+    );
+    let decoded = "'{\"id\":1,\"name\":\"a\",\"token\":\"x\"}'->parseJson()";
+    let body = format!("{MODELS}let m: Plain = {decoded}\necho 1");
+    p.main(&body);
+    let (status, data) = p.invoke(&["run", "main.kscript"]);
+    assert_eq!(
+        (status, &data["diagnostics"][0]["code"]),
+        (Some(3), &"KS_HIDDEN".into())
+    );
 }
 
 #[test]
@@ -138,9 +159,6 @@ fn a_column_is_a_word_or_a_closed_list() {
             value,
         );
     }
-    refused("echo Member->sortBy(.token)", "KS_HIDDEN", "token");
-    refused("echo Member->sortBy(\"token\")", "KS_HIDDEN", "\"token\"");
-    refused("echo Member->pick([token])", "KS_HIDDEN", "token");
     // A private field is no member of the model's `Field`.
     refused("echo Member->sortBy(.secret)", "KS_ENUM", "secret");
     refused(
@@ -153,9 +171,40 @@ fn a_column_is_a_word_or_a_closed_list() {
         "KS_FIELD",
         "by",
     );
+    // A hidden name is no member of `Field`, so no value of it carries one.
     refused(
-        "fn f(by: Member.Field): string => Member->sortBy(by)",
+        "echo Member->sortBy(Member.Field.token)",
+        "KS_ENUM",
+        "token",
+    );
+}
+
+#[test]
+fn another_type_does_not_become_a_model_with_a_hidden_field() {
+    let p = project();
+    let full = "let full = Full(id: 1, name: \"a\", token: \"x\")\n";
+    let refused = |body: &str| {
+        p.refused(&format!("{MODELS}{full}{body}"), "KS_HIDDEN", "full");
+    };
+    refused("let m: Plain = full");
+    refused("fn f(m: Plain): string => Plain->save(m)\necho f(full)");
+}
+
+#[test]
+fn a_value_read_as_data_does_not_become_a_model_with_a_hidden_field() {
+    let p = project();
+    let body = "raw({id: 1, name: \"a\", token: \"x\"})";
+    p.stops(
+        &format!("{MODELS}let m: Plain = {body}\necho 1"),
         "KS_HIDDEN",
-        "by",
+        body,
+    );
+    // Without a hidden field, data still becomes the model.
+    p.parity(
+        "orm Open { id: orm.Id, name: string }
+fn raw(v: any): any => v
+let m: Open = raw({id: 1, name: \"a\"})
+echo m.name",
+        &["a"],
     );
 }

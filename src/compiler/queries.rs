@@ -368,35 +368,29 @@ impl Compiler<'_, '_> {
             return Ok(None);
         }
         let at = span(value);
-        if let Some(kind) = self.field_word(value, expected)? {
-            if let Some(words) = dotted_path(value) {
-                let (word, start) = words[0];
-                self.open_column(record, word, (start, start + word.len()))?;
-            }
-            return Ok(Some(kind));
-        }
-        // One field written in place: its text, its bare name or `Enum.member`.
-        let written = match &value.kind {
-            E::Str(word) => Some(word),
-            E::Name(word) if self.find(word).is_err() && self.inline_constant(value).is_none() => {
-                Some(word)
-            }
-            E::Property(_, word, false, _)
-                if self.cx.enum_member(self.module, value)?.is_some() =>
+        // A hidden field is no member of the model's `Field`, so only code
+        // that writes its name at the call reaches it.
+        let written = match (&value.kind, dotted_path(value)) {
+            (E::Str(word), _) => Some(word.as_str()),
+            (E::Name(word), _)
+                if self.find(word).is_err() && self.inline_constant(value).is_none() =>
             {
-                Some(word)
+                Some(word.as_str())
             }
+            (_, Some(words)) if words.len() == 1 => Some(words[0].0),
             _ => None,
         };
-        if let Some(word) = written {
-            if self.cx.program.rules[record].fields.contains_key(word) {
-                self.open_column(record, word, at)?;
-                // The type check below sees the member itself.
-                return match value.kind {
-                    E::Str(_) => Ok(None),
-                    _ => self.expr_for(value, expected).map(Some),
-                };
-            }
+        let hidden = |word: &&str| {
+            let kind = self.cx.program.rules[record].fields.get(*word);
+            kind.is_some_and(|kind| is_hidden(kind))
+        };
+        if let Some(word) = written.filter(hidden) {
+            let key = self.key(word);
+            self.emit(Op::String(key));
+            return Ok(Some(expected.trim_end_matches('?').to_owned()));
+        }
+        if let Some(kind) = self.field_word(value, expected)? {
+            return Ok(Some(kind));
         }
         // The type check names an unknown member of the model.
         if matches!(value.kind, E::Str(_)) {
