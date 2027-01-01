@@ -4497,6 +4497,42 @@ echo plain";
         );
         c.finish();
     }
+    // A list or struct constant is typed in a function as at the top.
+    #[test]
+    fn a_container_constant_is_shown_inside_a_function() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:containers";
+        let text = "struct P { n: int }\nconst primes = [2, 3]\nconst origin = P(n: 1)\nfn show() {\n    echo primes\n    echo origin\n}\nshow()\necho primes\n";
+        assert_eq!(c.open(uri, text), json!([]));
+        let top = c.request("textDocument/hover", point(uri, 8, 7));
+        for (line, declared, name) in [(4, 1, "primes"), (5, 2, "origin")] {
+            let at = point(uri, line, 10);
+            let hover = c.request("textDocument/hover", at.clone());
+            if name == "primes" {
+                assert_eq!(hover["contents"], top["contents"]);
+            }
+            let shown = hover["contents"]["value"].as_str().unwrap();
+            assert!(
+                shown.starts_with(&format!("const {name}: ")) && !shown.ends_with("any"),
+                "{shown}"
+            );
+            let found = c.request("textDocument/definition", at.clone());
+            assert_eq!(found["range"]["start"]["line"], declared, "{name}: {found}");
+            let items = c.request("textDocument/completion", at);
+            let items = items.get("items").unwrap_or(&items);
+            let labels: Vec<_> = items
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| &i["label"])
+                .collect();
+            assert!(labels.contains(&&json!(name)), "{name}: {labels:?}");
+        }
+        c.finish();
+    }
+
     // What `check` accepts inside a function, the editor shows there too.
     #[test]
     fn a_constant_of_any_literal_is_shown_inside_a_function() {
