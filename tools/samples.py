@@ -415,14 +415,40 @@ def project_in(work, path):
     return next(folder for folder in file.parents if folder == work or (folder / "kscript.json").is_file())
 
 
-def needs_service(project):
+def served(project):
+    """The libraries that the project's manifest grants the service."""
     manifest = project / "kscript.json"
     if not manifest.is_file():
-        return False
+        return set()
     # A manifest can hold lines that are only a comment.
     text = re.sub(r"(?m)^\s*//.*$", "", manifest.read_text(encoding="utf-8"))
     dependencies = json.loads(text).get("dependencies", {})
-    return any(isinstance(entry, dict) and entry.get("service") is True for entry in dependencies.values())
+    return {name for name, entry in dependencies.items() if isinstance(entry, dict) and entry.get("service") is True}
+
+
+def needs_service(project):
+    return bool(served(project))
+
+
+# What a file imports, and the files of its own that it names: an import, or a
+# script or site that a test starts.
+IMPORTED = re.compile(r"""(?m)^import ["'](kscript/[a-z0-9-]+)["']""")
+NAMED = re.compile(r"""["']([^"'\n]+\.kscript)["']""")
+
+
+def uses_service(file, names):
+    """Whether a file, or any file it names, imports one of these libraries."""
+    seen, left = set(), [file]
+    while left:
+        found = left.pop().resolve()
+        if found in seen or not found.is_file():
+            continue
+        seen.add(found)
+        text = found.read_text(encoding="utf-8")
+        if names.intersection(IMPORTED.findall(text)):
+            return True
+        left += [found.parent / name for name in NAMED.findall(text)]
+    return False
 
 
 def free_port():
@@ -432,10 +458,12 @@ def free_port():
 
 
 def rights_of(work, path):
-    """The flags a test file is run with: fresh data where its project has a
-    grant for the service, and a loopback listener where it serves a site."""
+    """The flags a test file is run with: fresh data where it reaches a library
+    that its project grants the service, and a loopback listener where it serves
+    a site. No other file gets the service: under `--service` a `test.cli` of
+    `run` answers KS_USAGE."""
     flags = []
-    if needs_service(project_in(work, path)):
+    if uses_service(work.parent / path, served(project_in(work, path))):
         flags += ["--service", "local"]
     if SOCKETS.search((work.parent / path).read_text(encoding="utf-8")):
         flags += ["--listen", f"127.0.0.1:{free_port()}"]

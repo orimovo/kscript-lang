@@ -132,9 +132,22 @@ class Rights(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             work = self.work(folder, {"dependencies": {"kscript/crypto": {"service": True}}},
                              "fn testA() { let at = test.server('site.kscript') }\n")
+            (work / "app" / "site.kscript").write_text('import "kscript/crypto" as crypto\n')
             flags = samples.rights_of(work, "samples/app/a.test.kscript")
             self.assertEqual(flags[:3], ["--service", "local", "--listen"])
             self.assertRegex(flags[3], r"^127\.0\.0\.1:\d+$")
+
+    def test_only_what_reaches_a_granted_library_gets_the_service(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = self.work(folder, {"dependencies": {"kscript/crypto": {"service": True}}},
+                             'import "kscript/test" as test\nfn testA() { test.cli(["run", "plain.kscript"]) }\n')
+            app = work / "app"
+            (app / "plain.kscript").write_text('echo "kscript/crypto"\n')
+            self.assertEqual(samples.rights_of(work, "samples/app/a.test.kscript"), [])
+            (app / "b.test.kscript").write_text('import "./lib/keys.kscript"\n')
+            (app / "lib").mkdir()
+            (app / "lib" / "keys.kscript").write_text('import "kscript/crypto" as crypto\n')
+            self.assertEqual(samples.rights_of(work, "samples/app/b.test.kscript"), ["--service", "local"])
 
     def test_a_project_inside_takes_its_own_libraries(self):
         with tempfile.TemporaryDirectory() as folder:
