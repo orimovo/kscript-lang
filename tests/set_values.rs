@@ -212,3 +212,41 @@ try { echo steps(0, 3, 0) } catch Argument { echo "caught" }
     assert_eq!(status, Some(1), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_ARGUMENT", "{data}");
 }
+
+#[test]
+fn a_list_is_added_to_a_list_and_keeps_the_checks_of_its_place() {
+    let folder = Folder::new(
+        r#"type Small with [int] { max: 5 }
+echo [1, 2] + [3]
+var xs: list<int> = [1]
+xs += [2]
+echo xs
+var small: list<Small> = [1]
+let more: list<int> = [2]
+small += more
+echo small
+"#,
+    );
+    assert_eq!(folder.everywhere(&[]), "[1, 2, 3]\n[1, 2]\n[1, 2]");
+    // The result is checked again where it is not the very same list type.
+    for store in ["small += bad", "small = small + bad"] {
+        let broken = Folder::new(&format!(
+            "type Small with [int] {{ max: 5 }}\nvar small: list<Small> = [1]\nlet bad: list<int> = [9]\n{store}\necho small\n"
+        ));
+        let (status, data) = broken.kscript(&["run", "main.kscript"]);
+        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(data["diagnostics"][0]["code"], "KS_REFINEMENT", "{data}");
+    }
+    for (source, code) in [
+        ("let a = [1] + 2\n", "KS_OPERATOR"),
+        (
+            "let a: list<int> = [1]\nlet b: list<string> = [\"a\"]\nlet c = a + b\n",
+            "KS_TYPE",
+        ),
+        ("let s: set<int> = [1]\nlet c = s + [2]\n", "KS_OPERATOR"),
+    ] {
+        let (status, data) = Folder::new(source).kscript(&["check", "main.kscript"]);
+        assert_eq!(status, Some(1), "{source}{data}");
+        assert_eq!(data["diagnostics"][0]["code"], code, "{source}{data}");
+    }
+}

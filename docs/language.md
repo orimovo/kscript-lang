@@ -72,7 +72,7 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | A float always prints a decimal point. `floor`, `ceil` and `round` return `int` | `6 / 2` prints `3.0`. `7.5->floor()` is the `int` 7 |
 | `.length` is the size of text, a list or a map, even when the map stores a key named `length`. Read that key with `m["length"]`. A declared record or class field named `length` is still read as the field. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `{length: "x"}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
 | `in`, `not in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
-| `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
+| `+` joins text with text, and a list with a list. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"`. `[1] + [2]` is `[1, 2]`; `[1] + 2` is `KS_OPERATOR`, so write `->push(2)` |
 | [Text added to a typed value](native-types.md#text-beside-a-typed-value) is read as that type, or joins a path | `GBP9.50 + "GBP 0.50"` is `GBP10.00` |
 | `**` binds tighter than a minus before it, as in maths | `-2 ** 2` is `-4`, `(-2) ** 2` is `4` |
 | A minus before a number belongs to it before `->` or `.` | `-5->abs()` is `5`, `-x->abs()` is `-(x->abs())` |

@@ -1624,6 +1624,15 @@ impl Val {
             (a @ Native(Domain::Date(_) | Domain::DateTime(_)), _, b)
             | (a @ Duration(_), _, b @ Native(_)) => crate::domain::time_arithmetic(&a, op, &b)
                 .unwrap_or_else(|| Err("KS_OPERATOR".into())),
+            // The items of the left, then those of the right, as a new list.
+            (List(a), "+", List(b)) => {
+                let length = a.len().saturating_add(b.len());
+                room::items(length)?;
+                room::work(length.saturating_mul(size_of::<Val>()))?;
+                Ok(List(Shared::new(
+                    a.iter().chain(b.iter()).cloned().collect(),
+                )))
+            }
             (Bool(a), "and" | "&&", Bool(b)) => Ok(Bool(a && b)),
             (Bool(a), "or" | "||", Bool(b)) => Ok(Bool(a || b)),
             // A reversed range is empty, as in a for loop.

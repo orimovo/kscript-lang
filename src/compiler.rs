@@ -4537,6 +4537,14 @@ impl Compiler<'_, '_> {
         Ok((left, right))
     }
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
+        // A set joins by `->union`, so that nothing says which repeats go.
+        let set = |kind: &str| {
+            let id = rule_id(kind.trim_end_matches('?'));
+            id.is_some_and(|id| self.cx.set_item(id).is_some())
+        };
+        if op == "+" && (set(left) || set(right)) && left != "string" && right != "string" {
+            return Err(err("KS_OPERATOR", self.at, "A set takes ->union(items)"));
+        }
         let l = self.cx.underlying(left);
         let r = self.cx.underlying(right);
         let (left, right) = (l.as_ref(), r.as_ref());
@@ -4593,6 +4601,16 @@ impl Compiler<'_, '_> {
             ("money", "+", "string") => "money",
             ("duration", "+", "string") => "duration",
             ("string", "+", _) | (_, "+", "string") => "string",
+            (a, "+", b) if receiver(a) == "list" && receiver(b) == "list" => {
+                return self.joined(a, b);
+            }
+            (a, "+", b) if receiver(a) == "list" || receiver(b) == "list" => {
+                let item = if receiver(a) == "list" { b } else { a };
+                let message = format!(
+                    "Only a list is added to a list, not {item}. Use ->push(item) or ->prepend(item)"
+                );
+                return Err(err("KS_OPERATOR", self.at, &message));
+            }
             ("int", "+" | "-" | "*" | "%", "int") => "int",
             ("int", "**", "int") => "any",
             ("float" | "int", "+" | "-" | "*" | "/" | "%" | "**", "float" | "int") => "float",
@@ -4618,6 +4636,24 @@ impl Compiler<'_, '_> {
             }
         };
         Ok(t.into())
+    }
+    /// What `left + right` of two lists holds. It keeps an item type only when
+    /// both have the very same one, whose checks both have passed. Otherwise
+    /// it is any list, which a typed place checks again.
+    fn joined(&self, left: &str, right: &str) -> Result<String> {
+        let (left, right) = (left.trim_end_matches('?'), right.trim_end_matches('?'));
+        let family = |kind: &str| {
+            let item = self.cx.underlying(kind.strip_suffix("[]")?).into_owned();
+            (item != "any").then_some(item)
+        };
+        match (family(left), family(right)) {
+            (Some(a), Some(b)) if a != b => {
+                let message = format!("A list of {a} does not take a list of {b}");
+                Err(err("KS_TYPE", self.at, &message))
+            }
+            _ if left == right && left.ends_with("[]") => Ok(left.to_owned()),
+            _ => Ok("list".into()),
+        }
     }
     // Check map literals in source order, while their field expressions
     // still have types and spans. Only nonliteral maps need a whole-map check.
