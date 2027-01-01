@@ -7,7 +7,6 @@ Before the mistake files of the C# samples are converted ([the base](2027-01-01-
 | C# record | Each refused file holds its errors: file, code, line, column, the word pointed at and the message. 207 files |
 | `native` | Runs `check` on every converted file that is not a test or a running program, and compares count, line and word. The native codes are recorded in `tests/samples/refused/` |
 | Found at once | Five converted files of `sudoku` and `warehouse` do not pass `check` (gap S-2) and had counted as the same |
-
 | Faster | Samples run side by side. On a pull request the quick checks run them when sample files change, on the VM only; the full run also builds every program |
 | Added files | A batch lists a file that has no original under `added` in its gaps file, with why |
 
