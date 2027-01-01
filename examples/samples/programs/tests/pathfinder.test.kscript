@@ -1,0 +1,58 @@
+// A hand-made binary heap and A* over a map of costs, run whole and timed
+// on a bigger map.
+import "../pathfinder/search.kscript" { cheapest }
+import "../pathfinder/types/heap.kscript" { Heap }
+import "../pathfinder/types/terrain.kscript" { Terrain }
+import "kscript/test" as test
+
+/// Pathfinder › orders a heap and crosses the map
+fn testPathfinderOrdersAHeapAndCrossesTheMap() {
+let result = test.run('../pathfinder/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  Heap order: job 1, job 2, job 3, job 6, job 7, job 8, job 9
+  Cheapest crossing: 15 over 15 steps
+  Squares settled: 53 without a guide, 36 with A*
+  Both find the same cost: true
+    **********
+    1#####1#1*
+    1111191#1*
+    199#1911#*
+    11#11#111*
+    1#11111#9*
+    1111#1111*
+  Walled in: no way through
+  ``` + "\n")
+}
+
+/// Pathfinder › stays quick with a busy heap
+fn testPathfinderStaysQuickWithABusyHeap() {
+for attempt in 1..=3 {
+test.within(steps: 330000, run: fn() {
+  var queue = Heap()
+  for number in 1..=300 {
+    queue->push((number * 37) % 101, number)
+  }
+  assert(queue->pop() == 101)
+})
+}
+}
+
+/// Pathfinder › stays quick crossing a big map
+fn testPathfinderStaysQuickCrossingABigMap() {
+let rows = (0..24)->map(fn(row) => (0..24)
+    ->map(
+      fn(column) => (row * 7 + column * 3) % 11 == 0
+          ? '#'
+          : "{ (row + column) % 9 + 1 }"
+    )
+    ->join('')
+)
+let ground = Terrain(rows: rows)
+for attempt in 1..=2 {
+test.within(steps: 1600000, run: fn() {
+  assert(cheapest(ground, [0, 1], [23, 23], true).cost > 0)
+})
+}
+}
+

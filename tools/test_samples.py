@@ -21,6 +21,9 @@ class Samples(unittest.TestCase):
         item["decision"] = "02-021"
         self.assertEqual(samples.gaps([item])["a"][0]["case"], "one")
 
+    def test_a_budget_is_divided_to_see_that_it_is_not_loose(self):
+        self.assertEqual(samples.tightened("test.within(steps: 1000, run: fn() {"), "test.within(steps: 400, run: fn() {")
+
     def test_a_gap_of_a_program_cannot_accept_any_output(self):
         item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a/main.kscript"]}
         with self.assertRaises(ValueError):

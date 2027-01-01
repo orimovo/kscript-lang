@@ -195,7 +195,7 @@ def gaps(differences):
             raise ValueError(f"{item['id']}: on purpose names its plans/parity row or the line that decides it")
         for entry in item["files"]:
             path, _, case = entry.partition("::")
-            if item["kind"] == "gap" and not item.get("past") and path.endswith("/main.kscript"):
+            if item["kind"] == "gap" and not ({"past", "instead"} & set(item)) and path.endswith("/main.kscript"):
                 # Without a way past it, any other output of the program would do.
                 raise ValueError(f"{item['id']}: a gap of a program says how it is looked past")
             of.setdefault(path, []).append(dict(item, case=case))
@@ -318,6 +318,20 @@ def test_problems(kscript, work, path, sample, known, env):
     return problems, len(cases)
 
 
+def wanted(output, known):
+    """What native has to print: what C# printed, with the decided differences,
+    and with each text that a gap says native prints instead."""
+    # Money is translated only for the files that the decision on it lists.
+    money = any(item.get("prints") == "money" for item in known)
+    want = (expected if money else normalised)(output)
+    for item in known:
+        for theirs, ours in item.get("instead", []):
+            if theirs not in want:
+                raise ValueError(f"{item['id']}: C# never printed {theirs!r}")
+            want = want.replace(theirs, ours)
+    return want
+
+
 def program_problems(kscript, work, path, sample, env, known):
     """What differs in a program, on the VM and built."""
     file = work.parent / path
@@ -326,13 +340,10 @@ def program_problems(kscript, work, path, sample, env, known):
     made = run([kscript, "build", file.name, "--out", str(built), "--env", "dev"], file.parent, env, 600)
     program = run([str(built)], file.parent, env) if made["code"] == 0 else made
     built.unlink(missing_ok=True)
-    # Money is translated only for the files that the decision on it lists.
-    money = any(item.get("prints") == "money" for item in known)
-    want = (expected if money else normalised)(sample["output"])
     problems = []
     for label, result in (("VM", vm), ("built", program)):
         out = result["out"].replace(str(work.parent), "<root>")
-        if result["code"] != sample["code"] or normalised(out) != want:
+        if result["code"] != sample["code"] or normalised(out) != wanted(sample["output"], known):
             problems.append(f"{label}: exit {result['code']}, output differs\n{(out + result['err'])[:600]}")
     return problems
 
@@ -364,6 +375,35 @@ def unneeded(kscript, work, path, sample, known, env):
     return found
 
 
+# A step budget is about twice what the run takes. Divided by this, none may pass.
+LOOSEST = 2.5
+BUDGET = re.compile(r"(\btest\.within\([^)]*?\bsteps: )(\d+)")
+
+
+def tightened(text):
+    return BUDGET.sub(lambda found: f"{found[1]}{int(int(found[2]) / LOOSEST)}", text)
+
+
+def loose(kscript, work, path, known, env):
+    """The tests whose budget is more than LOOSEST times what they take."""
+    source = (work.parent / path).read_text(encoding="utf-8")
+    # The tests that have a budget, by the name in the `///` line above each.
+    timed = {part.split("\n")[0].strip() for part in re.split(r"(?m)^/// ", source)[1:] if BUDGET.search(part)}
+    timed -= {item["case"] for item in known if item["kind"] == "gap" and not item.get("past")}
+    if not timed:
+        return []
+    with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
+        copy = Path(again).resolve() / "samples"
+        shutil.copytree(work, copy)
+        look_past(copy, known)
+        test = copy.parent / path
+        test.write_text(tightened(test.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+        done = run([kscript, "test", path, "--json"], copy.parent, env)
+        over = {case.get("about") for case in native_cases(done["out"])
+                if case.get("diagnostic", {}).get("message") == "Too many steps"}
+    return [f"{name}: its step budget is more than {LOOSEST} times what it takes" for name in sorted(timed - over)]
+
+
 def native(kscript, root=ROOT):
     """Runs every converted sample and compares. What has a gap has to fail or
     differ: when it no longer does, its gap is to be closed."""
@@ -389,7 +429,9 @@ def native(kscript, root=ROOT):
             else:
                 counted["programs"] += 1
                 problems = program_problems(kscript, work, path, sample, env, known)
-                if any(item["kind"] == "gap" for item in known):
+                # A gap that says what native prints instead is compared
+                # exactly, so it hides nothing else.
+                if any(item["kind"] == "gap" and "instead" not in item for item in known):
                     problems = [] if problems else ["is the same now. Close its gap in tests/samples/gaps/"]
             if any(item.get("past") for item in known):
                 with tempfile.TemporaryDirectory(prefix="kscript samples ") as again:
@@ -403,6 +445,8 @@ def native(kscript, root=ROOT):
                         more = program_problems(kscript, copy, path, sample, env, known)
                     problems += [f"past its gap: {problem}" for problem in more]
             problems += unneeded(kscript, work, path, sample, known, env)
+            if sample["kind"] == "test" and not problems:
+                problems += loose(kscript, work, path, known, env)
             if problems:
                 failed.append(f"{path}:\n  " + "\n  ".join(problems))
     for line in failed:
