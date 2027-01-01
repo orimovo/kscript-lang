@@ -9,17 +9,18 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 13 |
+| Same | 17 |
 | Different on purpose | 0 |
-| Gap | 6 |
-| Not yet converted | 560 |
+| Gap | 8 |
+| Not yet converted | 554 |
 
 ## Differences
 
 | Id | Kind | What | Files |
 | --- | --- | --- | ---: |
-| S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 6 |
-| P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 3 |
+| S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 9 |
+| S-2 | gap | A method of an imported type cannot declare a local set<T>: KS_TYPE, unknown or private type | 3 |
+| P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 4 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
 
 ## Every sample
@@ -136,11 +137,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/spreadsheet/sheet.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/address.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/tally.kscript` | file | yes | no | not yet converted |
-| `samples/programs/sudoku/main.kscript` | program | yes | no | not yet converted |
-| `samples/programs/sudoku/reader.kscript` | file | yes | no | not yet converted |
-| `samples/programs/sudoku/solver.kscript` | file | yes | no | not yet converted |
-| `samples/programs/sudoku/types/board.kscript` | file | yes | no | not yet converted |
-| `samples/programs/sudoku/types/solution.kscript` | file | yes | no | not yet converted |
+| `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-1, S-2) |
+| `samples/programs/sudoku/reader.kscript` | file | yes | yes | same |
+| `samples/programs/sudoku/solver.kscript` | file | yes | yes | same |
+| `samples/programs/sudoku/types/board.kscript` | file | yes | yes | same |
+| `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | same |
 | `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, S-1) |
 | `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, P-2, S-1) |
@@ -149,7 +150,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-1) |
 | `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | no | not yet converted |
+| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-1, S-2) |
 | `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | no | not yet converted |
 | `samples/programs/warehouse/main.kscript` | program | yes | no | not yet converted |
 | `samples/programs/warehouse/types/floor.kscript` | file | yes | no | not yet converted |

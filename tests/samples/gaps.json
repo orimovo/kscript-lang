@@ -10,9 +10,24 @@
     "samples/programs/ledger/main.kscript",
     "samples/programs/tests/ledger.test.kscript::Ledger › summarises the statement",
     "samples/programs/planner/main.kscript",
-    "samples/programs/tests/planner.test.kscript::Build planner › orders a plan, finds its critical path and groups machines"
+    "samples/programs/tests/planner.test.kscript::Build planner › orders a plan, finds its critical path and groups machines",
+    "samples/programs/sudoku/main.kscript",
+    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › solves the boards and turns down a broken one",
+    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › stays quick solving a gentle board"
    ],
    "past": "fence-indent"
+  },
+  {
+   "id": "S-2",
+   "kind": "gap",
+   "what": "A method of an imported type cannot declare a local set<T>: KS_TYPE, unknown or private type",
+   "decision": "",
+   "past": "set-in-method",
+   "files": [
+    "samples/programs/sudoku/main.kscript",
+    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › solves the boards and turns down a broken one",
+    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › stays quick solving a gentle board"
+   ]
   },
   {
    "id": "P-1",
@@ -22,7 +37,8 @@
    "files": [
     "samples/programs/tests/diff.test.kscript",
     "samples/programs/tests/ledger.test.kscript",
-    "samples/programs/tests/planner.test.kscript"
+    "samples/programs/tests/planner.test.kscript",
+    "samples/programs/tests/sudoku.test.kscript"
    ]
   },
   {

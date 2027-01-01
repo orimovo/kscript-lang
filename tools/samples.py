@@ -77,7 +77,12 @@ def dedent(text):
 
 # A gap that many samples meet can be looked past in the scratch copy, so that it
 # hides no second difference. The samples themselves are never rewritten.
-PAST = {"fence-indent": dedent}
+def lists_for_sets(text):
+    text = re.sub(r": set<(\w+)> = \[\]", r": list<\1> = []", text)
+    return re.sub(r"\b(\w+) = \1->add\(", r"\1 = \1->push(", text)
+
+
+PAST = {"fence-indent": dedent, "set-in-method": lists_for_sets}
 
 
 def normalised(text):
@@ -300,10 +305,9 @@ def program_problems(kscript, work, path, sample, env):
 
 
 def look_past(copy, known):
-    for item in known:
-        if item.get("past"):
-            for file in (f for f in copy.rglob("*.kscript") if f.is_file() and ".kscript" not in f.parts[:-1]):
-                file.write_text(PAST[item["past"]](file.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+    for past in sorted({item["past"] for item in known if item.get("past")}):
+        for file in (f for f in copy.rglob("*.kscript") if f.is_file() and ".kscript" not in f.parts[:-1]):
+            file.write_text(PAST[past](file.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
 
 
 def native(kscript, root=ROOT):

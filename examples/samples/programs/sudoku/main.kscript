@@ -1,0 +1,53 @@
+import "./reader.kscript" { read_board }
+import "./solver.kscript" { solve }
+
+fn main() {
+  let boards = {
+    gentle: ```text
+      53..7....
+      6..195...
+      .98....6.
+      8...6...3
+      4..8.3..1
+      7...2...6
+      .6....28.
+      ...419..5
+      ....8..79
+      ```,
+    tricky: ```text
+      1....7.9.
+      .3..2...8
+      ..96..5..
+      ..53..9..
+      .1..8...2
+      6....4...
+      3......1.
+      .4......7
+      ..7...3..
+      ```,
+    broken: ```text
+      55.......
+      .........
+      .........
+      .........
+      .........
+      .........
+      .........
+      .........
+      .........
+      ```,
+  }
+  for name, text in boards {
+    let board = read_board(text)
+    let answer = solve(board)
+    echo "{ name }: { board->filled() } given, " +
+    "{ answer.solved ? 'solved' : 'no solution' } after { answer.guesses } " +
+    "guesses"
+    if answer.solved {
+      for row in answer.board->rows() {
+        echo "  { row }"
+      }
+      echo "valid: { answer.board->valid() }"
+    }
+  }
+}
