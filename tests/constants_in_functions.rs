@@ -202,6 +202,10 @@ echo read()
     );
     let expected = "315\n[1, 2] {left: [[1, 2]], right: [1, 2]}\n6\n[10, 20]\n[1, 2] {left: [[1, 2]], right: [1, 2]}";
     program.prints(expected);
+    // Only the developer command builds without Rust.
+    if !cfg!(feature = "fast-build") {
+        return;
+    }
     let fast = program.0.join("fast.exe");
     program.invoke("build", &["--out", fast.to_str().unwrap(), "--fast"], 0);
     let output = std::process::Command::new(fast).output().unwrap();
