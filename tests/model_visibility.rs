@@ -286,6 +286,9 @@ var r: any = row
         "r = r->merge(raw({note: null}))",
         "r = r->merge(raw({other: 1}))",
         "r = r->remove(key)",
+        "r = r->set(\"name\", \"b\")",
+        "r = r->merge({name: \"b\"})",
+        "r.name = \"b\"",
         "r[key] = null",
         "r.note = \"x\"",
         "r = patch(row, raw({note: null}))",
@@ -297,18 +300,8 @@ var r: any = row
         assert_eq!(status, Some(3), "{write}\n{said}");
         assert!(matches!(code, "KS_HIDDEN" | "KS_FIELD"), "{write}\n{said}");
     }
-    p.parity(
-        &format!(
-            "{MEMBER}r = r->set(\"name\", \"b\")\necho put(r)
-r = r->merge({{name: \"c\"}})\necho put(r)
-r.name = \"d\"\necho put(r)"
-        ),
-        &[
-            "id:1 name:b note:null",
-            "id:1 name:c note:null",
-            "id:1 name:d note:null",
-        ],
-    );
+    // Untouched, it stays the model through `any`.
+    p.parity(&format!("{MEMBER}echo put(r)"), &["id:1 name:a note:null"]);
 }
 
 #[test]

@@ -479,23 +479,32 @@ impl Compiler<'_, '_> {
         method: &str,
         args: &[Arg],
         at: Span,
-    ) -> Result<()> {
+    ) -> Result<Option<usize>> {
         let Some(record) = rule_id(base.trim_end_matches('?')).filter(|&id| self.cx.closed(id))
         else {
-            return Ok(());
+            return Ok(None);
         };
         let written = args.first().is_some_and(|arg| match method {
             "set" => matches!(arg.value.kind, E::Str(_)),
             _ => matches!(arg.value.kind, E::Map(..)),
         });
         if written {
-            return Ok(());
+            return Ok((method == "set").then_some(record));
         }
         let model = &self.cx.declarations[record].name;
         let text = format!(
             "{model} has a hidden field, so {method} names its fields in code, as in set(\"name\", value)"
         );
         Err(err("KS_HIDDEN", at, &text))
+    }
+
+    /// `row->set("name", x)` on a value typed as the model names its field in
+    /// code, so what it gives is the model still. Every write takes the shape
+    /// off, and this is the one that puts it back.
+    pub(super) fn restamp(&mut self, record: usize, at: Span) {
+        let opened = self.cx.opened(record);
+        let pc = self.emit(Op::Refine(opened, false, false));
+        self.spans[pc] = at;
     }
 
     /// Another struct's value, which may be data, names no hidden or private

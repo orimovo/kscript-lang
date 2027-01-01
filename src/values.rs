@@ -1960,7 +1960,9 @@ impl Val {
             // An error stays the one it is, and a struct while no new field joins it.
             (Map(xs), "set" | "merge" | "remove" | "sortKeys", _) if xs.shape() != 0 => {
                 Ok(match map_method(&xs, name, args)? {
-                    Map(out) if ordinary(xs.shape(), args) => Map(out.with_shape(xs.shape())),
+                    Map(out) if name == "sortKeys" || !closed_shape(xs.shape()) => {
+                        Map(out.with_shape(xs.shape()))
+                    }
                     other => other,
                 })
             }
@@ -1983,37 +1985,20 @@ impl Val {
     }
 }
 
-// Each shape of a model with a hidden field, with the keys that a write may
-// change and keep the shape: its fields that are neither hidden nor private.
-static OPEN_KEYS: std::sync::Mutex<Vec<(u32, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+// The shapes of models with a hidden field. Any write takes such a shape off
+// its value, whatever it names: the value is data from then on.
+static CLOSED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
-/// Say which keys of a value of `shape` are ordinary fields. Two programs in
-/// one process may share a number, and then only what both allow stays.
-pub(crate) fn open_keys<'a>(shape: u32, keys: impl Iterator<Item = &'a str>) {
-    let mut table = OPEN_KEYS.lock().unwrap_or_else(|held| held.into_inner());
-    match table.iter_mut().find(|(at, _)| *at == shape) {
-        Some((_, open)) => {
-            let keys: Vec<_> = keys.collect();
-            open.retain(|key| keys.contains(&key.as_str()));
-        }
-        None => table.push((shape, keys.map(str::to_owned).collect())),
+pub(crate) fn close_shape(shape: u32) {
+    let mut closed = CLOSED.lock().unwrap_or_else(|held| held.into_inner());
+    if !closed.contains(&shape) {
+        closed.push(shape);
     }
 }
 
-/// Whether a write of `key` leaves a value the model of its shape.
-pub(crate) fn keeps_shape(shape: u32, key: &str) -> bool {
-    let table = OPEN_KEYS.lock().unwrap_or_else(|held| held.into_inner());
-    let found = table.iter().find(|(at, _)| *at == shape);
-    found.is_none_or(|(_, open)| open.iter().any(|open| open == key))
-}
-
-/// Whether a call that changes a map touches ordinary fields only.
-fn ordinary(shape: u32, args: &[Val]) -> bool {
-    match args {
-        [Val::Str(key), ..] => keeps_shape(shape, key),
-        [Val::Map(other)] => other.iter().all(|(key, _)| keeps_shape(shape, key)),
-        _ => true,
-    }
+pub(crate) fn closed_shape(shape: u32) -> bool {
+    let closed = CLOSED.lock().unwrap_or_else(|held| held.into_inner());
+    closed.contains(&shape)
 }
 
 /// Methods that give a changed list or map.
@@ -2150,8 +2135,8 @@ fn update_map(
     ) {
         return Ok(false);
     }
-    // Data that chooses a hidden field makes it a plain map.
-    if xs.shape() != 0 && !ordinary(xs.shape(), args) {
+    // A written model is a plain map.
+    if xs.shape() != 0 && closed_shape(xs.shape()) {
         xs.unshape();
     }
     // As in a copy, no attached method survives.

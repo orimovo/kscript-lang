@@ -3183,6 +3183,8 @@ struct Compiler<'a, 'b> {
     // Where library `Self` results are checked, so a boundary around those
     // calls can make the checks catchable.
     self_checks: Vec<usize>,
+    // The written `set` calls on a model's value that are being compiled.
+    restamps: Vec<((usize, Span), usize)>,
     /// Whether a `catch` that takes `Type` follows the expression, so a
     /// record that fails its check goes to it.
     catching: bool,
@@ -3281,6 +3283,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             model: None,
             receiver_model: None,
             self_checks: vec![],
+            restamps: vec![],
             catching: false,
             result_model: None,
             query_result: None,
@@ -5470,6 +5473,14 @@ impl Compiler<'_, '_> {
         self.cx.nesting += 1;
         let built = self.build(e);
         self.cx.nesting -= 1;
+        let here = (self.module, span(e));
+        if built.is_ok()
+            && let Some(&(at, record)) = self.restamps.last()
+            && at == here
+        {
+            self.restamps.pop();
+            self.restamp(record, here.1);
+        }
         built
     }
     fn build(&mut self, e: &Expr) -> Result<String> {
@@ -6341,8 +6352,10 @@ impl Compiler<'_, '_> {
                 if let Some(kind) = self.hidden_method(&base, name, args)? {
                     return Ok(kind);
                 }
-                if matches!(name.as_str(), "set" | "merge") {
-                    self.chosen_fields(&t, name, args, span(e))?;
+                if matches!(name.as_str(), "set" | "merge")
+                    && let Some(record) = self.chosen_fields(&t, name, args, span(e))?
+                {
+                    self.restamps.push(((self.module, span(e)), record));
                 }
                 if matches!(name.as_str(), "get" | "set")
                     && let Some(key) = args.first()

@@ -2503,7 +2503,7 @@ The model's own `Book.Field` is the closed list of every visible field: its valu
 
 #### A model with a hidden field
 
-Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. A value read or written so stays one, also after `->set("name", x)` and through `any`. `->merge` takes a `{...}` written at the call and `->set` a name in quotes. Through an `any` or `map` value, a write that touches a `hidden` or `private` field, or a key that is no field, leaves a plain map, which is refused as the model. A hook of such a model takes its row as a `map`. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
+Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. A value read or written so stays one through `any`, and after `->set("name", x)` on a value typed as the model. `->merge` takes a `{...}` written at the call and `->set` a name in quotes. Every other write leaves a plain map, which is refused as the model, so keep the row's type while you change it. A model without a `hidden` field takes data as any record does. A hook of such a model takes its row as a `map`. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
 
 #### Conditions
 
