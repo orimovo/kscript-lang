@@ -19,7 +19,8 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/index-on-number.kscript › kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/calls/repeat-text.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/repeat-text.kscript › kscript check reports each mistake where it is, in its words"
-   ]
+   ],
+   "decision": "gap, ruled by the design owner: check finds what follows from a known type"
   },
   {
    "id": "B-2",
@@ -35,7 +36,8 @@
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/divide-by-zero.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/divide-by-zero.kscript › kscript check reports each mistake where it is, in its words"
-   ]
+   ],
+   "decision": "gap, ruled by the design owner: check finds what follows from constants"
   },
   {
    "id": "B-3",
@@ -65,7 +67,8 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/field-typo-map.kscript › the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/errors/err-field-typo.kscript › kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/errors/err-field-typo.kscript › the run stops with the same mistake"
-   ]
+   ],
+   "decision": "gap, ruled by the design owner: a warning for a written map; an error in a catch that names the error type"
   },
   {
    "id": "B-4",
@@ -97,13 +100,14 @@
     "samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/dot-members/set-in-method-unknown.kscript › kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/dot-members/set-in-method-unknown.kscript › the run stops with the same mistake"
-   ]
+   ],
+   "decision": "fault, ruled by the design owner: fix now (language.md, Declared fields only)"
   },
   {
    "id": "B-5",
    "kind": "gap",
    "what": "`check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses",
-   "decision": "ruled on purpose by the design owner: .name is a function value, and the parameters of main are the arguments of the command",
+   "decision": "on purpose, ruled by the design owner: .name is a function value (language.md:129) and the parameters of main are the arguments of the command",
    "example": "let x = .name\necho x",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/dot-members/outside-type.kscript › kscript check reports each mistake where it is, in its words": {
@@ -131,7 +135,7 @@
    "id": "B-6",
    "kind": "gap",
    "what": "A retired error name is accepted in `catch`",
-   "decision": "ruled by the design owner: a catch of a name nothing throws should be reported; a warning, as native lets any new name be thrown",
+   "decision": "gap, ruled by the design owner: check warns when a catch names an error that nothing declares or throws",
    "example": "try { echo 1 } catch QueryError { echo 'x' }",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/errors/renamed.kscript › kscript check reports each mistake where it is, in its words": {
@@ -153,7 +157,7 @@
    "id": "B-7",
    "kind": "gap",
    "what": "Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own",
-   "decision": "not ruled: native spellings of its own",
+   "decision": "on purpose, ruled by the design owner: native spellings (language.md:935, :1493, :2621); `total + 1` alone is still open",
    "example": "echo [1, 2,]",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/let.kscript › kscript check reports each mistake where it is, in its words": {
@@ -225,7 +229,7 @@
    "id": "B-8",
    "kind": "gap",
    "what": "Where C# warns, native says nothing, or warns of something else: unused loop variables and parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types",
-   "decision": "ruled by the design owner in part: a wrong @param name should warn; no deprecation mark exists and an unhandled throw ends the program, both on purpose",
+   "decision": "ruled by the design owner: a wrong @param name should warn; two types in a file, an unhandled throw and a deprecated comment are on purpose",
    "example": "fn f(a: int) => 1",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/empty-block-fn.kscript › kscript check reports each mistake where it is, in its words": {
@@ -374,7 +378,7 @@
    "id": "B-9",
    "kind": "gap",
    "what": "Where C# warns of a trap in the spelling, native says nothing: a duration in quotes, `//` read as division, single quotes with `$name`, needless double quotes, `flag: true`, `-2 ** 2`, and adding before `%`",
-   "decision": "ruled by the design owner: -2 ** 2 should warn; text as a duration and `$` in single quotes are on purpose; the rest not ruled",
+   "decision": "ruled by the design owner: -2 ** 2 should warn (language.md:78); the rest is on purpose (native-types.md:58, language.md:1493, :28)",
    "example": "echo -2 ** 2",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/durations/quoted.kscript › kscript check reports each mistake where it is, in its words": {
@@ -420,7 +424,7 @@
    "id": "B-10",
    "kind": "gap",
    "what": "There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing",
-   "decision": "ruled on purpose by the design owner, as for batch A, except methods inside a type (R-6)",
+   "decision": "on purpose, ruled by the design owner: language.md:2517; methods inside a type are R-6",
    "example": "type Coin with [string] { factory: value->upper() }",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/factories/signature-wrong-return.kscript › kscript check reports each mistake where it is, in its words": {
@@ -454,7 +458,7 @@
    "id": "B-11",
    "kind": "gap",
    "what": "A value has no neighbours (`.ahead`, `.behind`): the files read a field the struct does not have",
-   "decision": "ruled on purpose by the design owner, as for batch A",
+   "decision": "on purpose, ruled by the design owner: language.md:2517",
    "example": "echo button.ahead",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/neighbours/outside-type.kscript › kscript check reports each mistake where it is, in its words": {
@@ -472,7 +476,7 @@
    "id": "B-12",
    "kind": "gap",
    "what": "There are no `extend` blocks and no planned statements such as `render`",
-   "decision": "ruled on purpose by the design owner, as for batch A",
+   "decision": "on purpose, ruled by the design owner: language.md:2517; render is a library matter",
    "example": "extend string { fn shout() => this->upper() }",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/extend-non-fn.kscript › kscript check reports each mistake where it is, in its words": {
@@ -657,13 +661,14 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/field-type-lowercase-typo.kscript › the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/unknown-field-type.kscript › the run stops with the same mistake"
-   ]
+   ],
+   "decision": "on purpose, ruled by the design owner: native-types.md:58, and text takes no minus"
   },
   {
    "id": "B-14",
    "kind": "gap",
    "what": "The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field",
-   "decision": "ruled by the design owner for syntax errors: a fault, the span belongs at the end of the unfinished line; other places not ruled",
+   "decision": "fault, ruled by the design owner for syntax errors: the span belongs at the end of the unfinished line; other places not ruled",
    "example": "for i in {\n}",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/bad-word-value.kscript › kscript check reports each mistake where it is, in its words": {
@@ -1311,13 +1316,14 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/private-access.kscript › kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/two-types-file.kscript › kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/word-union-typo.kscript › kscript check reports each mistake where it is, in its words"
-   ]
+   ],
+   "decision": "gap, ruled by the design owner: an unknown label names the nearest parameter and offers a fix"
   },
   {
    "id": "B-20",
    "kind": "worked around",
    "what": "A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function",
-   "decision": "ruled a fault by the design owner: a self function called as a method takes named parameters as the plain call does",
+   "decision": "fault, ruled by the design owner: a self function called as a method takes named parameters as the plain call does",
    "example": "fn f(self: list<int>, by?: int): int => 1\necho [1]->f(by: 3)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/callback-number.kscript",
