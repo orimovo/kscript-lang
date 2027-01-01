@@ -44,9 +44,9 @@ impl Folder {
 }
 
 /// Each block is printed between `|`, as `escape` would show it.
-const VALUES: &str = "fn show(text: string) {\n    echo \"|\" + text->replace(\"\\n\", \"/\")->replace(\"\\t\", \"T\")->replace(\"\\r\", \"R\") + \"|\"\n}\nfn run() {\n    show(```text\n    a\n      b\n\n    c\n    ```)\n    show(```\n\t\tone\n\t\t\ttwo\n\t\t```)\n    show(```text\n      first\n  \n    \n          \n      last\n      ```)\n    show(````text\n      ```kscript\n      x\n      ```\n      ````)\n    show(```text\n    ```)\n    show(```text\n  kept\n```)\n    show(```text\n    {not} \\n filled\n    ```)\n}\nrun()\n";
+pub(crate) const VALUES: &str = "fn show(text: string) {\n    echo \"|\" + text->replace(\"\\n\", \"/\")->replace(\"\\t\", \"T\")->replace(\"\\r\", \"R\") + \"|\"\n}\nfn run() {\n    show(```text\n    a\n      b\n\n    c\n    ```)\n    show(```\n\t\tone\n\t\t\ttwo\n\t\t```)\n    show(```text\n      first\n  \n    \n          \n      last\n      ```)\n    show(````text\n      ```kscript\n      x\n      ```\n      ````)\n    show(```text\n    ```)\n    show(```text\n  kept\n```)\n    show(```text\n    {not} \\n filled\n    ```)\n}\nrun()\n";
 
-const PRINTED: &str = "|a/  b//c|\n|one/Ttwo|\n|first///    /last|\n|```kscript/x/```|\n||\n|  kept|\n|{not} \\n filled|\n";
+pub(crate) const PRINTED: &str = "|a/  b//c|\n|one/Ttwo|\n|first///    /last|\n|```kscript/x/```|\n||\n|  kept|\n|{not} \\n filled|\n";
 
 #[test]
 fn a_value_is_without_the_indentation_of_its_closing_fence() {
@@ -56,14 +56,6 @@ fn a_value_is_without_the_indentation_of_its_closing_fence() {
     ] {
         let folder = Folder::new(name, &source);
         assert_eq!(folder.printed().replace('\r', ""), PRINTED, "{name}");
-        // The formatter moves no fence, so every value stays.
-        let (formatted, said) = folder.run(&["fmt", "main.kscript"]);
-        assert!(formatted, "{said}");
-        assert_eq!(
-            folder.printed().replace('\r', ""),
-            PRINTED,
-            "{name} formatted"
-        );
     }
 }
 

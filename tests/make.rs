@@ -117,6 +117,7 @@ fn every_template_can_be_generated_and_checked() {
     }
 }
 /// The templates that write a model's fields, as text that parses.
+#[cfg(feature = "fmt")]
 #[test]
 fn templates_with_the_fields_of_a_model_parse() {
     // A model names libraries of the catalogue.
