@@ -11,16 +11,15 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 22 |
-| Different on purpose | 0 |
-| Gap | 10 |
+| Same | 24 |
+| Different on purpose | 4 |
+| Gap | 4 |
 | Not yet converted | 547 |
 
 ## Differences
 
 | Id | Kind | What | Files |
 | --- | --- | --- | ---: |
-| S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 11 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 8 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 5 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
@@ -110,13 +109,13 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/calculator/types/node.kscript` | file | yes | no | not yet converted |
 | `samples/programs/diff/distance.kscript` | file | yes | yes | same (R-8, R-9) |
 | `samples/programs/diff/lines.kscript` | file | yes | yes | same (R-8) |
-| `samples/programs/diff/main.kscript` | program | yes | yes | gap (R-10, S-1) |
+| `samples/programs/diff/main.kscript` | program | yes | yes | same (R-10) |
 | `samples/programs/diff/packing.kscript` | file | yes | yes | same (R-8) |
 | `samples/programs/diff/types/change-kind.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/change.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/parcel.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/ledger.kscript` | file | yes | yes | same (R-10, R-2, R-8) |
-| `samples/programs/ledger/main.kscript` | program | yes | yes | gap (P-2, R-1, R-10, R-12, R-13, R-3, R-4, R-7, R-8, S-1) |
+| `samples/programs/ledger/main.kscript` | program | yes | yes | different on purpose (P-2, R-1, R-10, R-12, R-13, R-3, R-4, R-7, R-8) |
 | `samples/programs/ledger/types/category.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/types/payment.kscript` | file | yes | yes | same (R-3) |
 | `samples/programs/ledger/types/summary.kscript` | file | yes | yes | same (R-11) |
@@ -140,7 +139,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/pathfinder/search.kscript` | file | yes | no | not yet converted |
 | `samples/programs/pathfinder/types/heap.kscript` | file | yes | no | not yet converted |
 | `samples/programs/pathfinder/types/terrain.kscript` | file | yes | no | not yet converted |
-| `samples/programs/planner/main.kscript` | program | yes | yes | gap (R-10, S-1) |
+| `samples/programs/planner/main.kscript` | program | yes | yes | same (R-10) |
 | `samples/programs/planner/order.kscript` | file | yes | yes | same (R-10, R-9) |
 | `samples/programs/planner/types/groups.kscript` | file | yes | yes | same (L-1) |
 | `samples/programs/planner/types/step.kscript` | file | yes | yes | same (R-6) |
@@ -154,22 +153,22 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/spreadsheet/sheet.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/address.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/tally.kscript` | file | yes | no | not yet converted |
-| `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-1, S-2) |
+| `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-2) |
 | `samples/programs/sudoku/reader.kscript` | file | yes | yes | same (R-10) |
 | `samples/programs/sudoku/solver.kscript` | file | yes | yes | same |
 | `samples/programs/sudoku/types/board.kscript` | file | yes | yes | same (R-14) |
 | `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | same |
 | `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, S-1) |
-| `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, P-2, S-1) |
+| `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (P-1) |
+| `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1, P-2) |
 | `samples/programs/tests/library.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-1) |
+| `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-1, S-2) |
-| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-1, S-2) |
-| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (R-10, R-5, S-1, S-2) |
+| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-2) |
+| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-2) |
+| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (R-10, R-5, S-2) |
 | `samples/programs/warehouse/types/floor.kscript` | file | yes | yes | same (R-10, R-5) |
 | `samples/programs/warehouse/types/heading.kscript` | file | yes | yes | same |
 | `samples/programs/warehouse/types/move.kscript` | file | yes | yes | same (R-6) |

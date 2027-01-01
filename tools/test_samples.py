@@ -11,9 +11,6 @@ class Samples(unittest.TestCase):
         self.assertEqual(samples.expected("GBP -4.50 and GBP 12.00"), "-GBP4.50 and GBP12.00")
         self.assertEqual(samples.normalised("GBP 12.00 in 3 ms"), "GBP 12.00 in <time>")
 
-    def test_a_fence_loses_the_indentation_of_its_closing_line(self):
-        self.assertEqual(samples.dedent("x = ```text\n    a\n      b\n    ```\n"), "x = ```text\na\n  b\n    ```\n")
-
     def test_a_difference_says_what_it_is(self):
         item = {"id": "X", "kind": "on purpose", "what": "differs", "decision": "", "files": ["a::one"]}
         with self.assertRaises(ValueError):
@@ -25,7 +22,7 @@ class Samples(unittest.TestCase):
         item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a/main.kscript"]}
         with self.assertRaises(ValueError):
             samples.gaps([item])
-        samples.gaps([dict(item, past="fence-indent")])
+        samples.gaps([dict(item, past="set-in-method")])
 
     def test_a_batch_adds_files_to_a_difference_it_does_not_define(self):
         with tempfile.TemporaryDirectory() as folder:

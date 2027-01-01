@@ -1,25 +1,6 @@
 {
  "differences": [
   {
-   "id": "S-1",
-   "kind": "gap",
-   "what": "A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less",
-   "files": [
-    "samples/programs/diff/main.kscript",
-    "samples/programs/tests/diff.test.kscript::Text diff › finds distances, a recipe diff and a van load",
-    "samples/programs/ledger/main.kscript",
-    "samples/programs/tests/ledger.test.kscript::Ledger › summarises the statement",
-    "samples/programs/planner/main.kscript",
-    "samples/programs/tests/planner.test.kscript::Build planner › orders a plan, finds its critical path and groups machines",
-    "samples/programs/sudoku/main.kscript",
-    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › solves the boards and turns down a broken one",
-    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › stays quick solving a gentle board",
-    "samples/programs/warehouse/main.kscript",
-    "samples/programs/tests/warehouse.test.kscript::Warehouse › drives the robots and spreads the spill"
-   ],
-   "past": "fence-indent"
-  },
-  {
    "id": "S-2",
    "kind": "gap",
    "what": "An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type",
