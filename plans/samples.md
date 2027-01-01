@@ -13,8 +13,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
 | Same | 274 |
 | Different on purpose | 25 |
-| Gap | 169 |
-| Not yet converted | 111 |
+| Gap | 171 |
+| Not yet converted | 109 |
 
 ## Differences
 
@@ -225,6 +225,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-51 | gap, gap, ruled by the design owner: a line break at the very end makes no extra item | `->lines()` of a text that ends in a line break gives an empty last line, so a test that reads a script's lines sees one more | 1 |
 | B-52 | worked around | `echo` of a list prints it in brackets, where C# prints its items with commas: `->join(', ')` | 1 |
 | B-53 | worked around | There is no `as` cast: `->toInt()` | 1 |
+| B-54 | worked around | `->highlight()` is `md.highlight(code, language)` of kscript/markdown, which gives a whole `<pre><code>` block | 1 |
+| B-55 | gap | kscript/markdown highlights few tokens, with its own classes (`keyword`, `string`, `number`, `comment`): no functions, types, variables, operators, interpolation or HTML attributes; an unknown language is not refused, and its name is matched by case | 8 |
+| B-57 | gap | A service image must be pinned by SHA-256: `redis:7` is refused | 1 |
+| B-58 | gap, on purpose: values stay values (language.md, Methods on their own line) | A setup is a value: another variable that holds it does not see a change | 1 |
+| B-59 | worked around | A provider takes the setup and gives it back; `Setup` has no `root:` | 1 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 10 |
@@ -448,7 +453,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/natives/tile.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/oldest.kscript` | file | yes | yes | same |
 | `samples/scripts/repos.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/highlight.test.kscript` | test | yes, 10 of 10 | no | not yet converted |
+| `samples/scripts/tests/highlight.test.kscript` | test | yes, 10 of 10 | yes | gap (B-54, B-55) |
 | `samples/scripts/tests/language/block-functions.test.kscript` | test | yes, 8 of 8 | yes | same (A-75, R-10) |
 | `samples/scripts/tests/language/boolean-negation.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (A-155, A-68, A-91) |
 | `samples/scripts/tests/language/builtin-api.test.kscript` | test | yes, 7 of 7 | yes | gap (A-21, A-22, A-23, A-74, A-88, A-89, A-90, R-10) |
@@ -845,7 +850,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/performance/syntax.test.kscript` | test | yes, 16 of 16 | yes | different on purpose (B-30, B-31, B-41, B-42, B-43, B-44, B-45, B-46, B-47, B-48, B-49, B-50, B-53, P-1, R-11, R-14) |
 | `samples/scripts/tests/performance/types/box.kscript` | file | yes | yes | same (R-11) |
 | `samples/scripts/tests/random-bytes.test.kscript` | test | yes, 1 of 1 | yes | same |
-| `samples/scripts/tests/run/setup-handle.test.kscript` | test | yes, 2 of 2 | no | not yet converted |
+| `samples/scripts/tests/run/setup-handle.test.kscript` | test | yes, 2 of 2 | yes | gap (B-57, B-58, B-59) |
 | `samples/scripts/tests/scripts.test.kscript` | test | yes, 6 of 6 | yes | same (B-30, B-33) |
 | `samples/scripts/tests/strings.test.kscript` | test | yes, 5 of 5 | yes | same |
 | `samples/scripts/tests/types.test.kscript` | test | yes, 2 of 2 | yes | gap (B-34, B-35) |

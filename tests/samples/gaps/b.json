@@ -1765,6 +1765,105 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ]
+  },
+  {
+   "id": "B-54",
+   "kind": "worked around",
+   "what": "`->highlight()` is `md.highlight(code, language)` of kscript/markdown, which gives a whole `<pre><code>` block",
+   "example": "md.highlight('fn a()', 'kscript')",
+   "files": [
+    "samples/scripts/tests/highlight.test.kscript"
+   ]
+  },
+  {
+   "id": "B-55",
+   "kind": "gap",
+   "what": "kscript/markdown highlights few tokens, with its own classes (`keyword`, `string`, `number`, `comment`): no functions, types, variables, operators, interpolation or HTML attributes; an unknown language is not refused, and its name is matched by case",
+   "example": "md.highlight('x', 'klingon')",
+   "fails": {
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › keywords, functions, types, variables and operators each get a class": {
+     "code": "KS_ASSERT",
+     "value": "\"<pre><code class=\\\"language-kscript\\\"><span class=\\\"keyword\\\">fn</span> add(a: int) =&gt; $a + <span class=\\\"number\\\">1</span></code></pre>\""
+    },
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › a comment is one span, and its text is escaped": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › the braces of a value in double quotes are hl-expr": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::other languages › a page has its tags, attributes and { values } coloured": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::other languages › languages VS Code knows work by name": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::other languages › text is only escaped": {
+     "code": "KS_ASSERT",
+     "value": "\"<pre><code class=\\\"language-text\\\">&lt;b&gt;</code></pre>\""
+    },
+    "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::the same code twice › gives the same HTML, whatever the case of the language": {
+     "code": "KS_ASSERT",
+     "value": "\"<pre><code>$total = $price * 2</code></pre>\""
+    }
+   },
+   "files": [
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › keywords, functions, types, variables and operators each get a class",
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › a comment is one span, and its text is escaped",
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › the braces of a value in double quotes are hl-expr",
+    "samples/scripts/tests/highlight.test.kscript::other languages › a page has its tags, attributes and { values } coloured",
+    "samples/scripts/tests/highlight.test.kscript::other languages › languages VS Code knows work by name",
+    "samples/scripts/tests/highlight.test.kscript::other languages › text is only escaped",
+    "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are",
+    "samples/scripts/tests/highlight.test.kscript::the same code twice › gives the same HTML, whatever the case of the language"
+   ]
+  },
+  {
+   "id": "B-57",
+   "kind": "gap",
+   "what": "A service image must be pinned by SHA-256: `redis:7` is refused",
+   "example": "setup->service(name: 'cache', image: 'redis:7')",
+   "instead": [
+    [
+     "'redis:7'",
+     "'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000'"
+    ]
+   ],
+   "files": [
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › a provider called from a test adds to the setup the test holds"
+   ]
+  },
+  {
+   "id": "B-58",
+   "kind": "gap",
+   "what": "A setup is a value: another variable that holds it does not see a change",
+   "decision": "on purpose: values stay values (language.md, Methods on their own line)",
+   "example": "var same = setup\nsame->run(kind: 'site', port: 8080)",
+   "fails": {
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › every variable holding the setup sees the change": {
+     "code": "KS_ASSERT",
+     "value": "0"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › every variable holding the setup sees the change"
+   ]
+  },
+  {
+   "id": "B-59",
+   "kind": "worked around",
+   "what": "A provider takes the setup and gives it back; `Setup` has no `root:`",
+   "example": "setup = Cache()->provide(setup)",
+   "files": [
+    "samples/scripts/tests/run/setup-handle.test.kscript"
+   ]
   }
  ],
  "added": [
