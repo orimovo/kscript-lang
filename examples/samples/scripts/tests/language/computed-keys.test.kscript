@@ -1,0 +1,54 @@
+/// Computed map keys › a key in brackets is the value of its expression
+fn testAKeyInBracketsIsTheValueOfItsExpression() {
+    let name = "ada"
+    let scores = { }->set(name, 3)->set("bob", 2)
+    assert(scores == { ada: 3, bob: 2 })
+    assert({ }->set("{name}-2", 6) == { "ada-2": 6 })
+}
+
+/// Computed map keys › a double-quoted key fills in its values like any double-quoted text
+fn testADoubleQuotedKeyFillsInItsValues() {
+    let host = "ghcr.io"
+    let logins = { }->set("{host}", "ada")->set("plain", "bob")
+    assert(logins == { "ghcr.io": "ada", plain: "bob" })
+    assert({ }->set("{host}/{1 + 1}", 1)->keys() == ["ghcr.io/2"])
+}
+
+/// Computed map keys › a number key becomes text, as every map key is
+fn testANumberKeyBecomesText() {
+    assert({ }->set("{1 + 1}", "two")->keys() == ["2"])
+}
+
+/// Computed map keys › computed keys sit on their own lines like written ones
+fn testComputedKeysSitOnTheirOwnLines() {
+    let name = "ada"
+    let scores = { }
+        ->set(name, 3)
+        ->set("bob", 2)
+        ->set(name->upper(), 4)
+    assert(scores->keys() == ["ada", "bob", "ADA"])
+}
+
+/// Computed map keys › a later key replaces an earlier one with the same value
+fn testALaterKeyReplacesAnEarlierOne() {
+    let name = "ada"
+    assert({ ada: 1 }->set(name, 2) == { ada: 2 })
+}
+
+/// Computed map keys › each item of a loop makes its own key
+fn testEachItemOfALoopMakesItsOwnKey() {
+    let named = ["x", "y"]->map(fn(name) => { }->set(name, name->upper()))
+    assert(named == [{ x: "X" }, { y: "Y" }])
+}
+
+/// Computed map keys › a null key stops the script
+fn testANullKeyStopsTheScript() {
+    let missing: any = null
+    var thrown = ""
+    try {
+        let _ = { }->set(missing, 1)
+    } catch Null as e {
+        thrown = e.type
+    }
+    assert(thrown == "Null")
+}

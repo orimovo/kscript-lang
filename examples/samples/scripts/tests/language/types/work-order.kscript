@@ -1,0 +1,7 @@
+import "./dispatch-team.kscript" { DispatchTeam }
+
+export struct WorkOrder {
+    id: int with { min: 1 }
+    team: DispatchTeam
+    priority: int with { min: 1, max: 5 } = 3
+}

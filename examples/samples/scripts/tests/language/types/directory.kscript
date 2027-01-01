@@ -1,0 +1,16 @@
+export struct Directory {
+    fallback: string
+
+    fn lookup(key: string) {
+        throw if key->isBlank() {
+            type: "Validation"
+            message: "A key is required"
+        }
+        return key
+    } catch Validation {
+        if this.fallback->isBlank() => throw
+        return this.fallback
+    }
+} catch Validation as err {
+    return err.message
+}

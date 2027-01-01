@@ -1,0 +1,14 @@
+/// Lower-cases text and joins words with dashes, for URLs and file names.
+///
+/// @param text The text to turn into a slug.
+/// @returns The slug, such as `hello-world`.
+/// @example {
+///     assert(strings.slugify("Hello World") == "hello-world")
+/// }
+export fn slugify(text: string): string {
+    return text->lower()->replace(" ", "-")
+}
+
+/// Upper-cases text. Kept for scripts outside this project that still call it.
+/// @deprecated(use: "text->upper()")
+export fn titlecase(text: string): string => text->upper()

@@ -1,0 +1,6 @@
+/// Who can see a GitHub repository.
+export enum Visibility {
+    public,
+    private,
+    internal
+}

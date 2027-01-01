@@ -1,0 +1,39 @@
+import "kscript/test" as test
+
+/// Boolean negation › prefix and method negation work inside interpolation
+fn testPrefixAndMethodNegationWorkInsideInterpolation() {
+    assert("{null == null}" == "true")
+    assert("{null != null}" == "false")
+    assert("{not (null == null)}" == "false")
+    assert("{not (null == null)}" == "false")
+}
+
+/// Boolean negation › prefix negation works on a property and a full condition
+fn testPrefixNegationWorksOnAPropertyAndAFullCondition() {
+    let state = { enabled: false }
+    if not state.enabled {
+        assert(not (state.enabled or false) == true)
+    } else {
+        assert(state.enabled == true)
+    }
+}
+
+/// Boolean negation › method negation applies before the rest of the chain
+fn testMethodNegationAppliesBeforeTheRestOfTheChain() {
+    assert((null != null) != null == true)
+    let number: any = 1
+    assert((not false and 1 != 2 and not (number === "1")) == true)
+}
+
+/// Boolean negation › a statement can start with negation
+fn testAStatementCanStartWithNegation() {
+    let output = test.output(fn() {
+        not reportEnabled()
+    })
+    assert(output->trim() == "checked")
+}
+
+fn reportEnabled(): bool {
+    echo "checked"
+    return true
+}

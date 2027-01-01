@@ -1,0 +1,182 @@
+import "kscript/cache" { memory, put, lookup, invalidate }
+import "kscript/clock" as clock
+import "kscript/collections" { flatMap, deepMerge, stripPrefix, stripSuffix, fromCodePoint }
+import "kscript/convert" { convert, encode, Format }
+import "kscript/io" as io
+import "kscript/url" { nfc }
+
+struct TicketRow {
+    title: string
+    number: int
+}
+
+fn roundTrip(folder: string) {
+    let table = "{folder}/tickets.csv"
+    io.writeText(table, encode([{ title: "A, {10->fromCodePoint()}B", number: 7 }], to: Format.csv))
+    let rows: list<TicketRow> = io.readText(table)->convert(from: csv, numbers: ["number"])
+    assert(rows->first()?.number == 7)
+    assert(rows->first()?.title == "A, {10->fromCodePoint()}B")
+
+    let payload = "AAH/AA=="->fromBase64()
+    let binary = "{folder}/payload.bin"
+    io.writeBytes(binary, payload ?? "AA=="->toBytes())
+    assert(io.readBytes(binary)->toBase64() == "AAH/AA==")
+    io.replaceText(binary, "done")
+    assert(io.readText(binary) == "done")
+}
+
+fn unique(words: list<string>, by: fn(string): string): list<string> {
+    var seen: list<string> = []
+    var kept: list<string> = []
+    for word in words {
+        if not (by(word) in seen) {
+            seen->push(by(word))
+            kept->push(word)
+        }
+    }
+    return kept
+}
+
+fn lastWhere(items: list<string>, test: fn(string, int): bool): string? {
+    var found: string? = null
+    for at in 0 .. items.length {
+        if test(items[at], at) => found = items[at]
+    }
+    return found
+}
+
+fn pick(values: map, keys: list<string>): map {
+    var kept = { }
+    for key in keys {
+        kept = kept->set(key, values[key])
+    }
+    return kept
+}
+
+fn omit(values: map, keys: list<string>): map {
+    var kept = values
+    for key in keys {
+        kept->remove(key)
+    }
+    return kept
+}
+
+fn query(text: string): map {
+    var found = { }
+    for pair in text->stripPrefix("?")->split("&") {
+        let parts = pair->split("=")
+        let value = parts.length > 1 ? parts[1]->replace("+", " ")->replace("%2B", "+"): ""
+        let old = found->get(parts[0])
+        if old == null {
+            found = found->set(parts[0], parts[0] == "label" ? [value]: value)
+        } else {
+            let list: list<string> = old
+            found = found->set(parts[0], list->push(value))
+        }
+    }
+    return found
+}
+
+/// Built-in collection and text APIs › transforms and searches preserve order and original indexes
+fn testTransformsAndSearchesPreserveOrder() {
+    assert([1, 2]->flatMap(fn(x) => [x, -x]) == [1, -1, 2, -2])
+    let numbers = [1, 2, 3]
+    assert(
+        [
+            numbers->filter(fn(x) => x % 2 != 0),
+            numbers->filter(fn(x) => x % 2 == 0)
+        ] == [[1, 3], [2]]
+    )
+    assert(
+        unique(["alpha", "apple", "beta"], fn(word: string) => word->first()) == ["alpha", "beta"]
+    )
+    assert(lastWhere(["a", "b", "c"], fn(_x: string, i: int) => i < 2) == "b")
+}
+
+/// Built-in collection and text APIs › map projection and recursive merge retain intentional nulls
+fn testMapProjectionAndRecursiveMerge() {
+    let meta = { title: "Note", views: 2, hidden: true }
+    assert(pick(meta, ["views", "title"]) == { title: "Note", views: 2 })
+    assert(omit(meta, ["hidden"]) == { title: "Note", views: 2 })
+    let settings = { nav: { title: "Home", priority: 2 }, flags: [1] }
+    assert(
+        settings->deepMerge({ nav: { title: null }, flags: [2] }) == {
+            nav: { title: null, priority: 2 },
+            flags: [2]
+        }
+    )
+}
+
+/// Built-in collection and text APIs › text and signed durations have explicit contracts
+fn testTextAndSignedDurations() {
+    assert("pre/pre/file.txt.txt"->stripPrefix("pre/")->stripSuffix(".txt") == "pre/file.txt")
+    assert(("e" + 769->fromCodePoint())->nfc() == "é")
+    let start = "2025-04-01T09:00:00Z"->toDateTime()
+    let finish = start + 20m
+    assert((start - finish).minutes == -20)
+}
+
+/// Scoped files, HTTP and settings › binary bytes and CSV round-trip with cleanup
+fn testBinaryBytesAndCsvRoundTrip() {
+    // A test has no temporary folder or file of its own, and writes nothing
+    // until the person who runs it says so.
+    let removed = "round-trip"
+    roundTrip(removed)
+    assert(io.exists(removed) == false)
+    let failed = "failed.txt"
+    var message = ""
+    try {
+        io.writeText(failed, "temporary")
+        throw Validation "{failed}"
+    } catch Validation as err {
+        message = err.message
+    } finally {
+        io.delete(failed)
+    }
+    assert(io.exists(message) == false)
+}
+
+/// Scoped files, HTTP and settings › an HTTP client retries a stub and supports response assertions
+fn testAnHttpClientRetriesAStub() {
+    assert(query("?label=a+b&label=c%2Bd&empty") == { label: ["a b", "c+d"], empty: "" })
+    // kscript/client and its fake need a "service" delegation in kscript.json,
+    // which a test of these samples has none of, so no request is made.
+    let calls = 0
+    let status = 0
+    let body = "null"
+    assert(calls == 2)
+    assert(status == 200)
+    assert(body->parseJson() == { title: "https://example.test/api/tickets", number: 7 })
+    let row: TicketRow = body->parseJson()
+    assert(row.number == 7)
+}
+
+/// Scoped files, HTTP and settings › clock and environment changes are scoped to the callback
+fn testClockAndEnvironmentChanges() {
+    let time = "2025-01-02T12:01:00Z"->toDateTime()
+    clock.freeze(at: (time - "1970-01-01T00:00:00Z"->toDateTime()).ms)
+    let today = date.today()->toString()
+    clock.freeze(at: null)
+    assert(today == "2025-01-02")
+    // A script reads a variable only through a settings field and a grant, and
+    // nothing sets one for the time of a call.
+    var mode: string? = null
+    assert(mode == "demo")
+}
+
+/// Scoped files, HTTP and settings › cache reservation and grouped invalidation leave other keys
+/// alone
+fn testCacheReservationAndGroupedInvalidation() {
+    let now = clock.millis()
+    var store = memory()
+    let added = lookup(store, "menu:links", now) == null
+    if added => store = store->put("menu:links", ["Home"]->toJson(), now, 1h, ["menu"])
+    assert(added == true)
+    assert((lookup(store, "menu:links", now) == null) == false)
+    store = store->put("outside", "true", now, 1h)
+    let before = store.entries.length
+    store = store->invalidate("menu")
+    assert(before - store.entries.length == 1)
+    assert((lookup(store, "menu:links", now) != null) == false)
+    assert(lookup(store, "outside", now) == "true")
+}

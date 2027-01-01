@@ -1,0 +1,83 @@
+import "kscript/convert" { convert, encode, Format }
+
+struct Fruit {
+    fruit: string
+    price: int
+}
+
+fn basket(): list<Fruit> => [{ fruit: "apple", price: 3 }, { fruit: "plum", price: 5 }]
+
+fn settings(): string {
+    return ```yaml
+    theme: dark
+    size: 12
+    ```
+}
+
+fn prices(): string {
+    return ```csv
+    fruit,price
+    apple,3
+    plum,5
+    ```
+}
+
+/// ->convert(from:) reads text › json text becomes maps and lists
+fn testJsonTextBecomesMapsAndLists() {
+    let order = '{"fruit": "apple", "price": 3}'->convert(from: json)
+    assert(order.price == 3)
+}
+
+/// ->convert(from:) reads text › a yaml block becomes a map
+fn testAYamlBlockBecomesAMap() {
+    assert(settings()->convert(from: yaml).size == 12)
+}
+
+/// ->convert(from:) reads text › csv rows are keyed by the header line
+fn testCsvRowsAreKeyedByTheHeaderLine() {
+    assert(prices()->convert(from: csv)[1].fruit == "plum")
+}
+
+/// ->convert(from:) reads text › `not header` makes the first line a row of cells
+fn testNotHeaderMakesTheFirstLineARow() {
+    assert(prices()->convert(from: csv, header: false)[0] == ["fruit", "price"])
+}
+
+/// ->convert(from:) reads text › as: checks the data and turns it into records
+fn testAsChecksTheDataAndTurnsItIntoRecords() {
+    let fruits: list<Fruit> = prices()->convert(from: csv, numbers: ["price"])
+    assert(fruits[0].price + 1 == 4)
+}
+
+/// ->convert(to:) writes a value › json on one line, or indented
+fn testJsonOnOneLineOrIndented() {
+    assert(basket()->toJson() == '[{"fruit":"apple","price":3},{"fruit":"plum","price":5}]')
+    assert(basket()->toJson(pretty: true)->lines().length == 10)
+}
+
+/// ->convert(to:) writes a value › csv writes a csv value, with only the headers asked for
+fn testCsvWritesACsvValue() {
+    let written = encode(basket()->map(fn(row) => { price: row.price }), to: Format.csv)
+    assert(written->convert(from: csv, numbers: ["price"])->map(.price) == [3, 5])
+    assert(written->type() == "csv")
+}
+
+/// ->convert(to:) writes a value › yaml writes text
+fn testYamlWritesText() {
+    assert(encode({ theme: "dark" }, to: Format.yaml)->trim() == "theme: dark")
+}
+
+/// from and to together, and the shortcuts › yaml straight to json
+fn testYamlStraightToJson() {
+    assert(settings()->convert(from: yaml)->toJson() == '{"theme":"dark","size":12}')
+}
+
+/// from and to together, and the shortcuts › ->from(type:) is ->convert(from:)
+fn testFromTypeIsConvertFrom() {
+    assert('{"fruit": "plum"}'->convert(from: json).fruit == "plum")
+}
+
+/// from and to together, and the shortcuts › ->to(type:) is ->convert(to:)
+fn testToTypeIsConvertTo() {
+    assert([1, 2]->toJson() == "[1,2]")
+}
