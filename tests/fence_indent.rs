@@ -84,14 +84,17 @@ fn a_line_indented_less_than_the_closing_fence_is_refused_where_it_stands() {
 
 #[test]
 fn a_position_inside_an_indented_block_is_that_of_the_file() {
-    let folder = Folder::new(
-        "position",
-        "struct Repo {\n    stars: int\n}\nfn run() {\n    let repo = ```json Repo\n      {\"stars\":\n         oops}\n      ```\n    echo repo.stars\n}\nrun()\n",
-    );
-    let refused = folder.refused();
-    assert_eq!(refused["code"], "KS_BAD_JSON", "{refused}");
-    assert_eq!(refused["span"]["line"], 7, "{refused}");
-    assert_eq!(refused["span"]["column"], 10, "{refused}");
+    let source = "struct Repo {\n    stars: int\n}\nfn run() {\n    let repo = ```json Repo\n      {\"stars\":\n         oops}\n      ```\n    echo repo.stars\n}\nrun()\n";
+    for (name, source) in [
+        ("position", source.to_owned()),
+        ("position-crlf", source.replace('\n', "\r\n")),
+    ] {
+        let folder = Folder::new(name, &source);
+        let refused = folder.refused();
+        assert_eq!(refused["code"], "KS_BAD_JSON", "{refused}");
+        assert_eq!(refused["span"]["line"], 7, "{refused}");
+        assert_eq!(refused["span"]["column"], 10, "{refused}");
+    }
 }
 
 #[test]

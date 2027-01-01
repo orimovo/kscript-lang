@@ -15,3 +15,10 @@ Checkers and completion read the lines as the file has them, so positions are th
 value is stripped: `syntax::block_text`, and the text pieces of a view.
 
 Two `kscript make` templates wrote blocks that the rule refuses. Fixed in `src/make/kinds.rs`.
+
+The catalogue pin is raised to `catalog/1408.1`, the first with those libraries: with the earlier
+one, `kscript make app --fullstack` did not compile.
+
+Also: a file with Windows line ends has LF in block values (one test in `tests/blocks.rs` expected
+the `\r` and now does not), and tag completion in an `html` block works in such a file, which it
+did not.

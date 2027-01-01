@@ -3173,6 +3173,30 @@ echo plain";
         c.finish();
     }
 
+    /// A view in a file with Windows line ends: what is offered inside the
+    /// block stands at the column of the file.
+    #[test]
+    fn a_view_with_crlf_line_ends_completes_at_the_column_of_the_file() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let main = "file:///folder/app.kscript";
+        let source = "import './view.kscript' as view\r\nview List(items: list) {\r\n    ```html\r\n    <p>{}</p>\r\n    <di\r\n    ```\r\n}\r\n";
+        c.open(main, source);
+        let at = column(source, 3, "{}", 1);
+        let slot = c.request("textDocument/completion", point(main, 3, at));
+        assert_eq!(labels(&slot), ["items"], "{slot}");
+        let at = column(source, 4, "<di", 3);
+        let tags = c.request("textDocument/completion", point(main, 4, at));
+        assert!(labels(&tags).iter().any(|l| l == "div"), "{tags}");
+        assert_eq!(
+            tags["items"][0]["textEdit"]["range"],
+            span(4, at - 2, at),
+            "{tags}"
+        );
+        c.finish();
+    }
+
     #[test]
     fn view_locals_before_the_fence_resolve_and_complete() {
         let Some(mut c) = Client::editor() else {
