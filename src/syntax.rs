@@ -2146,10 +2146,11 @@ impl<'a> Parser<'a> {
                 ));
             }
             result.push(stmt);
-            // Types made inside the statement belong to the file.
-            if top {
-                result.append(&mut self.variants);
-            }
+        }
+        // Types made inside a statement belong to the file, also when it is a
+        // record and the last one.
+        if top {
+            result.append(&mut self.variants);
         }
         if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
             return Err(self.peek().error("Expected a newline or ;"));
