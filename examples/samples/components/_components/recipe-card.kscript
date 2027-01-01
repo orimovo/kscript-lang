@@ -13,6 +13,15 @@ export struct Recipe {
   steps: list<string>
 }
 
+// Every step stands on its own line, also one that a recipe repeats.
+fn cardLines(recipe: Recipe, servings: int, compact: bool): list<terminal.Text> {
+  var lines = [terminal.text("{recipe.title}, serves {servings}")]
+  if not compact {
+    for step in recipe.steps { lines->push(terminal.text("  - {step}")) }
+  }
+  return lines
+}
+
 export component RecipeCard {
   recipe: Recipe
   servings: int = 2
@@ -39,11 +48,7 @@ export component RecipeCard {
     ui.column(open ? recipe.steps->map(fn(step: string) => ui.text(step)) : [])
   ], gap: 6)
 
-  look terminal => terminal.lines(
-    [terminal.text("{recipe.title}, serves {servings}")]->union(
-      compact ? [] : recipe.steps->map(fn(step: string) => terminal.text("  - {step}"))
-    )
-  )
+  look terminal => terminal.lines(cardLines(recipe, servings, compact))
 
   look document => document.part()
     ->heading(recipe.title)
