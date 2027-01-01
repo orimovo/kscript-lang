@@ -1,0 +1,7 @@
+// expect check: error KS_LOOP at 6:3: Expected an enclosing loop
+// expect run: KS_LOOP at 6:3: Expected an enclosing loop
+
+let x = 1
+if x == 1 {
+  continue
+}

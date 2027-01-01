@@ -1,0 +1,7 @@
+// expect check: error KS_FIELD at 7:41: Unknown field behind
+// expect run: KS_FIELD at 7:41: Unknown field behind
+
+let button = BackspaceEntry(label: '<')
+echo button->undoes()
+struct BackspaceEntry { label: string }
+fn undoes(self: BackspaceEntry) => self.behind

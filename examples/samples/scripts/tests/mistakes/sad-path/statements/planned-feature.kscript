@@ -1,0 +1,7 @@
+// expect check: error KS_SYNTAX at 6:3: Expected a named block field
+// expect check: error KS5006 at 5:1: render is planned but not built yet, so it can't run.
+// expect run: KS_SYNTAX at 6:3: Expected a named block field
+
+render {
+  echo 'x'
+}

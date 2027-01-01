@@ -1,0 +1,5 @@
+// expect check: warning KS_NAMING at 4:4: Use lower camelCase for this name
+// expect run: ok
+
+fn GreetPerson() => 'hi'
+echo GreetPerson()

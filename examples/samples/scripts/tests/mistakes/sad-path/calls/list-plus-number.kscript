@@ -1,0 +1,5 @@
+// expect check: error KS_OPERATOR at 4:13: Unsupported list + int
+// expect run: KS_OPERATOR at 4:13: Unsupported list + int
+
+let total = [1, 2] + 3
+echo total

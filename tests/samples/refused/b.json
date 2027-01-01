@@ -1,0 +1,1658 @@
+{
+ "samples/scripts/tests/mistakes/sad-path/calls/arith-text.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/arith-text.kscript",
+   "code": "KS_OPERATOR",
+   "line": 5,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/assign-typed-var.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/assign-typed-var.kscript",
+   "code": "KS_TYPE",
+   "line": 4,
+   "column": 18
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript",
+   "code": "KS_IMPORT",
+   "line": 7,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript",
+   "code": "KS_MISSING",
+   "line": 4,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-many.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-many.kscript",
+   "code": "KS_METHOD",
+   "line": 4,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/call-variable-not-fn.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/call-variable-not-fn.kscript",
+   "code": "KS_CALL",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/callback-number.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/callback-number.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 31
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/count-as-command.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/count-as-command.kscript",
+   "code": "KS_CALL",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/email-invalid.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/email-invalid.kscript",
+   "code": "KS_EMAIL",
+   "line": 7,
+   "column": 26
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/empty-block-fn.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/empty-block-fn.kscript",
+   "code": "KS_RETURN",
+   "line": 7,
+   "column": 31
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/field-on-text.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/field-on-text.kscript",
+   "code": "KS_FIELD",
+   "line": 6,
+   "column": 11
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/field-unknown-record.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/field-unknown-record.kscript",
+   "code": "KS_FIELD",
+   "line": 8,
+   "column": 8
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/flag-map.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/flag-map.kscript",
+   "code": "KS_TYPE",
+   "line": 6,
+   "column": 34
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/flag-on-non-bool.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/flag-on-non-bool.kscript",
+   "code": "KS_NAME",
+   "line": 5,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript",
+   "code": "KS_METHOD",
+   "line": 5,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript",
+   "code": "KS_ARGUMENT",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/list-plus-number.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/list-plus-number.kscript",
+   "code": "KS_OPERATOR",
+   "line": 4,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/map-on-number.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/map-on-number.kscript",
+   "code": "KS_METHOD",
+   "line": 4,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/method-on-number.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/method-on-number.kscript",
+   "code": "KS_METHOD",
+   "line": 4,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript",
+   "code": "KS_RETURN",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/named-twice.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/named-twice.kscript",
+   "code": "KS_DUPLICATE",
+   "line": 5,
+   "column": 22
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/null-field.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/null-field.kscript",
+   "code": "KS_FIELD",
+   "line": 5,
+   "column": 11
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript",
+   "code": "KS_NULLABLE",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/null-to-fn-param.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/null-to-fn-param.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 18
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/one-of-both.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/one-of-both.kscript",
+   "code": "KS_GROUP_CONFLICT",
+   "line": 6,
+   "column": 24
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/one-of-neither.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/one-of-neither.kscript",
+   "code": "KS_MISSING",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/positional-and-named-same.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/positional-and-named-same.kscript",
+   "code": "KS_DUPLICATE",
+   "line": 5,
+   "column": 17
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/range-rule.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/range-rule.kscript",
+   "code": "KS_REFINEMENT",
+   "line": 7,
+   "column": 20
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var-list.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var-list.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/record-missing-field.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/record-missing-field.kscript",
+   "code": "KS_MISSING",
+   "line": 8,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/record-unknown-named.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/record-unknown-named.kscript",
+   "code": "KS_LABEL",
+   "line": 7,
+   "column": 26
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/record-wrong-field-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/record-wrong-field-type.kscript",
+   "code": "KS_TYPE",
+   "line": 8,
+   "column": 30
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/return-type-block.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/return-type-block.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 10
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/return-type-mismatch.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/return-type-mismatch.kscript",
+   "code": "KS_TYPE",
+   "line": 4,
+   "column": 20
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/string-min.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/string-min.kscript",
+   "code": "KS_REFINEMENT",
+   "line": 7,
+   "column": 21
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/too-few-args.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/too-few-args.kscript",
+   "code": "KS_MISSING",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/too-many-args.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/too-many-args.kscript",
+   "code": "KS_ARGUMENT",
+   "line": 5,
+   "column": 16
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/unknown-command.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-command.kscript",
+   "code": "KS_CALL",
+   "line": 4,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/unknown-method-list.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-method-list.kscript",
+   "code": "KS_METHOD",
+   "line": 4,
+   "column": 14
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/unknown-method.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-method.kscript",
+   "code": "KS_METHOD",
+   "line": 5,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript",
+   "code": "KS_LABEL",
+   "line": 5,
+   "column": 22
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg.kscript",
+   "code": "KS_LABEL",
+   "line": 6,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-arg.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-arg.kscript",
+   "code": "KS_TYPE",
+   "line": 6,
+   "column": 17
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-int.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-int.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-list.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-list.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript",
+   "code": "KS_FIELD",
+   "line": 10,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript",
+   "code": "KS_FIELD",
+   "line": 7,
+   "column": 22
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/durations/bare-number.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/durations/bare-number.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/durations/date-minus-text.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/durations/date-minus-text.kscript",
+   "code": "KS_OPERATOR",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/durations/date-plus-number.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/durations/date-plus-number.kscript",
+   "code": "KS_OPERATOR",
+   "line": 5,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/durations/unknown-unit.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/durations/unknown-unit.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 10
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript",
+   "code": "KS_ENTRY_CALL",
+   "line": 8,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/arg-bad-text.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/arg-bad-text.kscript",
+   "code": "KS_ENUM",
+   "line": 6,
+   "column": 11
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/assign-enum-var.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/assign-enum-var.kscript",
+   "code": "KS_ENUM",
+   "line": 5,
+   "column": 15
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/compare-unknown.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/compare-unknown.kscript",
+   "code": "KS_ENUM",
+   "line": 6,
+   "column": 14
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/default-bad.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/default-bad.kscript",
+   "code": "KS_ENUM",
+   "line": 8,
+   "column": 32
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/dot-no-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/dot-no-type.kscript",
+   "code": "KS_NAME",
+   "line": 6,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/dot-wrong-value.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/dot-wrong-value.kscript",
+   "code": "KS_NAME",
+   "line": 6,
+   "column": 11
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/empty.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/empty.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/field-default-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/field-default-type.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 16
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/match-unknown.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/match-unknown.kscript",
+   "code": "KS_ENUM",
+   "line": 8,
+   "column": 8
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/enums/unknown-member.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/enums/unknown-member.kscript",
+   "code": "KS_ENUM",
+   "line": 5,
+   "column": 11
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/errors/catch-without-try.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/errors/catch-without-try.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/errors/error-decl-dup-field.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/errors/error-decl-dup-field.kscript",
+   "code": "KS_DUPLICATE",
+   "line": 7,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/errors/finally-alone.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/errors/finally-alone.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/factory-calls-itself.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-calls-itself.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/factory-dot-value.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-dot-value.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/factory-gives-text.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-gives-text.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/factory-not-a-child.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-not-a-child.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/factory-on-record.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-on-record.kscript",
+   "code": "KS_TYPE",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/factory-two-parameters.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-two-parameters.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/signature-not-written.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-not-written.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/signature-without-factory.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-without-factory.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript",
+   "code": "KS_SYNTAX",
+   "line": 9,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 10
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/try-each-fallback-not-last.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/try-each-fallback-not-last.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 10
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/try-each-missing-pipe.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/try-each-missing-pipe.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 10
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/flags/bool-param-number.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/flags/bool-param-number.kscript",
+   "code": "KS_TYPE",
+   "line": 6,
+   "column": 27
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/flags/bool-param-text.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/flags/bool-param-text.kscript",
+   "code": "KS_TYPE",
+   "line": 6,
+   "column": 27
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/flags/flag-twice.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/flags/flag-twice.kscript",
+   "code": "KS_DUPLICATE",
+   "line": 5,
+   "column": 34
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/flags/flag-unknown-word.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/flags/flag-unknown-word.kscript",
+   "code": "KS_NAME",
+   "line": 6,
+   "column": 27
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript",
+   "code": "KS_NAME",
+   "line": 5,
+   "column": 28
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript",
+   "code": "KS_CALL",
+   "line": 5,
+   "column": 15
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/imports/im-alias-missing-member.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/imports/im-alias-missing-member.kscript",
+   "code": "KS_CALL",
+   "line": 6,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript",
+   "code": "KS_IMPORT_CYCLE",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript",
+   "code": "KS_IMPORT_CYCLE",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/imports/im-file-not-found.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/imports/im-file-not-found.kscript",
+   "code": "KS_IMPORT_PATH",
+   "line": 3,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/imports/im-missing-import.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/imports/im-missing-import.kscript",
+   "code": "KS_IMPORT",
+   "line": 5,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/imports/im-twice.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/imports/im-twice.kscript",
+   "code": "KS_DUPLICATE_IMPORT",
+   "line": 6,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/imports/im-unknown-package.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/imports/im-unknown-package.kscript",
+   "code": "KS_IMPORT",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/lists/string-list.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/lists/string-list.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 17
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/assign-const.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/assign-const.kscript",
+   "code": "KS_NAME",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript",
+   "code": "KS_NAME",
+   "line": 11,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/const-plus-equals.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/const-plus-equals.kscript",
+   "code": "KS_NAME",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/duplicate-enum-value.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-enum-value.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 20
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/duplicate-field.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-field.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/duplicate-fn.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-fn.kscript",
+   "code": "KS_DUPLICATE",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/duplicate-param.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-param.kscript",
+   "code": "KS_DUPLICATE",
+   "line": 6,
+   "column": 16
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/duplicate-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-type.kscript",
+   "code": "KS_DUPLICATE",
+   "line": 9,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/field-and-method.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/field-and-method.kscript",
+   "code": "KS_SYNTAX",
+   "line": 8,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/loop-var-after-loop.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/loop-var-after-loop.kscript",
+   "code": "KS_NAME",
+   "line": 7,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/param-typo.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/param-typo.kscript",
+   "code": "KS_NAME",
+   "line": 7,
+   "column": 27
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/pascal-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/pascal-type.kscript",
+   "code": "KS_NAMING",
+   "line": 4,
+   "column": 8
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/plus-equals-undeclared.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/plus-equals-undeclared.kscript",
+   "code": "KS_NAME",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/undefined-fn.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/undefined-fn.kscript",
+   "code": "KS_CALL",
+   "line": 8,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/undefined-var.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/undefined-var.kscript",
+   "code": "KS_NAME",
+   "line": 9,
+   "column": 15
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/used-before-declared.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/used-before-declared.kscript",
+   "code": "KS_NAME",
+   "line": 7,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/names/var-out-of-scope.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/names/var-out-of-scope.kscript",
+   "code": "KS_NAME",
+   "line": 9,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript",
+   "code": "KS_FIELD",
+   "line": 6,
+   "column": 15
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/neighbours/made-alone.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/neighbours/made-alone.kscript",
+   "code": "KS_FIELD",
+   "line": 7,
+   "column": 41
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript",
+   "code": "KS_FIELD",
+   "line": 5,
+   "column": 58
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/statements/break-with-body.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/statements/break-with-body.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/statements/dropped-graph-result.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/statements/dropped-graph-result.kscript",
+   "code": "KS_IMMUTABLE",
+   "line": 9,
+   "column": 3
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/statements/dropped-graph-result.kscript",
+   "code": "KS_IMMUTABLE",
+   "line": 11,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/statements/extend-non-fn.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/statements/extend-non-fn.kscript",
+   "code": "KS_IMPORT",
+   "line": 7,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/statements/extend-unknown-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/statements/extend-unknown-type.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 10
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/statements/planned-feature.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/statements/planned-feature.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/statements/retired-command.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/statements/retired-command.kscript",
+   "code": "KS_CALL",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/statements/unknown-stmt-arg.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/statements/unknown-stmt-arg.kscript",
+   "code": "KS_ARGUMENT",
+   "line": 6,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/ampamp.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/ampamp.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/arrow-before-block.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/arrow-before-block.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 10
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/arrow-no-method.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/arrow-no-method.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/assign-in-if.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/assign-in-if.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 10
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/assign-no-dollar.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/assign-no-dollar.kscript",
+   "code": "KS_NAME",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/bare-word.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/bare-word.kscript",
+   "code": "KS_NAME",
+   "line": 5,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/break-outside-loop.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/break-outside-loop.kscript",
+   "code": "KS_LOOP",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 24
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/catch-comma.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/catch-comma.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 17
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/continue-outside-loop.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/continue-outside-loop.kscript",
+   "code": "KS_LOOP",
+   "line": 6,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/double-comma.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/double-comma.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/double-operator.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/double-operator.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 17
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/elif-without-if.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/elif-without-if.kscript",
+   "code": "KS_SYNTAX",
+   "line": 8,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/else-alone.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/else-alone.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/elseif.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/elseif.kscript",
+   "code": "KS_SYNTAX",
+   "line": 8,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/empty-interp.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/empty-interp.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 15
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/extra-close-brace.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/extra-close-brace.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/fn-no-body.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/fn-no-body.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/fn-no-name.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/fn-no-name.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 4
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/fn-printed.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/fn-printed.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 42
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-in.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-in.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 7
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-source.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-source.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 8
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/function-keyword.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/function-keyword.kscript",
+   "code": "KS_SYNTAX",
+   "line": 8,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 6
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 7
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/if-missing-arrow.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/if-missing-arrow.kscript",
+   "code": "KS_SYNTAX",
+   "line": 8,
+   "column": 16
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/if-no-cond.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/if-no-cond.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 8
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/if-then.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/if-then.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 15
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 30
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/lambda-no-body.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/lambda-no-body.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/leading-comma.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/leading-comma.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 7
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/match-arm-no-arrow.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/match-arm-no-arrow.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 5
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/match-no-arms.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/match-no-arms.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 19
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/member-trailing-dot.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/member-trailing-dot.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/missing-colon-map.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/missing-colon-map.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 21
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/missing-comma-list.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/missing-comma-list.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 16
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/number-two-dots.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/number-two-dots.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/param-with-dollar.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/param-with-dollar.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 11
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/pipepipe.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/pipepipe.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/plusplus.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/plusplus.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 2
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/print.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/print.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 7
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/return-outside-fn.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/return-outside-fn.kscript",
+   "code": "KS_RETURN",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript",
+   "code": "KS_SYNTAX",
+   "line": 11,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/trailing-operator.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/trailing-operator.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript",
+   "code": "KS_NO_EFFECT",
+   "line": 6,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/two-statements.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/two-statements.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 11
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-block.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-block.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-comment.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-comment.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-interp.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-interp.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-list.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-list.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-map.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-map.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-paren.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-paren.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-string.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-string.kscript",
+   "code": "KS_SYNTAX",
+   "line": 4,
+   "column": 6
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 8
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript",
+   "code": "KS_NAME",
+   "line": 6,
+   "column": 34
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/as-unknown-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/as-unknown-type.kscript",
+   "code": "KS_TYPE",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/convert-unknown-format.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/convert-unknown-format.kscript",
+   "code": "KS_NAME",
+   "line": 5,
+   "column": 34
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/dollar-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/dollar-type.kscript",
+   "code": "KS_SYNTAX",
+   "line": 8,
+   "column": 8
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript",
+   "code": "KS_CONTRACT",
+   "line": 12,
+   "column": 21
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript",
+   "code": "KS_TYPE",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript",
+   "code": "KS_CONTRACT",
+   "line": 13,
+   "column": 21
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript",
+   "code": "KS_IMPORT",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/field-type-lowercase-typo.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/field-type-lowercase-typo.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript",
+   "code": "KS_NAME",
+   "line": 10,
+   "column": 17
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/new-method.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/new-method.kscript",
+   "code": "KS_METHOD",
+   "line": 8,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/private-access.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/private-access.kscript",
+   "code": "KS_PRIVATE",
+   "line": 12,
+   "column": 17
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/private-access.kscript",
+   "code": "KS_PRIVATE",
+   "line": 13,
+   "column": 13
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/rule-const-variable.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/rule-const-variable.kscript",
+   "code": "KS_SYNTAX",
+   "line": 7,
+   "column": 8
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/rule-unknown.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/rule-unknown.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 24
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/union-wrong.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/union-wrong.kscript",
+   "code": "KS_TYPE",
+   "line": 5,
+   "column": 11
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript",
+   "code": "KS_TYPE",
+   "line": 4,
+   "column": 1
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript",
+   "code": "KS_TYPE",
+   "line": 4,
+   "column": 9
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/value-callback-two-params.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/value-callback-two-params.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/value-on-record.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/value-on-record.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 12
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/value-pattern-still-checks.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/value-pattern-still-checks.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/value-text-method.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/value-text-method.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/value-twice.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/value-twice.kscript",
+   "code": "KS_SYNTAX",
+   "line": 5,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/value-typed-param-takes-text.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/value-typed-param-takes-text.kscript",
+   "code": "KS_SYNTAX",
+   "line": 6,
+   "column": 3
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript",
+   "code": "KS_NAME",
+   "line": 6,
+   "column": 18
+  }
+ ]
+}

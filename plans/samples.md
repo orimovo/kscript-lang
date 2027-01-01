@@ -11,15 +11,40 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 17 |
-| Different on purpose | 0 |
-| Gap | 15 |
-| Not yet converted | 547 |
+| Same | 149 |
+| Different on purpose | 1 |
+| Gap | 120 |
+| Not yet converted | 309 |
 
 ## Differences
 
 | Id | Kind | What | Files |
 | --- | --- | --- | ---: |
+| B-1 | gap | `check` accepts an operation that the type of a value does not have, and only the run stops: C# check reports it. Ruled a fault (design, part A: error from check) | 3 |
+| B-2 | gap | `check` accepts an operation on constants that always fails. Ruled a fault (design, part B) | 2 |
+| B-3 | gap | `check` says nothing of a key that a written map does not have. Ruled a fault (design, part C: warning) | 4 |
+| B-4 | gap | `->set` of a field that a struct does not declare is accepted and the field is dropped without a word. Ruled a fault, fix now (design) | 6 |
+| B-5 | gap | `check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses | 5 |
+| B-6 | gap | A retired error name is accepted in `catch` | 3 |
+| B-7 | gap | Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own | 17 |
+| B-8 | gap | Where C# warns, native says nothing, or warns of something else: unused loop variables and parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types | 34 |
+| B-9 | gap | Where C# warns of a trap in the spelling, native says nothing: a duration in quotes, `//` read as division, single quotes with `$name`, needless double quotes, `flag: true`, `-2 ** 2`, and adding before `%` | 7 |
+| B-10 | gap | There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing | 19 |
+| B-11 | gap | A value has no neighbours (`.ahead`, `.behind`): the files read a field the struct does not have | 3 |
+| B-12 | gap | There are no `extend` blocks and no planned statements such as `render` | 6 |
+| B-13 | gap | Native refuses, at check and at run, what C# only warned about or ran | 44 |
+| B-14 | gap | The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field | 58 |
+| B-15 | gap | Native offers a fix for only a few mistakes, and its errors carry other or no replacement | 131 |
+| B-20 | worked around | A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function | 9 |
+| B-21 | worked around | `common` has no `by:` and no `least`: the file declares a function with the same parameters | 9 |
+| B-22 | worked around | There is no `.field` shorthand for the loop item or `this`: `row.idd`, `this.txt` | 2 |
+| B-23 | worked around | Padding is `padStart` of kscript/collections | 3 |
+| B-24 | worked around | There are no known folders (Downloads): `io.app` names the app's own folders | 1 |
+| B-25 | worked around | A type does not extend another: it meets a contract where it is used | 3 |
+| B-26 | worked around | A union of words or `Type.fields` is a declared `enum` | 2 |
+| B-27 | worked around | An imported file may not run statements at its top level: the files of an import cycle declare `main` | 2 |
+| B-28 | worked around | There is no `->each`: a `for` loop | 1 |
+| B-29 | on purpose, language.md:498 | A private field belongs to the file that declares it (language.md, Private fields; security.md), where C# binds it to the methods of the type. The type is in a second file, which native refuses with KS_PRIVATE | 2 |
 | S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 11 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 5 |
@@ -355,244 +380,244 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/scripts/tests/mistakes/convert.test.kscript` | test | yes, 6 of 6 | no | not yet converted |
 | `samples/scripts/tests/mistakes/csv-values.test.kscript` | test | yes, 12 of 12 | no | not yet converted |
 | `samples/scripts/tests/mistakes/grid-shapes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path.test.kscript` | test | yes, 472 of 472 | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/arith-text.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/assign-typed-var.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/builtin-too-many.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/call-variable-not-fn.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/callback-number.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/count-as-command.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/divide-by-zero.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/email-invalid.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/empty-block-fn.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/field-on-text.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/field-typo-map.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/field-unknown-record.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/flag-map.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/flag-on-non-bool.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/index-on-number.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/list-plus-number.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/map-on-number.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/method-on-number.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/named-twice.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/null-field.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/null-to-fn-param.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/one-of-both.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/one-of-neither.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/positional-and-named-same.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/range-rule.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var-list.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/record-missing-field.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/record-unknown-named.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/record-wrong-field-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/repeat-text.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/return-type-block.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/return-type-mismatch.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/set-unknown-field.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/string-min.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/too-few-args.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/too-many-args.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/unknown-command.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/unknown-method-list.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/unknown-method.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/wrong-type-arg.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/wrong-type-int.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/calls/wrong-type-list.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/dot-members/outside-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/durations/bare-number.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/durations/date-minus-text.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/durations/date-plus-number.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/durations/quoted.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/durations/unknown-unit.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/entry/main-two-parameters.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/arg-bad-text.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/assign-enum-var.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/compare-unknown.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/default-bad.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/dot-no-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/dot-wrong-value.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/empty.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/field-default-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/match-unknown.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/enums/unknown-member.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/catch-without-try.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/err-field-typo.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/error-decl-dup-field.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/finally-alone.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/renamed.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/throw-unknown.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/unhandled.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/errors/unknown-error-type.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/factory-calls-itself.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/factory-dot-value.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/factory-gives-text.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/factory-not-a-child.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/factory-on-record.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/factory-two-parameters.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/signature-not-written.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/signature-without-factory.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/try-each-fallback-not-last.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/try-each-missing-pipe.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/flags/bool-param-number.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/flags/bool-param-text.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/flags/flag-twice.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/flags/flag-unknown-word.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-alias-missing-member.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-file-not-found.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-lib.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-missing-import.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-twice.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-unknown-package.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/imports/im-unused.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/lists/string-list.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/assign-const.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/const-plus-equals.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/deprecated.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/doc-param.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/duplicate-enum-value.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/duplicate-field.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/duplicate-fn.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/duplicate-param.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/duplicate-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/field-and-method.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/loop-var-after-loop.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/param-typo.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/pascal-type.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/plus-equals-undeclared.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/snake-case-fn.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/undefined-fn.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/undefined-var.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/used-before-declared.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/names/var-out-of-scope.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/neighbours/made-alone.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/neighbours/outside-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/statements/break-with-body.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/statements/dropped-graph-result.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/statements/extend-non-fn.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/statements/extend-unknown-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/statements/planned-feature.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/statements/retired-command.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/statements/unknown-stmt-arg.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/ampamp.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/arrow-before-block.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/arrow-no-method.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/assign-in-if.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/assign-no-dollar.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/bare-word.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/break-outside-loop.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/catch-comma.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/comment-division.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/continue-outside-loop.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/double-comma.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/double-operator.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/elif-without-if.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/else-alone.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/elseif.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/empty-interp.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/extra-close-brace.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/flag-true.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/fn-no-body.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/fn-no-name.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/fn-printed.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/for-missing-in.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/for-missing-source.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/function-keyword.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/if-missing-arrow.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/if-no-cond.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/if-then.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/lambda-no-body.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/leading-comma.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/let.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/match-arm-no-arrow.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/match-no-arms.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/member-trailing-dot.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/missing-colon-map.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/missing-comma-list.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/needless-double.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/number-two-dots.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/param-with-dollar.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/pipepipe.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/plusplus.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/power-negative.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/print.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/return-outside-fn.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/single-quote-var.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/trailing-comma.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/trailing-operator.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/two-statements.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unbraced-interp.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-block.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-comment.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-interp.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-list.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-map.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-paren.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-string.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/useless-expr.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/var.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/wrap-mod.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/as-unknown-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/convert-unknown-format.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/dollar-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/field-type-lowercase-typo.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/new-method.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/optional-on-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/private-access.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/rule-const-variable.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/rule-unknown.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/two-types-file.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/union-wrong.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/value-callback-two-params.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/value-on-record.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/value-pattern-still-checks.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/value-text-method.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/value-twice.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/value-typed-param-takes-text.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript` | file | refuses it, as meant | no | not yet converted |
+| `samples/scripts/tests/mistakes/sad-path.test.kscript` | test | yes, 472 of 472 | yes | gap (B-1, B-10, B-11, B-12, B-13, B-14, B-15, B-2, B-29, B-3, B-4, B-5, B-6, B-7, B-8, B-9) |
+| `samples/scripts/tests/mistakes/sad-path/calls/arith-text.kscript` | file | yes | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/calls/assign-typed-var.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15, B-24) |
+| `samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript` | file | refuses it, as meant | yes | gap (B-14, B-23) |
+| `samples/scripts/tests/mistakes/sad-path/calls/builtin-too-many.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/call-variable-not-fn.kscript` | file | yes | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/calls/callback-number.kscript` | file | refuses it, as meant | yes | same (B-20, B-21) |
+| `samples/scripts/tests/mistakes/sad-path/calls/count-as-command.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/divide-by-zero.kscript` | file | refuses it, as meant | yes | gap (B-2) |
+| `samples/scripts/tests/mistakes/sad-path/calls/email-invalid.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/empty-block-fn.kscript` | file | refuses it, as meant | yes | gap (B-15, B-20, B-21, B-8) |
+| `samples/scripts/tests/mistakes/sad-path/calls/field-on-text.kscript` | file | yes | yes | gap (B-13, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/calls/field-typo-map.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/field-unknown-record.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/flag-map.kscript` | file | refuses it, as meant | yes | same (B-20, B-21) |
+| `samples/scripts/tests/mistakes/sad-path/calls/flag-on-non-bool.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/index-on-number.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/calls/list-plus-number.kscript` | file | yes | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/calls/map-on-number.kscript` | file | yes | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/calls/method-on-number.kscript` | file | yes | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript` | file | refuses it, as meant | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/calls/named-twice.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/null-field.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/calls/null-to-fn-param.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/one-of-both.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/one-of-neither.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/positional-and-named-same.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/range-rule.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var-list.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/record-missing-field.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/record-unknown-named.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/record-wrong-field-type.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/repeat-text.kscript` | file | refuses it, as meant | yes | gap (B-1) |
+| `samples/scripts/tests/mistakes/sad-path/calls/return-type-block.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/return-type-mismatch.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/set-unknown-field.kscript` | file | refuses it, as meant | yes | gap (B-4) |
+| `samples/scripts/tests/mistakes/sad-path/calls/string-min.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/too-few-args.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/too-many-args.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/calls/unknown-command.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/unknown-method-list.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/unknown-method.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript` | file | refuses it, as meant | yes | same (B-23) |
+| `samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/wrong-type-arg.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/wrong-type-int.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/calls/wrong-type-list.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript` | file | refuses it, as meant | yes | same (B-22) |
+| `samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript` | file | refuses it, as meant | yes | same (B-22) |
+| `samples/scripts/tests/mistakes/sad-path/dot-members/outside-type.kscript` | file | refuses it, as meant | yes | gap (B-5) |
+| `samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript` | file | refuses it, as meant | yes | gap (B-15, B-4) |
+| `samples/scripts/tests/mistakes/sad-path/durations/bare-number.kscript` | file | yes | yes | gap (B-13, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/durations/date-minus-text.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/durations/date-plus-number.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/durations/quoted.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/durations/unknown-unit.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript` | file | yes | yes | gap (B-13, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/entry/main-two-parameters.kscript` | file | refuses it, as meant | yes | gap (B-5) |
+| `samples/scripts/tests/mistakes/sad-path/enums/arg-bad-text.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/enums/assign-enum-var.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/enums/compare-unknown.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/enums/default-bad.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/enums/dot-no-type.kscript` | file | refuses it, as meant | yes | gap (B-13, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/enums/dot-wrong-value.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/enums/empty.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/enums/field-default-type.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/enums/match-unknown.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/enums/unknown-member.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/errors/catch-without-try.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/errors/err-field-typo.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/errors/error-decl-dup-field.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/errors/finally-alone.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/errors/renamed.kscript` | file | refuses it, as meant | yes | gap (B-15, B-6) |
+| `samples/scripts/tests/mistakes/sad-path/errors/throw-unknown.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/errors/unhandled.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/errors/unknown-error-type.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/factories/factory-calls-itself.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/factory-dot-value.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/factory-gives-text.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/factory-not-a-child.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/factory-on-record.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/factory-two-parameters.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/signature-not-written.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/signature-without-factory.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/try-each-fallback-not-last.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/try-each-missing-pipe.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/flags/bool-param-number.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/flags/bool-param-text.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/flags/flag-twice.kscript` | file | refuses it, as meant | yes | same (B-20, B-21) |
+| `samples/scripts/tests/mistakes/sad-path/flags/flag-unknown-word.kscript` | file | refuses it, as meant | yes | same (B-20, B-21) |
+| `samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript` | file | refuses it, as meant | yes | gap (B-14, B-20, B-21) |
+| `samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-alias-missing-member.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript` | file | refuses it, as meant | yes | gap (B-14, B-27) |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript` | file | refuses it, as meant | yes | gap (B-14, B-27) |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-file-not-found.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-lib.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-missing-import.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-twice.kscript` | file | yes | yes | gap (B-13, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-unknown-package.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/imports/im-unused.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/lists/string-list.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/assign-const.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript` | file | refuses it, as meant | yes | same (B-28) |
+| `samples/scripts/tests/mistakes/sad-path/names/const-plus-equals.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/deprecated.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/doc-param.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/duplicate-enum-value.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/duplicate-field.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/duplicate-fn.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/names/duplicate-param.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/duplicate-type.kscript` | file | refuses it, as meant | yes | gap (B-15, B-8) |
+| `samples/scripts/tests/mistakes/sad-path/names/field-and-method.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/names/loop-var-after-loop.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/param-typo.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/pascal-type.kscript` | file | yes | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/names/plus-equals-undeclared.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/names/snake-case-fn.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/undefined-fn.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/undefined-var.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/used-before-declared.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/names/var-out-of-scope.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/neighbours/made-alone.kscript` | file | refuses it, as meant | yes | gap (B-11) |
+| `samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/neighbours/outside-type.kscript` | file | refuses it, as meant | yes | gap (B-11) |
+| `samples/scripts/tests/mistakes/sad-path/statements/break-with-body.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/statements/dropped-graph-result.kscript` | file | yes | yes | gap (B-13, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/statements/extend-non-fn.kscript` | file | refuses it, as meant | yes | gap (B-12, B-15, B-8) |
+| `samples/scripts/tests/mistakes/sad-path/statements/extend-unknown-type.kscript` | file | refuses it, as meant | yes | gap (B-12, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/statements/planned-feature.kscript` | file | refuses it, as meant | yes | gap (B-12) |
+| `samples/scripts/tests/mistakes/sad-path/statements/retired-command.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/statements/unknown-stmt-arg.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/ampamp.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/arrow-before-block.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/arrow-no-method.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/assign-in-if.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/assign-no-dollar.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/bare-word.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/break-outside-loop.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript` | file | refuses it, as meant | yes | same (B-23) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/catch-comma.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/comment-division.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/continue-outside-loop.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/double-comma.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/double-operator.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/elif-without-if.kscript` | file | refuses it, as meant | yes | gap (B-15, B-8) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/else-alone.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/elseif.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/empty-interp.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/extra-close-brace.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/flag-true.kscript` | file | yes | yes | same (B-20, B-21) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/fn-no-body.kscript` | file | refuses it, as meant | yes | gap (B-15, B-8) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/fn-no-name.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/fn-printed.kscript` | file | yes | yes | gap (B-13, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/for-missing-in.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/for-missing-source.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/function-keyword.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/if-missing-arrow.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/if-no-cond.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/if-then.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15, B-20, B-21) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/lambda-no-body.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/leading-comma.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/let.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/match-arm-no-arrow.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/match-no-arms.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/member-trailing-dot.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/missing-colon-map.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/missing-comma-list.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/needless-double.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/number-two-dots.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/param-with-dollar.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/pipepipe.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/plusplus.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/power-negative.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/print.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/return-outside-fn.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/single-quote-var.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/trailing-comma.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/trailing-operator.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript` | file | refuses it, as meant | yes | gap (B-14, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/two-statements.kscript` | file | refuses it, as meant | yes | gap (B-8) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unbraced-interp.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-block.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-comment.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-interp.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-list.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-map.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-paren.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/unclosed-string.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/useless-expr.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/var.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/syntax/wrap-mod.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript` | file | refuses it, as meant | yes | same (B-20, B-21) |
+| `samples/scripts/tests/mistakes/sad-path/types/as-unknown-type.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/types/convert-unknown-format.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/types/dollar-type.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript` | file | refuses it, as meant | yes | gap (B-15, B-25, B-8) |
+| `samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript` | file | refuses it, as meant | yes | gap (B-14, B-25) |
+| `samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript` | file | refuses it, as meant | yes | gap (B-15, B-25, B-8) |
+| `samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/types/field-type-lowercase-typo.kscript` | file | refuses it, as meant | yes | gap (B-13, B-15) |
+| `samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript` | file | refuses it, as meant | yes | same (B-26) |
+| `samples/scripts/tests/mistakes/sad-path/types/new-method.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/types/optional-on-type.kscript` | file | refuses it, as meant | yes | gap (B-15, B-7) |
+| `samples/scripts/tests/mistakes/sad-path/types/private-access.kscript` | file | refuses it, as meant | yes | different on purpose (B-29) |
+| `samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/types/rule-const-variable.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/types/rule-unknown.kscript` | file | refuses it, as meant | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/types/two-types-file.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/types/union-wrong.kscript` | file | refuses it, as meant | yes | same |
+| `samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript` | file | refuses it, as meant | yes | gap (B-13) |
+| `samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript` | file | refuses it, as meant | yes | gap (B-14) |
+| `samples/scripts/tests/mistakes/sad-path/types/value-callback-two-params.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/types/value-on-record.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/types/value-pattern-still-checks.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/types/value-text-method.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/types/value-twice.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/types/value-typed-param-takes-text.kscript` | file | refuses it, as meant | yes | gap (B-10) |
+| `samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript` | file | refuses it, as meant | yes | same (B-26) |
 | `samples/scripts/tests/mistakes/text-arguments.test.kscript` | test | yes, 7 of 7 | no | not yet converted |
 | `samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/tests/mistakes/trailing-commas.kscript` | file | refuses it, as meant | no | not yet converted |

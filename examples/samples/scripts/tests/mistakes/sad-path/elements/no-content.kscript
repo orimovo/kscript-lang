@@ -1,0 +1,9 @@
+// expect check: error KS_SYNTAX at 6:3: Expected a named block field
+// expect run: KS_SYNTAX at 6:3: Expected a named block field
+
+import "kscript/database" as db
+Migration {
+  db.dropTable('teams') {
+    echo 1
+  }
+}

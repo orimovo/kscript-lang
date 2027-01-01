@@ -1,0 +1,11 @@
+// expect check: warning KS_UNUSED at 9:5: perHour is never used
+// expect fix: Remove $per_hour
+// expect fix: Rename to _per_hour (unused on purpose)
+// expect check: warning KS_COMMENT_DIVIDE at 10:21: `//` starts a comment, so perHour is not used. Divide with ->divFloor(perHour)
+// expect fix: Use ~/ for whole-number division
+// expect run: ok
+
+let minutes = 120
+let perHour = 60
+let hours = minutes // perHour
+echo hours

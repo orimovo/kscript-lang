@@ -27,3 +27,5 @@ Native's codes differ, so each batch records them once in `tests/samples/refused
 ```
 
 Keep the lines of the original, so that the places can be compared. A place or a count that differs needs a gap or a decision that lists the file, and what is recorded still has to hold.
+
+A sentence above a test with `@cases` can hold `{}` for the name of the row, so that each case has the name of the original. A file that only another sample imports starts `// sad-path helper`.

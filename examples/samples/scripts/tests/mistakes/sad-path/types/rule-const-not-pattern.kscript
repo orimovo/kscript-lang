@@ -1,0 +1,10 @@
+// expect check: error KS_SYNTAX at 7:12: Write a pattern: /[a-z]+/
+// expect run: KS_SYNTAX at 7:12: Write a pattern: /[a-z]+/
+
+const limit = 3
+
+type Code with [string] {
+  pattern: limit
+}
+
+echo Code('abc')

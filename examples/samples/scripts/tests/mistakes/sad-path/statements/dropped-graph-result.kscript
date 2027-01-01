@@ -1,0 +1,16 @@
+// expect check: error KS_IMMUTABLE at 9:3: ->connect changes the value it is called on, and this is not a var
+// expect fix: Write $roads = ...
+// expect check: error KS_IMMUTABLE at 11:3: ->union changes the value it is called on, and this is not a var
+// expect fix: Write $seen = ...
+// expect run: ok
+import "kscript/graph" as graph
+fn plan() {
+  let roads = graph.fromEdges([])
+  roads->connect('London', 'Bath')
+  let seen = ['London']
+  seen->union(['Bath'])
+  // Both are as they were: the lines above threw their new values away.
+  echo roads->edges().length + seen.length
+}
+
+plan()

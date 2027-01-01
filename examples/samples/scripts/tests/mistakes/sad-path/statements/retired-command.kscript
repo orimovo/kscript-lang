@@ -1,0 +1,4 @@
+// expect check: error KS_CALL at 4:1: Unknown function fetch
+// expect run: KS_CALL at 4:1: Unknown function fetch
+
+fetch('https://a.com')

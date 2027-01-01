@@ -1,0 +1,11 @@
+// expect check: error KS_NAME at 10:17: Unknown name titel
+// expect fix: Change to title
+// expect run: KS_NAME at 10:17: Unknown name titel
+
+struct Post {
+  title: string
+  body: string
+}
+fn column(by: Column) => by
+echo column(by: titel)
+enum Column { title, body }

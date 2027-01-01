@@ -1,0 +1,8 @@
+// expect check: error KS_ENUM at 6:14: Unknown enum member
+// expect run: ok
+
+enum Size { small, medium, large }
+let s = Size.small
+if s == Size.huge {
+  echo 'x'
+}

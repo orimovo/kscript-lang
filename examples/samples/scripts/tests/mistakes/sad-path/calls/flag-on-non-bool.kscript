@@ -1,0 +1,5 @@
+// expect check: error KS_NAME at 5:12: Unknown name who
+// expect run: KS_NAME at 5:12: Unknown name who
+
+fn greet(who: string) => 'Hi ' + who
+echo greet(who)

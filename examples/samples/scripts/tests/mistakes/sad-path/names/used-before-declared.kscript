@@ -1,0 +1,8 @@
+// expect check: error KS_NAME at 7:6: Unknown name total
+// expect check: warning KS6003 at 8:2: The variable $total is never used.
+// expect fix: Remove $total
+// expect fix: Rename to _total (unused on purpose)
+// expect run: KS_NAME at 7:6: Unknown name total
+
+echo total
+let total = 1

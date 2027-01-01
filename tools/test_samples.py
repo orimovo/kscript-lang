@@ -42,6 +42,12 @@ class Samples(unittest.TestCase):
         self.assertEqual(samples.checks(samples.NATIVE_CHECKS, _Text(written)), 2)
 
 
+    def test_a_row_of_a_table_is_named_in_the_sentence(self):
+        case = {"about": "Scripts › {} › runs", "name": "testRun[sad-path/a.kscript]"}
+        self.assertEqual(samples.case_name(case), "Scripts › sad-path/a.kscript › runs")
+        self.assertEqual(samples.case_name({"name": "testRun"}), "testRun")
+
+
 class Refused(unittest.TestCase):
     """A file that C# refuses is refused at the same place, once."""
 

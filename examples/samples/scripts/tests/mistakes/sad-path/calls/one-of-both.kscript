@@ -1,0 +1,6 @@
+// expect check: error KS_GROUP_CONFLICT at 6:24: Choose only one named alternative
+// expect fix: Remove remove
+// expect run: KS_GROUP_CONFLICT at 6:24: Choose only one named alternative
+
+fn file(noteId: int, add|remove: string) => "{noteId}{add}{remove}"
+echo file(4, add: 'a', remove: 'b')

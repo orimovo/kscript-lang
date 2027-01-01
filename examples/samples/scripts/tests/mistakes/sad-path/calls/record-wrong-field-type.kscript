@@ -1,0 +1,9 @@
+// expect check: error KS_TYPE at 8:30: Value does not satisfy the declared type
+// expect run: KS_TYPE at 8:30: Value does not satisfy the declared type
+
+struct User {
+  login: string
+  id: int
+}
+let u = User(login: 'k', id: 'abc')
+echo u

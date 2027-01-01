@@ -1,0 +1,4 @@
+// expect check: error KS_IMPORT_PATH at 3:1: Expected a local path inside the package without links
+
+import "./types/lnk.kscript" as lnk
+echo 1

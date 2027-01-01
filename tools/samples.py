@@ -289,7 +289,9 @@ def inventory(root=ROOT):
     samples = csharp["samples"]
     unknown = set(differences) - set(samples)
     for path in (root / "examples/samples").rglob("*.kscript"):
-        if path.relative_to(root / "examples").as_posix() not in samples:
+        # A file that only another sample imports has no original of its own.
+        helper = path.read_text(encoding="utf-8").startswith("// sad-path helper")
+        if path.relative_to(root / "examples").as_posix() not in samples and not helper:
             unknown.add(path.relative_to(root).as_posix())
     if unknown:
         raise ValueError(f"No such original: {', '.join(sorted(unknown))}")
@@ -355,11 +357,23 @@ def native_cases(report):
     return data["cases"]
 
 
-def libraries_of(root):
+def libraries_of(root, refused=()):
+    """The libraries that the files import. One that is wrong on purpose can
+    name a library there is not."""
     found = set()
     for path in root.rglob("*.kscript"):
+        if path.relative_to(root.parent).as_posix() in refused:
+            continue
         found.update(re.findall(r"""(?m)^import ["'](kscript/[a-z0-9-]+)["']""", path.read_text(encoding="utf-8")))
     return sorted(found)
+
+
+def case_name(case):
+    """The sentence above a test names it. One above a test with `@cases` can
+    hold `{}` for the name of the row."""
+    about = case.get("about", case["name"])
+    row = re.search(r"\[(.*)\]$", case["name"])
+    return about.replace("{}", row[1]) if row else about
 
 
 def test_problems(kscript, work, path, sample, known, env):
@@ -367,8 +381,8 @@ def test_problems(kscript, work, path, sample, known, env):
     done = run([kscript, "test", path, "--json"], work.parent, env)
     try:
         cases = native_cases(done["out"])
-        failing = {case.get("about", case["name"]) for case in cases if not case["passed"]}
-        names = sorted(case.get("about", case["name"]) for case in cases)
+        failing = {case_name(case) for case in cases if not case["passed"]}
+        names = sorted(map(case_name, cases))
     except (ValueError, KeyError):
         return [f"did not run: {(done['out'] + done['err'])[:600]}"], 0
     problems = []
@@ -443,7 +457,8 @@ def native(kscript, root=ROOT):
     with tempfile.TemporaryDirectory(prefix="kscript samples ") as temporary:
         work = Path(temporary).resolve() / "samples"
         shutil.copytree(root / "examples/samples", work)
-        for library in libraries_of(work):
+        refused = {path for path, sample in csharp.items() if not sample["passes"]}
+        for library in libraries_of(work, refused):
             added = run([kscript, "lib", "add", library], work.parent / "samples", env, 300)
             if added["code"] != 0:
                 raise ValueError(f"lib add {library}: {added['out'] + added['err']}")

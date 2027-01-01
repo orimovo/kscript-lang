@@ -1,0 +1,6 @@
+// expect check: error KS_IMPORT at 5:12: Unknown import alias
+// expect fix: Add import KScript.IO
+// expect run: KS_IMPORT at 5:12: Unknown import alias
+
+let text = io.exists('notes.txt')
+echo text
