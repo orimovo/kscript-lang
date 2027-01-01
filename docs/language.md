@@ -1884,7 +1884,7 @@ A declared function can read a top-level `const` whose value is a constant: a bo
 
 Lists, maps, structs and sets are constants too, when every part is one: a value above, a list, map or struct of constants, an imported `export const`, or a constant written above it in the same file. A call, an operator, interpolation and a struct whose type runs a `check:` or `tidy:` are not. Such a constant has the same type inside a function as at the top, cannot be changed (`KS_IMMUTABLE`), and `var ys = xs` gives a copy that can.
 
-For now a number or text constant can also be read above its own line at the top, and a list, map or struct constant read there is `KS_NAME` "declared below". Any order is planned.
+A number or text constant can also be read above its own line at the top, but a list, map or struct constant read there is `KS_NAME` "declared below". A typed list, map or struct constant is checked item by item where it is first read.
 
 A list, map or struct constant is made on its first read in a run, and every later read gets that value. It is as fast to read in a loop as a local.
 

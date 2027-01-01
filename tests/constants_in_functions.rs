@@ -243,3 +243,35 @@ echo own()
         "[a, b, z]\n[a, b] [a, b, c] [a, b]\n{one: [a, b, d], two: [a, b, e], three: [a, b]}\n[a, b, f]\n[a, b]\n[a, b]",
     );
 }
+
+#[test]
+fn a_chain_of_constants_that_double_is_made_once_each() {
+    // Each names the one above twice. Built again on every name, 22 lines took
+    // many seconds; made once each they take no time, and a longer chain meets
+    // the limit of one value at once.
+    let chain = |lines: usize| {
+        let mut source = String::from("const a0 = [1]\n");
+        for i in 1..lines {
+            source += &format!("const a{i} = [a{0}, a{0}]\n", i - 1);
+        }
+        source + &format!("fn f() {{ echo a{}.length }}\nf()\n", lines - 1)
+    };
+    let started = std::time::Instant::now();
+    Program::new(&chain(22)).prints("2");
+    let failed = Program::new(&chain(60)).invoke("run", &["--memory", "64MB"], 3);
+    assert_eq!(failed["code"], "KS_VALUE_LIMIT", "{failed}");
+    assert!(started.elapsed().as_secs() < 120);
+}
+
+#[test]
+fn an_exported_constant_of_a_name_is_held_to_its_type_unused() {
+    let program = Program::new("import \"./lib.kscript\" as lib\necho 1");
+    for source in [
+        "type Small with [int] { max: 5 }\nconst big = 99\nexport const s: Small = big\n",
+        "type Small with [int] { max: 5 }\nconst big = 99\nconst same = big\nexport const s: Small = same\n",
+    ] {
+        std::fs::write(program.0.join("lib.kscript"), source).unwrap();
+        let failed = program.invoke("check", &[], 1);
+        assert_eq!(failed["code"], "KS_REFINEMENT", "{failed}");
+    }
+}
