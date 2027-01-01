@@ -136,8 +136,10 @@ fn testRegisteredRatesApplyToExistingValues() {
 fn testTwoQuotedExchangePairsDoNotImplyAThird() {
     let balance: money = "JPY 100"
     let incoming: money = "AUD 1"
+    // Both quoted pairs, in the one table kscript/money has for them.
+    let rates = money.rates("NZD", { AUD: 1.0 / 1.10, JPY: 100.0 })
     test.fails(fn() {
-        let _ = balance + incoming
+        let _ = balance + incoming->convert("JPY", rates)
     }, "Type")
 }
 

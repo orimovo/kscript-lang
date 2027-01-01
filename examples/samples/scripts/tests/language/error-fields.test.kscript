@@ -44,12 +44,27 @@ fn testCallsListsTheCalls() {
 
 /// a built-in error type lists the fields it comes with
 fn testABuiltInErrorTypeListsTheFields() {
-    // A built-in error type is no value here, so no fields can be read from it.
-    let names: list<string> = []
+    // A built-in error type is no value here. The nearest is what a thrown one holds.
+    var names: list<string> = []
+    var unique: list<string> = []
+    var notFound: list<string> = []
+    try {
+        throw ModelNotFound "x"
+    } catch ModelNotFound as e {
+        names = e->keys()
+    }
+    try {
+        throw UniqueViolation "x"
+    } catch UniqueViolation as e {
+        unique = e->keys()
+    }
+    try {
+        throw NotFound "x"
+    } catch NotFound as e {
+        notFound = e->keys()
+    }
     assert(names == ["model", "id"])
-    let unique: list<string> = []
     assert(unique == ["fields", "table"])
-    let notFound: list<string> = []
     assert(notFound == [])
 }
 

@@ -4,6 +4,11 @@ import "kscript/collections" { flatMap, deepMerge, stripPrefix, stripSuffix, fro
 import "kscript/convert" { convert, encode, Format }
 import "kscript/io" as io
 import "kscript/url" { nfc }
+import "kscript/settings" as settings
+
+settings Api {
+    mode: string = "unset"
+}
 
 struct TicketRow {
     title: string
@@ -98,9 +103,9 @@ fn testMapProjectionAndRecursiveMerge() {
     let meta = { title: "Note", views: 2, hidden: true }
     assert(pick(meta, ["views", "title"]) == { title: "Note", views: 2 })
     assert(omit(meta, ["hidden"]) == { title: "Note", views: 2 })
-    let settings = { nav: { title: "Home", priority: 2 }, flags: [1] }
+    let site = { nav: { title: "Home", priority: 2 }, flags: [1] }
     assert(
-        settings->deepMerge({ nav: { title: null }, flags: [2] }) == {
+        site->deepMerge({ nav: { title: null }, flags: [2] }) == {
             nav: { title: null, priority: 2 },
             flags: [2]
         }
@@ -158,10 +163,12 @@ fn testClockAndEnvironmentChanges() {
     let today = date.today()->toString()
     clock.freeze(at: null)
     assert(today == "2025-01-02")
-    // A script reads a variable only through a settings field and a grant, and
-    // nothing sets one for the time of a call.
-    var mode: string? = null
-    assert(mode == "demo")
+    // Native gives a setting another value, not a variable of the system.
+    let before = Api.mode
+    settings.override(Api, { mode: "demo" })
+    assert(Api.mode == "demo")
+    settings.override(Api, { mode: before })
+    assert(Api.mode == before)
 }
 
 /// Scoped files, HTTP and settings › cache reservation and grouped invalidation leave other keys

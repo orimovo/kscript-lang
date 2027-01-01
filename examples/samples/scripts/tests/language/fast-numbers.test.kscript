@@ -2,6 +2,7 @@
 // the call back to the usual way for anything the numbers can't answer: each
 // must answer as the usual way does.
 
+import "kscript/math" as math
 import "kscript/test" as test
 
 fn fib(n: int): int {
@@ -9,9 +10,10 @@ fn fib(n: int): int {
     return fib(n - 1) + fib(n - 2)
 }
 
-fn grow(n: int): decimal {
-    if n == 0 => return 1
-    return grow(n - 1) * 1000
+// Past what an int holds, so a big number of kscript/math.
+fn grow(n: int): math.Big {
+    if n == 0 => return math.big(1)
+    return grow(n - 1)->times(math.big(1000))
 }
 
 fn halve(n: int): int {
@@ -61,8 +63,8 @@ fn testRecursiveCallsWithWholeNumbers() {
 
 /// Function bodies that only work out a number › a result past the safe whole numbers stays exact
 fn testAResultPastTheSafeWholeNumbersStaysExact() {
-    assert(grow(7) == 1000000000000000000000.0)
-    assert(grow(2) == 1000000)
+    assert(grow(7)->text() == "1000000000000000000000")
+    assert(grow(2)->text() == "1000000")
 }
 
 /// Function bodies that only work out a number › a value an int parameter would make whole goes the
@@ -72,7 +74,10 @@ fn testAValueAnIntParameterWouldMakeWholeGoesTheUsualWay() {
     assert(halve(9) == 4)
     var total: decimal = 0
     for i in 0 .. 50 {
-        total += halve(9 + i % 1) + grow(6) / 1000000000000000000
+        total += halve(9 + i % 1) + grow(6)
+            ->dividedBy(math.big(1000000000000000000))
+            ->text()
+            ->toInt()
     }
     assert(total == 250)
 }

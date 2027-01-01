@@ -11,6 +11,9 @@ fn asTeam(value: string): TeamAddress {
     return address
 }
 
+// As C# writes it: the result type is what checks the value.
+fn asResult(value: string): TeamAddress => value
+
 fn forwardedTo(rule: ForwardingRule, recipient: string): ForwardingRule {
     let next: ForwardingRule = rule->set("recipient", recipient) catch Type => throw
     return next
@@ -30,7 +33,7 @@ fn testValidAddressesOutsideTheTeamDomainAreRefused() {
     let outside: email = "Desk@example.net"
     assert(outside.domain == "example.net")
     test.fails(fn() {
-        let _ = asTeam(outside->toString())
+        let _ = asResult(outside->toString())
     }, "Type")
 }
 

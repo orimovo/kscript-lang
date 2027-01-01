@@ -20,3 +20,5 @@ Rows called `SILENT` in `a.json`: the same code means something else natively an
 Not checked: Windows and macOS.
 
 [Moving from C#](../docs/moving-from-csharp.md) lists the silent differences that are on purpose.
+
+Each test of a gap records how it fails (`fails`), so no other failure passes in its place. The design owner's verdicts are in the rows. Gaps that are on purpose there still hold the C# expectation, and are to be rewritten to the native one.

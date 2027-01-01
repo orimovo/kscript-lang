@@ -1,8 +1,8 @@
-// expect check: KS_ENTRY_CALL: main runs by itself once the script's top-level
-// code has run, so calling it here is refused. Remove this call.
+// expect check: error KS_ENTRY_CALL at 8:1: Remove this call. main() runs automatically.
 // expect fix: Remove the call to main
+// expect run: ok
 
 fn main() {
-    echo "main ran"
+    echo 'main ran'
 }
 main()

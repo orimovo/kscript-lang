@@ -251,11 +251,15 @@ fn testASymbolCanBeAFunction() {
 
 /// Mistakes finding shapes › a line needs a size, and a circle a radius
 fn testALineNeedsASizeAndACircleARadius() {
+    // C# leaves the size and the radius out. A function value is the one way to
+    // write that and still compile.
+    let line: function = mask.line
+    let circle: function = mask.circle
     failsWith(fn() {
-        echo mask.find(plot(), mask.line(0))
+        echo mask.find(plot(), line())
     }, "Argument", "->shapes(line) needs size:")
     failsWith(fn() {
-        echo mask.find(pond(), mask.circle(0))
+        echo mask.find(pond(), circle())
     }, "Argument", "->shapes(circle) needs radius:")
 }
 

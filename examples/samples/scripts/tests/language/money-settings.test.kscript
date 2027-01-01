@@ -1,7 +1,13 @@
 import "kscript/money" as money
+import "kscript/settings" as settings
 import "kscript/test" as test
 
-fn quotes(): map => { SEK: { NOK: 1.25 }, CAD: { USD: 0.75 } }
+// The C# project sets its quotes with `config(defaults: ..)`. Native money has
+// no such setting, so they are settings of this program.
+settings Quotes {
+    sekNok: float = 1.25
+    cadUsd: float = 0.75
+}
 
 fn deposit(balance: money, credit: money, rate: float): money {
     var total = balance
@@ -11,12 +17,12 @@ fn deposit(balance: money, credit: money, rate: float): money {
 
 /// Money settings across a script › a function and a list can use the same project quote
 fn testAFunctionAndAListCanUseTheSameQuote() {
-    assert(quotes().SEK.NOK == 1.25)
-    let receipt = deposit(NOK1.00, SEK2.00, quotes().SEK.NOK)
+    assert(Quotes.sekNok == 1.25)
+    let receipt = deposit(NOK1.00, SEK2.00, Quotes.sekNok)
     let amounts: list<money> = [receipt, SEK0.04]
     assert(receipt->toString() == "NOK3.50")
     assert(
-        money.total(amounts, money.rates("NOK", { SEK: quotes().SEK.NOK }))->toString() == "NOK3.55"
+        money.total(amounts, money.rates("NOK", { SEK: Quotes.sekNok }))->toString() == "NOK3.55"
     )
     test.fails(fn() {
         let _ = SEK2 + NOK1
@@ -28,7 +34,7 @@ fn testAFunctionAndAListCanUseTheSameQuote() {
 fn testARuntimeQuoteTakesPrecedence() {
     let runtime = 0.50
     assert(deposit(USD1, CAD2, runtime)->toString() == "USD2.00")
-    assert(quotes().CAD.USD == 0.75)
+    assert(Quotes.cadUsd == 0.75)
     let negotiated: money = USD1
     assert(deposit(negotiated, CAD2, 0.60)->toString() == "USD2.20")
     assert(negotiated->add(CAD2->exchange("USD", 0.70))->toString() == "USD2.40")
