@@ -24,6 +24,10 @@ Converted: the `diff`, `ledger`, `planner`, `sudoku` and `warehouse` programs an
 
 Spelled differently, with the same behaviour: operators are `plus` on a struct (02-095), several sort keys take one stable `sortBy` each, and `scan`, `group_by` and `to_map` are loops. The rows `R-1` to `R-3` in [gaps](../tests/samples/gaps/batch-1.json) are what a conversion had to write around.
 
+## Fixed on the way
+
+`kscript fmt` never broke a long line in a file with a `set<T>`: the type is named after its position, so its "same program?" check failed. Test: `a_set_type_is_the_same_program_wherever_it_stands`.
+
 ## Checked
 
 `python3 -B tools/check.py`, `python3 -B tools/samples.py native` with the 0.24.1 release, and `cargo test --test it -- sample_parity` on Linux (4 s).
