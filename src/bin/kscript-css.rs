@@ -284,6 +284,20 @@ fn compile(job: &Job, vars: &css::Vars) -> Result<String, Value> {
     })
 }
 
+/// The lines of a block as the compiler reads them: without the indentation of
+/// its closing fence. A line indented less is told by its place.
+fn block(indent: &str, lines: &[&str], out: &mut String) -> Result<(), usize> {
+    for (at, line) in lines.iter().enumerate() {
+        match line.strip_prefix(indent) {
+            Some(rest) => out.push_str(rest),
+            None if line.trim_start_matches([' ', '\t']).is_empty() => {}
+            None => return Err(at),
+        }
+        out.push('\n');
+    }
+    Ok(())
+}
+
 /// The ```css blocks of the `.kscript` files below `folder`, in the order of
 /// the paths. A package in a folder of its own brings none.
 fn blocks(folder: &Path, depth: usize, seen: &mut usize, out: &mut String) -> Result<(), Value> {
@@ -316,17 +330,27 @@ fn blocks(folder: &Path, depth: usize, seen: &mut usize, out: &mut String) -> Re
             }
         } else if meta.is_file() && name.ends_with(".kscript") {
             let source = fs::read_to_string(&path).map_err(|_| input_error(&path))?;
-            let mut inside = false;
-            for line in source.lines() {
-                match line.trim() {
-                    "```css" => inside = true,
-                    "```" => inside = false,
-                    _ if inside => {
-                        out.push_str(line);
-                        out.push('\n');
+            let mut inside = None;
+            for (number, line) in source.lines().enumerate() {
+                match (line.trim(), &mut inside) {
+                    ("```css", None) => inside = Some((number + 2, Vec::new())),
+                    ("```", Some((first, lines))) => {
+                        let indent = &line[..line.len() - line.trim_start().len()];
+                        block(indent, lines, out).map_err(|at| {
+                            let line = *first + at;
+                            let message = "This line is indented less than the closing fence \
+                                 of its block. Move the closing fence left";
+                            json!({"code":"KS_CSS","message":message,"file":shown(&path),"line":line})
+                        })?;
+                        inside = None;
                     }
+                    (_, Some((_, lines))) => lines.push(line),
                     _ => {}
                 }
+            }
+            // An unclosed block is the compiler's to refuse.
+            if let Some((_, lines)) = inside {
+                block("", &lines, out).ok();
             }
             if out.len() > css::SOURCE_LIMIT {
                 return Err(error("KS_LIMIT", "The style blocks are too large together"));

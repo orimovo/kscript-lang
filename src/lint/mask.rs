@@ -5,15 +5,25 @@ use crate::{
     maps::{BTreeMap, BTreeSet},
     modules::Module,
     naming::{Item, visit},
-    syntax::{Arg, E, Expr, S},
+    syntax::{Arg, E, Expr, S, block_text},
 };
 use serde_json::Value;
+use std::borrow::Cow;
 
-fn drawn<'a>(value: &'a Expr, alias: &str, bound: &BTreeMap<&str, &'a str>) -> Option<&'a str> {
+fn drawn<'a>(
+    value: &'a Expr,
+    alias: &str,
+    bound: &BTreeMap<&str, Cow<'a, str>>,
+) -> Option<Cow<'a, str>> {
     match &value.kind {
-        E::Str(text) => Some(text),
-        E::Fence { label, body, .. } if label == alias => Some(body),
-        E::Name(name) => bound.get(name.as_str()).copied(),
+        E::Str(text) => Some(Cow::Borrowed(text.as_str())),
+        E::Fence {
+            label,
+            body,
+            indent,
+            ..
+        } if label == alias => Some(block_text(body, indent)),
+        E::Name(name) => bound.get(name.as_str()).cloned(),
         _ => None,
     }
 }
@@ -34,9 +44,13 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
         visit(&entry.stmts, &mut |item| {
             if let Item::Stmt(stmt) = item
                 && let S::Bind { name, value, .. } = &stmt.kind
-                && let E::Str(body) | E::Fence { body, .. } = &value.kind
             {
-                bound.insert(name.as_str(), body.as_str());
+                let text = match &value.kind {
+                    E::Str(body) => Cow::Borrowed(body.as_str()),
+                    E::Fence { body, indent, .. } => block_text(body, indent),
+                    _ => return,
+                };
+                bound.insert(name.as_str(), text);
             }
         });
         visit(&entry.stmts, &mut |item| {

@@ -219,6 +219,23 @@ pub(super) fn comment(token: &str) -> bool {
     token.starts_with("//") || token.starts_with("/*")
 }
 
+/// The type of a value that a function can read from a top-level `const`, as
+/// the compiler allows it.
+fn written_constant(value: &E) -> Option<&'static str> {
+    Some(match value {
+        E::Str(_) => "string",
+        E::Fence { shape: None, .. } => "string",
+        E::Bool(_) => "bool",
+        E::Int(_) => "int",
+        E::Float(_) => "float",
+        E::Money(_) => "money",
+        E::Duration(_) => "duration",
+        E::Handle(_) => "handle",
+        E::Unary(op, of) if op == "-" && matches!(of.kind, E::Int(_)) => "int",
+        _ => return None,
+    })
+}
+
 pub(super) fn name_span(source: &str, span: Span, name: &str) -> Option<Span> {
     let start = span.start;
     syntax::editor_tokens(source.get(span)?)
@@ -381,7 +398,8 @@ impl<'a> Analysis<'a> {
             .position(|s| matches!(s.kind, "function" | "builder") && s.span.contains(&at));
         self.symbols.iter().enumerate().rev().filter(move |(_, s)| {
             s.kind == "function"
-                || (s.kind == "constant" && s.exported)
+                // One that functions see is there from the top of the file.
+                || (s.kind == "constant" && (s.exported || s.visible.start == 0))
                 || (s.parent == owner
                     && s.visible.contains(&at)
                     && matches!(s.kind, "variable" | "constant" | "parameter"))
@@ -549,14 +567,25 @@ impl<'a> Analysis<'a> {
                 S::Constant { name, ty, value } => (
                     name,
                     "constant",
-                    ty.as_deref().unwrap_or(match &value.kind {
-                        E::Str(_) => "string",
-                        E::Regex(_) => "regex",
-                        E::Bool(_) => "bool",
-                        E::Int(_) | E::Unary(..) => "int",
-                        E::Float(_) => "float",
-                        _ => "any",
-                    }),
+                    ty.as_deref()
+                        .or_else(|| written_constant(&value.kind))
+                        .unwrap_or(match &value.kind {
+                            E::Regex(_) => "regex",
+                            _ => "any",
+                        }),
+                ),
+                // A `const` that functions see, wherever it is written.
+                S::Bind {
+                    mode,
+                    name,
+                    ty,
+                    value,
+                } if mode == "const" && written_constant(&value.kind).is_some() => (
+                    name,
+                    "constant",
+                    ty.as_deref()
+                        .or_else(|| written_constant(&value.kind))
+                        .unwrap_or("any"),
                 ),
                 S::Type(t) => (
                     &t.name,
@@ -637,7 +666,10 @@ impl<'a> Analysis<'a> {
             let end = syntax::editor_tokens(&self.source[header..s.end])
                 .find(|(_, t)| matches!(*t, "{" | "=>"))
                 .map_or(s.end, |(i, _)| i + header);
-            let signature = self.source[s.start..end].trim_end().to_owned();
+            let signature = match &s.kind {
+                S::Bind { .. } => format!("const {written}: {ty}"),
+                _ => self.source[s.start..end].trim_end().to_owned(),
+            };
             let id = self.declare(span, selection, kind, ty, signature);
             if nested.is_some() {
                 self.symbols[id].name.clone_from(name);
@@ -670,6 +702,9 @@ impl<'a> Analysis<'a> {
                 self.parent = None;
             } else if let S::Constant { .. } = &s.kind {
                 self.symbols[id].exported = true;
+                self.constants.insert(name.clone(), id);
+            } else if let S::Bind { .. } = &s.kind {
+                self.symbols[id].visible = 0..self.source.len() + 1;
                 self.constants.insert(name.clone(), id);
             } else if let S::Type(t) = &s.kind {
                 self.symbols[id].exported = t.export;
@@ -1069,6 +1104,12 @@ impl<'a> Analysis<'a> {
                         self.annotations(selection.end, value.start);
                     }
                     let inferred = self.expr(value);
+                    // Declared with the other constants of the file.
+                    let declared = self.constants.get(name).copied();
+                    if let Some(id) = declared.filter(|&id| self.symbols[id].span == span) {
+                        self.scopes.last_mut().unwrap().insert(name.clone(), id);
+                        continue;
+                    }
                     let kind = if named.is_some() {
                         "builder"
                     } else if mode == "const" {
@@ -1783,7 +1824,7 @@ impl<'a> Analysis<'a> {
         if !self.imported("view") && !self.bundled.iter().any(|(a, _)| a.ends_with(".view")) {
             return;
         }
-        let Some(("html", base, text)) = syntax::returned_fence(f) else {
+        let Some(("html", base, text, _)) = syntax::returned_fence(f) else {
             return;
         };
         if f.result.as_deref().is_some_and(|t| !syntax::view_html(t))

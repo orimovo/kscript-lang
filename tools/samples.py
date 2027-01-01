@@ -77,15 +77,6 @@ def expected(text):
     return normalised(text)
 
 
-def dedent(text):
-    """Takes the closing fence's indentation off each fenced block, as C# does."""
-    def cut(block):
-        opening, body, indent = block.groups()
-        body = "".join(line[len(indent):] if line.startswith(indent) else line for line in body.splitlines(True))
-        return opening + body + indent + "```"
-    return re.sub(r"(```[a-z]*\n)(.*?\n)([ \t]*)```", cut, text, flags=re.S)
-
-
 # A gap that many samples meet can be looked past in the scratch copy, so that it
 # hides no second difference. The samples themselves are never rewritten.
 def lists_for_sets(text):
@@ -94,7 +85,7 @@ def lists_for_sets(text):
     return re.sub(r"->add\(((?:[^()]|\([^()]*\))*)\)", r"->union([\1])", text)
 
 
-PAST = {"fence-indent": dedent, "set-in-method": lists_for_sets}
+PAST = {"set-in-method": lists_for_sets}
 
 # What native has to be told where C# needed nothing. A test never gets a way to
 # another computer: `--service local` has no provider for one, and `--listen` is

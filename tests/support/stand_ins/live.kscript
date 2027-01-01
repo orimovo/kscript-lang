@@ -58,12 +58,12 @@ export fn hold() { keep("due", false) }
 view Later(words: string) {
     ```html
 <u>{words}</u>
-    ```
+```
 }
 view Part(content: view.Html) {
     ```html
 <div>{content}</div>
-    ```
+```
 }
 export fn waiting(words: string): view.Html => Later(words)
 export fn arrived(content: view.Html): view.Html => Part(content)
@@ -76,13 +76,13 @@ export fn content(live: Live?, call: string, name: string, value: any): string =
 view Hidden(call: string) {
     ```html
 <input type="hidden" name="_call" value="{call}">
-    ```
+```
 }
 export fn hidden(live: Live?, call: string): view.Html => Hidden(call)
 view Problem(name: string) {
     ```html
 <i>{name}</i>
-    ```
+```
 }
 export fn problem(live: Live?, call: string, name: string): view.Html => Problem(name)
 // What the real library signs a page with.
