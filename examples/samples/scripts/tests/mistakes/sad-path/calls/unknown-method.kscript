@@ -1,0 +1,5 @@
+// expect check: error KS_METHOD at 5:13: string has no method uper. Use ->upper
+// expect fix: upper
+// expect run: KS_METHOD at 5:13: string has no method uper. Use ->upper
+
+echo 'abc'->uper()

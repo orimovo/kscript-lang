@@ -1,0 +1,8 @@
+// expect check: error KS_REFINEMENT at 7:21: Value does not satisfy the declared type
+// expect run: KS_REFINEMENT at 7:21: Value does not satisfy the declared type
+
+struct Post {
+  title: string with { min: 3 }
+}
+let p = Post(title: 'a')
+echo p

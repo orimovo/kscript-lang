@@ -1,0 +1,79 @@
+import "kscript/document" as document
+import "kscript/io" as io
+import "kscript/pdf" as pdf
+import "kscript/word" as word
+
+// A short scientific paper: maths, a figure, a table from data, citations and
+// footnotes. kscript paper.kscript --read . --edit . writes paper.pdf,
+// paper.docx and paper.tex next to this file.
+
+struct Pattern { name: string, period: int, speed: string, cells: int }
+
+fn main() {
+  let patterns: list<Pattern> = [
+    { name: 'Glider', period: 4, speed: 'c/4', cells: 5 },
+    { name: 'Lightweight spaceship', period: 4, speed: 'c/2', cells: 9 },
+    { name: 'Blinker', period: 2, speed: '0', cells: 3 },
+    { name: 'Pulsar', period: 3, speed: '0', cells: 48 },
+  ]
+  let works = document.bibtex(io.readText('refs.bib'))
+
+  var paper = document.article(
+    title: 'How Gliders Move',
+    subtitle: "A note on Conway's Game of Life",
+    date: '20 November 2026',
+    keywords: 'cellular automata, Game of Life',
+    authors: [
+      document.Author(name: 'Ada Lovelace', affiliation: 'Department of Computing, Example University', email: 'ada@example.org'),
+      document.Author(name: 'Alan Turing', affiliation: 'Institute of Patterns')
+    ],
+    abstract: "We describe the glider, the smallest pattern in Conway's Game of Life that travels. It returns to its own shape every p = 4 generations, moved one cell diagonally, so its speed is c/4. We compare it with other small patterns and give the rule as a formula."
+  )
+
+  paper->heading('Introduction', id: 'intro')
+  paper->markdown("The Game of Life [@gardner1970] is a cellular automaton on a square grid. Each cell is alive or dead, and the next generation depends only on the eight neighbours of each cell.^[The grid is usually taken to be infinite.] Despite the simple rule, Life can compute anything a computer can [@berlekamp1982; @wolfram1984].", sources: works)
+  paper->markdown("Section [#rule] gives the rule, Figure [#fig-glider] shows a glider over four generations and Table [#tab-patterns] lists some well-known patterns.")
+
+  paper->heading('The rule', id: 'rule')
+  paper->markdown('Let $N_t(x)$ be the number of live neighbours of cell $x$ at time $t$. A cell is alive at time $t + 1$ when')
+  paper->formula('s_{t+1}(x) = \begin{cases} 1 & \text{if } N_t(x) = 3, \\ 1 & \text{if } s_t(x) = 1 \text{ and } N_t(x) = 2, \\ 0 & \text{otherwise.} \end{cases}', id: 'eq-rule')
+  paper->markdown('Equation [#eq-rule] is applied to every cell at once. The neighbour count is a sum over the Moore neighbourhood $\mathcal{M}(x) = \{ y \in \mathbb{Z}^2 : 0 < \lVert y - x \rVert_\infty \le 1 \}$:')
+  paper->formula('N_t(x) = \sum_{y \in \mathcal{M}(x)} s_t(y)', id: 'eq-count')
+
+  paper->heading('Gliders')
+  paper->picture(
+    io.readBytes('glider.png'),
+    alt: 'A glider over four generations',
+    caption: ['A glider over four generations: after ', document.math('p = 4'), ' steps it has moved one cell down and to the right.'],
+    width: 0.8,
+    id: 'fig-glider',
+    path: 'glider.png'
+  )
+  paper->markdown('A pattern with period $p$ that moves $(\Delta x, \Delta y)$ cells has speed')
+  // kscript: allow KS_PLAIN_BRACES
+  paper->formula('v = \frac{\max(|\Delta x|, |\Delta y|)}{p} \, c', id: 'eq-speed')
+  paper->markdown('where $c$ is one cell per generation, the fastest any signal can travel. For the glider, $\Delta x = \Delta y = 1$ and $p = 4$, so $v = c/4$.')
+  paper->table(
+    ['Pattern', 'Period', 'Speed', 'Cells'],
+    patterns->map(fn(p: Pattern) => [p.name, p.period, p.speed, p.cells]),
+    align: ['left', 'right', 'right', 'right'],
+    caption: 'Some small patterns and their periods.',
+    id: 'tab-patterns'
+  )
+
+  paper->heading('Population', level: 2)
+  paper->markdown('The population of a glider is always 5. Across all phases the mean density in its $3 \times 3$ bounding box is $\tfrac{5}{9} \approx 0.56$.')
+
+  paper->heading('Conclusion')
+  paper->list([
+    ["Gliders are the smallest moving pattern, with ", document.bold("5 cells"), "."],
+    ["Their speed, ", document.math('c/4'), ", is the fastest possible for a diagonal mover."],
+    ["Glider streams carry signals, which is how Life computes ", document.cite('berlekamp1982'), "."]
+  ])
+
+  paper->references()
+
+  io.replaceBytes('paper.pdf', pdf.bytes(paper))
+  io.replaceBytes('paper.docx', word.bytes(paper))
+  io.replaceText('paper.tex', paper->toLatex())
+}

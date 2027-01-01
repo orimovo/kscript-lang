@@ -1,0 +1,46 @@
+import "kscript/collections" { padEnd }
+
+fn shout(text: string): string => text->upper()
+
+/// Strings inside a { } › a double-quoted argument inside a { } fills in its own braces
+fn testADoubleQuotedArgumentFillsInItsOwnBraces() {
+    let title = "Glider"
+    assert("Pattern: {shout("the {title}")}." == "Pattern: THE GLIDER.")
+}
+
+/// Strings inside a { } › the outer string carries on after the inner one ends
+fn testTheOuterStringCarriesOn() {
+    let size = 5
+    let edges = 2
+    assert("[{"{size}, edges {edges}"->padEnd(12, " ")}]" == "[5, edges 2  ]")
+}
+
+/// Strings inside a { } › each branch of a choice can be its own filled-in string
+fn testEachBranchOfAChoice() {
+    let count = 3
+    assert("{count == 1 ? 'one cell' : "{count} cells"} alive" == "3 cells alive")
+}
+
+/// Strings inside a { } › a quote inside single quotes in a { } is just a character
+fn testAQuoteInsideSingleQuotes() {
+    let mark = '"'
+    assert("{mark == '"' ? 'quote' : 'other'}" == "quote")
+}
+
+/// Strings inside a { } › the code in a { } reads the same in a value as in echo text
+fn testTheCodeInBracesReadsTheSame() {
+    let id = "{'{"id": 7}'->parseJson().id}"
+    assert(id == "7")
+    assert("{'\"'}" == '\"') // single quotes keep the backslash, here as everywhere
+}
+
+/// Strings inside a { } › escaped quotes and doubled braces outside the { } work as before
+fn testEscapedQuotesAndBraces() {
+    let name = "Ada"
+    assert("\"{shout("{name}")}\" \{kept\}" == '"ADA" {kept}')
+}
+
+/// Single quotes where text is read › a test name keeps @shout() and a@b.com as written
+fn testATestNameKeepsItsText() {
+    assert('@shout()' == '@shout()')
+}

@@ -1,0 +1,4 @@
+// expect check: error KS_METHOD at 4:13: Wrong argument count for upper on string
+// expect run: KS_METHOD at 4:13: Wrong argument count for upper on string
+
+echo 'abc'->upper(1)

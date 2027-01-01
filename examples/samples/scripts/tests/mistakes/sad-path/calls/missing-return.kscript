@@ -1,0 +1,7 @@
+// expect check: error KS_RETURN at 5:3: Function must return a value on every path
+// expect run: ok
+
+fn label(): string {
+  echo 'x'
+}
+echo label()

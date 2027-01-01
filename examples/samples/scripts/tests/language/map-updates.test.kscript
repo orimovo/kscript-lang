@@ -1,0 +1,75 @@
+import "kscript/collections" { reduce }
+
+fn combine(left: map, right: map, join: function): map {
+    var merged = left
+    for key, theirs in right {
+        merged = merged->set(key, left->has(key) ? join(left[key], theirs, key): theirs)
+    }
+    return merged
+}
+
+fn add(mine: int, theirs: int, _key: string): int => mine + theirs
+
+/// Map updates › a missing setting uses its default while null and false are preserved
+fn testAMissingSettingUsesItsDefault() {
+    let settings = { retries: null, alerts: false }
+    assert(settings->get("retries", 3) == null)
+    assert(settings->get("alerts", true) == false)
+    assert(settings->get("limit", 10) == 10)
+    assert(settings->has("retries") == true)
+    assert(settings->has("limit") == false)
+}
+
+/// Map updates › a computed key can be added and removed on separate copies
+fn testAComputedKeyCanBeAddedAndRemoved() {
+    let labels = { team: "support" }
+    let key = "after-hours"
+    let shift = labels->set(key, true)
+    assert(shift[key] == true)
+    assert(labels->has(key) == false)
+    assert(shift->remove(key) == labels)
+    assert(shift->has(key) == true)
+}
+
+/// Map updates › merging overrides replaces a complete nested setting
+fn testMergingOverridesReplacesACompleteNestedSetting() {
+    let defaults = { region: "north", alerts: { email: true, sms: true } }
+    let merged = defaults->merge({ alerts: { sms: false }, timeout: 5 })
+    assert(merged == { region: "north", alerts: { sms: false }, timeout: 5 })
+    assert(defaults.alerts.email == true)
+}
+
+/// Map updates › filtering and mapping receive both the value and its key
+fn testFilteringAndMappingReceiveBothTheValueAndItsKey() {
+    let stock = { tea: 4, coffee: 0, trial: 2, milk: 3 }
+    var available = { }
+    for key, qty in stock {
+        if qty > 0 and key != "trial" => available = available->set(key, "{key} ({qty})")
+    }
+    assert(available == { tea: "tea (4)", milk: "milk (3)" })
+}
+
+/// Map updates › entries become rows that can be sorted by value
+fn testEntriesBecomeRowsThatCanBeSortedByValue() {
+    let distances = { depot: 12, shop: 3, station: 7 }
+    let nearest = distances->entries()->sortBy(.value)
+    assert(nearest->pluck("key") == ["shop", "station", "depot"])
+    assert(nearest->first() == { key: "shop", value: 3 })
+}
+
+/// Map updates › merge with a function combines the values of a key both maps have
+fn testMergeWithAFunctionCombinesTheValues() {
+    let monday = { apples: 3, pears: 1 }
+    let tuesday = { apples: 2, plums: 4 }
+    assert(combine(monday, tuesday, add) == { apples: 5, pears: 1, plums: 4 })
+    assert(combine(monday, tuesday, fn(mine: int, theirs: int, fruit: string) => "{fruit} {mine}/{theirs}")
+        == { apples: "apples 3/2", pears: 1, plums: 4 })
+    assert(monday == { apples: 3, pears: 1 })
+}
+
+/// Map updates › merge folds a list of counts into one map
+fn testMergeFoldsAListOfCountsIntoOneMap() {
+    let days = [{ apples: 1 }, { apples: 2, pears: 1 }, { pears: 3 }]
+    let total = days->reduce(fn(all: map, day: map) => combine(all, day, add), { })
+    assert(total == { apples: 3, pears: 4 })
+}

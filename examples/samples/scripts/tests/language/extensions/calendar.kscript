@@ -1,0 +1,4 @@
+/// The calendar month used to group invoices, including the year.
+export fn monthKey(self: date): string => "{self}"->slice(0, 7)
+
+export fn sharesMonth(self: date, other: date): bool => self->monthKey() == other->monthKey()

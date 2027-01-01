@@ -1,0 +1,8 @@
+// expect check: error KS_FIELD at 8:8: Unknown field email
+// expect run: KS_FIELD at 8:8: Unknown field email
+
+struct User {
+  login: string
+}
+let u = User(login: 'k')
+echo u.email

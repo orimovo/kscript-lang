@@ -1,0 +1,37 @@
+import "kscript/collections" { any }
+
+/// Piped callbacks › a callback that starts with |> pipes each item through its steps
+fn testAPipedCallbackRunsItsSteps() {
+    let words = ["  ada ", " bob"]
+    // ->trim() is the short function: each item goes in as the receiver.
+    assert(words->map(->trim()) == ["ada", "bob"])
+    // Each step takes the value so far, so the steps run left to right.
+    assert(words->map(->trim()->upper()) == ["ADA", "BOB"])
+}
+
+/// Piped callbacks › every callback method takes a piped callback
+fn testEveryCallbackMethodTakesAPipedCallback() {
+    let words = ["  ada ", " bob", "cy  "]
+    // filter keeps the original items: only the test is changed.
+    assert(words->filter(->trim()->startsWith("b")) == [" bob"])
+    assert(words->any(->trim()->endsWith("y")) == true)
+    assert(words->sortBy(->trim())->map(->trim()) == ["ada", "bob", "cy"])
+    assert(words->map(->trim())->join(",") == "ada,bob,cy")
+}
+
+/// Piped callbacks › a short function carries on with |> as it does with ->
+fn testAShortFunctionCarriesOn() {
+    let people = [{ name: "ada" }, { name: "bob" }]
+    // .name->upper() reads the field, then calls: the same as fn(person)
+    // => person.name->upper().
+    assert(people->map(.name->upper()) == ["ADA", "BOB"])
+    assert([" a "]->map(->trim()->upper()) == ["A"])
+}
+
+/// Piped callbacks › a .method() step calls the method of the piped value
+fn testAMethodStepCallsTheMethod() {
+    // text->trim(), in a callback or on its own.
+    assert("  ada "->trim() == "ada")
+    assert("  ada "->trim()->upper().length == 3)
+    assert(["  ada "]->map(->trim()) == ["ada"])
+}

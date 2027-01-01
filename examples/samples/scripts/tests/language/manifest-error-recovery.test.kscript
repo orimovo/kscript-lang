@@ -1,0 +1,79 @@
+import "kscript/convert" { convert, Format }
+
+struct ManifestLine {
+    lot: string with { min: 1 }
+    units: int with { min: 1 }
+}
+
+fn readManifest(lines: list<string>): map {
+    var accepted: list = []
+    var rejected: list = []
+    var seen: list = []
+    for index in 0 .. lines.length {
+        let raw = lines[index]
+        let row = index + 1
+        try {
+            let entry: ManifestLine = raw->convert(from: json) catch Type => throw
+            throw if (entry.lot in seen) {
+                type: "Conflict",
+                message: "Duplicate lot {entry.lot}",
+                row: row,
+            }
+            accepted = accepted->push(entry)
+            seen = seen->push(entry.lot)
+        } catch Json as err {
+            rejected = rejected->push({ row: row, problem: err.type })
+        } catch Type as err {
+            rejected = rejected->push({ row: row, problem: err.type })
+        }
+    }
+    return { accepted: accepted, rejected: rejected }
+}
+
+/// Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are
+/// converted
+fn testAcceptedEntriesAreTypedAndTheirQuantitiesAreConverted() {
+    let result = readManifest(['{"lot":"a","units":"3"}'])
+    assert(result.accepted[0]->type() == "ManifestLine")
+    assert(result.accepted[0].units == 3)
+    assert(result.rejected == [])
+}
+
+/// Reading a line-delimited shipment manifest › a syntax error and a shape error are attributed to
+/// their input rows
+fn testASyntaxErrorAndAShapeErrorAreAttributedToTheirInputRows() {
+    let result = readManifest([
+        '{broken',
+        '{"lot":"a","units":2}',
+        '{"lot":"b","units":0}',
+        '{"lot":"c","units":1}',
+    ])
+    assert(result.accepted->pluck("lot") == ["a", "c"])
+    assert(result.rejected == [{ row: 1, problem: "Json" }, { row: 3, problem: "Type" }])
+}
+
+/// Reading a line-delimited shipment manifest › a rejected row does not reserve a lot identifier
+fn testARejectedRowDoesNotReserveALotIdentifier() {
+    let result = readManifest(['{"lot":"z"}', '{"lot":"z","units":4}'])
+    assert(result.rejected == [{ row: 1, problem: "Type" }])
+    assert(result.accepted->pluck("lot") == ["z"])
+}
+
+/// Reading a line-delimited shipment manifest › duplicate accepted lots escape the two recoverable
+/// error handlers
+fn testDuplicateAcceptedLotsEscapeTheTwoRecoverableErrorHandlers() {
+    var caught = false
+    try {
+        let _ = readManifest(['{"lot":"a","units":1}', '{}', '{"lot":"a","units":2}'])
+    } catch Conflict as err {
+        caught = true
+        assert(err.row == 3)
+        assert(err.message == "Duplicate lot a")
+    }
+    assert(caught)
+}
+
+/// Reading a line-delimited shipment manifest › empty input yields two empty lists
+fn testEmptyInputYieldsTwoEmptyLists() {
+    assert(readManifest([]) == { accepted: [], rejected: [] })
+}

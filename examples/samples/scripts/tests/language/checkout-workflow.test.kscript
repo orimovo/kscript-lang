@@ -1,0 +1,176 @@
+// A money value carries no exchange rates: the rates of kscript/money go with
+// each settlement and turn a line into its currency before it is added.
+import "kscript/money" { Rates, rates, convert, NoRate }
+
+fn zeroOrMore(price: money): bool => price.amount >= 0
+
+type UnitPrice with [money] {
+    check: zeroOrMore else "A unit price must be zero or more"
+}
+
+struct CheckoutLine {
+    sku: string with { min: 1 }
+    quantity: int with { min: 1 }
+    unitPrice: UnitPrice
+    discountPercent: int with { min: 0, max: 100 } = 0
+
+    fn chargeFor(units: int): money => (this.unitPrice * units) * (100 - this.discountPercent) / 100
+
+    fn charge(): money => this->chargeFor(this.quantity)
+
+    fn refund(units: int): money {
+        throw if units < 1 or units > this.quantity {
+            type: "Validation"
+            message: "Refund quantity is out of range for {this.sku}"
+            requested: units
+        }
+        // Keep the retained quantity at its original line discount, including penny
+        // rounding.
+        return this->chargeFor(this.quantity - units) - this->charge()
+    }
+}
+
+struct Charge {
+    sku: string,
+    charged: money
+}
+struct Invoice {
+    units: int,
+    charges: list<Charge>,
+    total: money
+}
+
+fn checkout(
+    lines: list<CheckoutLine>,
+    openingBalance: money,
+    quotes: Rates = rates("GBP")
+): Invoice {
+    throw if lines.length == 0 {
+        type: "Validation"
+        message: "An invoice needs at least one line"
+    }
+    var total = openingBalance
+    var charges: list<Charge> = []
+    var units = 0
+    for line in lines {
+        let charge = line->charge()
+        try {
+            total += charge->convert(total.currency, quotes)
+        } catch NoRate as err {
+            throw Validation(
+                message: "Missing exchange quote for {line.sku}",
+                cause: err
+            )
+        }
+        charges->push({ sku: line.sku, charged: charge })
+        units += line.quantity
+    }
+    return Invoice(units: units, charges: charges, total: total)
+}
+
+fn lineRefused(data: map): string? {
+    let line: CheckoutLine? = data catch Type => return err.type
+    return null
+}
+
+/// Shop checkout › an invoice preserves line currencies and bills the exact sterling total
+fn testAnInvoicePreservesLineCurrencies() {
+    let lines: list<CheckoutLine> = [
+        { sku: "tea", quantity: 2, unitPrice: GBP4.50, discountPercent: 10 },
+        { sku: "filter", quantity: 3, unitPrice: EUR2.50 },
+    ]
+    let settlement = GBP0
+    let invoice = checkout(lines, settlement, rates("GBP", { EUR: 0.80 }))
+    assert(invoice.units == 5)
+    assert(invoice.charges->map(.sku) == ["tea", "filter"])
+    assert(invoice.charges[0].charged == GBP8.10)
+    assert(invoice.charges[1].charged == EUR7.50)
+    assert(invoice.total == GBP14.10)
+}
+
+/// Shop checkout › a missing quote identifies the line and a fresh quote permits a retry
+fn testAMissingQuoteIdentifiesTheLine() {
+    let lines: list<CheckoutLine> = [
+        { sku: "bag", quantity: 1, unitPrice: GBP2 },
+        { sku: "cup", quantity: 2, unitPrice: NZD3 },
+    ]
+    var thrown = ""
+    var message = ""
+    var cause = ""
+    try {
+        let _ = checkout(lines, GBP0)
+    } catch Validation as err {
+        thrown = err.type
+        message = err.message
+        cause = err.cause.type
+    }
+    assert(thrown == "Validation")
+    assert(message == "Missing exchange quote for cup")
+    assert(checkout(lines, GBP0, rates("GBP", { NZD: 0.50 })).total == GBP5)
+    assert(cause == "Type")
+}
+
+/// Shop checkout › an empty basket is rejected while a fully discounted order still invoices
+fn testAnEmptyBasketIsRejected() {
+    var thrown = ""
+    var message = ""
+    try {
+        let _ = checkout([], GBP0)
+    } catch Validation as err {
+        thrown = err.type
+        message = err.message
+    }
+    assert(thrown == "Validation")
+    assert(message == "An invoice needs at least one line")
+    let gift = CheckoutLine(
+        sku: "gift",
+        quantity: 1,
+        unitPrice: GBP7,
+        discountPercent: 100
+    )
+    let invoice = checkout([gift], GBP0)
+    assert(invoice.units == 1)
+    assert(invoice.total == GBP0)
+}
+
+/// Shop checkout › invalid quantities, prices and discounts fail record validation
+fn testInvalidQuantitiesPricesAndDiscountsFail() {
+    assert(lineRefused({ sku: "bag", quantity: 0, unitPrice: GBP2 }) == "Type")
+    assert(lineRefused({ sku: "bag", quantity: 1, unitPrice: -GBP2 }) == "Type")
+    assert(
+        lineRefused({ sku: "bag", quantity: 1, unitPrice: GBP2, discountPercent: 101 }) == "Type"
+    )
+}
+
+/// Shop checkout › a partial refund credits the difference from the rounded line charge
+fn testAPartialRefundCreditsTheDifference() {
+    let samples = CheckoutLine(
+        sku: "sample",
+        quantity: 3,
+        unitPrice: GBP0.05,
+        discountPercent: 10
+    )
+    assert(samples->charge() == GBP0.14)
+    assert(samples->refund(1) == -GBP0.05)
+    assert(samples->charge() + samples->refund(1) == GBP0.09)
+    assert(samples->charge() + samples->refund(3) == GBP0)
+}
+
+/// Shop checkout › a refund cannot exceed the number of units purchased
+fn testARefundCannotExceedTheUnitsPurchased() {
+    let mug = CheckoutLine(sku: "mug", quantity: 2, unitPrice: GBP3)
+    var thrown = ""
+    var message = ""
+    var requested = 0
+    try {
+        let _ = mug->refund(3)
+    } catch Validation as err {
+        thrown = err.type
+        message = err.message
+        requested = err["requested"]
+    }
+    assert(thrown == "Validation")
+    assert(message == "Refund quantity is out of range for mug")
+    assert(requested == 3)
+    assert(mug->charge() == GBP6)
+}

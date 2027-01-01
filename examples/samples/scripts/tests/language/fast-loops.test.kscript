@@ -1,0 +1,46 @@
+// Loops at a script's top level keep its variables in slots while they run:
+// what they leave behind must be what the long way leaves.
+
+struct Left {
+    counts: map<int>,
+    label: string,
+    total: int,
+    parts: string
+}
+
+fn loops(): Left {
+    var counts: map<int> = { }
+    for i in 0 .. 20 {
+        let key = "k{i % 4}"
+        counts[key] = (counts->get(key) ?? 0) + 1
+    }
+
+    var label = "start"
+    for i in 0 .. 3 {
+        label = "{label}-{i * 2}"
+    }
+
+    var total = 0
+    var parts = "x"
+    for i in 0 .. 4 {
+        total += i % 3
+        parts += "{total}"
+    }
+    return Left(counts: counts, label: label, total: total, parts: parts)
+}
+
+/// Loops at the top level of a script › text with values in it reads the loop variables
+fn testTextWithValuesInItReadsTheLoopVariables() {
+    assert(loops().counts == { k0: 5, k1: 5, k2: 5, k3: 5 })
+}
+
+/// Loops at the top level of a script › text built from the variable it is assigned to
+fn testTextBuiltFromTheVariableItIsAssignedTo() {
+    assert(loops().label == "start-0-2-4")
+}
+
+/// Loops at the top level of a script › numbers and text added to as the loop runs
+fn testNumbersAndTextAddedToAsTheLoopRuns() {
+    assert(loops().total == 3)
+    assert(loops().parts == "x0133")
+}

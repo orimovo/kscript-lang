@@ -1,0 +1,135 @@
+// Calls a function makes to another again and again, which go straight into its
+// body once the first call has read its types: each must check and convert its
+// values as the first call did. An int divided by / gives a float, which never
+// becomes an int by itself, so halves are divFloor here.
+
+fn fib(n: int): int {
+    if n < 2 => return n
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn half(n: int): int => n->divFloor(2)
+
+fn halves(count: int): int {
+    var total = 0
+    for i in 0 .. count {
+        total += half(i * 2)
+    }
+    return total
+}
+
+fn oddHalf(count: int): int {
+    var total = 0
+    for i in 0 .. count {
+        total += half(i)
+    }
+    return total
+}
+
+fn shout(word: string) => word + "!"
+
+fn shoutNumbers(count: int) {
+    var said: list<string> = []
+    for i in 0 .. count {
+        // Text for the first calls, then a number.
+        let word: any = i < 2 ? "hey": i
+        said->push(shout(word))
+    }
+    return said
+}
+
+fn needsWhole(n: int) => n
+
+fn wholeSteps(count: int) {
+    var total = 0
+    for i in 0 .. count {
+        total += needsWhole(i->divFloor(2))
+    }
+    return total
+}
+
+fn either(a: any, b: string) => "{a}{b}"
+
+fn joins(count: int) {
+    var said: list<string> = []
+    for i in 0 .. count {
+        said->push(either(i, "x"))
+    }
+    return said
+}
+
+/// Calls straight into a function body › recursive calls with whole numbers
+fn testRecursiveCallsWithWholeNumbers() {
+    assert(fib(20) == 6765)
+}
+
+/// Calls straight into a function body › a call in a loop gives the same answers each time
+fn testACallInALoopGivesTheSameAnswers() {
+    assert(halves(10) == 45)
+}
+
+/// Calls straight into a function body › an int result is still made whole after the first calls
+fn testAnIntResultIsStillMadeWhole() {
+    // 0, 0.5, 1, 1.5 and 2 come back as 0, 0, 1, 1 and 2.
+    assert(oddHalf(5) == 4)
+}
+
+/// Calls straight into a function body › a value the parameter refuses is refused on a later call
+/// too
+fn testAValueTheParameterRefusesIsRefused() {
+    var thrown = ""
+    var message = ""
+    try {
+        let _ = shoutNumbers(3)
+    } catch Type as err {
+        thrown = err.type
+        message = err.message
+    }
+    assert(thrown == "Type")
+    assert(message->contains("argument of @shout()"))
+}
+
+/// Calls straight into a function body › a number that is not whole is made whole for an int
+/// parameter after whole ones went through
+fn testANumberThatIsNotWholeIsMadeWhole() {
+    // 0, 0.5, 1 and 1.5 arrive as 0, 0, 1 and 1.
+    assert(wholeSteps(4) == 2)
+}
+
+/// Calls straight into a function body › an any parameter takes numbers and text alike
+fn testAnAnyParameterTakesNumbersAndText() {
+    assert(joins(3) == ["0x", "1x", "2x"])
+}
+
+/// Lambdas a list method calls for each item › each call starts with its own values, though the
+/// frame is used again
+fn testEachCallStartsWithItsOwnValues() {
+    let numbers = [3, 1, 2]
+    let labels = (0 .. numbers.length)->map(fn(at) => "{at}:{numbers[at] * 10}")
+    assert(labels == ["0:30", "1:10", "2:20"])
+}
+
+/// Lambdas a list method calls for each item › a lambda inside a lambda keeps the value it was made
+/// with
+fn testALambdaInsideALambdaKeepsTheValue() {
+    let rows = [[1, 2], [3, 4]]
+    let scaled = rows->map(fn(row) => row->map(fn(x) => x * row[0]))
+    assert(scaled == [[1, 2], [9, 12]])
+}
+
+/// Lambdas a list method calls for each item › lambdas made in a list method keep their own values
+fn testLambdasMadeInAListMethodKeepTheirValues() {
+    let adders = [1, 2, 3]->map(fn(n: int) => fn(x: int) => x + n)
+    assert(adders->map(fn(add) => add(10)) == [11, 12, 13])
+}
+
+/// Lambdas a list method calls for each item › filter, reject and find use the same calls
+fn testFilterRejectAndFindUseTheSameCalls() {
+    let numbers = [5, 8, 13, 21, 34]
+    assert(numbers->filter(fn(n) => n % 2 == 0) == [8, 34])
+    assert(
+        (0 .. numbers.length)
+            ->filter(fn(at) => not (at < 3))
+            ->map(fn(at) => numbers[at]) == [21, 34]
+    )
+}

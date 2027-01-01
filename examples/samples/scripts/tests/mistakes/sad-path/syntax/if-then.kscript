@@ -1,0 +1,7 @@
+// expect check: error KS_SYNTAX at 7:15: Expected {
+// expect fix: Change then to =>
+// expect run: KS_SYNTAX at 7:15: Expected {
+
+let stock = 0
+// then is another language's word: KScript writes => there.
+if stock == 0 then echo 'Sold out'

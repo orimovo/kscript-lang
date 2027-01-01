@@ -1,0 +1,9 @@
+// expect check: error KS_MISSING at 8:9: Missing id
+// expect run: KS_MISSING at 8:9: Missing id
+
+struct User {
+  login: string
+  id: int
+}
+let u = User(login: 'k')
+echo u

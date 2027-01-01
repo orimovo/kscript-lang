@@ -1,0 +1,52 @@
+import "kscript/money" as money
+import "kscript/test" as test
+
+/// Money arithmetic › a refund splits into whole pennies that add back to the refund
+fn testARefundSplitsIntoWholePennies() {
+    let refund: money = "GBP -0.10"
+    let parts: list<money> = refund->split(3)
+    assert(parts->map(->toString()) == ["-GBP0.04", "-GBP0.03", "-GBP0.03"])
+    assert(parts->total() == refund)
+}
+
+/// Money arithmetic › allocation gives the remaining unit to the largest fractional share
+fn testAllocationGivesTheRemainingUnitToTheLargestShare() {
+    let budget: money = "JPY 5"
+    let shares = budget->allocate([1, 3, 0])
+    assert(shares->map(.amount) == [1, 4, 0])
+    assert(shares->total() == budget)
+}
+
+/// Money arithmetic › scaling rounds to the minor unit for each currency
+fn testScalingRoundsToTheMinorUnit() {
+    let pounds: money = "GBP 0.01"
+    let dinars: money = "KWD 0.003"
+    assert((pounds / 2)->toString() == "GBP0.01")
+    assert((dinars / 2)->toString() == "KWD0.002")
+}
+
+/// Money arithmetic › combining prices requires a common currency
+fn testCombiningPricesRequiresACommonCurrency() {
+    let first: money = "GBP 4.25"
+    let second: money = "EUR 0.75"
+    test.fails(fn() {
+        let _ = first + second
+    }, "Type")
+    let mixed: list<money> = [first, second]
+    test.fails(fn() {
+        let _ = mixed->total()
+    }, "Type")
+}
+
+/// Money arithmetic › invalid shares and a total with no currency have distinct outcomes
+fn testInvalidSharesAndATotalWithNoCurrency() {
+    let price: money = "GBP 1.00"
+    test.fails(fn() {
+        let _ = price->allocate([0, 0])
+    }, "BadRatios")
+    test.fails(fn() {
+        let _ = price->split(0)
+    }, "Argument")
+    let prices: list<money> = []
+    assert(prices->total() == null)
+}

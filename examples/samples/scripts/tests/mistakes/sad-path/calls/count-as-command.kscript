@@ -1,0 +1,5 @@
+// expect check: error KS_CALL at 5:6: Unknown function count. Use value.length
+// expect run: KS_CALL at 5:6: Unknown function count. Use value.length
+
+let list = [1, 2]
+echo count(list)

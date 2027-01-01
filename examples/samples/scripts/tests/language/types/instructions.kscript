@@ -1,0 +1,4 @@
+import "kscript/mask" as mask
+
+/// A printer's instructions: one or more colours, read along a row.
+export fn instructions(): mask.Run => mask.run("Instructions", "roygbv")

@@ -1,0 +1,8 @@
+// expect check: error KS_EMAIL at 7:26: Value does not satisfy the declared type
+// expect run: KS_EMAIL at 7:26: Value does not satisfy the declared type
+
+struct Contact {
+  address: email
+}
+let c = Contact(address: 'not-an-email')
+echo c

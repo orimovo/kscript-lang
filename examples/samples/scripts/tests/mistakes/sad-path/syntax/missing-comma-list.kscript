@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 4:16: Expected ]
+// expect run: KS_SYNTAX at 4:16: Expected ]
+
+let items = [1 2 3]
+echo items

@@ -1,0 +1,125 @@
+// A signing key in the C# samples is one value that signs and verifies JSON web
+// signatures. kscript/crypto has the parts as functions on PEM text, and needs
+// the service program and a grant that the sample run does not give, so the key
+// stands here and fails when it is made.
+struct Jws {
+    protected: string,
+    payload: string,
+    signature: string
+}
+struct Key {
+    thumbprint: string
+    jwk: map
+    fn sign(
+        payload: any,
+        header: map
+    ): Jws => throw Unavailable "Signing needs kscript/crypto and its service"
+    fn compact(
+        payload: any
+    ): string => throw Unavailable "Signing needs kscript/crypto and its service"
+    fn verify(
+        signed: any
+    ): bool => throw Unavailable "Verifying needs kscript/crypto and its service"
+    fn pem(): string => throw Unavailable "A key's PEM needs kscript/crypto and its service"
+    fn csr(
+        domains: list<string>
+    ): string => throw Unavailable "A certificate request needs kscript/crypto and its service"
+}
+fn key(): Key => throw Unavailable "A key needs kscript/crypto and its service"
+fn asKey(
+    text: string
+): Key => throw Unavailable "Reading a key needs kscript/crypto and its service"
+
+/// a new key signs json web signatures that it verifies
+fn testANewKeySignsSignaturesThatItVerifies() {
+    let account = key()
+    let signed = account->sign(
+        { termsOfServiceAgreed: true },
+        header: { nonce: "n-1", url: "https://acme.example/new-account", jwk: account.jwk },
+    )
+    assert(account->verify(signed))
+    assert(not key()->verify(signed))
+}
+
+/// the protected header carries the algorithm and what it was given
+fn testTheProtectedHeaderCarriesTheAlgorithm() {
+    let account = key()
+    let signed = account->sign(
+        { hello: "world" },
+        header: { nonce: "n-2", kid: "https://acme.example/acct/1" }
+    )
+    let header = (signed.protected->fromBase64Url() ?? "null")->parseJson()
+    assert(header.alg == "ES256")
+    assert(header.nonce == "n-2")
+    assert(header.kid == "https://acme.example/acct/1")
+}
+
+/// a null payload signs as empty, which acme reads as post as get
+fn testANullPayloadSignsAsEmpty() {
+    let signed = key()->sign(null, header: { kid: "https://acme.example/acct/1" })
+    assert(signed.payload == "")
+}
+
+/// compact gives header payload and signature text
+fn testCompactGivesHeaderPayloadAndSignature() {
+    let account = key()
+    let token = account->compact({ sub: "ada" })
+    assert(token->split(".").length == 3)
+    assert(account->verify(token))
+    assert(not account->verify(token + "A"))
+}
+
+/// naming the key with both jwk and kid is refused
+fn testNamingTheKeyWithBothIsRefused() {
+    let account = key()
+    var failed = ""
+    try {
+        let _ = account->sign({ }, header: { jwk: account.jwk, kid: "https://acme.example/acct/1" })
+    } catch Argument as e {
+        failed = e.type
+    }
+    assert(failed == "Argument")
+}
+
+/// a key saved as pem reads back as the same key
+fn testAKeySavedAsPemReadsBack() {
+    let account = key()
+    let saved = account->pem()
+    assert(saved->startsWith("-----BEGIN PRIVATE KEY-----"))
+    let again = asKey(saved)
+    assert(again.thumbprint == account.thumbprint)
+    assert(again == account)
+    assert(again->verify(account->compact("hello")))
+}
+
+/// a key prints as its thumbprint and never its secret
+fn testAKeyPrintsAsItsThumbprint() {
+    let account = key()
+    assert("{account}" == "ES256 key {account.thumbprint}")
+    assert(account.jwk->keys() == ["kty", "crv", "x", "y"])
+}
+
+/// text that is not a private key is refused
+fn testTextThatIsNotAPrivateKeyIsRefused() {
+    var failed = ""
+    try {
+        let _ = asKey("not a key")
+    } catch Type as e {
+        failed = e.type
+    }
+    assert(failed == "Type")
+}
+
+/// a certificate request names the domains
+fn testACertificateRequestNamesTheDomains() {
+    let site = key()
+    let request = site->csr(domains: ["example.com", "www.example.com"])
+    assert(request.length > 100)
+    var failed = ""
+    try {
+        let _ = site->csr(domains: [])
+    } catch Argument as e {
+        failed = e.type
+    }
+    assert(failed == "Argument")
+}

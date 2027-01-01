@@ -1,0 +1,14 @@
+// The card in a document: its document look is a part of one. The book is
+// saved as a PDF and printed as Markdown.
+import "kscript/document" as document
+import "kscript/io" as io
+import "kscript/pdf" as pdf
+import "./_components/recipe-card.kscript" { RecipeCard }
+import "./lib/recipes.kscript" { pancakes, flapjacks }
+
+let book = document.new(title: 'Recipes', numbered: true)
+  ->add(RecipeCard.document({recipe: pancakes(), servings: 4}))
+  ->add(RecipeCard.document({recipe: flapjacks()}))
+
+io.replaceBytes('recipes.pdf', pdf.bytes(book))
+echo book->toMarkdown()

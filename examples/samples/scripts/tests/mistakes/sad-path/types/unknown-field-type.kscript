@@ -1,0 +1,7 @@
+// expect check: error KS_TYPE at 4:1: Unknown or private type
+// expect run: ok
+
+struct Repo {
+  owner: Usr
+}
+echo Repo

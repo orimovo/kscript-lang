@@ -1,0 +1,6 @@
+// sad-path helper: private-access.kscript imports it. The mistake is in that file.
+export struct Account {
+  secret: private string
+  fn show() => 'hidden'
+}
+export fn made(): Account => Account(secret: 'made')

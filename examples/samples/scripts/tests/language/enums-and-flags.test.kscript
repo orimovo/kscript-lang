@@ -1,0 +1,86 @@
+import "../../types/visibility.kscript" { Visibility }
+
+enum DeliverySpeed {
+    standard,
+    express,
+    overnight
+}
+
+fn parcelLabel(
+    speed: DeliverySpeed,
+    tracked: bool = true
+): string => "{speed}" + (tracked ? " tracked": " untracked")
+
+fn itinerary(speeds: list<DeliverySpeed>): string => speeds->join(" then ")
+
+fn accessLabel(level: string): string => level + " access"
+
+fn speedRefused(text: string): string? {
+    let speed: DeliverySpeed = text catch Type => return err.type
+    return null
+}
+
+/// Delivery choices › an enum exposes its options and their declaration order
+fn testAnEnumExposesItsOptions() {
+    assert(DeliverySpeed.values == ["standard", "express", "overnight"])
+    assert(("express" in DeliverySpeed.values) == true)
+    assert(("same-day" in DeliverySpeed.values) == false)
+}
+
+/// Delivery choices › bare values and explicit enum members select the same service
+fn testBareValuesAndExplicitMembers() {
+    assert(parcelLabel(express) == "express tracked")
+    assert(parcelLabel(DeliverySpeed.express) == "express tracked")
+}
+
+/// Delivery choices › an enum member from a named import can be passed to a function
+fn testAnEnumMemberFromANamedImport() {
+    assert(accessLabel(Visibility.public) == "public access")
+}
+
+/// Delivery choices › quoted input is converted to the spelling declared by the enum
+fn testQuotedInputIsConvertedToTheDeclaredSpelling() {
+    let preference = "OVERNIGHT"
+    assert(parcelLabel(preference) == "overnight tracked")
+}
+
+/// Delivery choices › a flag can enable or disable tracking independently of argument order
+fn testAFlagCanEnableOrDisableTracking() {
+    assert(parcelLabel(standard, tracked) == "standard tracked")
+    assert(parcelLabel(speed: standard, not tracked) == "standard untracked")
+}
+
+/// Delivery choices › a list parameter supplies enum context for each bare item
+fn testAListParameterSuppliesEnumContext() {
+    assert(
+        itinerary([
+            DeliverySpeed.express,
+            DeliverySpeed.standard,
+            DeliverySpeed.overnight
+        ]) == "express then standard then overnight"
+    )
+    assert(itinerary([]) == "")
+}
+
+/// Delivery choices › an unknown service from external text fails enum conversion
+fn testAnUnknownServiceFromExternalText() {
+    let preference = "same-day"
+    assert(speedRefused(preference) == "Type")
+}
+
+enum Paper {
+    plain,
+    gift
+}
+
+/// A wrapping for the parcel, or null to leave it as it comes.
+fn wrapped(
+    parcel: string,
+    paper: Paper? = null
+): string => paper == null ? parcel: "{parcel} in {paper} paper"
+
+/// Word choices that may be left out › a word union with ? takes null, so null can be its default
+fn testAWordUnionTakesNull() {
+    assert(wrapped("book") == "book")
+    assert(wrapped("book", paper: gift) == "book in gift paper")
+}

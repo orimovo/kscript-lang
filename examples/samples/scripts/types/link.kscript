@@ -1,0 +1,7 @@
+/// A link saved on a bookmark.
+export struct Link {
+    url: string
+
+    /// The address without its scheme, for showing.
+    fn address(): string => this.url->replace(/^https?:\/\//, "")
+}

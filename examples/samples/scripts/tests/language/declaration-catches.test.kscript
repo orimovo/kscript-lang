@@ -1,0 +1,102 @@
+import "./types/status-reader.kscript" { StatusReader }
+
+/// @throws Network if the remote service is unavailable.
+fn fetchName(mode: string) {
+    if mode == "offline" => throw Network "offline"
+    if mode == "missing" => throw NotFound "missing"
+    return "ready"
+}
+
+struct NameSource {
+    fallback: string
+
+    fn read(mode: string) => fetchName(mode)
+    catch NotFound {
+        return "method fallback"
+    }
+
+    fn retry(mode: string) {
+        return fetchName(mode)
+    } catch Network {
+        throw
+    }
+
+    fn uncaught() {
+        throw Validation "invalid key"
+    }
+} catch Network | NotFound as err {
+    if this.fallback == "propagate" => throw
+    return this.fallback + ": " + err.message
+}
+
+fn readOrDefault(mode: string) => fetchName(mode)
+catch Network | NotFound as err {
+    return err.type
+}
+
+/// an expression function returns the value of its matching catch
+fn testAnExpressionFunctionReturnsTheValueOfItsMatchingCatch() {
+    assert(readOrDefault("missing") == "NotFound")
+    assert(readOrDefault("offline") == "Network")
+}
+
+/// a successful method returns without running either catch
+fn testASuccessfulMethodReturns() {
+    let source = NameSource(fallback: "local")
+    assert(source->read("online") == "ready")
+}
+
+/// a method handler gets the first chance to handle an error
+fn testAMethodHandlerGetsTheFirstChance() {
+    let source = NameSource(fallback: "local")
+    assert(source->read("missing") == "method fallback")
+}
+
+/// an unmatched method error goes to the handler on the type
+fn testAnUnmatchedMethodErrorGoesToTheType() {
+    let source = NameSource(fallback: "cached")
+    assert(source->read("offline") == "cached: offline")
+}
+
+/// a bare rethrow preserves the error for the type handler
+fn testABareRethrowPreservesTheError() {
+    let source = NameSource(fallback: "saved")
+    assert(source->retry("offline") == "saved: offline")
+}
+
+/// errors outside both handlers reach the caller
+fn testErrorsOutsideBothHandlersReachTheCaller() {
+    let source = NameSource(fallback: "local")
+    var thrown = ""
+    var message = ""
+    try {
+        let _ = source->uncaught()
+    } catch Validation as e {
+        thrown = e.type
+        message = e.message
+    }
+    assert(thrown == "Validation")
+    assert(message->contains("invalid key"))
+}
+
+/// rethrowing from the method and the type reaches the caller once
+fn testRethrowingReachesTheCallerOnce() {
+    let source = NameSource(fallback: "propagate")
+    var thrown = ""
+    var message = ""
+    try {
+        let _ = source->retry("offline")
+    } catch Network as e {
+        thrown = e.type
+        message = e.message
+    }
+    assert(thrown == "Network")
+    assert(message->contains("offline"))
+}
+
+/// a stateless type can share a catch across its methods
+fn testAStatelessTypeCanShareACatch() {
+    let reader = StatusReader()
+    assert(reader->read(false) == "connected")
+    assert(reader->read(true) == "offline")
+}

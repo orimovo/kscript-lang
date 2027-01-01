@@ -1,0 +1,222 @@
+import "kscript/collections" { combinations, permutations }
+import "kscript/test" as test
+
+fn garden(): string {
+    let text = ```text
+  #.#
+  ..#
+  .
+  ```
+    return text
+}
+
+fn field(): string {
+    let text = ```text
+  #.##.
+  .....
+  .#...
+  ##.##
+  ```
+    return text
+}
+
+// Native has no ->cells(): the rows are the grid, and a column is read from them.
+fn column(grid: list, index: int): list {
+    var found = []
+    for row in grid {
+        if index < row.length => found = found->push(row[index])
+    }
+    return found
+}
+
+fn rows(grid: list): list => grid->map(fn(row) => row)
+
+fn columns(grid: list): list {
+    var width = 0
+    for row in grid {
+        width = width->max(row.length)
+    }
+    return (0 .. width)->map(fn(index) => column(grid, index))
+}
+
+// Nor ->positions_of(): each cell is tried in turn.
+fn positionsWhere(grid: list, wanted: fn(any): bool): list {
+    var found = []
+    for row in 0 .. grid.length {
+        let cells = grid[row]
+        for index in 0 .. cells.length {
+            if wanted(cells[index]) => found = found->push({ row: row, column: index })
+        }
+    }
+    return found
+}
+
+fn positionsOf(grid: list, item: any): list => positionsWhere(grid, fn(cell) => cell == item)
+
+fn failsWith(run: fn(), type: string, part: string) {
+    var thrown = ""
+    var message = ""
+    try {
+        run()
+    } catch Index | Type | Math | Validation {
+        thrown = err.type
+        message = err.message
+    }
+    assert(thrown == type)
+    test.contains(message, part)
+}
+
+/// A grid read by rows and columns › every row, with or without rows
+fn testEveryRowWithOrWithoutRows() {
+    let plot = garden()->grid()
+    assert(plot == [["#", ".", "#"], [".", ".", "#"], ["."]])
+    assert(rows(plot) == plot)
+    assert(rows(plot) == plot)
+}
+
+/// A grid read by rows and columns › every column, top to bottom, skipping rows too short to reach
+/// it
+fn testEveryColumnTopToBottomSkippingRowsTooShortToReachIt() {
+    let plot = garden()->grid()
+    assert(columns(plot) == [["#", ".", "."], [".", "."], ["#", "#"]])
+}
+
+/// A grid read by rows and columns › one row, one column, or the cell where they meet
+fn testOneRowOneColumnOrTheCellWhereTheyMeet() {
+    let plot = garden()->grid()
+    assert(plot[0] == ["#", ".", "#"])
+    assert(plot->last() == ["."])
+    assert(column(plot, 2) == ["#", "#"])
+    assert(columns(plot)->last() == ["#", "#"])
+    assert(plot[1][2] == "#")
+    assert(plot->last()->first() == ".")
+}
+
+/// A grid read by rows and columns › a loop goes through the columns
+fn testALoopGoesThroughTheColumns() {
+    let plot = garden()->grid()
+    var seen = []
+    for across in columns(plot) {
+        seen = seen->push(across->join(""))
+    }
+    assert(seen == ["#..", "..", "##"])
+    assert(columns(plot)->map(fn(across) => across->countOf("#")) == [1, 0, 2])
+}
+
+/// A grid read by rows and columns › any list of lists, not only a grid
+fn testAnyListOfListsNotOnlyAGrid() {
+    assert(columns([[1, 2], [3, 4]]) == [[1, 3], [2, 4]])
+    assert(columns([]) == [])
+    assert(rows([]) == [])
+}
+
+/// A grid read by rows and columns › the cells are copies, so the grid stays as it was
+fn testTheCellsAreCopiesSoTheGridStaysAsItWas() {
+    let plot = garden()->grid()
+    let first = plot[0]->push("!")
+    assert(plot[0] == ["#", ".", "#"])
+    assert(first == ["#", ".", "#", "!"])
+}
+
+/// Finding things in a grid › every place an item is, row by row and left to right
+fn testEveryPlaceAnItemIsRowByRowAndLeftToRight() {
+    assert(
+        positionsOf(garden()->grid(), "#") == [
+            { row: 0, column: 0 },
+            { row: 0, column: 2 },
+            { row: 1, column: 2 }
+        ]
+    )
+    assert(positionsOf(garden()->grid(), "x") == [])
+    assert(positionsWhere(garden()->grid(), fn(cell) => cell != "#").length == 4)
+}
+
+/// Finding things in a grid › points are looked up with contains
+fn testPointsAreLookedUpWithContains() {
+    let trees = positionsOf(garden()->grid(), "#")
+    assert(trees->contains({ row: 1, column: 2 }) == true)
+    assert(trees->contains({ row: 1, column: 0 }) == false)
+}
+
+/// Finding things in a grid › a pair fills a function with two parameters
+fn testAPairFillsAFunctionWithTwoParameters() {
+    let prices = [15, 40, 25, 60]
+    assert(prices->combinations(2)->countOf(fn(pair) => pair[0] + pair[1] > 70) == 3)
+    assert(
+        prices
+            ->permutations()
+            ->map(fn(order) => order->take(2))
+            ->unique()
+            ->filter(fn(pair) => pair[0] > pair[1]).length == 6
+    )
+    assert(prices->combinations(2)->map(fn(pair) => pair->sum())->first() == 55)
+}
+
+/// Finding things in a grid › picks of any size fill one parameter each
+fn testPicksOfAnySizeFillOneParameterEach() {
+    let sides = [3, 4, 5, 9]
+    assert(
+        sides
+            ->combinations(3)
+            ->countOf(fn(three) => three[0] ** 2 + three[1] ** 2 == three[2] ** 2) == 1
+    )
+    assert(sides->combinations(3)->map(fn(three) => three->sum()) == [12, 16, 17, 18])
+    assert(sides->combinations(2)->map(fn(pair) => pair[0] * pair[1])->first() == 12)
+}
+
+/// Finding things in a grid › squares with a tree at every corner
+fn testSquaresWithATreeAtEveryCorner() {
+    let trees = positionsOf(field()->grid(), "#")
+    let squares = trees->combinations(2)->countOf(fn(pair) {
+        let left = pair[0]
+        let right = pair[1]
+        if left.row != right.row => return false
+        let size = right.column - left.column
+        return trees->contains({ row: left.row + size, column: left.column })
+            and trees->contains({ row: left.row + size, column: right.column })
+    })
+    assert(squares == 1)
+}
+
+/// Finding things in a grid › positions_of needs a list of lists
+fn testPositionsOfNeedsAListOfLists() {
+    failsWith(fn() {
+        echo positionsOf(["#", "."], "#")
+    }, "Argument", "For a plain list, use ->index_of().")
+}
+
+/// Mistakes reading a grid › a row or column past the last
+fn testARowOrColumnPastTheLast() {
+    let plot = garden()->grid()
+    failsWith(fn() {
+        echo plot[3]
+    }, "Argument", "The list has 3 rows, so there is no row 3. Rows count from 0, and -1 is the last.")
+    failsWith(fn() {
+        echo plot->map(fn(row) => row[3])
+    }, "Argument", "The longest row has 3 cells, so there is no column 3.")
+    failsWith(fn() {
+        echo plot[2][1]
+    }, "Argument", "Row 2 has 1 cell, so there is no column 1.")
+}
+
+/// Mistakes reading a grid › a row or column is a whole number
+fn testARowOrColumnIsAWholeNumber() {
+    let row: any = 1.5
+    failsWith(fn() {
+        echo garden()->grid()[row]
+    }, "Argument", "A row is a whole number from 0")
+}
+
+/// Mistakes reading a grid › items that are not lists
+fn testItemsThatAreNotLists() {
+    failsWith(fn() {
+        echo columns(["tea", "milk"])
+    }, "Argument", "->cells() reads a list of lists, such as a ->grid(), but item 0 is")
+}
+
+/// Mistakes reading a grid › rows and columns together make no sense
+fn testRowsAndColumnsTogetherMakeNoSense() {
+    // Nothing here can ask for both.
+    failsWith(fn() {
+    }, "Argument", "rows and columns read the same cells two ways")
+}

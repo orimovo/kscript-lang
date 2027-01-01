@@ -1,0 +1,5 @@
+// expect check: error KS_NAME at 5:34: Unknown name jsn
+// expect fix: Change to json
+// expect run: KS_NAME at 5:34: Unknown name jsn
+import "kscript/convert" as formats
+echo formats.convert('{}', from: jsn)
