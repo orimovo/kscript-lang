@@ -716,7 +716,8 @@ jobs:
       - *native-compiler
       - *mac-downloads
       - *install-nextest
-      - run: python3 -B tools/catalogue.py fetch --output target
+      # The converted samples run some tests with the service of the catalogue.
+      - run: python3 -B tools/catalogue.py fetch --output target ${{ runner.os == 'Linux' && '--services' || '' }}
         env: *download-mode
       - uses: orimovo/scurry@latest
         env:
