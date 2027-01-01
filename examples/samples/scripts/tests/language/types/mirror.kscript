@@ -1,0 +1,7 @@
+import "kscript/mask" as mask
+
+/// Two letters, then the same two backwards, like 'abba'.
+export fn mirror(): mask.Mask {
+    let letters = "abcdefghijklmnopqrstuvwxyz"->chars()
+    return mask.define("Mirror", "xyyx", { x: mask.capture(letters), y: mask.capture(letters) })
+}

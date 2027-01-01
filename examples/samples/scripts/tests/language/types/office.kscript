@@ -1,0 +1,9 @@
+/// Four rooms of an office, drawn where they are, with a door between rooms
+/// that share a link.
+export fn office(): string {
+    return ```text
+    Hall---Kitchen
+     |        |
+    Study----Garden
+    ```
+}

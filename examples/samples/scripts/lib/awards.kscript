@@ -1,0 +1,6 @@
+// Awards for the method-use test: the caller never names the type's file, so
+// kscript check has to follow the imports to count its method as used (#201).
+import "../types/medal.kscript" { Medal }
+
+/// The prize for a place.
+export fn forPlace(place: int): Medal => Medal(place: place)

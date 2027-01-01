@@ -1,0 +1,125 @@
+// Functions whose bodies only work out a number run with numbers only, and give
+// the call back to the usual way for anything the numbers can't answer: each
+// must answer as the usual way does.
+
+import "kscript/math" as math
+import "kscript/test" as test
+
+fn fib(n: int): int {
+    if n < 2 => return n
+    return fib(n - 1) + fib(n - 2)
+}
+
+// Past what an int holds, so a big number of kscript/math.
+fn grow(n: int): math.Big {
+    if n == 0 => return math.big(1)
+    return grow(n - 1)->times(math.big(1000))
+}
+
+fn halve(n: int): int {
+    if n < 1 => return 0
+    return halve(n->divFloor(2)) + 1
+}
+
+fn deeper(n: int): int {
+    return deeper(n + 1)
+}
+
+fn isEven(n: int): int {
+    if n == 0 => return 1
+    return isOdd(n - 1)
+}
+
+fn isOdd(n: int): int {
+    if n == 0 => return 0
+    return isEven(n - 1)
+}
+
+fn ratio(n: int|float) {
+    if n <= 0 or n > 100 => return 0
+    return n / 4 + ratio(n - 1)
+}
+
+fn noAnswer(n: int) {
+    if n > 1 => return n
+}
+
+fn clamp(low: int, value: int, high: int): int {
+    if value < low => return low
+    if value > high => return high
+    return value
+}
+
+fn ackermann(m: int, n: int): int {
+    if m == 0 => return n + 1
+    if n == 0 => return ackermann(m - 1, 1)
+    return ackermann(m - 1, ackermann(m, n - 1))
+}
+
+/// Function bodies that only work out a number › recursive calls with whole numbers
+fn testRecursiveCallsWithWholeNumbers() {
+    assert(fib(20) == 6765)
+}
+
+/// Function bodies that only work out a number › a result past the safe whole numbers stays exact
+fn testAResultPastTheSafeWholeNumbersStaysExact() {
+    assert(grow(7)->text() == "1000000000000000000000")
+    assert(grow(2)->text() == "1000000")
+}
+
+/// Function bodies that only work out a number › a value an int parameter would make whole goes the
+/// usual way
+fn testAValueAnIntParameterWouldMakeWholeGoesTheUsualWay() {
+    // 9, 4.5 made 4, 2, 1, 0.5 made 0.
+    assert(halve(9) == 4)
+    var total: decimal = 0
+    for i in 0 .. 50 {
+        total += halve(9 + i % 1) + grow(6)
+            ->dividedBy(math.big(1000000000000000000))
+            ->text()
+            ->toInt()
+    }
+    assert(total == 250)
+}
+
+/// Function bodies that only work out a number › too much recursion is still an error
+fn testTooMuchRecursionIsStillAnError() {
+    var message = ""
+    try {
+        let _ = deeper(1)
+    } catch Limit as err {
+        message = err.message
+    }
+    test.contains(message, "Too much recursion")
+}
+
+/// Function bodies that only work out a number › functions that call each other
+fn testFunctionsThatCallEachOther() {
+    assert(isEven(10) == 1)
+    assert(isOdd(7) == 1)
+}
+
+/// Function bodies that only work out a number › conditions joined with or, and fractions
+fn testConditionsJoinedWithOrAndFractions() {
+    assert(ratio(4) == 2.5)
+    assert(ratio(200) == 0)
+}
+
+/// Function bodies that only work out a number › a body that ends without a return gives null
+fn testABodyThatEndsWithoutAReturnGivesNull() {
+    assert(noAnswer(0) == null)
+    assert(noAnswer(5) == 5)
+}
+
+/// Function bodies that only work out a number › three values
+fn testThreeValues() {
+    assert(clamp(1, 0, 10) == 1)
+    assert(clamp(1, 50, 10) == 10)
+    assert(clamp(1, 5, 10) == 5)
+}
+
+/// Function bodies that only work out a number › a call as a value of a call
+fn testACallAsAValueOfACall() {
+    // ackermann(2, 3) is 2 * 3 + 3.
+    assert(ackermann(2, 3) == 9)
+}

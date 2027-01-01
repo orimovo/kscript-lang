@@ -1,0 +1,23 @@
+import "kscript/log" as log
+
+/// A provider given its own level › gets entries below info when no logging.level is set
+fn testGetsEntriesBelowInfoWhenNoLoggingLevelIsSet() {
+    log.debug("Cache miss")
+    // There is no trace level: debug is the lowest.
+    log.debug("Too detailed")
+    assert(log.entries()->map(.message) == ["Cache miss"])
+}
+
+/// A provider given its own level › is asked about by is_enabled
+fn testIsAskedAboutByIsEnabled() {
+    let level = "trace"
+    assert(log.enabled(level) == true)
+}
+
+/// A provider without a level › keeps to info and above
+fn testKeepsToInfoAndAbove() {
+    log.debug("Hidden")
+    log.info("Shown")
+    assert(log.entries()->map(.message) == ["Shown"])
+    assert(log.enabled("debug") == false)
+}

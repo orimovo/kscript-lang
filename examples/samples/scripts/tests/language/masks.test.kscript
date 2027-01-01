@@ -1,0 +1,326 @@
+import "kscript/mask" as mask
+import "kscript/test" as test
+import "./types/tree.kscript" { tree }
+import "./types/block.kscript" { block }
+import "./types/ell.kscript" { ell }
+import "./types/step.kscript" { step }
+import "./types/quiet-pair.kscript" { quietPair }
+import "./types/plain-shape.kscript" { PlainShape }
+import "./types/instructions.kscript" { instructions }
+import "./types/part-number.kscript" { partNumber }
+import "./types/checker.kscript" { checker }
+import "./types/mirror.kscript" { mirror }
+import "./types/stripe.kscript" { stripe }
+
+fn orchard(): string => ```text
+#.#.#
+.#...
+#.#.#
+```
+
+fn roof(): string => ```text
+###.
+###.
+...#
+```
+
+fn tower(): string => ```text
+#..
+...
+
+##.
+.#.
+```
+
+fn square(): mask.Mask => mask.define("square", mask.square(2))
+
+fn countIn(input: string, shape: mask.Mask): int => mask.find(input, shape).length
+
+fn countAll(input: string, shapes: list<mask.Mask>): int => mask.find(input, shapes).length
+
+fn failure(run: function): string {
+    try {
+        run()
+    } catch {
+        return "{err.type}: {err.message}"
+    }
+    return "nothing"
+}
+
+fn refused(run: function, type: string, part: string): bool {
+    let text = failure(run)
+    return text->startsWith("{type}: ") and text->contains(part)
+}
+
+/// Declaring a mask › every character matches itself unless symbols says otherwise
+fn testEveryCharacterMatchesItself() {
+    assert(mask.find(roof(), block()).length == 2)
+}
+
+/// Declaring a mask › the layout loses the indentation its lines share
+fn testTheLayoutLosesItsIndentation() {
+    let found = mask.find(orchard(), tree())->first()
+    assert(found.kind == "Tree")
+    assert(found.points->map(.column) == [0, 2, 0, 2])
+}
+
+/// Declaring a mask › any cells are not part of the match
+fn testAnyCellsAreNotPartOfTheMatch() {
+    assert(mask.find(orchard(), tree())->first().points->map(.symbol) == ["#", "#", "#", "#"])
+}
+
+/// Declaring a mask › symbols give a letter to cells that are not single characters
+fn testSymbolsGiveALetterToCells() {
+    let row = ["free", "taken", "free", "free", "taken", "taken"]
+    assert(mask.find(row, quietPair()).length == 1)
+    assert(mask.find(row, quietPair())->first().points->map(.column) == [1, 2, 3, 4])
+}
+
+/// What a mask looks through › text, with no ->grid() first
+fn testTextWithNoGridFirst() {
+    assert(mask.find(orchard(), tree()).length == 2)
+    assert(mask.find(orchard()->grid(), tree()).length == 2)
+}
+
+/// What a mask looks through › a list of values is one row
+fn testAListOfValuesIsOneRow() {
+    let points = mask.find(["taken", "free", "free", "taken"], quietPair())->first().points
+    assert(points->map(.row) == [0, 0, 0, 0])
+}
+
+/// What a mask looks through › a blank line in text starts the next layer
+fn testABlankLineStartsTheNextLayer() {
+    assert(mask.find(tower(), step()).length == 1)
+    assert(mask.find(tower(), step())->first().points->map(.layer) == [0, 1, 1])
+}
+
+/// What a mask looks through › a 3D list is a list of grids
+fn testAThreeDimensionalList() {
+    let cube = [[["#", "."], [".", "."]], [["#", "#"], [".", "#"]]]
+    assert(mask.find(cube, step()).length == 1)
+    assert(mask.find(cube, step(), rotated).length == 2)
+}
+
+/// What a mask looks through › a flat mask is tried in every layer, and turned across them
+fn testAFlatMaskIsTriedInEveryLayer() {
+    assert(mask.find(tower(), ell()).length == 0)
+    assert(mask.find(tower(), ell(), rotated).length == 2)
+}
+
+/// Finding masks › a solid block is found wherever it fits
+fn testASolidBlockIsFound() {
+    let blocks = mask.find(roof(), block())
+    assert(blocks.length == 2)
+    assert(blocks->first().points->map(.column) == [0, 1, 0, 1])
+}
+
+/// Finding masks › rotated tries each quarter turn
+fn testRotatedTriesEachQuarterTurn() {
+    assert(mask.find(roof(), ell()).length == 2)
+    assert(mask.find(roof(), ell(), rotated).length == 8)
+}
+
+/// Finding masks › rotated runs a one-line mask back to front along a row
+fn testRotatedRunsBackToFront() {
+    let row = ["taken", "free", "free", "taken", "free", "taken"]
+    assert(mask.find(row, quietPair()).length == 1)
+    assert(mask.find(row, quietPair(), rotated).length == 1)
+}
+
+/// Finding masks › several masks at once, each named by its type
+fn testSeveralMasksAtOnce() {
+    assert(mask.find(roof(), [block(), ell()])->map(.kind)->unique() == ["Block", "Ell"])
+}
+
+/// Finding masks › masks and built-in shapes in one call
+fn testMasksAndBuiltInShapes() {
+    assert(mask.find(roof(), [block(), square()])->map(.kind)->unique() == ["Block", "square"])
+}
+
+/// Finding masks › symbols can be changed where the mask is used
+fn testSymbolsCanBeChanged() {
+    let loose = block({ "#": ["#", "."] })
+    assert(mask.find(roof(), loose).length == 6)
+}
+
+/// Cells that agree: same › every cell drawn with a same character holds one value
+fn testEverySameCellHoldsOneValue() {
+    assert(mask.find("ioxxoj", mirror()).length == 1)
+    assert(mask.find("ioxxoj", mirror())->first().points->map(.value) == ["o", "x", "x", "o"])
+}
+
+/// Cells that agree: same › two same characters hold different values
+fn testTwoSameCharactersHoldDifferentValues() {
+    assert(mask.find("aaaa", mirror()).length == 0)
+}
+
+/// Cells that agree: same › same(...) narrows what the value can be
+fn testSameNarrowsTheValue() {
+    assert(mask.find("1221", mirror()).length == 0)
+}
+
+/// Cells that agree: same › same works beside any
+fn testSameWorksBesideAny() {
+    assert(mask.find("rrbggb", stripe())->map(.points)->map(fn(points) => points->map(.value))
+        == [["r", "r"], ["g", "g"]])
+}
+
+/// Regex layouts › a regex layout reads cells along each row, any length
+fn testARegexLayoutReadsAlongEachRow() {
+    let schematic = ```text
+467..114
+...*....
+..35.633
+```
+    assert(mask.find(schematic, partNumber()).length == 4)
+    assert(mask.find(schematic, partNumber())->first().points->map(.column) == [0, 1, 2])
+}
+
+/// Regex layouts › a named group names the cells it covers
+fn testANamedGroupNamesTheCells() {
+    assert(mask.find("a12", partNumber())->first().points->map(.symbol) == ["digit", "digit"])
+}
+
+/// Regex layouts › rotated reads down the columns too: 4 and 2 alone, then 42
+fn testRotatedReadsDownTheColumns() {
+    let column = ```text
+4.
+2.
+```
+    assert(mask.find(column, partNumber()).length == 2)
+    assert(mask.find(column, partNumber(), rotated).length == 3)
+}
+
+/// Regex layouts › a list of words is read one word a cell
+fn testAListOfWordsIsReadOneWordACell() {
+    assert(
+        mask.find(["ab", "12", "34", "cd"], partNumber())
+            ->first().points
+            ->map(.value) == ["12", "34"]
+    )
+}
+
+/// Stamping a mask: repeated › a regex layout gives the shortest cutter that fits
+fn testARegexLayoutGivesTheShortestCutter() {
+    let matches = mask.find("rgbrgbrgbr", instructions(), repeated)
+    assert(matches.length == 1)
+    assert(matches->first().points.length == 3)
+}
+
+/// Stamping a mask: repeated › rotated tries the row back to front as well
+fn testRotatedTriesTheRowBackToFront() {
+    assert(mask.find("rgbrgbrgbr", instructions(), repeated, rotated)
+        ->map(fn(found) => found.points->map(.value)->join(""))
+        == ["rgb", "rbg"])
+}
+
+/// Stamping a mask: repeated › the first copy is the match, and copies counts the stamps
+fn testTheFirstCopyIsTheMatch() {
+    let first = mask.find("rgbrgbrgbr", instructions(), repeated)->first()
+    assert(first.points->map(.value) == ["r", "g", "b"])
+    assert(first.copies == 4)
+}
+
+/// Stamping a mask: repeated › a drawn mask stamps over a whole grid, cut off at the edges
+fn testADrawnMaskStampsOverAGrid() {
+    let floor = ```text
+#.#.#
+.#.#.
+#.#.#
+```
+    assert(mask.find(floor, checker(), repeated)->first().copies == 6)
+    assert(mask.find("#..", checker(), repeated).length == 0)
+}
+
+/// Blank cells: blank: › a blank cell fits anything, and copies fill in each other
+fn testABlankCellFitsAnything() {
+    let first = mask.find("o??v???y", instructions(), repeated, blank: "?")->first()
+    assert(first.points.length == 5)
+    assert(first.points->map(.value) == ["o", "?", "y", "v", "?"])
+}
+
+/// Blank cells: blank: › a regex layout lets a blank cell stand for any one cell it reads
+fn testABlankCellStandsForAnyCell() {
+    assert(mask.find("12?4", partNumber()).length == 2)
+    assert(mask.find("12?4", partNumber(), blank: "?")->first().points.length == 4)
+}
+
+/// Blank cells: blank: › a barcode of blanks is one instruction
+fn testABarcodeOfBlanksIsOneInstruction() {
+    assert(mask.find("???", instructions(), repeated, blank: "?")->first().points.length == 1)
+}
+
+/// Blank cells: blank: › same cells fill in a blank
+fn testSameCellsFillInABlank() {
+    assert(
+        mask.find("ab?a", mirror(), blank: "?")->first().points->map(.value) == ["a", "b", "b", "a"]
+    )
+}
+
+/// Blank cells: blank: › built-in shapes count blank cells as part of the shape
+fn testBuiltInShapesCountBlankCells() {
+    let field = ```text
+#?
+##
+```
+    assert(mask.find(field, square()).length == 0)
+    assert(mask.find(field, square(), blank: "?").length == 1)
+}
+
+/// Blank cells: blank: › of: takes a fn(cell) as well
+fn testOfTakesAFunctionAsWell() {
+    let field = ```text
+ab
+cd
+```
+    let taken = field->grid()->map(fn(row) => row->map(fn(cell) => cell != "." ? "#": cell))
+    assert(mask.find(taken, square()).length == 1)
+}
+
+/// Mask as a type › a Mask parameter takes the type or one made from it
+fn testAMaskParameterTakesTheType() {
+    assert(countIn(roof(), block()) == 2)
+    assert(countIn(roof(), block({ "#": ["#", "."] })) == 6)
+}
+
+/// Mask as a type › a Mask[] parameter takes a list of them
+fn testAListOfMasks() {
+    assert(countAll(roof(), [block(), ell()]) == 4)
+}
+
+/// Mistakes with masks › only a type that extends Mask is a mask
+fn testOnlyAMaskIsAMask() {
+    assert(refused(fn() {
+        let _ = mask.find(roof(), { layout: "#" })
+    }, "Argument", "->shapes() takes a mask, a type that extends Mask"))
+}
+
+/// Mistakes with masks › a Mask parameter refuses a type that does not extend Mask
+fn testAMaskParameterRefusesAnotherType() {
+    let plain: any = PlainShape()
+    assert(failure(fn() {
+        let _ = countIn(roof(), plain)
+    })->contains("needs a Mask, a type that extends Mask"))
+}
+
+/// Mistakes with masks › a mask with layers needs input with layers
+fn testAMaskWithLayersNeedsLayers() {
+    assert(refused(fn() {
+        let _ = mask.find(roof(), step())
+    }, "Argument", "Step has 2 layers, and this is one grid."))
+}
+
+/// Mistakes with masks › repeated with a regex layout reads one row
+fn testRepeatedWithARegexLayoutReadsOneRow() {
+    assert(refused(fn() {
+        let _ = mask.find(roof(), instructions(), repeated)
+    }, "Argument", "repeated with a regex layout reads one row"))
+}
+
+/// Mistakes with masks › a list of masks names at least one
+fn testAListOfMasksNamesAtLeastOne() {
+    let none: list<mask.Mask> = []
+    assert(refused(fn() {
+        let _ = mask.find(roof(), none)
+    }, "Argument", "Name at least one mask"))
+}

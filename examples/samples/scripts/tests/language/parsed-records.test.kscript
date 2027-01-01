@@ -1,0 +1,67 @@
+import "kscript/test" as test
+
+struct PageSpan {
+    first: int with { min: 1 }
+    last: int with { min: 1 }
+    rule first <= last else "The first page must precede or equal the last"
+
+    fn pageCount(): int => this.last - this.first + 1
+}
+
+fn fields(text: string): map {
+    let found = text->find(/^(?<first>\d+)\.\.(?<last>\d+)$/) ?? throw Type "not a page span"
+    return { first: found.groups.first->toInt(), last: found.groups.last->toInt() }
+}
+
+fn pageSpan(text: string): PageSpan {
+    let span: PageSpan = fields(text) catch Type => throw Type "not a page span"
+    return span
+}
+
+fn problems(text: string): list {
+    let _: PageSpan = fields(text) catch Type => return err.errors
+    return []
+}
+
+/// Page spans read from text › named captures convert digit strings to typed record fields
+fn testNamedCapturesConvertDigitStrings() {
+    let pages = pageSpan("007..012")
+    assert(pages.first == 7)
+    assert(pages.last == 12)
+    assert(pages->pageCount() == 6)
+}
+
+/// Page spans read from text › a map and a printed span produce equivalent typed records
+fn testAMapAndAPrintedSpanProduceEquivalentRecords() {
+    let fromMap = PageSpan(first: "3"->toInt(), last: "5"->toInt())
+    let fromText = pageSpan("3..5")
+    assert(fromMap.first == fromText.first)
+    assert(fromMap->pageCount() == fromText->pageCount())
+}
+
+/// Page spans read from text › a one-page span includes its endpoint once
+fn testAOnePageSpanIncludesItsEndpointOnce() {
+    let pages = pageSpan("1..1")
+    assert(pages->pageCount() == 1)
+    assert(problems("1..1").length == 0)
+}
+
+/// Page spans read from text › text must match the entire page span grammar
+fn testTextMustMatchTheEntireGrammar() {
+    test.fails(fn() {
+        let _ = pageSpan("3..5 pages")
+    }, "Type")
+    test.fails(fn() {
+        let _ = pageSpan("3..")
+    }, "Type")
+}
+
+/// Page spans read from text › well-formed text still has to pass field and cross-field validation
+fn testWellFormedTextStillHasToPassValidation() {
+    test.fails(fn() {
+        let _ = pageSpan("0..5")
+    }, "Type")
+    let found = problems("6..5")
+    assert(found.length == 1)
+    assert(found[0].message->contains("first page"))
+}

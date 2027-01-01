@@ -1,0 +1,31 @@
+import "kscript/test" as test
+
+/// Trailing commas › one before the closing bracket on the same line is an error everywhere
+fn testOneBeforeTheClosingBracketIsAnError() {
+    let problems = test.check("../mistakes/trailing-commas.kscript")
+    let trailing = problems->filter(
+        fn(problem) => problem.message->startsWith("Nothing follows this comma")
+    )
+    // fn label(name,), fn(roll,), fn(roll , ), [1, 2,], { size: 1, } and
+    // ->take(2,).
+    assert(trailing->map(fn(problem) => problem.line) == [4, 5, 6, 7, 8, 9])
+    assert(
+        trailing[
+            0
+        ].message == "Nothing follows this comma. Remove it: a trailing comma only goes after the last item of a list written one per line."
+    )
+}
+
+/// Trailing commas › the run stops on the same error before it starts
+fn testTheRunStopsOnTheSameError() {
+    let run = test.run("../mistakes/trailing-commas.kscript")
+    assert(run.code == 3)
+    assert(run.errors->contains("Nothing follows this comma"))
+}
+
+/// Trailing commas › lists written one item per line may end with a comma
+fn testListsWrittenOnePerLineMayEndWithAComma() {
+    assert(test.check("../mistakes/trailing-commas-wrapped.kscript").length == 0)
+    let run = test.run("../mistakes/trailing-commas-wrapped.kscript")
+    assert(run.output->lines() == ["ADA", "12, 18"])
+}

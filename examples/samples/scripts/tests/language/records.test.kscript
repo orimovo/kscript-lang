@@ -1,0 +1,94 @@
+import "kscript/test" as test
+import "./types/account.kscript" { Account }
+import "./types/staff.kscript" { Staff }
+import "../../types/repo.kscript" { Repo, RepoApi }
+
+fn problems(text: string): list {
+    let _: Repo = text->parseJson(RepoApi) catch Type => return err.errors
+    return []
+}
+
+fn account(data: any): Account {
+    let checked: Account = data catch Type => throw Type "not an Account"
+    return checked
+}
+
+// Data takes no default of a field, so a list that is not sent is given.
+fn withTopics(data: map): string => data->merge({ topics: [] })->toJson()
+
+/// a record maps nested JSON and converts source field names
+fn testARecordMapsNestedJson() {
+    // Text is never converted to a number, so the numbers are read first.
+    let repo: Repo = withTopics({
+        name: "demo",
+        owner: { login: "Jo", id: "42"->toInt() },
+        stargazers_count: "7"->toInt(),
+        visibility: "public",
+        updated_at: "2026-01-01"
+    })->parseJson(RepoApi)
+    assert(repo.owner.id == 42)
+    assert(repo.stars == 7)
+    assert(repo->label() == "demo (7 stars)")
+    assert(repo.topics == [])
+    assert(repo.license == null)
+}
+
+/// shape errors retain the path into a nested record
+fn testShapeErrorsRetainThePath() {
+    let found = problems(withTopics({
+        name: "demo",
+        owner: { login: "Jo", id: "many" },
+        stargazers_count: 0,
+        visibility: "public",
+        updated_at: "2026-01-01"
+    }))
+    assert(found.length == 1)
+    assert("$." + found[0].path == "$.owner.id")
+}
+
+fn accountLabel(account: Account): string => account->label()
+
+/// a derived record satisfies a base parameter
+fn testADerivedRecordSatisfiesABaseParameter() {
+    let person = Staff(name: "Ada")
+    assert(accountLabel(person) == "ADA")
+    assert(person.level == 1)
+    let base: Account? = person catch Type => null
+    assert(base != null)
+}
+
+/// assigning a convertible field keeps the declared field type
+fn testAssigningAFieldKeepsItsType() {
+    var person = Staff(name: "Ada")
+    person->set("level", "4"->toInt())
+    assert(person.level == 4)
+}
+
+/// mapping a list checks every row and preserves its order
+fn testMappingAListChecksEveryRow() {
+    let people: list<Account> = '[{"name":"Lin"},{"name":"Bo"}]'->parseJson()
+    assert(people->map(->label()) == ["LIN", "BO"])
+}
+
+/// a missing required field raises a Shape error at conversion
+fn testAMissingRequiredFieldRaisesAnError() {
+    test.fails(fn() {
+        let _ = account("\{\}"->parseJson())
+    }, "Type")
+}
+
+/// A crate as a warehouse packs it: a true/false field is set by naming it.
+struct Crate {
+    label: string = "parts"
+    fragile: bool = false
+    stacked: bool = true
+}
+
+/// a true/false field is set by its bare name, and not name sets it false
+fn testAFlagIsSetByItsBareName() {
+    let crate = Crate(label: "glass", fragile, not stacked)
+    assert(crate.label == "glass")
+    assert(crate.fragile == true)
+    assert(crate.stacked == false)
+    assert(Crate().fragile == false)
+}

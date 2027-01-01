@@ -1,0 +1,85 @@
+import "kscript/test" as test
+import "kscript/math" as math
+import "kscript/collections" { bitAnd }
+
+// An int has 64 bits. A larger number is a math.Big.
+
+fn two(power: int): math.Big => math.big(2)->power(power)
+
+// The remainder that has the sign of the divisor, as %% gives it.
+fn floorMod(value: math.Big, divisor: int): math.Big {
+    let by = math.big(divisor)
+    return (value->remainder(by) + by)->remainder(by)
+}
+
+// Whole division that rounds down, as ~/ does.
+fn floorDiv(value: math.Big, divisor: int): math.Big {
+    let quotient = value->dividedBy(math.big(divisor))
+    let left = value->remainder(math.big(divisor))
+    let below = left != math.big(0) and left
+        ->compare(math.big(0)) != math.big(divisor)
+        ->compare(math.big(0))
+    return below ? quotient - math.big(1): quotient
+}
+
+fn product(numbers: list<int>): math.Big {
+    var result = math.big(1)
+    for number in numbers {
+        result = result * math.big(number)
+    }
+    return result
+}
+
+/// Whole numbers › arithmetic stays exact past 2 to the power 53
+fn testArithmeticStaysExactPast2ToThePower53() {
+    assert((123456789 * 987654321)->toString() == "121932631112635269")
+    assert((9007199254740993 + 1)->toString() == "9007199254740994")
+    assert(two(100)->text() == "1267650600228229401496703205376")
+    assert(two(100)->remainder(math.big(7)) == math.big(2))
+    assert(two(100)->dividedBy(two(98)) == math.big(4))
+    assert(9007199254740993 > 9007199254740992)
+    assert(not (9007199254740993 == 9007199254740992))
+    assert((-9007199254740993)->toString() == "-9007199254740993")
+}
+
+/// Whole numbers › mod and whole division stay exact too
+fn testModAndWholeDivisionStayExact() {
+    let negative = math.big(0) - two(100)
+    // -(2 ** 100) %% 7 is 5, not -2, because mod wraps round to the sign of 7
+    assert(floorMod(negative, 7) == math.big(5))
+    assert(floorDiv(two(100), 3)->text() == "422550200076076467165567735125")
+    // -...126, not -...125, because ~/ rounds down rather than toward zero
+    assert(floorDiv(negative, 3)->text() == "-422550200076076467165567735126")
+    var pence = two(100)
+    pence = floorMod(pence, 1000)
+    assert(pence == math.big(376))
+}
+
+/// Whole numbers › ->bits() works on every bit of a big number
+fn testBitsWorksOnEveryBitOfABigNumber() {
+    // 5, because the and keeps only the low three bits of 2 ** 70 + 5
+    let low = (two(70) + math.big(5))->remainder(math.big(8))->text()->toInt()
+    assert(low->bitAnd(7) == 5)
+    // 2 ** 100, because the shift moves the one bit up 100 places
+    assert(math.big(1) * two(100) == two(100))
+    // 4, because shifting down 98 places leaves 2 ** 2
+    assert(two(100)->dividedBy(two(98)) == math.big(4))
+}
+
+/// Whole numbers › lists, text and JSON keep every digit
+fn testListsTextAndJsonKeepEveryDigit() {
+    assert(product([123456789, 987654321, 1000])->text() == "121932631112635269000")
+    assert([9007199254740992, 1]->sum()->toString() == "9007199254740993")
+    assert(math.big("12345678901234567890")->text() == "12345678901234567890")
+    assert({ id: math.big("12345678901234567890") }->toJson() == '{"id":12345678901234567890}')
+    assert("[12345678901234567890]"->parseJson()->first()->toString() == "12345678901234567890")
+    assert(two(70)->remainder(math.big(2)) == math.big(0))
+    assert((two(70) + math.big(1))->remainder(math.big(7)) == math.big(3))
+}
+
+/// Whole numbers › a number too big to keep stops with Limit
+fn testANumberTooBigToKeepStopsWithLimit() {
+    test.fails(fn() {
+        echo two(1000000)
+    }, "Limit")
+}

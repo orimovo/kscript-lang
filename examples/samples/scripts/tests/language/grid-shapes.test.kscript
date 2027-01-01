@@ -1,0 +1,271 @@
+import "./types/fork.kscript" { fork }
+import "./types/gap.kscript" { gap }
+import "./types/tree.kscript" { tree }
+import "kscript/mask" as mask
+import "kscript/test" as test
+
+fn field(): string {
+    let text = ```text
+  #.##.
+  .....
+  .#...
+  ##.##
+  ```
+    return text
+}
+
+fn kite(): string {
+    let text = ```text
+  ..#..
+  .#.#.
+  ..#..
+  ```
+    return text
+}
+
+fn plot(): string {
+    let text = ```text
+  @@@.
+  @..@
+  @@@@
+  ```
+    return text
+}
+
+fn pond(): string {
+    let text = ```text
+  .~.
+  ~.~
+  .~.
+  ```
+    return text
+}
+
+fn wood(): string {
+    let text = ```text
+  #.@
+  .#.
+  #.#
+  ```
+    return text
+}
+
+fn positionsOf(grid: list, item: string): list {
+    var found = []
+    for row in 0 .. grid.length {
+        let cells = grid[row]
+        for index in 0 .. cells.length {
+            if cells[index] == item => found = found->push({ row: row, column: index })
+        }
+    }
+    return found
+}
+
+// A library mask has one size, so the four corners of each size are a drawing of its own.
+fn corners(mark: string, width: int, height: int): mask.Mask {
+    let ends = mark + "?"->repeat(width - 2) + mark
+    let middle = "?"->repeat(width)
+    let lines = (0 .. height)->map(fn(y) => y == 0 or y == height - 1 ? ends: middle)
+    return mask.define(
+        width == height ? "square": "rectangle",
+        lines->join("\n"),
+        middle->contains("?") and (width > 2 or height > 2) ? { "?": mask.any() }: null
+    )
+}
+
+// Every match once, in the order of the patterns.
+fn once(matches: list): list {
+    var found: list = []
+    var seen: list = []
+    for item in matches {
+        if item.points in seen {
+            continue
+        }
+        seen = seen->push(item.points)
+        found = found->push(item)
+    }
+    return found
+}
+
+fn squares(grid: string|list, mark: string): list {
+    let cells = grid->type() == "string" ? grid->grid(): grid
+    var patterns = []
+    for side in 2 ..= cells.length {
+        patterns = patterns->push(corners(mark, side, side))
+    }
+    return mask.find(grid, patterns)
+}
+
+fn rectangles(grid: string, mark: string): list {
+    var found = []
+    let cells = grid->grid()
+    for height in 2 ..= cells.length {
+        for width in 2 ..= cells[0].length {
+            found = [found, mask.find(grid, corners(mark, width, height))]->flatten()
+        }
+    }
+    return found
+}
+
+// Squares standing level and, turned, on a corner.
+fn leaning(grid: string|list, mark: string): list {
+    let diamond = mask.define(
+        "square",
+        "?" + mark + "?\n" + mark + "?" + mark + "\n?" + mark + "?",
+        { "?": mask.any() }
+    )
+    return once([squares(grid, mark), mask.find(grid, diamond)]->flatten())
+}
+
+fn lines(grid: string, mark: string, size: int): list => mask.find(
+    grid,
+    mask.define("line", mark->repeat(size)),
+    rotated: true
+)
+
+fn diagonals(grid: string, mark: string, size: int): list {
+    let rows = (0 .. size)->map(fn(y) => "?"->repeat(y) + mark + "?"->repeat(size - 1 - y))
+    return mask.find(
+        grid,
+        mask.define("line", rows->join("\n"), { "?": mask.any() }),
+        rotated: true
+    )
+}
+
+fn cellsOf(match: map): list => match.points->map(
+    fn(p) => { row: p.row, column: p.column, value: p.value }
+)
+
+fn failsWith(run: fn(), type: string, part: string) {
+    var thrown = ""
+    var message = ""
+    try {
+        run()
+    } catch {
+        thrown = err.type
+        message = err.message
+    }
+    assert(thrown == type)
+    test.contains(message, part)
+}
+
+/// Built-in shapes › squares, level and leaning
+fn testSquaresLevelAndLeaning() {
+    assert(squares(field(), "#").length == 1)
+    assert(squares(kite(), "#").length == 0)
+    assert(leaning(kite(), "#").length == 1)
+    assert(leaning(kite(), "#")[0].points->map(.column) == [2, 1, 3, 2])
+}
+
+/// Built-in shapes › several kinds, each match once
+fn testSeveralKindsEachMatchOnce() {
+    assert(once(rectangles(plot(), "@")).length == 4)
+    assert(
+        once(
+            [squares(plot(), "@"), rectangles(plot(), "@")]->flatten()
+        )->map(.kind) == ["square", "rectangle", "rectangle", "rectangle"]
+    )
+}
+
+/// Built-in shapes › lines need a size, and rotated lets them run diagonally
+fn testLinesNeedASizeAndRotatedLetsThemRunDiagonally() {
+    assert(mask.find(plot(), mask.define("line", "@@@@")).length == 1)
+    assert(once([lines(plot(), "@", 3), diagonals(plot(), "@", 3)]->flatten()).length == 4)
+}
+
+/// Built-in shapes › circles by distance
+fn testCirclesByDistance() {
+    let ring = mask.define("circle", "?~?\n~?~\n?~?", { "?": mask.any() })
+    assert(
+        mask.find(pond(), mask.circle(1)->set("symbols", { "#": "~", ".": mask.any() })).length == 1
+    )
+    assert(mask.find(pond(), ring).length == 1)
+    assert(
+        mask.find(pond(), mask.define("circle", "~~~\n~?~\n~~~", { "?": mask.any() })).length == 0
+    )
+}
+
+/// Built-in shapes › of: may be a regex, and points come back as cells
+fn testOfMayBeARegexAndPointsComeBackAsCells() {
+    let diagonal = mask.define("line", "#?\n?#", { "#": ["#", "@"], "?": mask.any() })
+    let first = mask.find(wood(), diagonal, rotated: true)->first()
+    assert(first.kind == "line")
+    assert(cellsOf(first) == [{ row: 0, column: 0, value: "#" }, { row: 1, column: 1, value: "#" }])
+}
+
+/// Built-in shapes › a list of points needs no of:
+fn testAListOfPointsNeedsNoOf() {
+    let trees = positionsOf(kite()->grid(), "#")
+    let found = leaning(mask.plot(trees), "#")
+    assert(found.length == 1)
+    assert(
+        { row: found[0].points[0].row, column: found[0].points[0].column } == { row: 0, column: 2 }
+    )
+}
+
+/// Masks › a mask matches by what its symbols say
+fn testAMaskMatchesByWhatItsSymbolsSay() {
+    assert(mask.find(wood(), fork()).length == 1)
+    assert(mask.find(wood(), fork())->first().points->map(.symbol) == ["t", "t", "t"])
+}
+
+/// Masks › rotated tries every quarter turn
+fn testRotatedTriesEveryQuarterTurn() {
+    assert(mask.find(wood(), fork(), rotated: true).length == 4)
+}
+
+/// Masks › several masks, each match named by its type
+fn testSeveralMasksEachMatchNamedByItsType() {
+    assert(
+        mask.find(wood(), [fork(), gap()], rotated: true)->map(.kind) == [
+            "Fork",
+            "Fork",
+            "Fork",
+            "Fork",
+            "Gap",
+            "Gap"
+        ]
+    )
+}
+
+/// Masks › a mask written in four spaces, its indentation not part of the layout
+fn testAMaskWrittenInFourSpacesItsIndentationNotPartOfTheLayout() {
+    let orchard = ```text
+      #.#.#
+      .....
+      #.#.#
+      ```
+    assert(mask.find(orchard, tree()).length == 2)
+    assert(mask.find(orchard, tree())->first().points->map(.symbol) == ["#", "#", "#", "#"])
+}
+
+/// Masks › a symbol can be a function
+fn testASymbolCanBeAFunction() {
+    let three = mask.define(
+        "Fork",
+        "t~t\n~t~",
+        { t: fn(cell: string) => cell != ".", "~": mask.any() }
+    )
+    assert(mask.find(wood(), three).length == 1)
+}
+
+/// Mistakes finding shapes › a line needs a size, and a circle a radius
+fn testALineNeedsASizeAndACircleARadius() {
+    // C# leaves the size and the radius out. A function value is the one way to
+    // write that and still compile.
+    let line: function = mask.line
+    let circle: function = mask.circle
+    failsWith(fn() {
+        echo mask.find(plot(), line())
+    }, "Argument", "->shapes(line) needs size:")
+    failsWith(fn() {
+        echo mask.find(pond(), circle())
+    }, "Argument", "->shapes(circle) needs radius:")
+}
+
+/// Mistakes finding shapes › only a type that extends Mask is a mask
+fn testOnlyATypeThatExtendsMaskIsAMask() {
+    failsWith(fn() {
+        echo mask.find(wood(), { layout: "#" })
+    }, "Argument", "->shapes() takes a mask, a type that extends Mask")
+}

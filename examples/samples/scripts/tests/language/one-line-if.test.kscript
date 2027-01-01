@@ -1,0 +1,80 @@
+import "kscript/collections" { any }
+import "kscript/test" as test
+
+fn grade(score: int): string {
+    if score >= 90 => return "A"
+    if score >= 75 => return "B"
+    return "C"
+}
+
+fn load(ok: bool): bool {
+    if not ok => throw NotFound "nothing to load"
+    return true
+}
+
+/// One-line if › the statement runs only when the condition holds
+fn testTheStatementRunsOnlyWhenTheConditionHolds() {
+    var said = []
+    if 3 > 2 => said = said->push("bigger")
+    if 2 > 3 => said = said->push("smaller")
+    assert(said == ["bigger"])
+}
+
+/// One-line if › return in a one-line if leaves the function early
+fn testReturnLeavesTheFunctionEarly() {
+    assert(grade(95) == "A")
+    assert(grade(80) == "B")
+    assert(grade(10) == "C")
+}
+
+/// One-line if › elif and else take the same form and only one branch runs
+fn testElifAndElseTakeTheSameForm() {
+    let temperature = 18
+    var label = ""
+    if temperature < 5 => label = "cold"
+    else if temperature < 20 => label = "mild"
+    else => label = "warm"
+    assert(label == "mild")
+}
+
+/// One-line if › continue and break work from a one-line if
+fn testContinueAndBreakWorkFromAOneLineIf() {
+    var kept = []
+    for fruit in ["apple", "plum", "pear", "stop", "fig"] {
+        if fruit == "stop" => break
+        if fruit == "plum" => continue
+        kept = kept->push(fruit)
+    }
+    assert(kept == ["apple", "pear"])
+}
+
+/// One-line if › a lambda arrow in the condition belongs to the condition
+fn testALambdaArrowBelongsToTheCondition() {
+    var found = "no"
+    if ["ada", "grace"]->any(fn(name: string) => name == "ada") => found = "yes"
+    assert(found == "yes")
+}
+
+/// One-line if › a catch arrow in the condition belongs to the condition
+fn testACatchArrowBelongsToTheCondition() {
+    var loaded = "no"
+    if load(false) catch => false => loaded = "yes"
+    assert(loaded == "no")
+    if load(true) catch => false => loaded = "yes"
+    assert(loaded == "yes")
+}
+
+/// One-line if › the statement after the arrow is the only one the condition guards
+fn testOnlyTheStatementAfterTheArrowIsGuarded() {
+    var count = 0
+    if false => count += 1
+    count += 10
+    assert(count == 10)
+}
+
+/// One-line if › a throw in a one-line if reaches the caller
+fn testAThrowReachesTheCaller() {
+    test.fails(fn() {
+        let _ = load(false)
+    }, "NotFound")
+}

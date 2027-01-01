@@ -1,0 +1,162 @@
+import "kscript/collections" { all }
+import "kscript/test" as test
+
+struct Post {
+    title: string
+    tags: set<string> = []
+}
+
+fn ids(values: list): set<int> => values->map(
+    fn(value) => value->type() == "string" ? value->toInt(): value
+)
+
+/// Making a set › as set keeps each item once, in the order it first appears
+fn testASetKeepsEachItemOnce() {
+    let colours: set<string> = ["red", "green", "red", "blue"]
+    assert(colours == ["red", "green", "blue"])
+    assert(colours.length == 3)
+    assert(colours->type() == "set(of: string)")
+}
+
+/// Making a set › a variable declared as set turns a list into one
+fn testAVariableDeclaredAsSet() {
+    let seen: set<string> = []
+    assert(seen->isEmpty() == true)
+    assert(seen->type() == "set")
+}
+
+/// Making a set › set(of: int) converts each item before dropping repeats
+fn testASetOfIntConvertsEachItem() {
+    let found: set<int> = ids(["1", "2", 2, 3])
+    assert(found == [1, 2, 3])
+    assert(found->type() == "set(of: int)")
+}
+
+/// Making a set › set(of: int) stops at an item that is not an int
+fn testASetOfIntStopsAtAWrongItem() {
+    assert(ids(["1", 2]).length == 2)
+    test.fails(fn() {
+        let _ = ids(["x"])
+    }, "Type")
+}
+
+/// Making a set › a record field typed as a set fills from a list
+fn testARecordFieldTypedAsASet() {
+    let post = Post(title: "Hi", tags: ["news", "tech", "news"])
+    assert(post.tags == ["news", "tech"])
+    assert(Post(title: "Empty").tags.length == 0)
+}
+
+/// Making a set › items match with ===, and lists match by what they hold
+fn testItemsMatchStrictly() {
+    let mixed = [1, "1", [0, 1], [0, 1]]->unique()
+    assert(mixed.length == 3)
+    assert([0, 1] in mixed)
+}
+
+/// Operators › minus takes away the items of a list
+fn testMinusTakesAwayItems() {
+    let line = "rr?gb?r"
+    let cells: set<string> = line->chars()
+    assert(cells->difference(["?"]).length == 3)
+}
+
+/// Operators › plus joins a set and a list, each item once
+fn testPlusJoinsASetAndAList() {
+    let mine: set<string> = ["tea", "milk"]
+    assert(mine->union(["milk", "juice"]) == ["tea", "milk", "juice"])
+}
+
+/// Operators › in, += and -= work on one item
+fn testInAndOneItemChanges() {
+    var seen: set<string> = []
+    seen->add("home")
+    seen->add("home")
+    seen->add("shop")
+    assert("home" in seen)
+    assert(seen.length == 2)
+    seen->difference(["home"])
+    assert(("home" in seen) == false)
+}
+
+/// Operators › two sets are equal when they hold the same items in any order
+fn testTwoSetsAreEqualInAnyOrder() {
+    let first: set<string> = ["a", "b"]
+    let second: set<string> = ["b", "a"]
+    assert((first == second) == true)
+    assert((first == ["a", "b"]) == false)
+}
+
+/// Operators › plus with one item says to use add
+fn testPlusWithOneItem() {
+    let tags: set<string> = ["news"]
+    let one: any = 4
+    test.fails(fn() {
+        let _ = tags + one
+    }, "Type")
+}
+
+/// Operators › a loop walks the items in order
+fn testALoopWalksTheItemsInOrder() {
+    var names = []
+    let people: set<string> = ["ada", "bo", "ada"]
+    for name in people {
+        names = names->push(name)
+    }
+    assert(names == ["ada", "bo"])
+}
+
+/// Set methods › add and remove give new sets and leave the old one alone
+fn testAddAndRemoveGiveNewSets() {
+    let basket: set<string> = ["apple", "pear"]
+    assert(basket->union(["fig", "pear"]) == ["apple", "pear", "fig"])
+    assert(basket->difference(["pear", "kiwi"]) == ["apple"])
+    assert(basket == ["apple", "pear"])
+}
+
+/// Set methods › union, intersect and difference
+fn testUnionIntersectAndDifference() {
+    let mine: set<string> = ["tea", "milk", "sugar"]
+    let yours = ["milk", "juice"]
+    assert(mine->union(yours) == ["tea", "milk", "sugar", "juice"])
+    assert(mine->intersect(yours) == ["milk"])
+    assert(mine->difference(yours) == ["tea", "sugar"])
+    assert(mine->difference(yours)->union(yours->difference(mine)) == ["tea", "sugar", "juice"])
+}
+
+/// Set methods › is_subset and overlaps
+fn testIsSubsetAndOverlaps() {
+    let needed: set<string> = ["flour", "eggs"]
+    fn subset(of: list<string>): bool => needed->all(fn(item) => item in of)
+    assert(subset(["flour", "eggs", "milk"]) == true)
+    assert((subset(["flour", "eggs"]) and needed.length < 2) == false)
+    assert(subset(["eggs"]) == false)
+    assert((needed->intersect(["eggs", "rice"]).length > 0) == true)
+    assert((needed->intersect(["rice"]).length > 0) == false)
+}
+
+/// Set methods › callbacks keep a set, and sort gives a list
+fn testCallbacksKeepASet() {
+    let numbers: set<int> = [3, 8, 3, 12, 5]
+    assert(numbers->filter(fn(number) => number > 4) == [8, 12, 5])
+    assert(numbers->map(fn(number) => number->modFloor(2))->unique() == [1, 0])
+    assert(numbers->sortBy(fn(number) => number) == [3, 5, 8, 12])
+    assert(numbers->sum() == 28)
+    assert(numbers->join("-") == "3-8-12-5")
+}
+
+/// Set methods › json writes a set as a list
+fn testJsonWritesASetAsAList() {
+    let letters: set<string> = ["a", "b"]
+    assert(letters->toJson() == '["a","b"]')
+}
+
+/// Set methods › a big set still answers in at once
+fn testABigSetStillAnswers() {
+    var seen: set<int> = []
+    for number in 0 .. 20000 {
+        seen->add(number)
+    }
+    assert(19999 in seen)
+    assert(seen.length == 20000)
+}

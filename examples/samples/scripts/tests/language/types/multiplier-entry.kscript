@@ -1,0 +1,12 @@
+// A microwave button like 'x11': it stands for the number 11. A type has no
+// computed value, so valueOf works it out where the number is needed.
+export fn tidyEntry(text: string): string => text->trim()->lower()
+
+export type MultiplierEntry with [string] {
+    tidy: tidyEntry
+    pattern: /x(?<number>\d+)/
+}
+
+export fn valueOf(self: MultiplierEntry): int => self.groups.number->toInt()
+export fn doubled(self: MultiplierEntry): int => self->valueOf() * 2
+export fn label(self: MultiplierEntry): string => "times {self.groups.number}"

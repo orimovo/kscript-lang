@@ -1,0 +1,26 @@
+import "./work-order.kscript" { WorkOrder }
+import "./dispatch-ticket.kscript" { DispatchTicket }
+
+// A plain struct of another file has no constructor here, so a ticket is
+// written as a map and checked by the result type.
+export struct DispatchPolicy {
+    queues: map
+    fallback: string
+
+    fn route(order: WorkOrder) {
+        throw if not this.queues->has(order.team) {
+            type: "NotFound",
+            message: "No queue for {order.team}"
+        }
+        return this.queues->get(order.team)
+    } catch NotFound {
+        if this.fallback->isBlank() => throw
+        return this.fallback
+    }
+
+    fn dispatch(orders: list<WorkOrder>): list<DispatchTicket> {
+        return orders
+            ->sortBy(.priority, descending)
+            ->map(fn(order) => { id: order.id, queue: this->route(order) })
+    }
+}
