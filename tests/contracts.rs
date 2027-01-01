@@ -85,7 +85,12 @@ impl Project {
             .unwrap()
             .iter()
             .flat_map(|body| body["instructions"].as_array().unwrap())
-            .filter(|op| op["op"].as_str().unwrap().starts_with("Refine("))
+            // A check of a declared result is a `Boundary`, which a caller can
+            // catch: the same check by another instruction.
+            .filter(|op| {
+                let op = op["op"].as_str().unwrap();
+                op.starts_with("Refine(") || op.starts_with("Boundary(")
+            })
             .count()
     }
 }

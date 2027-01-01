@@ -55,7 +55,12 @@ impl Script {
             .unwrap()
             .iter()
             .flat_map(|body| body["instructions"].as_array().unwrap())
-            .filter(|op| op["op"].as_str().unwrap().starts_with("Refine("))
+            // A check of a declared result is a `Boundary`, which a caller can
+            // catch: the same check by another instruction.
+            .filter(|op| {
+                let op = op["op"].as_str().unwrap();
+                op.starts_with("Refine(") || op.starts_with("Boundary(")
+            })
             .count()
     }
 
@@ -188,6 +193,23 @@ fn later(wait: Wait) => wait
 echo later("2h")"#,
     );
     refused.invalid_literal("main.test.kscript", "\"2h\"");
+}
+
+#[test]
+fn a_value_that_breaks_a_declared_result_is_caught_as_type() {
+    let script = Script::new(
+        r#"type Name with [string] { min: 3 }
+fn whole(data: any): int => data
+fn name(text: string): Name => text
+struct Counter { n: int = 0
+    fn take(data: any): int => data }
+try { echo whole("x") } catch Type { echo "plain" }
+try { echo name("a") } catch Type { echo "refined" }
+try { echo Counter()->take("x") } catch Type { echo "method" }"#,
+    );
+    script.parity(Ok("plain\nrefined\nmethod"));
+    // Uncaught, the program ends with the code it always had.
+    Script::new("fn whole(data: any): int => data\necho whole(\"x\")").parity(Err("KS_TYPE"));
 }
 
 #[test]
