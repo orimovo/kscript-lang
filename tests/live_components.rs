@@ -122,7 +122,7 @@ component Shop {
     ```html
 <k:for row in rows()><button on:click={drop(row.id)}>{row.name}</button></k:for><input bind.live.500ms={query} bind.address><input type="checkbox" bind={exact}><button on:click={add} disabled={count > 1}>{count}</button><button on:click={draw}>Go</button><b>{owner} {query}</b>
 <form on:submit={order}><input bind.blur={name}>{error(name)}<select bind={size}><option value="small">S</option></select><input type="number" bind={many}><input type="checkbox" bind={gift}><input type="checkbox" value="a" bind={tags}></form>
-    ```
+```
 }
 fn page(): string => Shop(owner: "Ann")
 fn sent(call: string, inputs: map, fields: map, kept: map): string {
@@ -208,7 +208,7 @@ component Form {
     }
     ```html
 <input bind={note}><form on:submit={save}><input bind={name}><input bind={note}><input type="number" bind={count}><input bind={more}><input type="checkbox" value="a" bind={words}><input type="checkbox" value="1" bind={sizes}></form>
-    ```
+```
 }
 fn sent(call: string, inputs: map, fields: map): string {
     component.send(call, inputs, fields, {})
@@ -271,7 +271,7 @@ component Row {
     action add(times: int, note?: string) => {more: more + times}
     ```html
 <li drag={card.id}><button on:click.limit.1s={add(1)}>{card.name}</button></li>
-    ```
+```
 }
 component Board {
     column: string
@@ -287,7 +287,7 @@ component Board {
 <input on:input.300ms={find} on:keydown.escape={draw} on:keydown.k.page={keys}>
 <div on:drop.row={place(at: 0, column: "x")} on:every.5s={draw} drag.board={column}></div>
 <form on:submit={save} on:input.1s={save} on:keydown.escape={draw}><input bind={text}></form>
-    ```
+```
 }
 "#;
 
@@ -320,7 +320,7 @@ fn events_and_drags_reach_the_library_with_what_they_fill() {
 #[test]
 fn an_event_is_checked_against_the_library_the_action_and_the_component() {
     let p = Project::new("event-errors");
-    let row = "struct Key { code: hidden string }\ncomponent Row {\n    n: int = 0\n    fn own() => {n: 2}\n    action add(times: int) => {n: times}\n    action some(item: int = 1) => {n: item}\n    action sign(code: hidden string, item: Key) => {n: 1}\n    ```html\n<b>{n}</b>\n    ```\n}\n";
+    let row = "struct Key { code: hidden string }\ncomponent Row {\n    n: int = 0\n    fn own() => {n: 2}\n    action add(times: int) => {n: times}\n    action some(item: int = 1) => {n: item}\n    action sign(code: hidden string, item: Key) => {n: 1}\n    ```html\n<b>{n}</b>\n```\n}\n";
     for (markup, code, at) in [
         ("<p on:hover={go}>x</p>", "KS_VIEW", "on:hover={go}"),
         (
@@ -379,12 +379,11 @@ fn an_event_is_checked_against_the_library_the_action_and_the_component() {
         ("<p drag={key().code}></p>", "KS_HIDDEN", "key().code"),
     ] {
         let source = format!(
-            "{row}fn key(): Key => {{code: \"x\"}}\ncomponent Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    action say(code?: string) => {{n: 1}}\n    action tell(times?: string) => {{n: 1}}\n    ```html\n{markup}\n    ```\n}}\n"
+            "{row}fn key(): Key => {{code: \"x\"}}\ncomponent Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    action say(code?: string) => {{n: 1}}\n    action tell(times?: string) => {{n: 1}}\n    ```html\n{markup}\n```\n}}\n"
         );
         assert_eq!(p.refused(&source), (code.into(), at.into()), "{markup}");
     }
-    let later =
-        "component Card {\n    later: string = \"\"\n    ```html\n<b>{later}</b>\n    ```\n}\n";
+    let later = "component Card {\n    later: string = \"\"\n    ```html\n<b>{later}</b>\n```\n}\n";
     assert_eq!(p.refused(later).0, "KS_DUPLICATE");
 }
 
@@ -393,7 +392,7 @@ fn an_event_is_checked_against_the_library_the_action_and_the_component() {
 fn a_component_needs_no_field() {
     let p = Project::new("no-field");
     let printed = p.both(
-        "component Now {\n    action go() {}\n    ```html\n<button on:click={go}>x</button>\n    ```\n}\nlet state: Now = {}\nlet page: string = Now()\necho page->contains(\"go\")\necho Now.apply(state, Now.Action.go, {})->toJson()\n",
+        "component Now {\n    action go() {}\n    ```html\n<button on:click={go}>x</button>\n```\n}\nlet state: Now = {}\nlet page: string = Now()\necho page->contains(\"go\")\necho Now.apply(state, Now.Action.go, {})->toJson()\n",
     );
     assert_eq!(printed.join("\n").trim(), "true\n{}");
 }
@@ -403,7 +402,7 @@ fn a_component_needs_no_field() {
 #[test]
 fn a_part_that_loads_later_runs_only_when_it_is_due() {
     let p = Project::new("later");
-    let source = "component Sales {\n    year: int\n    ```html\n<b>{year}</b>\n    ```\n}\nfn slow(): int {\n    echo \"slow\"\n    return 2026\n}\nview Page() {\n    ```html\n{Sales(year: slow(), later: \"Wait\")}\n    ```\n}\n";
+    let source = "component Sales {\n    year: int\n    ```html\n<b>{year}</b>\n```\n}\nfn slow(): int {\n    echo \"slow\"\n    return 2026\n}\nview Page() {\n```html\n{Sales(year: slow(), later: \"Wait\")}\n```\n}\n";
     let printed = p.both(&format!(
         "{source}let a: string = Page()\necho a\ncomponent.hold()\nlet b: string = Page()\necho b\n"
     ));
@@ -413,7 +412,7 @@ fn a_part_that_loads_later_runs_only_when_it_is_due() {
         .filter(|l| !l.is_empty())
         .collect();
     assert_eq!(text, ["slow", "<div><b>2026</b></div>", "<u>Wait</u>"]);
-    let (code, at) = p.refused("view Other(year: int) {\n    ```html\n<b>{year}</b>\n    ```\n}\nview Page() {\n    ```html\n{Other(year: 1, later: \"Wait\")}\n    ```\n}\n");
+    let (code, at) = p.refused("view Other(year: int) {\n    ```html\n<b>{year}</b>\n```\n}\nview Page() {\n```html\n{Other(year: 1, later: \"Wait\")}\n```\n}\n");
     assert_eq!(
         (code.as_str(), at.as_str()),
         ("KS_ARGUMENT", "Other(year: 1, later: \"Wait\")")
@@ -425,7 +424,7 @@ fn a_part_that_loads_later_runs_only_when_it_is_due() {
 #[test]
 fn a_component_that_fails_is_over_too() {
     let p = Project::new("over");
-    let printed = p.both("fn at(n: int): int {\n    if n > 1 { throw Odd \"x\" }\n    return n\n}\ncomponent One {\n    n: int\n    ```html\n<b>{at(n)}</b>\n    ```\n}\nlet a: string = One(n: 0)\nlet b: string = One(n: 7) catch => One(n: 0)\necho a == b\necho component.over()\n");
+    let printed = p.both("fn at(n: int): int {\n    if n > 1 { throw Odd \"x\" }\n    return n\n}\ncomponent One {\n    n: int\n    ```html\n<b>{at(n)}</b>\n```\n}\nlet a: string = One(n: 0)\nlet b: string = One(n: 7) catch => One(n: 0)\necho a == b\necho component.over()\n");
     assert_eq!(printed, ["true", r#"["One","One","One"]"#]);
 }
 
@@ -434,7 +433,7 @@ fn a_component_that_fails_is_over_too() {
 #[test]
 fn a_component_is_known_by_the_records_that_it_got() {
     let p = Project::new("records");
-    let source = "struct Card { id: int, name: string }\nstruct Safe { id: hidden string, name: string }\ncomponent One {\n    card: Card\n    other: Card? = null\n    cards: list<Card> = []\n    ownerId: string = \"ann\"\n    name: string = \"x\"\n    safe: Safe\n    ```html\n<b>{card.name}</b>\n    ```\n}\n";
+    let source = "struct Card { id: int, name: string }\nstruct Safe { id: hidden string, name: string }\ncomponent One {\n    card: Card\n    other: Card? = null\n    cards: list<Card> = []\n    ownerId: string = \"ann\"\n    name: string = \"x\"\n    safe: Safe\n    ```html\n<b>{card.name}</b>\n```\n}\n";
     let printed = p.both(&format!(
         "{source}let a: string = One(card: Card(id: 7, name: \"Tea\"), safe: Safe(id: \"s-9\", name: \"n\"))\necho component.records()\necho component.named(\"a\") == component.named(\"a\")\necho component.named(\"a\") == component.named(\"b\")\necho component.seal(\"a\", component.named(\"a\")) == null\n"
     ));
@@ -474,7 +473,7 @@ export component Board {
     action add(todo: string) => {todos: todos->push(todo)}
     ```html
 <button on:click={add(\"bread\")}>Add</button>
-    ```
+```
 }
 ";
     let show = |name: &str| {
@@ -504,7 +503,7 @@ export component Board {
     action nop() => {}
     ```html
 <button on:click={nop()}>{place}</button>
-    ```
+```
 }
 ";
     let parts = [
@@ -535,7 +534,7 @@ export component Board {
 
 fn holds(name: &str, fields: &str) -> String {
     format!(
-        "export component {name} {{\n    {fields}\n    action nop() => {{}}\n    ```html\n<button on:click={{nop()}}>x</button>\n    ```\n}}\n"
+        "export component {name} {{\n    {fields}\n    action nop() => {{}}\n    ```html\n<button on:click={{nop()}}>x</button>\n```\n}}\n"
     )
 }
 
@@ -814,7 +813,7 @@ fn what_a_visitor_may_not_see_never_travels() {
     for field in ["hidden string", "Card", "Open"] {
         let types = "struct Card {\n    name: string\n    pin?: private string\n}\nstruct Open { note: hidden string }\n";
         let source = format!(
-            "{types}component Safe {{\n    held: {field}\n    action set() => {{held: held}}\n    ```html\n<button on:click={{set}}>x</button>\n    ```\n}}\n"
+            "{types}component Safe {{\n    held: {field}\n    action set() => {{held: held}}\n    ```html\n<button on:click={{set}}>x</button>\n```\n}}\n"
         );
         assert_eq!(p.refused(&source).0, "KS_HIDDEN", "{field}");
     }
@@ -823,12 +822,12 @@ fn what_a_visitor_may_not_see_never_travels() {
     for (held, code) in [("list<Pin>", "KS_HIDDEN"), ("Seat", "KS_PRIVATE")] {
         let types = "type Pin with [string] { hidden: true }\nstruct Seat { number: private set int = 4 }\n";
         let source = format!(
-            "{types}component Safe {{\n    held: {held}\n    action set() => {{held: held}}\n    ```html\n<button on:click={{set}}>x</button>\n    ```\n}}\n"
+            "{types}component Safe {{\n    held: {held}\n    action set() => {{held: held}}\n    ```html\n<button on:click={{set}}>x</button>\n```\n}}\n"
         );
         assert_eq!(p.refused(&source).0, code, "{held}");
     }
     // The page may pass one in, as long as nothing changes it.
-    let kept = "component Safe {\n    pin: hidden string\n    n: int = 0\n    action add() => {n: n + 1}\n    ```html\n<button on:click={add}>{n}</button>\n    ```\n}\ncomponent.send(\"add\", {}, {}, {})\nlet html: string = Safe(pin: \"4711\")\necho \"{html} {component.said()}\"\n";
+    let kept = "component Safe {\n    pin: hidden string\n    n: int = 0\n    action add() => {n: n + 1}\n    ```html\n<button on:click={add}>{n}</button>\n```\n}\ncomponent.send(\"add\", {}, {}, {})\nlet html: string = Safe(pin: \"4711\")\necho \"{html} {component.said()}\"\n";
     let printed = p.both(kept);
     assert!(printed[0].ends_with(r#" {"n":"1"}"#), "{printed:?}");
     assert!(!printed[0].contains("4711"), "{printed:?}");
@@ -840,7 +839,7 @@ fn what_is_typed_in_secret_is_not_written_back() {
     let p = Project::new("typed");
     let source = |view: &str| {
         format!(
-            "type Pin with [string] {{ hidden: true }}\ncomponent Door {{\n    code: string = \"\"\n    action enter(pin: Pin, why: hidden string, name: string) => {{code: name}}\n    ```html\n{view}\n    ```\n}}\n"
+            "type Pin with [string] {{ hidden: true }}\ncomponent Door {{\n    code: string = \"\"\n    action enter(pin: Pin, why: hidden string, name: string) => {{code: name}}\n    ```html\n{view}\n```\n}}\n"
         )
     };
     let outside = source("<input type=\"password\" bind={code}>");
@@ -860,7 +859,7 @@ fn the_library_gets_what_the_page_passed_in_and_an_action_reads() {
     let types = "struct Tag {\n    id: int\n    note: hidden string\n    fn shown(): int => 1\n}\nstruct Deep { tag: Tag, open: bool }\nstruct Row {\n    id: int\n    likes: int\n    fn price(): int => 2\n}\n";
     let component = |action: &str| {
         format!(
-            "component One {{\n    row: Row\n    other: Row?\n    tag: Tag\n    tags: list<Tag>\n    deep: Deep\n    key: string\n    seen: int\n    n: int = 0\n    {action}\n    ```html\n<button on:click={{go}}>{{seen}}</button>\n    ```\n}}\n"
+            "component One {{\n    row: Row\n    other: Row?\n    tag: Tag\n    tags: list<Tag>\n    deep: Deep\n    key: string\n    seen: int\n    n: int = 0\n    {action}\n    ```html\n<button on:click={{go}}>{{seen}}</button>\n```\n}}\n"
         )
     };
     let shown = "let row: Row = {id: 7, likes: 3}\nlet tag: Tag = {id: 9, note: \"4711\"}\nlet html: string = One(row: row, other: null, tag: tag, tags: [tag], deep: {tag: tag, open: true}, key: \"k\", seen: 5)\necho component.passed()\n";
@@ -930,7 +929,7 @@ export fn field(self: Model, name: string, type: FieldType): Model => self
     );
     for exposed in ["", "(exposed)"] {
         let source = format!(
-            "import \"./orm.kscript\" as orm\norm Post{exposed} {{ id: int, title: string }}\nfn drop(post: Post): string => \"dropped {{post.id}}\"\ncomponent One {{\n    post: Post\n    posts: list<Post>\n    done: string = \"\"\n    action go() => {{done: drop(post) + \"{{posts.length}}\"}}\n    ```html\n<button on:click={{go}}>x</button>\n    ```\n}}\nlet post: Post = {{id: 7, title: \"a\"}}\nlet html: string = One(post: post, posts: [post])\necho component.passed()\n"
+            "import \"./orm.kscript\" as orm\norm Post{exposed} {{ id: int, title: string }}\nfn drop(post: Post): string => \"dropped {{post.id}}\"\ncomponent One {{\n    post: Post\n    posts: list<Post>\n    done: string = \"\"\n    action go() => {{done: drop(post) + \"{{posts.length}}\"}}\n    ```html\n<button on:click={{go}}>x</button>\n```\n}}\nlet post: Post = {{id: 7, title: \"a\"}}\nlet html: string = One(post: post, posts: [post])\necho component.passed()\n"
         );
         let printed = p.both(&source);
         let passed: Value = serde_json::from_str(&printed[0]).unwrap();
@@ -943,7 +942,7 @@ export fn field(self: Model, name: string, type: FieldType): Model => self
 #[test]
 fn another_package_draws_components_but_does_not_steer_them() {
     let p = Project::new("steer");
-    let card = "import \"kscript/component\" as component\nimport \"kscript/view\" as view\nexport component Card {\n    n: int = 0\n    action done() => {n: n + 1}\n    ```html\n<button on:click={done}>{n}</button>\n    ```\n}\n";
+    let card = "import \"kscript/component\" as component\nimport \"kscript/view\" as view\nexport component Card {\n    n: int = 0\n    action done() => {n: n + 1}\n    ```html\n<button on:click={done}>{n}</button>\n```\n}\n";
     fs::create_dir_all(p.0.join("widgets/src")).unwrap();
     let shared = json!({"kscript/view": {"shared": true}, "kscript/component": {"shared": true}});
     p.put(
@@ -956,7 +955,7 @@ fn another_package_draws_components_but_does_not_steer_them() {
     let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
     manifest["dependencies"]["acme/widgets"] = json!({"path": "widgets"});
     p.put("kscript.json", &manifest.to_string());
-    let own = "import \"acme/widgets\" as widgets\ncomponent Card {\n    n: int = 0\n    action done() => {n: n + 1}\n    ```html\n<button on:click={done}>{n}</button>\n    ```\n}\n";
+    let own = "import \"acme/widgets\" as widgets\ncomponent Card {\n    n: int = 0\n    action done() => {n: n + 1}\n    ```html\n<button on:click={done}>{n}</button>\n```\n}\n";
     p.put("widgets/src/index.kscript", card);
     let printed = p.both(&format!(
         "{own}component.send(\"done\", {{}}, {{}}, {{}})\nlet a: string = widgets.Card()\necho component.said()\necho component.passed()\nlet b: string = Card()\necho component.passed()\n"

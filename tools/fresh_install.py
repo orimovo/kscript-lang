@@ -24,6 +24,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import catalogue  # noqa: E402
+import cut_release  # noqa: E402
 import dist  # noqa: E402
 from release_run import LIBRARIES, PROGRAM, Computer, checked, hold, ran, script  # noqa: E402
 
@@ -178,10 +179,27 @@ def environments(computer, files):
          json.dumps(seen)[-4000:])
 
 
+def install_script(name, folder):
+    """The install script of this checkout. catalogue.json may name a newer
+    catalogue than the script pins, as between two releases: the next cut writes
+    it into the script, so a copy with those pins is run."""
+    pin = catalogue.load_pin()
+    files = {each: (ROOT / each).read_bytes().decode("utf-8") for each in ("install.sh", "install.ps1")}
+    before = cut_release.catalogue_pins(files, "-" not in dist.VERSION, pin["tag"], pin["sha256"])
+    if before[name] == pin["tag"]:
+        return ROOT / name
+    copy = folder / name
+    copy.write_bytes(files[name].encode("utf-8"))
+    print(f"{name} pins {before[name]} and catalogue.json names {pin['tag']}: "
+          "running a copy with the pins that the next release gets", flush=True)
+    return copy
+
+
 def installed(files):
     """What Computer calls: the script that the install page names."""
     def install(computer):
-        command = script(computer.root)
+        command = [str(install_script(Path(part).name, computer.home))
+                   if part.endswith(("install.sh", "install.ps1")) else part for part in script(computer.root)]
         env = {"HOME": str(computer.home), "USERPROFILE": str(computer.home)}
         plan = {"command": command, "folder": str(files), "downgrade": False, "env": env, "timeout": 600}
         done = subprocess.run([sys.executable, "-B", str(ROOT / "tests/support/releases.py"), json.dumps(plan)],

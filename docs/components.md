@@ -199,7 +199,7 @@ component RecipeCard {
 
     ```html
 <h3>{title}</h3><button on={like}>Like ({likes})</button>
-    ```
+```
 
     look ui => ui.column([
         ui.text(title, variant: "title"),

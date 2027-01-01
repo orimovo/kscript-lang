@@ -380,9 +380,12 @@ fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, Str
         E::Fence {
             label,
             body,
+            indent,
             shape: None,
             ..
-        } if !blocks.contains_key(label.as_str()) => Ok(Val::Str(body.as_str().into())),
+        } if !blocks.contains_key(label.as_str()) => Ok(Val::Str(
+            crate::syntax::block_text(body, indent).as_ref().into(),
+        )),
         E::Money(s) | E::Duration(s) | E::Handle(s) => Val::literal(s),
         _ => Val::literal(patterns::pattern_text(e)?),
     })
@@ -3129,6 +3132,9 @@ struct Compiler<'a, 'b> {
     facts: Facts,
     /// This body is a method that changes `this`, or is probed for that.
     takes_this: bool,
+    /// The check of the result that a `return` inside a `try` left for where
+    /// the function ends.
+    late_result: Option<(Op, Span)>,
     /// The next call is written as a method call, so it may take `this` back.
     direct: bool,
     assigned: Vec<usize>,
@@ -3218,6 +3224,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             loops: vec![],
             facts: Facts::new(),
             takes_this: false,
+            late_result: None,
             direct: false,
             assigned: vec![],
             expanding: 0,
@@ -3800,8 +3807,14 @@ impl Compiler<'_, '_> {
                 // where the source literal has a different base type.
                 // An email or uuid has no constant of its own, so the check
                 // below converts the text when it runs.
+                // Written text whose value is not text, such as money or a
+                // duration, is converted by the check when it runs.
+                let text_to_value = matches!(lit, Val::Str(_))
+                    && checked
+                        .as_ref()
+                        .is_some_and(|c| !matches!(c, Val::Str(_) | Val::Handle(_)));
                 if let Some(checked) =
-                    checked.filter(|c| !matches!(c, Val::Email(_) | Val::Uuid(_)))
+                    checked.filter(|c| !text_to_value && !matches!(c, Val::Email(_) | Val::Uuid(_)))
                 {
                     let op = match checked {
                         Val::Handle(s) => Op::Handle(self.key(&s)),
@@ -3822,7 +3835,9 @@ impl Compiler<'_, '_> {
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
-                || (base == "string" && matches!(rule.base, "handle" | "email" | "uuid"))
+                // As the type it is made on, which reads text.
+                || (base == "string"
+                    && matches!(rule.base, "handle" | "email" | "uuid" | "money" | "duration"))
                 || (text_native(base) && rule.base == "string");
             if !compatible {
                 // An exported block of another file is a function that builds it.
@@ -5406,13 +5421,14 @@ impl Compiler<'_, '_> {
             start,
             from,
             body,
+            indent,
             shape,
         } = &e.kind
         {
             if let Some(shape) = shape {
                 return self.typed_block(e, (body, *from), shape);
             }
-            let key = self.key(body);
+            let key = self.key(&crate::syntax::block_text(body, indent));
             self.emit(Op::String(key));
             let Some(&owner) = self.blocks().get(label.as_str()) else {
                 return Ok("string".into());

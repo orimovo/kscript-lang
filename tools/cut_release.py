@@ -84,6 +84,33 @@ def replace_pin(files, path, pattern, old, new):
     files[path] = text[:start] + new + text[end:]
 
 
+def catalogue_pins(files, stable, tag, digest):
+    """Writes the catalogue of a release into the two installers, and gives the
+    tag that each of them named before."""
+    if not re.fullmatch(r"catalog/[0-9]+[.][0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("catalogue.json needs a catalog/RUN.ATTEMPT tag and a SHA-256")
+    # A final release and the newest candidate each keep their own catalogue.
+    if stable:
+        names = (("install.sh", "pinned_tag", "pinned_sha256"),
+                 ("install.ps1", r"\$pinnedTag", r"\$pinnedSha256"))
+    else:
+        names = (("install.sh", "candidate_tag", "candidate_sha256"),
+                 ("install.ps1", r"\$candidateTag", r"\$candidateSha256"))
+    before = {}
+    for path, *keys in names:
+        # A pin is a literal: --rc copies one into the other with a variable.
+        value = r"=([^$\r\n]*)$" if path.endswith(".sh") else r" = '([^'\r\n]*)'"
+        patterns = [rf"^ *{key}{value}" for key in keys]
+        for pattern, value in zip(patterns, (tag, digest)):
+            matches = list(re.finditer(pattern, files[path], re.MULTILINE))
+            if len(matches) != 1:
+                raise ValueError(f"{path} needs exactly one catalogue pin")
+            start, end = matches[0].span(1)
+            before.setdefault(path, matches[0][1])
+            files[path] = files[path][:start] + value + files[path][end:]
+    return before
+
+
 def plan(requested):
     files = {}
     for name in FILES:
@@ -133,26 +160,7 @@ def plan(requested):
                 f" '{''.join(newer[-1:])}'", f" '{''.join(new_newer[-1:])}'")
     # A release installs the catalogue it was tested with, never "latest".
     pin = json.loads((ROOT / "catalogue.json").read_text(encoding="utf-8"))
-    tag, digest = pin["tag"], pin["sha256"]
-    if not re.fullmatch(r"catalog/[0-9]+[.][0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise ValueError("catalogue.json needs a catalog/RUN.ATTEMPT tag and a SHA-256")
-    # A final release and the newest candidate each keep their own catalogue.
-    if order(target)[3] == "stable":
-        names = (("install.sh", "pinned_tag", "pinned_sha256"),
-                 ("install.ps1", r"\$pinnedTag", r"\$pinnedSha256"))
-    else:
-        names = (("install.sh", "candidate_tag", "candidate_sha256"),
-                 ("install.ps1", r"\$candidateTag", r"\$candidateSha256"))
-    for path, *keys in names:
-        # A pin is a literal: --rc copies one into the other with a variable.
-        value = r"=([^$\r\n]*)$" if path.endswith(".sh") else r" = '([^'\r\n]*)'"
-        patterns = [rf"^ *{key}{value}" for key in keys]
-        for pattern, value in zip(patterns, (tag, digest)):
-            matches = list(re.finditer(pattern, files[path], re.MULTILINE))
-            if len(matches) != 1:
-                raise ValueError(f"{path} needs exactly one catalogue pin")
-            start, end = matches[0].span(1)
-            files[path] = files[path][:start] + value + files[path][end:]
+    catalogue_pins(files, order(target)[3] == "stable", pin["tag"], pin["sha256"])
     return target, files
 
 

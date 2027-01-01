@@ -160,8 +160,8 @@ This prints `no: ten`, `no: 12` and `21`.
 | --- | --- |
 | Nobody catches it | The program stops with the same code and place as before, such as `KS_REFINEMENT` |
 | The function has a `try` of its own around the `return` | It does not catch its own result. The caller does |
-| A declared function that is passed on, such as `first(answers, readAge)` | Its result check stays fatal. Write `fn(answer: string): Age => readAge(answer)` and let `readAge` return the base type |
-| A `fn` without a written result type, a direct call of `let f = fn…`, a callback of a list method | Fatal, as before |
+| A direct call, a method call, a declared function that is passed on, a `let f = fn…` that is called, a callback of a list method | The same: whoever called, or called the list method, catches it (decided 1 January 2027) |
+| A `fn` without a written result type and without one from the place it is written in | There is nothing to check |
 | A record written in the `return` with a mistake that can be seen | An error while compiling |
 | A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one, and a wrong one stays fatal |
 
@@ -1494,6 +1494,30 @@ Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, 
 
 A text block ends at the same number of backticks that opened it. Open it with four to hold a block of three, such as a Markdown file with code in it. A source file may start with a byte order mark and may have Windows line ends.
 
+⚠️ The value of a block is without the indentation of its closing fence, so a block can be indented with the code around it. The value has LF line ends, also from a file with Windows line ends.
+
+````kscript
+fn usage(): string {
+    return ```text
+        kscript FILE
+          --help
+        ```
+}
+echo usage()
+````
+
+This prints `kscript FILE` and, indented by two spaces, `--help`.
+
+| A line of the block | In the value |
+| --- | --- |
+| Starts with the whitespace of the closing fence, character for character | What follows it |
+| Holds only spaces and tabs, and does not start with it | Empty |
+| Anything else | `KS_SYNTAX` at that line. Move the closing fence left |
+
+⚠️ A block that gave another text before this rule gives the new one now, also where the text is kept: a [migration that already ran](database.md#migrations) is refused as changed. Moving the closing fence to the start of its line keeps the old text, except that the line ends of a Windows file are now LF.
+
+A closing fence at the start of its line, or after text on its line, takes nothing off. This holds for every fence: text, `json`, `html`, `css` and a library's own. Tests: `tests/fence_indent.rs`.
+
 ### A block read as a type
 
 Write a type after `json` on the fence line. The value of the block is that type, not text.
@@ -1801,7 +1825,7 @@ Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the p
 
 ### Catchable typed boundary
 
-A typed `let` or `var` whose value ends in a `catch` that admits `Type` (`catch Type` or a bare `catch`) checks the input inside that handler. A failed conversion, missing field or refinement breach becomes a `Type` failure instead of a fatal code. The binding's handler may end the function with `=> return value`.
+A typed `let` or `var` whose value ends in a `catch` that admits `Type` (`catch Type` or a bare `catch`) checks the input inside that handler. A failed conversion, missing field or refinement breach becomes a `Type` failure instead of a fatal code. A declared result is checked the same way: a value that breaks it is a `Type` failure that the caller can catch (recorded 1 January 2027). Uncaught, it ends the program with its code. The binding's handler may end the function with `=> return value`.
 
 ```kscript
 type Pages with [int] { min: 1, max: 5000 }

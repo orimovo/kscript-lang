@@ -550,7 +550,7 @@ struct NewBook { title: string with { min: 2 }, pages: int, tags: list<string>, 
 view Page(form: routes.Form, by: string) {
     ```html
 <p>{by} {form.shown->toJson()} {form.errors->map(fn(e) => "{e.path}:{e.code}")->join(" ")}</p>
-    ```
+```
 }
 fn store(input: NewBook): string {
     if input.title == "Taken" => throw {type: "Validation", message: "x", showable: ["password"], errors: [{code: "", path: "title", expected: "", message: "Taken"}]}
@@ -900,7 +900,7 @@ struct NewBook { pages: int }
 view Page(count: int) {
     ```html
 <p>{count}</p>
-    ```
+```
 }
 fn store(input: NewBook): routes.Reply => {status: 201, body: "{input.pages}", policy: ""}
 fn page(form: routes.Form): view.Html => Page(form.errors.length)
