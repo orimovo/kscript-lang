@@ -1,0 +1,12 @@
+// expect check: warning KS6008 at 9:6: This file already declares Summary. Give each type its own file: move the type NoteSummary to types/note-summary.kscript and import it where it is used.
+// expect fix: Move NoteSummary to types/note-summary.kscript
+// expect check: error KS_CONTRACT at 12:21: NoteSummary cannot stand for Summary: it has no method label
+// expect run: KS_CONTRACT at 12:21: NoteSummary cannot stand for Summary: it has no method label
+
+interface Summary {
+  fn label(prefix: string): string
+}
+struct NoteSummary {
+  title: string
+}
+let note: Summary = NoteSummary(title: 'a')

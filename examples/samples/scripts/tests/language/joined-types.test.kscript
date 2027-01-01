@@ -1,0 +1,93 @@
+import "./types/account.kscript" { Account }
+import "./types/seat-allocation.kscript" { SeatAllocation }
+import "kscript/test" as test
+
+struct TeamAccount with [Account, SeatAllocation] {
+    plan: string = "team"
+
+    fn label(): string => "{this.name} ({this.plan})"
+}
+
+fn remainingSeats(allocation: SeatAllocation): int => allocation->available()
+
+fn isAccount(value: any): bool {
+    let account: Account? = value catch Type => null
+    return account != null
+}
+
+fn isSeatAllocation(value: SeatAllocation): bool => true
+
+fn isTeam(value: any): bool {
+    let team: TeamAccount? = value catch Type => null
+    return team != null
+}
+
+fn check(data: map): list {
+    let _: TeamAccount = data catch Type => return err.errors
+    return []
+}
+
+fn asTeam(data: map): TeamAccount {
+    let team: TeamAccount = data catch Type => throw
+    return team
+}
+
+fn updated(team: TeamAccount, used: int): TeamAccount {
+    let next: TeamAccount = team->set("used", used) catch Type => throw
+    return next
+}
+
+/// Team account composition › a joined record supplies defaults from its base and its own
+/// declaration
+fn testAJoinedRecordSuppliesDefaultsFromItsBaseAndItsOwnDeclaration() {
+    let team = TeamAccount(name: "Harbour", capacity: 4)
+    assert(team.used == 0)
+    assert(team.plan == "team")
+    assert(team->available() == 4)
+}
+
+/// Team account composition › the account overrides its label and inherits the allocation method
+fn testTheAccountOverridesItsLabelAndInheritsTheAllocationMethod() {
+    let team = TeamAccount(name: "Harbour", capacity: 8, used: 3, plan: "studio")
+    assert(team->label() == "Harbour (studio)")
+    assert(remainingSeats(team) == 5)
+    assert(Account(name: "Harbour")->label() == "HARBOUR")
+}
+
+/// Team account composition › both base types recognize a team while a plain account remains
+/// distinct
+fn testBothBaseTypesRecognizeATeamWhileAPlainAccountRemainsDistinct() {
+    let team = TeamAccount(name: "North", capacity: 2)
+    assert(isAccount(team) == true)
+    assert(isSeatAllocation(TeamAccount(name: "North", capacity: 1)) == true)
+    assert(isTeam(Account(name: "North")) == false)
+}
+
+/// Team account composition › filling every seat still satisfies the inherited validation rule
+fn testFillingEverySeatStillSatisfiesTheInheritedValidationRule() {
+    var team = TeamAccount(name: "West", capacity: 2, used: 1)
+    team->set("used", 2)
+    assert(remainingSeats(team) == 0)
+}
+
+/// Team account composition › an overbooked account reports the inherited cross-field error
+fn testAnOverbookedAccountReportsTheInheritedCrossFieldError() {
+    let data = { name: "West", capacity: 2, used: 3 }
+    let problems = check(data)
+    assert(problems.length == 1)
+    test.contains(problems[0].message, "Seat usage exceeds capacity")
+    test.fails(fn() {
+        let _ = asTeam(data)
+    }, "Type")
+}
+
+/// Team account composition › a rejected field update preserves the last valid allocation
+fn testARejectedFieldUpdatePreservesTheLastValidAllocation() {
+    let team = TeamAccount(name: "West", capacity: 3, used: 2)
+    // The change itself, as C# writes it: the broken rule is to be catchable.
+    test.fails(fn() {
+        let _ = team->set("used", 4)
+    }, "Type")
+    assert(team.used == 2)
+    assert(team->available() == 1)
+}

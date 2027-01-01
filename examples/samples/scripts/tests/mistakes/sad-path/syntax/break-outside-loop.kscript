@@ -1,0 +1,4 @@
+// expect check: error KS_LOOP at 4:1: Expected an enclosing loop
+// expect run: KS_LOOP at 4:1: Expected an enclosing loop
+
+break

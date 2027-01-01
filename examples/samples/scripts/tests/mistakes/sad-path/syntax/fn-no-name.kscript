@@ -1,0 +1,4 @@
+// expect check: error KS_SYNTAX at 4:4: Expected a name
+// expect run: KS_SYNTAX at 4:4: Expected a name
+
+fn (name: string) => name

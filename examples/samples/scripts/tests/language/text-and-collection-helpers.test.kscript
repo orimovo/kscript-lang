@@ -1,0 +1,244 @@
+import "kscript/collections" {
+    snakeCase,
+    kebabCase,
+    camelCase,
+    pascalCase,
+    combinations,
+    permutations,
+    percentile
+}
+import "kscript/test" as test
+
+/// Text helpers › case conversions split words, acronyms and separators
+fn testCaseConversionsSplitWords() {
+    assert("Order Total"->snakeCase() == "order_total")
+    assert("HTMLParser"->snakeCase() == "html_parser")
+    assert("orderTotal"->kebabCase() == "order-total")
+    assert("order_total"->camelCase() == "orderTotal")
+    assert("order-total id"->pascalCase() == "OrderTotalId")
+}
+
+// kscript/crypto has these, but needs the service program and a grant that the
+// sample run does not give, so each stands here and fails when it is called.
+fn sha1(text: string): string => throw Unavailable "SHA-1 needs kscript/crypto and its service"
+fn sha512(text: string): string => throw Unavailable "SHA-512 needs kscript/crypto and its service"
+fn hmac(
+    text: string,
+    key: string,
+    hash: string = "sha256"
+): string => throw Unavailable "HMAC needs kscript/crypto and its service"
+fn secureEquals(
+    first: string,
+    second: string
+): bool => throw Unavailable "A constant-time comparison needs kscript/crypto and its service"
+
+/// Text helpers › hashes, signatures and constant-time comparison
+fn testHashesSignaturesAndConstantTimeComparison() {
+    assert(sha1("hello") == "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d")
+    assert(sha512("hello").length == 128)
+    assert(
+        hmac(
+            "payload",
+            "secret"
+        ) == "b82fcb791acec57859b989b430a826488ce2e479fdf92326bd0a2e8375a42ba4"
+    )
+    assert(hmac("payload", "secret", "sha1").length == 40)
+    let signature = hmac("payload", "secret")
+    assert(secureEquals(signature, hmac("payload", "secret")))
+    assert(not secureEquals(signature, "forged"))
+}
+
+/// Text helpers › before and after cut at the first or last match
+fn testBeforeAndAfterCut() {
+    assert("joan@example.com"->before("@") == "joan")
+    assert("joan@example.com"->after("@") == "example.com")
+    assert("archive.tar.gz"->before(".", last) == "archive.tar")
+    assert("archive.tar.gz"->after(".", last) == "gz")
+    assert("no match"->after("#") == "no match")
+    assert("a/b/c"->indexOf("/", last) == 3)
+}
+
+/// Text helpers › whitespace, words, wrapping and masking
+fn testWhitespaceWordsWrappingAndMasking() {
+    assert("  too   many    spaces "->squish() == "too many spaces")
+    assert(
+        "Hello, world! A well-known phrase."->words() == [
+            "Hello",
+            "world",
+            "A",
+            "well-known",
+            "phrase"
+        ]
+    )
+    assert("The quick brown fox"->wrap(10)->lines() == ["The quick", "brown fox"])
+    assert("4242424242424242"->mask("*", 4) == "************4242")
+    assert("secret"->mask() == "******")
+    assert("-3.5"->isNumeric())
+    assert(not "3 apples"->isNumeric())
+}
+
+/// Text helpers › ignore_case matches upper and lower case
+fn testIgnoreCaseMatchesUpperAndLower() {
+    assert(not "Hello World"->contains("world"))
+    assert("Hello World"->contains("world", ignoreCase))
+    assert("README.md"->endsWith(".MD", ignoreCase))
+    assert("Hello"->startsWith("he", ignoreCase))
+    assert("Tea, tea, TEA"->replace("tea", "coffee", ignoreCase) == "coffee, coffee, coffee")
+    assert("abcABC"->indexOf("C", ignoreCase) == 2)
+}
+
+/// Text helpers › escape_regex matches the text itself
+fn testEscapeRegexMatchesTheTextItself() {
+    assert("Price: $5 (each)"->matches("$5 ("->escapeRegex()->toRegex()))
+    assert(not "a.b"->matches("a*b"->escapeRegex()->toRegex()))
+}
+
+/// Collection helpers › set operations keep order and compare with == or by
+fn testSetOperationsKeepOrder() {
+    assert([1, 2, 3, 4, 2]->difference([2, 4]) == [1, 3])
+    assert(["tea", "coffee", "milk"]->intersect(["milk", "tea"]) == ["tea", "milk"])
+    assert([1, 2, 3]->union([3, 4]) == [1, 2, 3, 4])
+    let people = [{ id: 1, name: "Ada" }, { id: 2, name: "Bo" }]
+    let gone = [{ id: 2 }]->map(fn(p) => p.id)
+    assert(people->filter(fn(p) => p.id not in gone)->pluck("name") == ["Ada"])
+}
+
+fn countBy(items: list<string>): map<int> {
+    var counts: map<int> = { }
+    for item in items {
+        let key = item->first()
+        counts[key] = counts->get(key, 0) + 1
+    }
+    return counts
+}
+
+fn takeWhile(items: list<int>, keep: fn(int): bool): list<int> {
+    var taken: list<int> = []
+    for item in items {
+        if not keep(item) => break
+        taken->push(item)
+    }
+    return taken
+}
+
+fn skipWhile(
+    items: list<int>,
+    keep: fn(int): bool
+): list<int> => items->skip(takeWhile(items, keep).length)
+
+// The `count` rarest items, or every item from the rarest up.
+fn rarest(items: list<any>): list<any> => items->unique()->sortBy(fn(item) => items->countOf(item))
+
+fn isEven(n: int): bool => n % 2 == 0
+
+/// Collection helpers › count_by, common, take_while, skip_while, window and replace_at
+fn testCountByCommonTakeWhileSkipWhileWindowAndReplaceAt() {
+    assert(countBy(["apple", "avocado", "banana"]) == { a: 2, b: 1 })
+    assert([3, 7, 7, 9, 9, 9, 12]->common(2) == [9, 7])
+    assert([3, 7, 7, 9, 9]->common() == [7, 9, 3])
+    let drinks = ["Tea", "tea", "milk"]
+    let most = drinks->map(->lower())->common(1)
+    assert(most->map(fn(low) => drinks->filter(fn(d) => d->lower() == low)->first()) == ["Tea"])
+    assert([1, 2]->common(5) == [1, 2])
+    assert(rarest(["tea", "milk", "tea", "juice", "juice", "tea"])->take(1) == ["milk"])
+    assert(rarest([3, 7, 7, 9, 9]) == [3, 7, 9])
+    assert(takeWhile([2, 4, 5, 6], isEven) == [2, 4])
+    assert(skipWhile([2, 4, 5, 6], isEven) == [5, 6])
+    assert([1, 2, 3, 4]->window(2) == [[1, 2], [2, 3], [3, 4]])
+    assert([1, 2, 3, 4, 5]->window(2, 2) == [[1, 2], [3, 4]])
+    assert(["a", "x", "c"]->replaceAt(1, "b") == ["a", "b", "c"])
+    assert(["a", "b", "x"]->replaceAt(-1, "c") == ["a", "b", "c"])
+    test.fails(fn() {
+        let _ = ["a"]->replaceAt(3, "b")
+    }, "Argument")
+}
+
+/// Collection helpers › a list splits into lists at a separator
+fn testAListSplitsAtASeparator() {
+    assert(["tea", "milk", "", "juice"]->split("") == [["tea", "milk"], ["juice"]])
+    assert(["tea", "milk", "", "juice"]->split(->isEmpty()) == [["tea", "milk"], ["juice"]])
+    assert([1, 2, 0, 3, 0]->split(fn(n) => n == 0) == [[1, 2], [3], []])
+    assert([0, 1]->split(0) == [[], [1]])
+    assert([]->split(0) == [[]])
+    assert(["tea", "milk"]->map(.length) == [3, 4])
+    assert(["tea", "", "milk"]->filter(->isEmpty()).length == 1)
+}
+
+/// Collection helpers › maps have the list callbacks, given value and key
+fn testMapsHaveTheListCallbacks() {
+    let stock = { apples: 3, pears: 0, plums: 2 }
+    var empty = { }
+    for key, n in stock {
+        if not (n > 0) => empty[key] = n
+    }
+    assert(empty == { pears: 0 })
+    assert(stock->values()->count(fn(n) => n == 0) > 0)
+    assert(not (stock->values()->count(fn(n) => n > 0) == stock.length))
+    let found = stock->keys()->filter(fn(key) => key->startsWith("p"))->first()
+    assert({ key: found, value: stock[found ?? ""] } == { key: "pears", value: 0 })
+    assert(stock->values()->sum() == 5)
+    let person = { first_name: "Ada" }
+    var renamed = { }
+    for key, value in person {
+        renamed[key->camelCase()] = value
+    }
+    assert(renamed == { firstName: "Ada" })
+    assert(stock->keys()->sortBy(fn(key) => stock[key], descending) == ["apples", "plums", "pears"])
+}
+
+fn variance(numbers: list<int>): float {
+    let mean = numbers->average() ?? 0.0
+    return numbers->map(fn(n) => (n - mean) * (n - mean))->average() ?? 0.0
+}
+
+/// Collection helpers › statistics beyond the median
+fn testStatisticsBeyondTheMedian() {
+    assert(variance([2, 4, 4, 4, 5, 5, 7, 9]) == 4)
+    assert([3, 1, 4, 1, 5]->common(1)[0] == 1)
+    assert([1, 2, 3, 4]->percentile(50) == 2.5)
+    assert([1, 2, 3, 4]->percentile(100) == 4)
+}
+
+fn scan(numbers: list<int>, combine: fn(int, int): int, start?: int): list<int> {
+    var results: list<int> = []
+    var total = start
+    for number in numbers {
+        total = total == null ? number: combine(total, number)
+        results->push(total ?? number)
+    }
+    return results
+}
+
+fn arrangements(items: list<int>, size: int): list<list<int>> {
+    if size == 0 => return [[]]
+    var found: list<list<int>> = []
+    for at in 0 .. items.length {
+        for rest in arrangements(items->removeAt(at), size - 1) {
+            found->push([items[at]]->union(rest))
+        }
+    }
+    return found
+}
+
+/// Collection helpers › numbers, blocks, grids, products, combinations, scan, and rotate
+fn testNumbersBlocksGridsProductsCombinationsScanAndRotate() {
+    let nl = "\n"
+    assert("x=-3, y=12 and 1-3: 4.5"->numbers() == [-3, 12, 1, 3, 4.5])
+    assert(("a" + nl + "b" + nl + nl + nl + "c" + nl)->blocks() == ["a" + nl + "b", "c"])
+    assert(""->blocks() == [])
+    assert(("#." + nl + ".#" + nl)->grid() == [["#", "."], [".", "#"]])
+    assert([2, 3, 4]->product() == 24)
+    assert([]->product() == 1)
+    assert([1, 2]->map(fn(n) => n + 1)->product() == 6)
+    assert([1, 2, 3]->combinations(2) == [[1, 2], [1, 3], [2, 3]])
+    assert([1, 2]->combinations(3) == [])
+    assert([1, 2, 3]->permutations().length == 6)
+    assert(arrangements([1, 2, 3], 2)->first() == [1, 2])
+    assert(scan([1, 2, 3], fn(total, n) => total + n) == [1, 3, 6])
+    assert(scan([1, 2, 3], fn(total, n) => total * n, 10) == [10, 20, 60])
+    assert([1, 2, 3, 4]->rotate(1) == [2, 3, 4, 1])
+    assert([1, 2, 3, 4]->rotate(-1) == [4, 1, 2, 3])
+    test.fails(fn() {
+        let _ = (1 .. 20)->permutations()
+    }, "Limit")
+}

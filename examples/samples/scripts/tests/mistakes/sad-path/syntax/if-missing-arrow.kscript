@@ -1,0 +1,10 @@
+// expect check: error KS_SYNTAX at 8:16: Expected {
+// expect fix: Add =>
+// expect run: KS_SYNTAX at 8:16: Expected {
+
+let shares = [3, 5, 8]
+// The => between the condition and break is missing.
+for share in shares {
+  if share > 4 break
+  echo share
+}

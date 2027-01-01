@@ -1,0 +1,82 @@
+// The fields a caught error has: the ones every error has, the call chain, and
+// the ones a built-in type comes with.
+
+fn average(scores: list<int>): float => scores->sum() / scores.length
+
+fn report(classes: list<list<int>>): list<float> => classes->map(fn(class) => average(class))
+
+// The chain of calls as text, innermost first, from err->where().
+fn callLines(calls: list<map>): list<string> => calls->map(
+    fn(call) => "in @{call.function}(), called at {call.file}:{call.line}:{call.column}"
+)
+
+/// every caught error has the common fields
+fn testEveryCaughtErrorHasTheCommonFields() {
+    try {
+        throw NotFound "No cake"
+    } catch NotFound as err {
+        assert(err.type == "NotFound")
+        assert(err.message == "No cake")
+        assert((err->where()?.line)?->type() == "int")
+        assert(err->get("cause", null) == null)
+        assert(err->where()?.calls == [])
+        assert(err.status == 404)
+        return
+    }
+    assert(false)
+}
+
+/// calls lists the calls an error came up through, innermost first
+fn testCallsListsTheCalls() {
+    try {
+        let _ = report([[4, 6], []])
+    } catch Math as err {
+        let calls: list<map> = err->where()?.calls ?? []
+        assert(calls.length == 3)
+        let lines = callLines(calls)
+        assert(lines[0] == "in @average(), called at error-fields.test.kscript:6:62")
+        assert(lines[1] == "in fn(class), called by ->map() at error-fields.test.kscript:6:45")
+        assert(lines[2] == "in @report(), called at error-fields.test.kscript:22:5")
+        return
+    }
+    assert(false)
+}
+
+/// a built-in error type lists the fields it comes with
+fn testABuiltInErrorTypeListsTheFields() {
+    // A built-in error type is no value here. The nearest is what a thrown one holds.
+    var names: list<string> = []
+    var unique: list<string> = []
+    var notFound: list<string> = []
+    try {
+        throw ModelNotFound "x"
+    } catch ModelNotFound as e {
+        names = e->keys()
+    }
+    try {
+        throw UniqueViolation "x"
+    } catch UniqueViolation as e {
+        unique = e->keys()
+    }
+    try {
+        throw NotFound "x"
+    } catch NotFound as e {
+        notFound = e->keys()
+    }
+    assert(names == ["model", "id"])
+    assert(unique == ["fields", "table"])
+    assert(notFound == [])
+}
+
+/// a field passed to a built-in error is read back
+fn testAFieldPassedToABuiltInErrorIsReadBack() {
+    // An error is no value before it is thrown.
+    try {
+        throw Validation(field: "email", message: "Already taken")
+    } catch Validation as error {
+        assert(error.field == "email")
+        assert(error->where()?.calls == [])
+        return
+    }
+    assert(false)
+}

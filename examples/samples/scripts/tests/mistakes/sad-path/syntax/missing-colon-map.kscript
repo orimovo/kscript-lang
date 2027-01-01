@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 4:21: Expected :
+// expect run: KS_SYNTAX at 4:21: Expected :
+
+let person = { name 'Joan' }
+echo person

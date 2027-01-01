@@ -1,0 +1,5 @@
+// expect check: error KS_TYPE at 5:18: Expected fn()
+// expect run: KS_TYPE at 5:18: Expected fn()
+
+fn run(action: fn()) => action()
+echo run(action: null)

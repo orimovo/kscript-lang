@@ -1,0 +1,4 @@
+import "kscript/mask" as mask
+
+/// A part number: digits side by side, each one named a digit.
+export fn partNumber(): mask.Run => mask.run("PartNumber", "0123456789", symbol: "digit")

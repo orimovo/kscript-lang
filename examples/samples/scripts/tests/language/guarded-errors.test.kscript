@@ -1,0 +1,81 @@
+import "kscript/test" as test
+
+fn hasError(reply: map): bool {
+    echo "checked"
+    return reply->has("e")
+}
+
+fn errorMessage(reply: map): string {
+    echo "message built"
+    return "Host refused: {reply.e.message}"
+}
+
+fn result(reply: map) {
+    throw if (hasError(reply)) {
+        type: "Network",
+        message: errorMessage(reply),
+        code: reply.e.code,
+    }
+    return reply.r
+}
+
+fn fail(message: string): string => throw TestFailure message
+
+/// success skips error fields and evaluates the condition once
+fn testSuccessSkipsErrorFieldsAndEvaluatesTheConditionOnce() {
+    let out = test.output(fn() {
+        assert(result({ r: "success" }) == "success")
+    })
+    assert(out == "checked\n")
+}
+
+/// the caller catches the typed error with its original code
+fn testTheCallerCatchesTheTypedErrorWithItsOriginalCode() {
+    let reply = { e: { code: "denied", message: "No access" } }
+    let out = test.output(fn() {
+        var caught = false
+        try {
+            let _ = result(reply)
+        } catch Network as err {
+            caught = true
+            assert(err.message == "Host refused: No access")
+            assert(err.code == "denied")
+        }
+        assert(caught)
+    })
+    assert(out->trim()->lines() == ["checked", "message built"])
+}
+
+/// a false guard can protect an expression that would throw
+fn testAFalseGuardCanProtectAnExpressionThatWouldThrow() {
+    throw if false {
+        type: "Validation",
+        message: fail("This expression must be skipped"),
+    }
+    assert(1 + 1 == 2)
+}
+
+/// nested fields retain maps and lists in the caught error
+fn testNestedFieldsRetainMapsAndListsInTheCaughtError() {
+    var details: any = null
+    try {
+        throw if true {
+            type: "Validation",
+            message: "Check fields",
+            details: { fields: ["login", "token"], retry: false },
+        }
+    } catch Validation as err {
+        details = err.details
+    }
+    assert(details.fields == ["login", "token"])
+}
+
+/// the guard uses the value of a condition rather than key presence alone
+fn testTheGuardUsesTheValueOfAConditionRatherThanKeyPresenceAlone() {
+    let reply = { failed: false }
+    throw if reply.failed {
+        type: "Network",
+        message: "unexpected failure",
+    }
+    assert(reply->has("failed") == true)
+}

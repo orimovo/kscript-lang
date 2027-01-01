@@ -1,0 +1,70 @@
+fn totalBranch(branch: map): int {
+    var total: int = branch.hours
+    for child in branch.children {
+        total += totalBranch(child)
+    }
+    return total
+}
+
+fn evenCount(n: int): bool {
+    if n == 0 => return true
+    return oddCount(n - 1)
+}
+
+fn oddCount(n: int): bool {
+    if n == 0 => return false
+    return evenCount(n - 1)
+}
+
+/// Recursion and lexical scope › a recursive tree walk keeps a subtotal for each branch
+fn testARecursiveTreeWalk() {
+    let tree = {
+        hours: 1,
+        children: [
+            { hours: 4, children: [{ hours: 2, children: [] }] },
+            { hours: 3, children: [] },
+        ],
+    }
+    assert(totalBranch(tree) == 10)
+    assert(totalBranch(tree.children[0]) == 6)
+}
+
+/// Recursion and lexical scope › mutually recursive functions reach the base case through either
+/// entry
+fn testMutuallyRecursiveFunctions() {
+    assert(evenCount(0) == true)
+    assert(oddCount(0) == false)
+    assert(evenCount(3) == false)
+    assert(oddCount(5) == true)
+}
+
+/// Recursion and lexical scope › a parameter shadows a variable with the same name in the enclosing
+/// scope
+fn testAParameterShadowsAVariable() {
+    var units = 10
+    fn addOne(units: int): int {
+        var more = units
+        more += 1
+        return more
+    }
+    assert(addOne(4) == 5)
+    assert(units == 10)
+}
+
+/// Recursion and lexical scope › each loop iteration captures its own value in a deferred function
+fn testEachIterationCapturesItsOwnValue() {
+    var actions = []
+    for name in ["Ada", "Mo", "Ren"] {
+        actions = actions->push(fn() => name)
+    }
+    let labels = actions->map(fn(action) => action())
+    assert(labels == ["Ada", "Mo", "Ren"])
+}
+
+/// Recursion and lexical scope › a callback resolves its free variable in the defining scope
+fn testACallbackResolvesInItsDefiningScope() {
+    let label = "definition"
+    let reader = fn() => label
+    fn readInContext(label: string, read: function): list => [label, read()]
+    assert(readInContext("caller", reader) == ["caller", "definition"])
+}

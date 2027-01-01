@@ -1,0 +1,13 @@
+// expect check: warning KS6008 at 9:6: This file already declares Summary. Give each type its own file: move the type NoteSummary to types/note-summary.kscript and import it where it is used.
+// expect fix: Move NoteSummary to types/note-summary.kscript
+// expect check: error KS_CONTRACT at 13:21: NoteSummary cannot stand for Summary: label has another signature: expected fn(string): string, got fn(int): string
+// expect run: KS_CONTRACT at 13:21: NoteSummary cannot stand for Summary: label has another signature: expected fn(string): string, got fn(int): string
+
+interface Summary {
+  fn label(prefix: string): string
+}
+struct NoteSummary {
+  title: string
+  fn label(prefix: int): string => this.title
+}
+let note: Summary = NoteSummary(title: 'a')

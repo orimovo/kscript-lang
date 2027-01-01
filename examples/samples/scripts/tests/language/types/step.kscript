@@ -1,0 +1,8 @@
+import "kscript/mask" as mask
+
+/// A step: one block on the top layer, with two under it on the layer below.
+export fn step(): mask.Mask => mask.define("Step", ```text
+#.
+
+##
+```, { ".": mask.any() })

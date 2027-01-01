@@ -1,0 +1,13 @@
+// expect check: error KS_SYNTAX at 5:3: Expected a type rule
+// expect run: KS_SYNTAX at 5:3: Expected a type rule
+
+type Coin with [string] {
+  variants: [Heads, Tails]
+}
+type Heads with [Coin] {
+  oneOf: ["heads"]
+}
+type Tails with [Coin] {
+  oneOf: ["tails"]
+}
+echo Coin('heads')

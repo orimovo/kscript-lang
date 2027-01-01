@@ -1,0 +1,11 @@
+// expect check: error KS_ENUM at 8:8: Unknown enum member
+// expect run: ok
+
+enum Size { small, medium, large }
+let s = Size.small
+let x = match s {
+  Size.small => 1
+  Size.huge => 2
+  any => 3
+}
+echo x

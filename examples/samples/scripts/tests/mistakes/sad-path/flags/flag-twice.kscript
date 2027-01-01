@@ -1,0 +1,6 @@
+// expect check: error KS_DUPLICATE at 5:34: Duplicate argument
+// expect run: KS_DUPLICATE at 5:34: Duplicate argument
+
+let rolls = [4, 6]
+echo mostCommon(rolls, 1, least, not least)
+fn mostCommon(self: list<int>, count: int, least: bool = false, by?: fn(int): int): list<int> => least or by != null ? self->take(count) : self->take(count)

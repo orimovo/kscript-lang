@@ -1,0 +1,66 @@
+import "./types/directory.kscript" { Directory }
+import "kscript/log" as log
+
+struct StatusProbe {
+    fn read(fallback: any) {
+        throw {
+            type: "Network"
+            message: "The desktop refused this request"
+            code: "denied"
+        }
+    } catch Network {
+        return fallback
+    }
+} catch Network as err {
+    log.warn(err.message)
+}
+
+/// a null fallback logs once and the original error reaches the caller
+fn testANullFallbackLogsOnce() {
+    let probe = StatusProbe()
+    var thrown = ""
+    var code = ""
+    var message = ""
+    try {
+        let _ = probe->read(null)
+    } catch Network as original {
+        thrown = original.type
+        code = original["code"]
+        message = original.message
+    }
+    assert(thrown == "Network")
+    assert(code == "denied")
+    assert(message == "The desktop refused this request")
+    let entries = log.entries()
+    assert(entries.length == 1)
+    assert(entries[0].message == message)
+}
+
+/// false, zero and empty text are valid recovery values
+fn testFalseZeroAndEmptyTextAreValidRecoveryValues() {
+    let probe = StatusProbe()
+    assert(probe->read(false) == false)
+    assert(probe->read(0) == 0)
+    assert(probe->read("") == "")
+}
+
+/// a caller can recover locally and continue
+fn testACallerCanRecoverLocallyAndContinue() {
+    let probe = StatusProbe()
+    var status = "starting"
+    try {
+        let _ = probe->read(null)
+    } catch Network {
+        status = "offline"
+    }
+    assert(status == "offline")
+}
+
+/// a conditional rethrow reaches the type only when the fallback is blank
+fn testAConditionalRethrowReachesTheType() {
+    let withFallback = Directory(fallback: "guest")
+    let withoutFallback = Directory(fallback: " ")
+    assert(withoutFallback->lookup("member") == "member")
+    assert(withFallback->lookup("") == "guest")
+    assert(withoutFallback->lookup("") == "A key is required")
+}

@@ -1,0 +1,9 @@
+// expect check: error KS_SYNTAX at 7:10: Expected :
+// expect run: KS_SYNTAX at 7:10: Expected :
+
+let names = ['ada', 'grace']
+// The braces after => make a map, so return reads as one of its keys.
+let shouted = names->map(fn(item) => {
+  return item->upper()
+})
+echo shouted

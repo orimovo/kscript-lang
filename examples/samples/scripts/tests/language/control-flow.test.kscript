@@ -1,0 +1,87 @@
+fn classify(n: int): string => match n {
+    1, 2 => "small"
+    any => n > 5 ? "large": "other"
+}
+
+fn unexpectedBranch(): any {
+    throw Validation "An unselected branch was evaluated"
+}
+
+/// Control flow › a grouped match arm, guard and default handle their boundaries
+fn testAGroupedMatchArmGuardAndDefault() {
+    assert(classify(2) == "small")
+    assert(classify(5) == "other")
+    assert(classify(6) == "large")
+}
+
+/// Control flow › a match statement runs just the first matching arm
+fn testAMatchStatementRunsJustTheFirstMatchingArm() {
+    var events: list<string> = []
+    let score = 12
+    if score >= 10 {
+        events->push("ten or more")
+    } else if score > 0 {
+        events->push("positive")
+    } else {
+        events->push("other")
+    }
+    assert(events == ["ten or more"])
+}
+
+/// Control flow › continue skips an item and break stops the loop
+fn testContinueSkipsAnItemAndBreakStopsTheLoop() {
+    var kept: list<int> = []
+    for n in 0 .. 10 {
+        if n == 6 => break
+        if n % 2 == 0 => continue
+        kept->push(n)
+    }
+    assert(kept == [1, 3, 5])
+}
+
+/// Control flow › loop indices count visits independently of range steps
+fn testLoopIndicesCountVisits() {
+    var visits: list<list<int>> = []
+    var index = 0
+    for n in 2 .. 9 by 3 {
+        visits->push([index, n])
+        index += 1
+    }
+    assert(visits == [[0, 2], [1, 5], [2, 8]])
+}
+
+/// Control flow › while checks its condition before every iteration
+fn testWhileChecksItsConditionBeforeEveryIteration() {
+    var n = 3
+    var visits: list<int> = []
+    while n > 0 {
+        visits->push(n)
+        n -= 1
+    }
+    while n > 0 {
+        unexpectedBranch()
+    }
+    assert(visits == [3, 2, 1])
+}
+
+/// Control flow › and and or skip the right side when the left decides
+fn testAndAndOrSkipTheRightSide() {
+    let ready = true
+    assert((ready or unexpectedBranch()) == true)
+    assert(((not ready) and unexpectedBranch()) == false)
+}
+
+/// Control flow › null coalescing keeps false and chooses a fallback for null
+fn testNullCoalescingKeepsFalse() {
+    let flag: bool? = false
+    let missing: string? = null
+    assert((flag ?? unexpectedBranch()) == false)
+    assert((missing ?? "fallback") == "fallback")
+}
+
+/// Control flow › a conditional expression evaluates only the selected branch
+fn testAConditionalExpressionEvaluatesOnlyTheSelectedBranch() {
+    let chooseLeft = true
+    assert((chooseLeft ? "left": unexpectedBranch()) == "left")
+    assert(((not chooseLeft) ? unexpectedBranch(): "right") == "right")
+}

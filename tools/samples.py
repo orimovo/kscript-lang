@@ -419,7 +419,9 @@ def needs_service(project):
     manifest = project / "kscript.json"
     if not manifest.is_file():
         return False
-    dependencies = json.loads(manifest.read_text(encoding="utf-8")).get("dependencies", {})
+    # A manifest can hold lines that are only a comment.
+    text = re.sub(r"(?m)^\s*//.*$", "", manifest.read_text(encoding="utf-8"))
+    dependencies = json.loads(text).get("dependencies", {})
     return any(isinstance(entry, dict) and entry.get("service") is True for entry in dependencies.values())
 
 
@@ -454,12 +456,13 @@ def with_services(kscript, folder, env):
     return str(folder / Path(kscript).name)
 
 
-def libraries_of(root, others=()):
+def libraries_of(root, others=(), refused=()):
     """The libraries the files below a project import, leaving out the projects
-    inside it."""
+    inside it. A file in `refused` is wrong on purpose and can name a library
+    there is not."""
     found = set()
     for path in root.rglob("*.kscript"):
-        if any(other != root and other in path.parents and root in other.parents for other in others):
+        if path in refused or any(other != root and other in path.parents and root in other.parents for other in others):
             continue
         found.update(re.findall(r"""(?m)^import ["'](kscript/[a-z0-9-]+)["']""", path.read_text(encoding="utf-8")))
     return sorted(found)
@@ -467,7 +470,9 @@ def libraries_of(root, others=()):
 
 def run_cases(kscript, work, path, env, flags):
     """The tests of a file as native reports them, each with its name."""
-    done = run([kscript, "test", path, *flags, "--json"], work.parent, env)
+    # 300 s until native's set->add is fast: it takes time with the square of the
+    # size, and language/sets adds 20,000 items. Then back to the 120 s of `run`.
+    done = run([kscript, "test", path, *flags, "--json"], work.parent, env, 300)
     try:
         cases = native_cases(done["out"])
     except (ValueError, KeyError):
@@ -724,11 +729,14 @@ def native(kscript, root=ROOT):
         work = Path(temporary).resolve() / "samples"
         shutil.copytree(root / "examples/samples", work)
         projects = projects_of(work)
+        refused = {work.parent / path for path, sample in csharp.items() if not sample["passes"]}
         for project in projects:
+            needed = set(libraries_of(project, projects, refused))
             for library in libraries_of(project, projects):
                 allow = ["--allow", GRANTED[library]] if library in GRANTED else []
                 added = run([kscript, "lib", "add", library, *allow], project, env, 300)
-                if added["code"] != 0:
+                # A file that C# refuses can name a library there is not, on purpose.
+                if added["code"] != 0 and library in needed:
                     raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
         if any(needs_service(project) for project in projects):
             kscript = with_services(kscript, work.parent / "bin", env)

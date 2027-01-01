@@ -1,0 +1,38 @@
+fn creditAmount(balance: money, amount: money): money => balance + amount
+
+enum PriceLabel {
+    GBP1,
+    JPY3
+}
+fn showPriceLabel(label: PriceLabel): PriceLabel => label
+
+/// Compact money literals › an amount carries its currency without a type annotation
+fn testAnAmountCarriesItsCurrency() {
+    let price = GBP1.0
+    assert(price->toString() == "GBP1.00")
+    assert(price.currency->toString() == "GBP")
+    assert(GBP12.amount == 12)
+}
+
+/// Compact money literals › arithmetic and method calls keep currency precision
+fn testArithmeticAndMethodCallsKeepPrecision() {
+    assert((GBP1.0 + GBP0.25)->toString() == "GBP1.25")
+    assert((-JPY3)->toString() == "-JPY3")
+    assert(creditAmount(GBP4, amount: GBP0.05)->toString() == "GBP4.05")
+}
+
+/// Compact money literals › collection items and quoted text keep their own types
+fn testCollectionItemsAndQuotedText() {
+    let items = [USD1, USD0.02]
+    assert(items->total()?->toString() == "USD1.02")
+    let quotes = { GBP1: "GBP1.0" }
+    assert(quotes.GBP1->lower() == "gbp1.0")
+}
+
+/// Compact money literals › an expected enum claims its own currency-like member names
+fn testAnExpectedEnumClaimsItsOwnMemberNames() {
+    let label: PriceLabel = PriceLabel.GBP1
+    assert(label == "GBP1")
+    assert(showPriceLabel(PriceLabel.JPY3) == "JPY3")
+    assert(showPriceLabel(label: PriceLabel.GBP1) == "GBP1")
+}

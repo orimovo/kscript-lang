@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 5:10: Expected a newline or ;
+// expect run: KS_SYNTAX at 5:10: Expected a newline or ;
+
+let side = 'heads'
+echo try each side |>

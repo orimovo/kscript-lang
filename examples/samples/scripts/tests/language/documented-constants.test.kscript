@@ -1,0 +1,28 @@
+// A /// doc comment above a const describes it, as it does above a fn or a
+// type: the editor shows it on hover, and the const still runs.
+import "../../lib/limits.kscript" { longestName }
+
+/// The largest upload, in megabytes.
+const maxUpload = 10
+
+/// How many times to try, written as text and read as an int.
+const tries = "3"
+
+/// The sizes a box comes in, smallest first.
+fn sizes(): list<string> => ["small", "medium", "large"]
+
+/// a documented const has its value
+fn testADocumentedConstHasItsValue() {
+    assert(maxUpload == 10)
+    assert(sizes()->first() == "small")
+}
+
+/// a documented typed const converts its value
+fn testADocumentedTypedConstConvertsItsValue() {
+    assert(tries->toInt() == 3)
+}
+
+/// a documented const imported from another file has its value
+fn testADocumentedConstImportedFromAnotherFile() {
+    assert(longestName == 40)
+}

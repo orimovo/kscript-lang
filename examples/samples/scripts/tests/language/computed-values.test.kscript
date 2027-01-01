@@ -1,0 +1,85 @@
+// A type has no value: that its values read as: a function of the type works
+// out what a value stands for, once the type has tidied and checked the text.
+import "./types/multiplier-entry.kscript" { MultiplierEntry, valueOf, doubled, label }
+import "./types/big-multiplier.kscript" { BigMultiplier }
+import "./types/shouted.kscript" { Shouted, shout }
+
+fn addHundred(entry: MultiplierEntry): int => valueOf(entry) + 100
+
+fn bigMultiplierRefused(text: string): string? {
+    let checked: BigMultiplier? = text catch Type => return err.type
+    return null
+}
+
+fn multiplierRefused(text: string): string? {
+    let checked: MultiplierEntry? = text catch Type => return err.type
+    return null
+}
+
+/// Computed values on types › a value reads as what value: gives, after normalize: and the pattern
+fn testAValueReadsAsWhatValueGives() {
+    let entry: MultiplierEntry = " X11 "
+    assert(valueOf(entry) == 11)
+    assert(valueOf(entry) + 1 == 12)
+    assert("{valueOf(entry)}" == "11")
+}
+
+/// Computed values on types › methods see the result as $value, and .group() still reads the
+/// checked text
+fn testMethodsSeeTheResult() {
+    let entry: MultiplierEntry = "x11"
+    assert(entry->doubled() == 22)
+    assert(entry->label() == "times 11")
+    assert(entry->toString() == "x11")
+}
+
+/// Computed values on types › the result has the methods of its own type
+fn testTheResultHasTheMethodsOfItsOwnType() {
+    let entry: MultiplierEntry = "x4"
+    assert((valueOf(entry) % 2 == 0) == true)
+    assert(valueOf(entry) + 1 == 5)
+}
+
+/// Computed values on types › a typed parameter takes the text, or a value that already has the
+/// type
+fn testATypedParameterTakesTheTextOrAValue() {
+    assert(addHundred("x5") == 105)
+    let entry: MultiplierEntry = "x6"
+    assert(addHundred(entry) == 106)
+}
+
+/// Computed values on types › typed variables and as work it out too
+fn testTypedVariablesWorkItOutToo() {
+    let typed: MultiplierEntry = "x3"
+    assert(valueOf(typed) * 2 == 6)
+    let other: MultiplierEntry = "x4"
+    assert(valueOf(other) + 1 == 5)
+}
+
+/// Computed values on types › a type made from one with value: reads as its result, and its rules
+/// check the text
+fn testATypeMadeFromOneWithValue() {
+    let big: BigMultiplier = "x12"
+    assert(valueOf(big->toString()) + 0 == 12)
+    assert((multiplierRefused(big->toString()) == null) == true)
+}
+
+/// Computed values on types › the rules still check the text, so a result never stands in for it
+fn testTheRulesStillCheckTheText() {
+    let small = "x2"
+    let wrong = "y2"
+    assert(bigMultiplierRefused(small) == "Type")
+    assert(multiplierRefused(wrong) == "Type")
+}
+
+/// Computed values on types › value: fn(text) => ... is given the checked text
+fn testValueIsGivenTheCheckedText() {
+    let word: Shouted = "hey"
+    assert(shout(word) == "HEY!")
+}
+
+/// Computed values on types › lists of values read as their results
+fn testListsOfValuesReadAsTheirResults() {
+    let entries: list<MultiplierEntry> = ["x1", "x2", "x3"]
+    assert(entries->map(fn(entry) => valueOf(entry))->sum() == 6)
+}

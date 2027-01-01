@@ -1,0 +1,9 @@
+// expect check: error KS_CALL at 8:6: Unknown function gret. Did you mean greet?
+// expect fix: greet
+// expect check: warning KS6002 at 9:4: The function greet is never called.
+// expect fix: Remove the function greet
+// expect fix: Rename to _greet (unused on purpose)
+// expect run: KS_CALL at 8:6: Unknown function gret. Did you mean greet?
+
+echo gret('World')
+fn greet(who: string) => 'Hi ' + who

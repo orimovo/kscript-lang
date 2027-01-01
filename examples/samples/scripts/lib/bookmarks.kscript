@@ -1,0 +1,10 @@
+// Bookmarks for the imported-records test: a library function returns a record
+// whose list field holds records with methods of their own.
+import "../types/bookmark.kscript" { Bookmark }
+import "../types/link.kscript" { Link }
+
+/// The bookmark with this title.
+export fn find(title: string): Bookmark => Bookmark(
+    title: title,
+    links: [Link(url: "https://example.com/a"), Link(url: "http://example.org")],
+)

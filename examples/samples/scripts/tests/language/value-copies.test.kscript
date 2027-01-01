@@ -1,0 +1,341 @@
+import "kscript/graph" as graph
+import "./types/board.kscript" { Board }
+import "./types/point.kscript" { Point }
+
+fn zeroFirst(items: list<int>): list<int> {
+    var changed = items
+    changed[0] = 0
+    return changed
+}
+
+fn zeroFirstUntyped(items: any) {
+    var changed = items
+    changed[0] = 0
+    return changed
+}
+
+// A loop makes the body a quick block: the rename copies the record into the
+// block's own place for board.
+fn renamedThenReadInALoop(): string {
+    var board = Board()
+    board->rename("loop")
+    var seen = ""
+    while seen == "" {
+        seen = board.name
+    }
+    return seen
+}
+
+fn renameKey(settings: map) {
+    var changed = settings
+    changed.theme = "dark"
+    return changed
+}
+
+/// Copying a list with = › changing an item of the copy leaves the first list as it was
+fn testChangingAnItemOfTheCopy() {
+    let first = [1, 2, 3]
+    var second = first
+    second[0] = 9
+    assert(first == [1, 2, 3])
+    assert(second == [9, 2, 3])
+}
+
+/// Copying a list with = › changing the first list leaves the copy as it was
+fn testChangingTheFirstList() {
+    var first = [1, 2, 3]
+    let second = first
+    first[2] = 7
+    assert(first == [1, 2, 7])
+    assert(second == [1, 2, 3])
+}
+
+/// Copying a list with = › adding one past the end changes only the list it was added to
+fn testAddingOnePastTheEnd() {
+    let first = ["a"]
+    var second = first
+    second[1] = "b"
+    assert(first == ["a"])
+    assert(second == ["a", "b"])
+}
+
+/// Copying a list with = › += grows only the list it was written on
+fn testPlusAssignGrowsOnlyItsList() {
+    var first = [1]
+    var second = first
+    second->push(2)
+    first->push(3)
+    assert(first == [1, 3])
+    assert(second == [1, 2])
+}
+
+/// Copying a list with = › a list inside a list is copied too
+fn testAListInsideAListIsCopied() {
+    var grid = [[1, 2], [3, 4]]
+    var copy = grid
+    copy[0][1] = 9
+    assert(grid == [[1, 2], [3, 4]])
+    assert(copy == [[1, 9], [3, 4]])
+    grid[1][0] = 8
+    assert(grid == [[1, 2], [8, 4]])
+    assert(copy == [[1, 9], [3, 4]])
+}
+
+/// Copying a list with = › a row read out of a grid is a copy of it
+fn testARowReadOutOfAGridIsACopy() {
+    var grid = [[1, 2], [3, 4]]
+    var row = grid[0]
+    row[0] = 5
+    assert(grid[0] == [1, 2])
+    grid[1][1] = 6
+    grid[0][1] = 7
+    assert(row == [5, 2])
+    assert(grid == [[1, 7], [3, 6]])
+}
+
+/// Copying a list with = › a list put in another list stays as it was put there
+fn testAListPutInAnotherListStays() {
+    var inner = [1, 2]
+    var outer = [inner, inner]
+    inner[0] = 9
+    outer[1][1] = 8
+    assert(inner == [9, 2])
+    assert(outer == [[1, 2], [1, 8]])
+}
+
+/// Copying a list with = › a list pushed onto another stays as it was pushed
+fn testAListPushedOntoAnotherStays() {
+    var inner = [1, 2]
+    let outer = []->push(inner)
+    inner[0] = 9
+    assert(outer == [[1, 2]])
+}
+
+/// Copying a list with = › a list a method picked out of another changes on its own
+fn testAListAMethodPickedOutChangesOnItsOwn() {
+    var grid = [[1, 2], [3, 4]]
+    grid[0][0] = 5
+    var kept = grid->filter(fn(row) => row[0] == 3)
+    grid[1][0] = 0
+    assert(kept == [[3, 4]])
+    kept[0][1] = 9
+    assert(grid == [[5, 2], [0, 4]])
+}
+
+/// Copying a list with = › a loop variable is a copy of the item
+fn testALoopVariableIsACopy() {
+    let grid = [[1, 2], [3, 4]]
+    for item in grid {
+        var row = item
+        row[0] = 0
+        assert(row[0] == 0)
+    }
+    assert(grid == [[1, 2], [3, 4]])
+}
+
+/// Copying a list with = › the item a function is given is a copy of it
+fn testTheItemAFunctionIsGivenIsACopy() {
+    let grid = [[1, 2], [3, 4]]
+    let zeroed = grid->map(fn(item) {
+        var row = item
+        row[0] = 0
+        return row
+    })
+    assert(grid == [[1, 2], [3, 4]])
+    assert(zeroed == [[0, 2], [0, 4]])
+}
+
+/// Copying a list with = › writing in a loop changes the list in place, and only that list
+fn testWritingInALoopChangesOnlyThatList() {
+    var counts = [0, 0, 0]
+    let before = counts
+    for i in 0 .. 300 {
+        counts[i % 3] += 1
+    }
+    assert(counts == [100, 100, 100])
+    assert(before == [0, 0, 0])
+}
+
+/// Copying a list with = › a copy made inside a loop leaves the list the loop reads alone
+fn testACopyMadeInsideALoop() {
+    let base = [1, 2, 3]
+    var made = []
+    for i in 0 .. 3 {
+        var copy = base
+        copy[i] = 0
+        made = made->push(copy)
+    }
+    assert(base == [1, 2, 3])
+    assert(made == [[0, 2, 3], [1, 0, 3], [1, 2, 0]])
+}
+
+/// Copying a list with = › sharing a list part way through a loop keeps what was shared
+fn testSharingAListPartWayThroughALoop() {
+    var values = [0, 0, 0, 0]
+    var halfway = []
+    for i in 0 .. 4 {
+        values[i] = i + 1
+        if i == 1 => halfway = values
+    }
+    assert(values == [1, 2, 3, 4])
+    assert(halfway == [1, 2, 0, 0])
+}
+
+/// Copying a map with = › setting a key of the copy leaves the first map as it was
+fn testSettingAKeyOfTheCopy() {
+    let first = { theme: "light", size: 12 }
+    var second = first
+    second.theme = "dark"
+    second["size"] = 14
+    assert(first == { theme: "light", size: 12 })
+    assert(second == { theme: "dark", size: 14 })
+}
+
+/// Copying a map with = › a map inside a map is copied too
+fn testAMapInsideAMapIsCopied() {
+    let first = { user: { name: "Ada" } }
+    var second = first
+    second.user.name = "Grace"
+    assert(first.user.name == "Ada")
+    assert(second.user.name == "Grace")
+}
+
+/// Copying a map with = › a list inside a map is copied too
+fn testAListInsideAMapIsCopied() {
+    let first = { tags: ["a"] }
+    var second = first
+    second.tags[0] = "b"
+    assert(first.tags == ["a"])
+    assert(second.tags == ["b"])
+}
+
+/// Copying a map with = › setting keys in a loop changes only that map
+fn testSettingKeysInALoop() {
+    var seen = { }
+    let empty = seen
+    for word in ["a", "b", "a"] {
+        seen[word] = true
+    }
+    assert(seen->keys() == ["a", "b"])
+    assert(empty->keys() == [])
+}
+
+/// Functions get a copy › a typed parameter changed inside a function leaves the list passed in
+/// alone
+fn testATypedParameterChangedInsideAFunction() {
+    let numbers = [5, 6]
+    assert(zeroFirst(numbers) == [0, 6])
+    assert(numbers == [5, 6])
+}
+
+/// Functions get a copy › an untyped parameter does the same
+fn testAnUntypedParameterDoesTheSame() {
+    let numbers = [5, 6]
+    assert(zeroFirstUntyped(numbers) == [0, 6])
+    assert(numbers == [5, 6])
+}
+
+/// Functions get a copy › a map passed in is a copy too
+fn testAMapPassedInIsACopy() {
+    let settings = { theme: "light" }
+    assert(renameKey(settings).theme == "dark")
+    assert(settings.theme == "light")
+}
+
+/// Functions get a copy › what a function gives back is the caller’s own
+fn testWhatAFunctionGivesBackIsTheCallersOwn() {
+    var made = zeroFirst([1, 2])
+    let again = made
+    made[1] = 3
+    assert(made == [0, 3])
+    assert(again == [0, 2])
+}
+
+/// Records › a method sees its own changes when it calls another of its methods
+fn testAMethodSeesItsOwnChanges() {
+    var fresh = Board()
+    assert(fresh->twoSteps() == 32)
+    var board = Board()
+    assert(board->twoSteps() == 32)
+    assert(board.squares[0] == 3)
+}
+
+/// Records › a record field read into a variable is a copy
+fn testARecordFieldReadIntoAVariableIsACopy() {
+    let board = Board()
+    assert(board->clearedCopy() == [0, 2, 3, 4])
+    assert(board.squares == [1, 2, 3, 4])
+}
+
+/// Records › setting a field of a copied record leaves the first alone
+fn testSettingAFieldOfACopiedRecord() {
+    let first = Point(x: 1, y: 2)
+    var second = first
+    second = second->set("x", 5)
+    assert(first.x == 1)
+    assert(second.x == 5)
+}
+
+/// Records › a method that changes a copied record leaves the first alone
+fn testAMethodThatChangesACopiedRecord() {
+    var first = Board()
+    var second = first
+    second->rename("copy")
+    assert(first.name == "start")
+    assert(second.name == "copy")
+    first->rename("first")
+    assert(first.name == "first")
+    assert(second.name == "copy")
+}
+
+/// Records › a method that changes its record is seen by a loop after it
+fn testAMethodThatChangesItsRecordIsSeenByALoop() {
+    assert(renamedThenReadInALoop() == "loop")
+}
+
+/// Records › a list field of a copied record changes on its own
+fn testAListFieldOfACopiedRecord() {
+    let first = Board()
+    var second = first
+    second = second->set("squares", second.squares->replaceAt(0, 0))
+    assert(first.squares == [1, 2, 3, 4])
+    assert(second.squares == [0, 2, 3, 4])
+}
+
+/// Graphs and sets › changing a copied graph leaves the first graph as it was
+fn testChangingACopiedGraph() {
+    var roads = graph.fromEdges([])
+    roads->connect("Bath", "Bristol")
+    var copy = roads
+    copy->add("Exeter")
+    copy->disconnect("Bath", "Bristol")
+    assert(roads.nodes == ["Bath", "Bristol"])
+    assert(roads->edges().length == 1)
+    assert(copy.nodes == ["Bath", "Bristol", "Exeter"])
+    roads = roads->without(["Bath"])
+    assert("Bath" in copy.nodes)
+}
+
+/// Graphs and sets › a graph passed to a function is a copy
+fn testAGraphPassedToAFunctionIsACopy() {
+    fn grow(given: graph.Graph<any, map>): int {
+        var grown = given
+        grown->add("York")
+        return grown.nodes.length
+    }
+    var roads = graph.fromEdges([])
+    roads->add("Bath")
+    assert(grow(roads) == 2)
+    assert(roads.nodes.length == 1)
+}
+
+/// Graphs and sets › adding to a copied set leaves the first set as it was
+fn testAddingToACopiedSet() {
+    let first: set<string> = ["a"]
+    var second = first
+    second->add("b")
+    let firstList: list<string> = first
+    let secondList: list<string> = second
+    assert(firstList == ["a"])
+    assert(secondList == ["a", "b"])
+}

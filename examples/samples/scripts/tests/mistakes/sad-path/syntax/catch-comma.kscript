@@ -1,0 +1,9 @@
+// expect check: error KS_SYNTAX at 7:17: Expected {
+// expect fix: Change to |
+// expect run: KS_SYNTAX at 7:17: Expected {
+
+try {
+  throw NotFound "x"
+} catch NotFound, Conflict {
+  echo 'x'
+}

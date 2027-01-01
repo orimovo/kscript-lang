@@ -1,0 +1,9 @@
+// expect check: warning KS_ERROR_NAME at 7:9: No error is named NotFund. Did you mean NotFound?
+// expect fix: NotFound
+// expect run: ok
+
+try {
+  echo 1
+} catch NotFund {
+  echo 'x'
+}

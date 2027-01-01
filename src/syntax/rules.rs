@@ -106,12 +106,63 @@ pub(super) fn ask(p: &mut Parser<'_>) -> Result<Ask> {
     })
 }
 
+/// The source text of a rule, free of how it is broken over lines: comments and
+/// the space around a line break go, so the formatter cannot change it. Text
+/// on one line is kept as written.
+fn written(source: &str) -> String {
+    let mut out = String::new();
+    let (mut gap, mut broken) = (String::new(), false);
+    let mut rest = source.chars().peekable();
+    while let Some(c) = rest.next() {
+        if c.is_whitespace() {
+            broken |= c == '\n';
+            gap.push(c);
+            continue;
+        }
+        if c == '/' && rest.peek() == Some(&'/') {
+            while rest.next_if(|c| *c != '\n').is_some() {}
+            broken = true;
+            continue;
+        }
+        if c == '/' && rest.peek() == Some(&'*') {
+            rest.next();
+            let mut last = ' ';
+            for c in rest.by_ref() {
+                if last == '*' && c == '/' {
+                    break;
+                }
+                last = c;
+            }
+            broken = true;
+            continue;
+        }
+        if !broken {
+            out.push_str(&gap);
+        } else if !out.ends_with(['(', '[']) && !matches!(c, ')' | ']' | ',') {
+            out.push(' ');
+        }
+        (gap, broken) = (String::new(), false);
+        out.push(c);
+        if c == '"' || c == '\'' {
+            while let Some(inner) = rest.next() {
+                out.push(inner);
+                if inner == '\\' {
+                    out.extend(rest.next());
+                } else if inner == c {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// What follows `rule` on its line.
 pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
     let start = p.peek().start;
     if p.text() != "match" || p.ahead(1) != "(" {
         let rule = p.expr(0)?;
-        let text = p.source[start..p.end()].to_owned();
+        let text = written(&p.source[start..p.end()]);
         return Ok(StructRule::Check(rule, text, p.rule_message()?));
     }
     p.bump();
@@ -129,7 +180,7 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
         let test = if p.take("where") {
             let from = p.peek().start;
             let test = p.expr(0)?;
-            Some((test, p.source[from..p.end()].to_owned()))
+            Some((test, written(&p.source[from..p.end()])))
         } else if p.take("any") {
             None
         } else {
@@ -170,4 +221,38 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
         start,
         end: p.end(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{format, wrap};
+
+    /// A rule keeps its text, which `describe` shows. The formatter indents a
+    /// rule that is broken over lines, so the text must not hold the breaks.
+    #[test]
+    fn formatting_a_broken_rule_changes_neither_text_nor_meaning() {
+        for source in [
+            "struct S {\n    a: int\n    used // why\n: int\n    rule used <= // why\n     a else \"over\"\n}\n",
+            "struct S {\n    a: int\n    rule a in [\n1,\n2\n]\n}\n",
+            "struct S {\n    a: string\n    rule match (a) {\n        where a ==\n\"// no comment\" => []\n        any => refuse\n    }\n}\n",
+        ] {
+            let tree = wrap::program(source).unwrap();
+            let once = format(source).unwrap();
+            assert!(wrap::program(&once) == Some(tree), "{source}\n---\n{once}");
+            assert_eq!(format(&once).unwrap(), once);
+        }
+    }
+
+    #[test]
+    fn a_rule_reads_the_same_on_one_line_and_on_several() {
+        for (broken, line) in [
+            ("a <= // why\n     b", "a <= b"),
+            ("a in [\n    1,\n    2\n]", "a in [1, 2]"),
+            ("a == \"x //  y\"", "a == \"x //  y\""),
+            ("a  ==  1", "a  ==  1"),
+            ("a == 'it\\'s' /* c */ or b", "a == 'it\\'s' or b"),
+        ] {
+            assert_eq!(super::written(broken), line);
+        }
+    }
 }

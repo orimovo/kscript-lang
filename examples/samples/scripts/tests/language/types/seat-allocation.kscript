@@ -1,0 +1,7 @@
+export struct SeatAllocation {
+    capacity: int with { min: 1 }
+    used: int with { min: 0 } = 0
+    rule used <= capacity else "Seat usage exceeds capacity"
+
+    fn available(): int => this.capacity - this.used
+}

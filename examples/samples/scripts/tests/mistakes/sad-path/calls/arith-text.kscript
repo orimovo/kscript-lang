@@ -1,0 +1,6 @@
+// expect check: error KS_OPERATOR at 5:13: Unsupported string - int
+// expect run: KS_OPERATOR at 5:13: Unsupported string - int
+
+let name = 'Joan'
+let total = name - 1
+echo total

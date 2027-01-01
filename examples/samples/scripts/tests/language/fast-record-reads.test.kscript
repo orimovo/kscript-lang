@@ -1,0 +1,62 @@
+// A type's methods read their own fields with this and add to typed variables
+// (a set, a number) on a quick path: each must give the same answers as the
+// usual way, the first time and every time after.
+
+struct Shelf {
+    items: list<string>
+    counts: list<int>
+
+    /// Reads this.items[i] again and again in a loop.
+    fn joined(): string {
+        var all = ""
+        for i in 0 .. this.items.length {
+            all += this.items[i]
+        }
+        return all
+    }
+
+    /// A loop over records that also have items reads the loop item's, not this
+    /// shelf's.
+    fn inner(others: list<Shelf>): int {
+        var total = 0
+        for other in others {
+            total += other.counts.length
+        }
+        return total
+    }
+
+    /// A typed set and number added to in a loop keep their types.
+    fn distinct(): int {
+        var seen: set<string> = []
+        var total: int = 0
+        for item in this.items {
+            seen->add(item)
+            total += 1
+        }
+        return seen.length * 100 + total
+    }
+}
+
+/// Quick reads of a record’s own fields › a field read with an index in a loop gives each item
+fn testAFieldReadWithAnIndexInALoopGivesEachItem() {
+    let shelf = Shelf(items: ["a", "b", "c"], counts: [1, 2])
+    assert(shelf->joined() == "abc")
+    assert(shelf->joined() == "abc")
+}
+
+/// Quick reads of a record’s own fields › a field read inside a loop over other records
+fn testAFieldReadInsideALoopOverOtherRecords() {
+    let shelf = Shelf(items: ["a"], counts: [1, 2, 3])
+    let others = [
+        Shelf(items: ["b"], counts: [4]),
+        Shelf(items: ["c"], counts: [5]),
+    ]
+    assert(shelf->inner(others) == 2)
+}
+
+/// Quick reads of a record’s own fields › a typed set and int keep their types while added to
+fn testATypedSetAndIntKeepTheirTypesWhileAddedTo() {
+    let shelf = Shelf(items: ["a", "b", "a", "c", "b"], counts: [])
+    assert(shelf->distinct() == 305)
+    assert(shelf->distinct() == 305)
+}

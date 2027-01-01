@@ -1,0 +1,125 @@
+import "kscript/terminal" as terminal
+import "kscript/test" as test
+
+// The fake model of kscript/ai needs the service program and a grant that the
+// sample run does not give, so each part stands here and fails when it is used.
+struct Said {
+    role: string,
+    content: string
+}
+struct Chat {
+    history: list<Said> = []
+    fn ask(prompt: string): string => throw Unavailable "A chat needs kscript/ai and its service"
+}
+struct Fake {
+    fn prompts(): list<string> => throw Unavailable "A fake model needs kscript/ai and its service"
+    fn count(): int => throw Unavailable "A fake model needs kscript/ai and its service"
+}
+fn fakeModel(
+    answers: any
+): Fake => throw Unavailable "A fake model needs kscript/ai and its service"
+fn model(prompt: string): any => throw Unavailable "Asking a model needs kscript/ai and its service"
+fn newChat(system: string): Chat => throw Unavailable "A chat needs kscript/ai and its service"
+
+fn triage(report: string): any => model("Triage: {report}")
+
+fn importFiles(files: list<string>): int {
+    var current = 0
+    for _file in files {
+        current += 1
+        terminal.progress(done: current, total: files.length, label: "Importing")
+    }
+    return current
+}
+
+fn pickToppings(): map {
+    let options = ["Cheese", "Ham", "Olives"]
+    let picks = terminal.chooseMany("Toppings?", options)
+    return { picks: picks, where: picks->map(fn(pick) => options->indexOf(pick)) }
+}
+
+/// Checks for floats and partial structures › close_to allows for floating point error
+fn testCloseToAllowsForFloatingPointError() {
+    test.near(0.1 + 0.2, 0.3, 0.000000001)
+    test.near(13 / 3, 4.33, 0.01)
+    var message = ""
+    try {
+        test.near(4.1, 4.0, 0.001)
+    } catch TestFailure as e {
+        message = e.message
+    }
+    assert(message->contains("within 0.001 of 4"))
+}
+
+/// Checks for floats and partial structures › has matches a subset of a map, nested maps and each
+/// list item
+fn testHasMatchesASubset() {
+    let order = { id: 7, status: "paid", customer: { name: "Ann", email: "ann@example.com" } }
+    assert(order.status == "paid" and order.customer.name == "Ann")
+    assert(
+        [
+            { id: 1, active: true },
+            { id: 2, active: true }
+        ]->filter(fn(item) => not item.active) == []
+    )
+    var message = ""
+    try {
+        test.equal(order.customer.name, "Bo")
+    } catch TestFailure as e {
+        message = e.message
+    }
+    assert(message->contains("'customer.name' is 'Ann'"))
+    message = ""
+    try {
+        test.equal(
+            [{ active: true }, { active: false }]->map(fn(item) => item.active),
+            [true, true]
+        )
+    } catch TestFailure as e {
+        message = e.message
+    }
+    assert(message->contains("item 1"))
+}
+
+/// A fake language model › answers in order and keeps the prompts
+fn testAnswersInOrderAndKeepsThePrompts() {
+    let fake = fakeModel([{ category: "bug" }, "Hello"])
+    assert(triage("It crashes").category == "bug")
+    assert(model("Say hello") == "Hello")
+    assert(fake->prompts() == ["Triage: It crashes", "Say hello"])
+    assert(fake->count() == 2)
+    var message = ""
+    try {
+        let _ = model("Once more")
+    } catch AI as e {
+        message = e.message
+    }
+    assert(message->contains("Once more"))
+}
+
+/// A fake language model › a function answers each prompt, in a chat too
+fn testAFunctionAnswersEachPrompt() {
+    let _ = fakeModel(fn(prompt: string) => "You said {prompt}")
+    let chat = newChat("Be brief.")
+    assert(chat->ask("hi") == "You said hi")
+    assert(chat.history.length == 2)
+}
+
+/// Terminal progress and multiple choice › a progress bar finishes with one line when output is
+/// piped
+fn testAProgressBarFinishesWithOneLine() {
+    let shown = test.output(fn() {
+        assert(importFiles(["a.csv", "b.csv", "c.csv"]) == 3)
+    })
+    assert(shown->contains("Importing (3)"))
+    assert(shown->contains("DONE"))
+}
+
+/// Terminal progress and multiple choice › a multiple menu stores every chosen item in order
+fn testAMultipleMenuStoresEveryChosenItem() {
+    // The answer typed is "3, 1".
+    let shown = test.output(fn() {
+        assert(pickToppings() == { picks: ["Cheese", "Olives"], where: [0, 2] })
+    })
+    assert(shown->contains("Toppings?"))
+}

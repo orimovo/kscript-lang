@@ -1,0 +1,13 @@
+// expect check: warning KS6002 at 10:6: The function show is never called.
+// expect fix: Remove the function show
+// expect fix: Rename to _show (unused on purpose)
+// expect check: error KS_PRIVATE at 12:17: This field is private to the file that declares it
+// expect check: error KS_PRIVATE at 13:13: This field is private to the file that declares it
+// expect run: KS_PRIVATE at 12:17: This field is private to the file that declares it
+
+import "./private-access-account.kscript" { Account, made }
+
+
+
+let a = Account(secret: 'x')
+echo made().secret

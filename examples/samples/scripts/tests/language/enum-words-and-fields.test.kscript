@@ -1,0 +1,16 @@
+// A bare word compared with or matched against an enum field is the enum's
+// word, even when the record also has a field of that name: number next to
+// this.kind is NodeKind.number, not the record's own number field.
+import "./types/node.kscript" { Node }
+
+/// Enum words next to fields of the same name › a match arm is the enum word
+fn testAMatchArmIsTheEnumWord() {
+    assert(Node(kind: number, number: 7)->describe() == "the number 7")
+    assert(Node(kind: name, name: "width")->describe() == "the name width")
+}
+
+/// Enum words next to fields of the same name › == compares with the enum word
+fn testComparesWithTheEnumWord() {
+    assert(Node(kind: number, number: 7)->isNumber() == true)
+    assert(Node(kind: name)->isNumber() == false)
+}
