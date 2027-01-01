@@ -11,10 +11,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 266 |
-| Different on purpose | 23 |
-| Gap | 166 |
-| Not yet converted | 124 |
+| Same | 274 |
+| Different on purpose | 26 |
+| Gap | 168 |
+| Not yet converted | 111 |
 
 ## Differences
 
@@ -79,7 +79,6 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | A-58 | gap | terminal.progress draws a bar; no one-line `label (n)` and `DONE` when piped | 1 |
 | A-59 | gap | A test cannot type the answers to a question (KS_ASK) | 1 |
 | A-60 | gap, on purpose, ruled by the design owner | A trailing comma before a closing bracket on the same line is accepted | 2 |
-| A-61 | gap, on purpose, ruled by the design owner | samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript is not converted (outside batch A); drop this row when it is | 1 |
 | A-62 | worked around | Text is never converted to a number: toInt(), or fromForm for a record | 9 |
 | A-63 | worked around | A float never becomes an int by itself: ->divFloor | 3 |
 | A-64 | on purpose, language.md:1804 | A refused value is the error Type; C# names it Shape or Argument | 9 |
@@ -181,7 +180,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-4 | gap, fault, ruled by the design owner: fix now (language.md, Declared fields only) | `->set` of a field that a struct does not declare is accepted and the field is dropped without a word. Ruled a fault, fix now (design) | 6 |
 | B-5 | gap, on purpose, ruled by the design owner: .name is a function value (language.md:129) and the parameters of main are the arguments of the command | `check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses | 5 |
 | B-6 | gap, gap, ruled by the design owner: check warns when a catch names an error that nothing declares or throws | A retired error name is accepted in `catch` | 3 |
-| B-7 | gap, on purpose, ruled by the design owner: native spellings (language.md:935, :1493, :2621); `total + 1` alone is still open | Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own | 15 |
+| B-7 | gap, on purpose, ruled by the design owner: native spellings (language.md:935, :1493, :2621); `total + 1` alone is still open | Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own | 16 |
 | B-8 | gap, ruled by the design owner: a wrong @param name should warn; two types in a file, an unhandled throw and a deprecated comment are on purpose | Where C# warns, native says nothing, or warns of something else: unused parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types | 34 |
 | B-9 | gap, ruled by the design owner: -2 ** 2 should warn (language.md:78); the rest is on purpose (native-types.md:58, language.md:1493, :28) | Where C# warns of a trap in the spelling, native says nothing: a duration in quotes, `//` read as division, single quotes with `$name`, needless double quotes, `flag: true`, `-2 ** 2`, and adding before `%` | 7 |
 | B-10 | gap, on purpose, ruled by the design owner: language.md:2517; methods inside a type are R-6 | There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing | 19 |
@@ -190,8 +189,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-13 | gap, on purpose, ruled by the design owner: native-types.md:58, and text takes no minus | Native refuses, at check and at run, what C# only warned about or ran | 44 |
 | B-14 | gap, fault, ruled by the design owner for syntax errors: the span belongs at the end of the unfinished line; other places not ruled | The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field | 59 |
 | B-15 | gap, gap, ruled by the design owner: an unknown label names the nearest parameter and offers a fix | Native offers a fix for only a few mistakes, and its errors carry other or no replacement | 131 |
-| B-20 | worked around, gap, ruled by the design owner: a list literal and a let of one get their item type; a var gets a message that says to write the type | A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function | 9 |
-| B-21 | worked around | `common` has no `by:` and no `least`: the file declares a function with the same parameters | 9 |
+| B-20 | worked around, gap, ruled by the design owner: a list literal and a let of one get their item type; a var gets a message that says to write the type | A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function | 10 |
+| B-21 | worked around | `common` has no `by:` and no `least`: the file declares a function with the same parameters | 10 |
 | B-22 | worked around | There is no `.field` shorthand for the loop item or `this`: `row.idd`, `this.txt` | 2 |
 | B-23 | worked around | Padding is `padStart` of kscript/collections | 3 |
 | B-24 | worked around | There are no known folders (Downloads): `io.app` names the app's own folders | 1 |
@@ -206,9 +205,28 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-19 | gap | A function value has no `->call`, with any number of arguments, so the file proves nothing about their number | 1 |
 | B-36 | gap | `pattern:` takes a written regex only, never a const, so a wrong const cannot be told from a right one | 1 |
 | B-37 | worked around | Refused at the same place, but for the spelling of something native does not have (`variants:`, `.ahead`, a const as a `pattern:`): the file proves nothing about its mistake (as B-10, B-11, B-36) | 4 |
+| B-30 | worked around, ruled by the design owner: `lines()` is a gap, a last line break makes no extra item; `test.output` keeps its newline on purpose | `->lines()` of a text that ends in a line break gives an empty last line, and `test.output` keeps the last line break: both are trimmed first | 2 |
+| B-31 | worked around, ruled by the design owner: on purpose, no `|>` (AGENTS.md) | There is no `|>` pipe: the function is called | 2 |
+| B-32 | worked around, ruled by the design owner: on purpose, if the message names the first import | A file is imported once, not also a second time for one of its names: `KS_DUPLICATE_IMPORT` | 1 |
+| B-33 | worked around | There is no `expect_error(contains:)`: `try`, `catch` and asserts on the error | 1 |
+| B-34 | gap, ruled by the design owner: on purpose, a date is a day and that text a moment (native-types.md:119) | A `date` does not read a timestamp such as `2026-11-20T10:00:00Z` from data: `KS_DATE` | 1 |
+| B-35 | gap, documented: types.md, data from outside may not leave it out | A field with a default is required in data from outside, so one problem more is reported than on C# | 1 |
+| B-40 | worked around, ruled by the design owner: on purpose, the design of the library | A memory store of kscript/cache holds at most 256 entries (C#: 10,000), holds texts only, and takes the time and the life of each; there is no lazy `remember` | 1 |
+| B-41 | worked around, ruled by the design owner: on purpose, as A-108 and A-142 | No `**=` and no `??=` | 1 |
+| B-42 | worked around, ruled by the design owner: on purpose, as A-106; the message should name `and` | Comparisons do not chain | 1 |
+| B-43 | worked around, ruled by the design owner: on purpose, as A-73 | A range with a step is written only in a `for` loop, not as a value | 1 |
+| B-44 | worked around, ruled by the design owner: on purpose, two types that can never be equal | Values of two types cannot be compared, also by `===`: one is typed `any` | 1 |
+| B-45 | worked around, ruled by the design owner: on purpose, as A-63; the message should name divFloor | `/=` of a whole number gives a float that it cannot hold: `divFloor` | 1 |
+| B-46 | worked around, ruled by the design owner: on purpose, `?.` is about a null receiver, a missing key is read with ->get, as A-103 | `?.` of a key that a map does not have stops with KS_KEY: `->get` | 1 |
+| B-47 | worked around, ruled by the design owner: on purpose, as A-51 and A-150 | There is no `try each`: a function and `catch` | 1 |
+| B-48 | worked around | A number is `int` or `float`, not `number` | 1 |
+| B-49 | worked around, ruled by the design owner: on purpose (AGENTS.md) | There is no `->!` negation and no `guard`: `not` and `if not` | 1 |
+| B-50 | worked around, ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter | `test.within` has no limit on the bytes allocated a run (`budget(allocates:)`); its `memory:` bounds what is held, so no limit on allocation is checked | 2 |
+| B-51 | gap, gap, ruled by the design owner: a line break at the very end makes no extra item | `->lines()` of a text that ends in a line break gives an empty last line, so a test that reads a script's lines sees one more | 1 |
+| B-52 | worked around | `echo` of a list prints it in brackets, where C# prints its items with commas: `->join(', ')` | 1 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
-| P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 7 |
+| P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 10 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
 | R-1 | worked around, gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not | A top-level const holding a list or a fenced block is `Unknown name` inside a fn | 10 |
 | R-2 | worked around, on purpose, with a better message, ruled by the design owner: language.md:24 | A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them | 1 |
@@ -218,7 +236,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | R-5 | worked around, on purpose, ruled by the design owner: language.md:518 | No `construct`: a function builds the value, and the field it computes is `private set` with no default, so no other file can skip it | 3 |
 | R-6 | worked around, gap to close, ruled by the design owner | A checked text type has no methods of its own: they are functions with `self` | 12 |
 | R-7 | worked around, on purpose: parity 03-034 | `xs[-1]` is written `xs->last()` | 3 |
-| R-8 | worked around, gap to close, ruled by the design owner, who overturns parity 03-049 | A list has no `min` or `max`: `sortBy` and `first` or `last` | 10 |
+| R-8 | worked around, gap to close, ruled by the design owner, who overturns parity 03-049 | A list has no `min` or `max`: `sortBy` and `first` or `last` | 11 |
 | R-9 | worked around, gap to close, ruled by the design owner | Several sort keys are one stable `sortBy` each, not a list as the key | 3 |
 | R-10 | worked around, helpers go to kscript/collections; `sum(.field)` and `as set` are on purpose and get better messages | No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `all`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections | 26 |
 | R-11 | worked around, on purpose: parity 02-095 | `operator +` and `*` are `plus` and `times` on a struct | 3 |
@@ -407,7 +425,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/errors.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/errors/order-not-found.kscript` | file | yes | yes | same (A-104) |
 | `samples/scripts/errors/out-of-stock.kscript` | file | yes | yes | same (A-104) |
-| `samples/scripts/imports.kscript` | file | yes | no | not yet converted |
+| `samples/scripts/imports.kscript` | file | yes | yes | same (B-31, B-32) |
 | `samples/scripts/lib/awards.kscript` | file | yes | yes | same |
 | `samples/scripts/lib/bookmarks.kscript` | file | yes | yes | same |
 | `samples/scripts/lib/limits.kscript` | file | yes | yes | same |
@@ -427,7 +445,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/natives/short-reply.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/natives/square-tile.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/natives/tile.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/oldest.kscript` | file | yes | no | not yet converted |
+| `samples/scripts/oldest.kscript` | file | yes | yes | same (R-8) |
 | `samples/scripts/repos.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/tests/highlight.test.kscript` | test | yes, 10 of 10 | no | not yet converted |
 | `samples/scripts/tests/language/block-functions.test.kscript` | test | yes, 8 of 8 | yes | same (A-75, R-10) |
@@ -520,7 +538,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/test-checks-and-fakes.test.kscript` | test | yes, 6 of 6 | yes | gap (A-54, A-56, A-57, A-58, A-59) |
 | `samples/scripts/tests/language/text-and-collection-helpers.test.kscript` | test | yes, 12 of 12 | yes | gap (A-152, A-153, A-16, A-52, A-55, A-77, R-10) |
 | `samples/scripts/tests/language/throw-values.test.kscript` | test | yes, 10 of 10 | yes | different on purpose (A-4) |
-| `samples/scripts/tests/language/trailing-commas.test.kscript` | test | yes, 3 of 3 | yes | gap (A-60, A-61) |
+| `samples/scripts/tests/language/trailing-commas.test.kscript` | test | yes, 3 of 3 | yes | gap (A-60, B-51) |
 | `samples/scripts/tests/language/type-factories.test.kscript` | test | yes, 23 of 23 | yes | gap (A-14, A-150, A-50, A-51, R-10) |
 | `samples/scripts/tests/language/type-neighbours.test.kscript` | test | yes, 7 of 7 | yes | same (A-150, A-151) |
 | `samples/scripts/tests/language/type-operators.test.kscript` | test | yes, 3 of 3 | yes | same (A-147, R-11) |
@@ -818,18 +836,18 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/sad-path/types/value-typed-param-takes-text.kscript` | file | refuses it, as meant | yes | gap (B-10) |
 | `samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript` | file | refuses it, as meant | yes | same (B-26) |
 | `samples/scripts/tests/mistakes/text-arguments.test.kscript` | test | yes, 7 of 7 | no | not yet converted |
-| `samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/mistakes/trailing-commas.kscript` | file | refuses it, as meant | no | not yet converted |
-| `samples/scripts/tests/performance/cache.test.kscript` | test | yes, 1 of 1 | no | not yet converted |
-| `samples/scripts/tests/performance/errors/too-big.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/performance/graphs.test.kscript` | test | yes, 2 of 2 | no | not yet converted |
-| `samples/scripts/tests/performance/syntax.test.kscript` | test | yes, 16 of 16 | no | not yet converted |
-| `samples/scripts/tests/performance/types/box.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/tests/random-bytes.test.kscript` | test | yes, 1 of 1 | no | not yet converted |
+| `samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript` | file | yes | yes | same (B-52) |
+| `samples/scripts/tests/mistakes/trailing-commas.kscript` | file | refuses it, as meant | yes | gap (B-20, B-21, B-7) |
+| `samples/scripts/tests/performance/cache.test.kscript` | test | yes, 1 of 1 | yes | different on purpose (B-40, P-1) |
+| `samples/scripts/tests/performance/errors/too-big.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/performance/graphs.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (B-50, P-1) |
+| `samples/scripts/tests/performance/syntax.test.kscript` | test | yes, 16 of 16 | yes | different on purpose (B-30, B-31, B-41, B-42, B-43, B-44, B-45, B-46, B-47, B-48, B-49, B-50, P-1) |
+| `samples/scripts/tests/performance/types/box.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/random-bytes.test.kscript` | test | yes, 1 of 1 | yes | same |
 | `samples/scripts/tests/run/setup-handle.test.kscript` | test | yes, 2 of 2 | no | not yet converted |
-| `samples/scripts/tests/scripts.test.kscript` | test | yes, 6 of 6 | no | not yet converted |
-| `samples/scripts/tests/strings.test.kscript` | test | yes, 5 of 5 | no | not yet converted |
-| `samples/scripts/tests/types.test.kscript` | test | yes, 2 of 2 | no | not yet converted |
+| `samples/scripts/tests/scripts.test.kscript` | test | yes, 6 of 6 | yes | same (B-30, B-33) |
+| `samples/scripts/tests/strings.test.kscript` | test | yes, 5 of 5 | yes | same |
+| `samples/scripts/tests/types.test.kscript` | test | yes, 2 of 2 | yes | gap (B-34, B-35) |
 | `samples/scripts/tour.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/types/bookmark.kscript` | file | yes | yes | same |
 | `samples/scripts/types/link.kscript` | file | yes | yes | same |
