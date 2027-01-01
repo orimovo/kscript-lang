@@ -1,0 +1,7 @@
+/// A parcel that may go on the van: how heavy it is and what delivering it is
+/// worth.
+export interface Parcel {
+  label: string
+  kilos: int
+  worth: int
+}

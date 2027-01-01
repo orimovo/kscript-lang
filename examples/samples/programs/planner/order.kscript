@@ -1,0 +1,68 @@
+import "./types/step.kscript" { Step, stepName, stepHours, waitsOn }
+
+/// The steps in an order that runs each after the steps it waits on (Kahn's
+/// topological sort), taking ready steps alphabetically. Throws when steps
+/// wait on each other in a loop.
+export fn build_order(steps: list<Step>): list<string> {
+  var waiting = {}
+  for step in steps {
+    waiting = waiting->set(step->stepName(), step->waitsOn().length)
+  }
+  var unlocks: map = {}
+  for step in steps {
+    for before in step->waitsOn() {
+      unlocks[before] = unlocks->get(before, [])->push(step->stepName())
+    }
+  }
+  var ready = waiting->keys()->filter(fn(name) => waiting[name] == 0)->sortBy(fn(name) => name)
+  var order: list<string> = []
+  while ready.length > 0 {
+    let next = ready->first()
+    ready = ready->skip(1)
+    order = order->push(next)
+    for later in unlocks->get(next, []) {
+      waiting[later] -= 1
+      if waiting[later] == 0 => ready = ready->push(later)->sortBy(fn(name) => name)
+    }
+  }
+  if order.length < steps.length {
+    let stuck = waiting->keys()->filter(fn(name) => not (name in order))->sortBy(fn(name) => name)
+    throw Validation "These steps wait on each other: { stuck->join(', ') }"
+  }
+  return order
+}
+
+/// When each step can finish at the earliest, with as many workers as it
+/// takes, and the longest chain of steps that decides the whole build's time
+/// (the critical path).
+export fn critical_path(steps: list<Step>): map {
+  var by_name = {}
+  for step in steps {
+    by_name = by_name->set(step->stepName(), step)
+  }
+  var finish: map = {}
+  var through: map = {}
+  for name in build_order(steps) {
+    let step: Step = by_name->get(name)
+    var start = 0
+    var before: string? = null
+    for earlier in step->waitsOn() {
+      if finish[earlier] > start {
+        start = finish[earlier]
+        before = earlier
+      }
+    }
+    finish[name] = start + step->stepHours()
+    through[name] = before
+  }
+  let last = finish
+    ->keys()
+    ->sortBy(fn(name) => name)
+    ->sortBy(fn(name) => -finish[name])
+    ->first()
+  var chain = [last]
+  while through->get(chain->first(), null) != null {
+    chain = chain->prepend(through->get(chain->first()))
+  }
+  return { hours: finish[last], chain: chain }
+}

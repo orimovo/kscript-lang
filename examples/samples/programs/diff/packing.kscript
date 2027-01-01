@@ -1,0 +1,27 @@
+import "./types/parcel.kscript" { Parcel }
+
+/// The parcels worth the most that fit within `capacity` kilos, each taken
+/// whole or left (the 0/1 knapsack), from a table of the best worth for every
+/// weight up to the capacity.
+export fn pack(parcels: list<Parcel>, capacity: int): list<Parcel> {
+  // best[i][k]: the most the first i parcels are worth within k kilos.
+  var best = [(0..=capacity)->map(fn(_) => 0)]
+  for parcel in parcels {
+    let last = best->last()
+    best = best->push(
+      (0..=capacity)->map(fn(kilos) => parcel.kilos > kilos
+          ? last[kilos]
+          : last[kilos]->max(last[kilos - parcel.kilos] + parcel.worth)
+      )
+    )
+  }
+  var chosen: list<Parcel> = []
+  var kilos = capacity
+  for index in (parcels.length - 1)..=0 by -1 {
+    if best[index + 1][kilos] != best[index][kilos] {
+      chosen = chosen->prepend(parcels[index])
+      kilos -= parcels[index].kilos
+    }
+  }
+  return chosen
+}

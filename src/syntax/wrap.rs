@@ -63,7 +63,10 @@ pub(super) fn program(source: &str) -> Option<String> {
         if quoted && c == '\\' {
             out.push(c);
             out.extend(rest.next());
-        } else if !quoted && c.is_ascii_digit() && !out.ends_with(['.', '-']) {
+        } else if c.is_ascii_digit()
+            // A `set<T>` type is named after where it stands.
+            && if quoted { out.ends_with("set#") } else { !out.ends_with(['.', '-']) }
+        {
             while rest.next_if(char::is_ascii_digit).is_some() {}
             out.push('0');
         } else {

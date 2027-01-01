@@ -1,0 +1,68 @@
+import "./ledger.kscript" { summaries, balances, regulars, longest_gap }
+import "./types/payment.kscript" { Payment }
+import "kscript/calendar" as calendar
+import "./types/category.kscript" { Category }
+import "kscript/convert" as formats
+
+fn main() {
+  // Inside main because of R-1 (tests/samples/gaps).
+  let statement = ```csv
+  on,account,category,amount,memo
+  2026-01-01,current,rent,GBP-950.00,Flat rent
+  2026-01-03,current,income,GBP2450.00,Salary
+  2026-01-05,card,food,GBP-82.40,Market
+  2026-01-09,card,travel,GBP-36.00,Rail pass
+  2026-01-14,current,bills,GBP-61.25,Power
+  2026-01-21,card,fun,GBP-24.99,Cinema
+  2026-01-28,card,food,GBP-55.10,Market
+  2026-02-01,current,rent,GBP-950.00,Flat rent
+  2026-02-03,current,income,GBP2450.00,Salary
+  2026-02-06,card,food,GBP-91.75,Market
+  2026-02-11,current,bills,GBP-58.90,Power
+  2026-02-17,card,travel,GBP-36.00,Rail pass
+  2026-02-26,card,fun,GBP-120.00,Concert
+  2026-03-01,current,rent,GBP-975.00,Flat rent
+  2026-03-03,current,income,GBP2450.00,Salary
+  2026-03-04,current,income,GBP150.00,Refund
+  2026-03-08,card,food,GBP-77.30,Market
+  2026-03-15,current,bills,GBP-64.10,Power
+  2026-03-19,card,travel,GBP-36.00,Rail pass
+  2026-03-30,card,food,GBP-12.60,Bakery
+  ```
+  let payments: list<Payment> = statement->convert(from: csv)
+  echo "{ payments.length } payments from { payments[0].on->toString() } to " +
+    "{ payments->last().on->toString() }"
+
+  echo 'By month:'
+  for month, summary in summaries(payments, fn(payment) => payment->month()) {
+    echo "  { month }: in { summary.paid_in }, out { summary.paid_out }, " +
+    "net { summary->net() }"
+  }
+
+  echo 'Spending by category:'
+  let spent = summaries(
+    payments->filter(fn(payment) => not payment->is_income()),
+    .category
+  )
+  for category in spent->keys()->sortBy(
+    fn(name) => -spent[name].paid_out.amount
+  ) {
+    echo "  { category }: { spent[category].paid_out } over " +
+    "{ spent[category].payments } payments"
+  }
+
+  let running = balances(
+    payments->filter(fn(payment) => payment.account == 'current'),
+    opening: GBP500.00
+  )
+  echo "Current account: lowest { running->sortBy(fn(balance) => balance)->first() }, closing { running->last() }"
+
+  echo "Every month: { regulars(payments)->join(', ') }"
+  echo "Longest gap on the card: " +
+    "P{ longest_gap(payments->filter(fn(payment) => payment.account == 'card')).days->floor() }D"
+
+  let rent = payments->filter(fn(payment) => payment.category == Category.rent)->last()
+  // The calendar takes no date: R-3 (tests/samples/gaps).
+  echo "Next rent due { calendar.formatDate(calendar.addMonths(calendar.parseDate(rent.on->toString()), 1)) }, split three ways: " +
+    "{ (-rent.amount)->split(3)->join(' + ') }"
+}
