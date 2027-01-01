@@ -11,10 +11,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 25 |
-| Different on purpose | 8 |
-| Gap | 21 |
-| Not yet converted | 525 |
+| Same | 28 |
+| Different on purpose | 9 |
+| Gap | 23 |
+| Not yet converted | 519 |
 
 ## Differences
 
@@ -25,7 +25,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 7 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
-| R-1 | worked around, gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not | A top-level const holding a list or a fenced block is `Unknown name` inside a fn | 3 |
+| R-1 | worked around, gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not | A top-level const holding a list or a fenced block is `Unknown name` inside a fn | 4 |
 | R-2 | worked around, on purpose, with a better message, ruled by the design owner: language.md:24 | A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them | 1 |
 | R-3 | worked around, no format on date is on purpose (native-types.md:176); that the calendar takes no date is a gap of kscript-libraries | kscript/calendar does not take a native date, and a date has no format of its own | 2 |
 | L-1 | worked around, gap: the design owner accepts the short form (1 January) | A method cannot write a field of `this` or an item of it; it assigns `this = this->set(..)`. The C# samples write a field directly on 18 lines and an item of one on 8, in 10 files (counted by pattern) | 8 |
@@ -50,7 +50,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-5 | on purpose, docs/debugging.md:52, ruled by the design owner | A log line is on standard error and not in the output: the test reads `run.errors`, where C# reads the output | 2 |
 | C-6 | gap, a gap of kscript-libraries, ruled by the design owner: terminal.clear() | A terminal cannot be cleared: no `clear`, and kscript/terminal removes control characters. The animation prints one board under the other | 1 |
 | C-7 | on purpose, docs/language.md:1493, ruled by the design owner: text is text | Styled text is a value and not a string: a line is `terminal.row` of parts, and a menu gives the chosen label, looked up in the map | 1 |
-| C-8 | on purpose, docs/desktop.md:28, ruled by the design owner | A window is `ui.window(state, view)` with a handler for each change, not a block with its own variables, `bind:`, `toggle:` and `Timer`. A component is a function that returns an element | 2 |
+| C-8 | on purpose, docs/desktop.md:28, ruled by the design owner | A window is `ui.window(state, view)` with a handler for each change, not a block with its own variables, `bind:`, `toggle:` and `Timer`. A component is a function that returns an element | 4 |
 | C-9 | on purpose, docs/cache.md:28, ruled by the design owner: a matter of the library | kscript/cache is memory only, so nothing kept by `cache(file)` outlasts a run. The count of views is a file in the cache folder | 1 |
 | C-10 | on purpose, docs/settings.md:99, ruled by the design owner: a matter of the library | No `user_config`: a person's own config.json is not laid over the settings. The script reads it from the config folder itself | 1 |
 | C-11 | on purpose, docs/storage.md:3, ruled by the design owner | `storage(data)` is `io.app("data")` of kscript/io, and it keeps text: a value with a default is read with `readOrNull` and `parseJson` | 1 |
@@ -66,6 +66,17 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-21 | on purpose, docs/documents.md:3, ruled by the design owner | A number in a table is written as it is, 12400, where C# writes 12,400: digits are grouped by asking, with i18n.number of kscript/i18n | 1 |
 | C-22 | gap, a fault of kscript/document, ruled by the design owner | A BibTeX entry loses its volume, number and pages in the references (PDF, Word and LaTeX), where C# writes 223(4):120–123 and 10:1–35. A title keeps its TeX quote marks, ``Life'' | 1 |
 | C-23 | on purpose, docs/testing.md:532 | Native needs `--read` even to ask whether a name is a file, and C# asks without. The person has to grant it: `kscript life.kscript NAME --read .`. The test gets `--read` for the folder of the sample | 2 |
+| C-24 | gap, sent to the design owner | `hidden={false}` leaves the space before it: native writes `<ol >` where C# writes `<ol>`. A browser reads both alike | 2 |
+| C-25 | on purpose, docs/security.md:659, agreed by the coordinator and the security reviewer | A site needs `"listen": true` on kscript/routes, which the person grants. C# asks for nothing | 2 |
+| C-26 | worked around, sent to the design owner | Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first | 1 |
+| C-27 | worked around, sent to the design owner | A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui` | 4 |
+| C-28 | worked around, sent to the design owner | A file page, index.html, is a route of an entry script | 1 |
+
+## Added files
+
+Needed by a conversion, with no original:
+
+- `samples/components/main.kscript`: The page of the C# sample is index.html, a file page, which native has no form of
 
 ## Every sample
 
@@ -100,12 +111,12 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/chat/routes.kscript` | file | yes | no | not yet converted |
 | `samples/chat/tests/chat.test.kscript` | test | yes, 15 of 15 | no | not yet converted |
 | `samples/chat/types/reaction.kscript` | file | yes | no | not yet converted |
-| `samples/components/_components/recipe-card.kscript` | file | yes | no | not yet converted |
-| `samples/components/book.kscript` | file | yes | no | not yet converted |
-| `samples/components/desktop.kscript` | file | yes | no | not yet converted |
-| `samples/components/lib/recipes.kscript` | file | yes | no | not yet converted |
-| `samples/components/print.kscript` | file | yes | no | not yet converted |
-| `samples/components/tests/recipe-card.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
+| `samples/components/_components/recipe-card.kscript` | file | yes | yes | gap (C-24, C-27, C-8) |
+| `samples/components/book.kscript` | file | yes | yes | same (C-27) |
+| `samples/components/desktop.kscript` | file | yes | yes | different on purpose (C-27, C-8) |
+| `samples/components/lib/recipes.kscript` | file | yes | yes | same (R-1) |
+| `samples/components/print.kscript` | file | yes | yes | same (C-27) |
+| `samples/components/tests/recipe-card.test.kscript` | test | yes, 3 of 3 | yes | gap (C-24, C-25, C-26) |
 | `samples/data/database/migrations/2026_11_22_114149_create_shop.kscript` | file | yes | no | not yet converted |
 | `samples/data/database/seeders/products.kscript` | file | yes | no | not yet converted |
 | `samples/data/models/order.kscript` | file | yes | no | not yet converted |

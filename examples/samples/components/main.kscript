@@ -1,0 +1,15 @@
+// The card on a web page: kscript serve, then open http://localhost:8000.
+import "kscript/view" as view
+import "kscript/routes" as routes
+import "./_components/recipe-card.kscript" { RecipeCard }
+import "./lib/recipes.kscript" { pancakes, flapjacks }
+
+fn home() => ```html
+  <h1>Recipes</h1>
+  {RecipeCard(recipe: pancakes(), servings: 4)}
+  {RecipeCard(recipe: flapjacks(), compact: true)}
+```
+
+routes {
+  get("/", home)
+}

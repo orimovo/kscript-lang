@@ -4,7 +4,8 @@
    "id": "R-1",
    "files": [
     "samples/life-lab/lib/life.kscript",
-    "samples/life-lab/life.kscript"
+    "samples/life-lab/life.kscript",
+    "samples/components/lib/recipes.kscript"
    ]
   },
   {
@@ -108,7 +109,9 @@
    "decision": "docs/desktop.md:28, ruled by the design owner",
    "files": [
     "samples/life-lab/desktop.kscript",
-    "samples/life-lab/components/stat.kscript"
+    "samples/life-lab/components/stat.kscript",
+    "samples/components/_components/recipe-card.kscript",
+    "samples/components/desktop.kscript"
    ],
    "example": "import \"kscript/desktop\" as ui\nfn main() {\n var playing = false\n ui.Button(toggle: playing)\n}\n"
   },
@@ -267,6 +270,70 @@
     "samples/life-lab/life.kscript",
     "samples/life-lab/tests/life.test.kscript::front ends › the terminal version reports unknown patterns"
    ]
+  },
+  {
+   "id": "C-24",
+   "kind": "gap",
+   "what": "`hidden={false}` leaves the space before it: native writes `<ol >` where C# writes `<ol>`. A browser reads both alike",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/components/_components/recipe-card.kscript",
+    "samples/components/tests/recipe-card.test.kscript::recipe card › on a page it draws its html render, and Method shows the steps"
+   ],
+   "instead": [
+    [
+     "'<ol>'",
+     "'<ol >'"
+    ]
+   ],
+   "example": "import \"kscript/view\" as view\nfn main() {\n let open = true\n echo ```html\n <ol hidden={not open}></ol>\n ```\n}\n"
+  },
+  {
+   "id": "C-25",
+   "kind": "on purpose",
+   "what": "A site needs `\"listen\": true` on kscript/routes, which the person grants. C# asks for nothing",
+   "decision": "docs/security.md:659, agreed by the coordinator and the security reviewer",
+   "files": [
+    "samples/components/main.kscript",
+    "samples/components/tests/recipe-card.test.kscript::recipe card › on a page it draws its html render, and Method shows the steps"
+   ]
+  },
+  {
+   "id": "C-26",
+   "kind": "worked around",
+   "what": "Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/components/tests/recipe-card.test.kscript::recipe card › on a page it draws its html render, and Method shows the steps"
+   ]
+  },
+  {
+   "id": "C-27",
+   "kind": "worked around",
+   "what": "A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/components/print.kscript",
+    "samples/components/book.kscript",
+    "samples/components/desktop.kscript",
+    "samples/components/_components/recipe-card.kscript"
+   ],
+   "example": "import \"kscript/component\" as component\ncomponent Card {\n ```html\n <p>a</p>\n ```\n}\nCard()\n"
+  },
+  {
+   "id": "C-28",
+   "kind": "worked around",
+   "what": "A file page, index.html, is a route of an entry script",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/components/main.kscript"
+   ]
+  }
+ ],
+ "added": [
+  {
+   "file": "samples/components/main.kscript",
+   "why": "The page of the C# sample is index.html, a file page, which native has no form of"
   }
  ]
 }

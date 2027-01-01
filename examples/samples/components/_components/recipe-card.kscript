@@ -1,0 +1,52 @@
+// One recipe card, drawn four ways. The html is a web page, `look ui` a desktop
+// window, `look terminal` what a script prints and `look document` a part of a
+// PDF or Markdown file. The fields, the open state and the Recipe type are
+// shared by all four.
+import "kscript/component" as component
+import "kscript/desktop" as ui
+import "kscript/document" as document
+import "kscript/terminal" as terminal
+import "kscript/view" as view
+
+export struct Recipe {
+  title: string
+  steps: list<string>
+}
+
+export component RecipeCard {
+  recipe: Recipe
+  servings: int = 2
+  compact: bool = false
+  open: bool = false
+
+  action toggle() => {open: not open}
+
+  ```html
+  <article class={compact ? 'recipe compact' : 'recipe'}>
+    <h3>{recipe.title}</h3>
+    <p>Serves {servings}</p>
+    <button on:click={toggle}>Method</button>
+    <ol hidden={not open}>
+      <k:for step in recipe.steps><li>{step}</li></k:for>
+    </ol>
+  </article>
+  ```
+
+  look ui => ui.column([
+    ui.text(recipe.title, bold: true),
+    ui.text("Serves {servings}"),
+    ui.button("Method", toggle),
+    ui.column(open ? recipe.steps->map(fn(step: string) => ui.text(step)) : [])
+  ], gap: 6)
+
+  look terminal => terminal.lines(
+    [terminal.text("{recipe.title}, serves {servings}")]->union(
+      compact ? [] : recipe.steps->map(fn(step: string) => terminal.text("  - {step}"))
+    )
+  )
+
+  look document => document.part()
+    ->heading(recipe.title)
+    ->text("Serves {servings}")
+    ->list(recipe.steps, style: numbers)
+}
