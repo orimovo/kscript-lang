@@ -11,16 +11,15 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 28 |
-| Different on purpose | 5 |
-| Gap | 11 |
+| Same | 35 |
+| Different on purpose | 7 |
+| Gap | 2 |
 | Not yet converted | 535 |
 
 ## Differences
 
 | Id | Kind | What | Files |
 | --- | --- | --- | ---: |
-| S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 7 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
@@ -157,11 +156,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/spreadsheet/sheet.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/address.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/tally.kscript` | file | yes | no | not yet converted |
-| `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-2) |
-| `samples/programs/sudoku/reader.kscript` | file | yes | yes | gap (R-10, S-2) |
-| `samples/programs/sudoku/solver.kscript` | file | yes | yes | gap (S-2) |
-| `samples/programs/sudoku/types/board.kscript` | file | yes | yes | gap (R-10, R-14, S-2) |
-| `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | gap (S-2) |
+| `samples/programs/sudoku/main.kscript` | program | yes | yes | same |
+| `samples/programs/sudoku/reader.kscript` | file | yes | yes | same (R-10) |
+| `samples/programs/sudoku/solver.kscript` | file | yes | yes | same |
+| `samples/programs/sudoku/types/board.kscript` | file | yes | yes | same (R-10, R-14) |
+| `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | same |
 | `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-3) |
 | `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (P-1) |
 | `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1, P-2, R-4) |
@@ -170,14 +169,14 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-2) |
-| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-2) |
-| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (L-1, R-10, R-5, S-2) |
+| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1) |
+| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (P-1, R-5) |
+| `samples/programs/warehouse/main.kscript` | program | yes | yes | same (L-1, R-10, R-5) |
 | `samples/programs/warehouse/types/floor.kscript` | file | yes | yes | same (R-10, R-5) |
 | `samples/programs/warehouse/types/heading.kscript` | file | yes | yes | same |
 | `samples/programs/warehouse/types/move.kscript` | file | yes | yes | same (R-6) |
 | `samples/programs/warehouse/types/point.kscript` | file | yes | yes | same (R-11) |
-| `samples/programs/warehouse/types/robot.kscript` | file | yes | yes | gap (L-1, S-2) |
+| `samples/programs/warehouse/types/robot.kscript` | file | yes | yes | same (L-1) |
 | `samples/queue-app/jobs/orders.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/jobs/send-welcome.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/signup.kscript` | file | yes | no | not yet converted |
