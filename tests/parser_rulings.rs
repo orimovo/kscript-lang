@@ -65,7 +65,9 @@ fn a_minus_apart_from_its_number_is_the_operator() {
         ("echo 2.5 + -1.5->abs()\n", "4.0\n", 1),
     ] {
         assert_eq!(folder.printed(source), printed.trim_end(), "{source}");
-        assert_eq!(folder.warned(source), warnings, "{source}");
+        // `check` gives no warnings in a build without the editor.
+        let expected = if cfg!(feature = "lsp") { warnings } else { 0 };
+        assert_eq!(folder.warned(source), expected, "{source}");
     }
 }
 
