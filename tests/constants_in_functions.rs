@@ -211,3 +211,35 @@ echo read()
         "{output:?}"
     );
 }
+
+#[test]
+fn a_copy_of_a_constant_changes_alone_in_methods_and_in_tasks() {
+    Program::new(
+        r#"const NAMES = ["a", "b"]
+struct Team { base: list<string>
+    fn grown(name: string): string {
+        var list = NAMES
+        list->push(name)
+        return "{this.base} {list} {NAMES}"
+    }
+}
+fn add(name: string): list<string> {
+    var list = NAMES
+    list->push(name)
+    return list
+}
+fn own(): list<string> => NAMES
+var first = NAMES
+first->push("z")
+echo first
+echo Team(base: NAMES)->grown("c")
+echo parallel { one: add("d"), two: add("e"), three: own() }
+echo add("f")
+echo NAMES
+echo own()
+"#,
+    )
+    .prints(
+        "[a, b, z]\n[a, b] [a, b, c] [a, b]\n{one: [a, b, d], two: [a, b, e], three: [a, b]}\n[a, b, f]\n[a, b]\n[a, b]",
+    );
+}
