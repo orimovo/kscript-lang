@@ -1050,6 +1050,28 @@ mod tests {
     use super::*;
     use std::{cell::RefCell, collections::HashMap};
 
+    /// Whether this process runs the test `name` and no other, else it starts
+    /// one that does and holds it to success. An install writes a program and
+    /// runs it, which Linux refuses ("Text file busy") while a child that
+    /// another test's thread has just forked still holds the file open.
+    fn alone(name: &str) -> bool {
+        const ALONE: &str = "KSCRIPT_TEST_ALONE";
+        if env::var_os(ALONE).is_some_and(|test| test == name) {
+            return true;
+        }
+        let done = Command::new(env::current_exe().unwrap())
+            .args(["--exact", &format!("versions::tests::{name}")])
+            .env(ALONE, name)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&done.stdout);
+        assert!(
+            done.status.success() && said.contains("1 passed"),
+            "{done:?}"
+        );
+        false
+    }
+
     /// Stands in for the installer of a release.
     fn setup(version: &str) -> Vec<u8> {
         format!(
@@ -1123,6 +1145,9 @@ mod tests {
 
     #[test]
     fn a_checked_release_gets_a_folder_of_its_own() {
+        if !alone("a_checked_release_gets_a_folder_of_its_own") {
+            return;
+        }
         let scratch = Scratch::new("good");
         let releases = Releases::new();
         releases.add("1.2.3", setup("1.2.3"), None);
@@ -1147,6 +1172,9 @@ mod tests {
 
     #[test]
     fn a_download_that_fails_a_check_changes_nothing() {
+        if !alone("a_download_that_fails_a_check_changes_nothing") {
+            return;
+        }
         let scratch = Scratch::new("bad");
         let releases = Releases::new();
         let zeros = "0".repeat(64);
@@ -1172,6 +1200,9 @@ mod tests {
     /// A release is kept only in real folders, for every use of it.
     #[test]
     fn a_kept_release_is_made_of_real_folders_only() {
+        if !alone("a_kept_release_is_made_of_real_folders_only") {
+            return;
+        }
         let releases = Releases::new();
         releases.add("1.0.0", setup("1.0.0"), None);
         for (label, part) in [("folder", ""), ("release", "1.0.0"), ("bin", "1.0.0/bin")] {
@@ -1194,6 +1225,9 @@ mod tests {
 
     #[test]
     fn a_folder_that_was_there_before_stays() {
+        if !alone("a_folder_that_was_there_before_stays") {
+            return;
+        }
         let scratch = Scratch::new("occupied");
         let releases = Releases::new();
         releases.add("1.0.0", setup("1.0.0"), None);
@@ -1208,6 +1242,9 @@ mod tests {
 
     #[test]
     fn a_stopped_install_or_removal_is_cleaned_up_by_the_next() {
+        if !alone("a_stopped_install_or_removal_is_cleaned_up_by_the_next") {
+            return;
+        }
         let scratch = Scratch::new("left");
         let releases = Releases::new();
         releases.add("1.0.0", setup("1.0.0"), None);
@@ -1227,6 +1264,9 @@ mod tests {
 
     #[test]
     fn a_project_chooses_from_the_floor_up() {
+        if !alone("a_project_chooses_from_the_floor_up") {
+            return;
+        }
         let scratch = Scratch::new("floor");
         let releases = Releases::new();
         let home = &scratch.0;
@@ -1253,6 +1293,9 @@ mod tests {
 
     #[test]
     fn an_older_release_in_use_leaves_the_installed_one_as_it_was() {
+        if !alone("an_older_release_in_use_leaves_the_installed_one_as_it_was") {
+            return;
+        }
         use crate::update::Computer;
         let scratch = Scratch::new("older");
         let releases = Releases::new();
