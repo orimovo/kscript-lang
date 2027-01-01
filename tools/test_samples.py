@@ -33,6 +33,17 @@ class Samples(unittest.TestCase):
         self.assertEqual(listed["samples/a.test.kscript"][0]["fails"], how)
         samples.gaps([dict(item, past="fence-indent")])
 
+    def test_a_decision_can_record_how_a_test_fails(self):
+        entry = "samples/a.test.kscript::One"
+        how = {"code": "KS_ASSERT", "value": "2"}
+        item = {"id": "X", "kind": "on purpose", "what": "w", "decision": "02-021", "files": [entry],
+                "fails": {entry: how}}
+        known = samples.gaps([item])["samples/a.test.kscript"]
+        self.assertEqual(samples.gapped(known), {"One": None})
+        self.assertEqual(known[0]["fails"], how)
+        del item["fails"]
+        self.assertEqual(samples.gapped(samples.gaps([item])["samples/a.test.kscript"]), {})
+
     def test_a_gap_of_a_program_cannot_accept_any_output(self):
         item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a/main.kscript"]}
         with self.assertRaises(ValueError):
