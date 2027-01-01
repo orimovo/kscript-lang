@@ -33,7 +33,12 @@
     "samples/programs/tests/warehouse.test.kscript::Warehouse › adds and scales points with their operators",
     "samples/programs/tests/warehouse.test.kscript::Warehouse › drives the robots and spreads the spill",
     "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick driving a long script",
-    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick spreading a spill over a big floor"
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick spreading a spill over a big floor",
+    "samples/programs/sudoku/reader.kscript",
+    "samples/programs/sudoku/solver.kscript",
+    "samples/programs/sudoku/types/board.kscript",
+    "samples/programs/sudoku/types/solution.kscript",
+    "samples/programs/warehouse/types/robot.kscript"
    ]
   },
   {
