@@ -1,0 +1,28 @@
+/// A place on the warehouse floor, counted from the top-left corner.
+export struct Point {
+  row: int
+  column: int
+
+  fn plus(other: Point): Point => Point(
+    row: this.row + other.row,
+    column: this.column + other.column
+  )
+  fn times(count: int): Point => Point(
+    row: this.row * count,
+    column: this.column * count
+  )
+
+  /// The four places beside this one.
+  fn beside(): list<Point> => [
+    Point(row: -1, column: 0),
+    Point(row: 1, column: 0),
+    Point(row: 0, column: -1),
+    Point(row: 0, column: 1),
+  ]->map(fn(step: Point) => this + step)
+
+  /// Steps between two places when only straight moves are allowed.
+  fn blocksTo(other: Point): int => (this.row - other.row)
+    ->abs() + (this.column - other.column)->abs()
+
+  fn label(): string => "({ this.row }, { this.column })"
+}

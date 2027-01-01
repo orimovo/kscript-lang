@@ -13,20 +13,28 @@
     "samples/programs/tests/planner.test.kscript::Build planner › orders a plan, finds its critical path and groups machines",
     "samples/programs/sudoku/main.kscript",
     "samples/programs/tests/sudoku.test.kscript::Sudoku solver › solves the boards and turns down a broken one",
-    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › stays quick solving a gentle board"
+    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › stays quick solving a gentle board",
+    "samples/programs/warehouse/main.kscript",
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › drives the robots and spreads the spill",
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick driving a long script"
    ],
    "past": "fence-indent"
   },
   {
    "id": "S-2",
    "kind": "gap",
-   "what": "A method of an imported type cannot declare a local set<T>: KS_TYPE, unknown or private type",
+   "what": "An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type",
    "decision": "",
    "past": "set-in-method",
    "files": [
     "samples/programs/sudoku/main.kscript",
     "samples/programs/tests/sudoku.test.kscript::Sudoku solver › solves the boards and turns down a broken one",
-    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › stays quick solving a gentle board"
+    "samples/programs/tests/sudoku.test.kscript::Sudoku solver › stays quick solving a gentle board",
+    "samples/programs/warehouse/main.kscript",
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › adds and scales points with their operators",
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › drives the robots and spreads the spill",
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick driving a long script",
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick spreading a spill over a big floor"
    ]
   },
   {
@@ -38,7 +46,8 @@
     "samples/programs/tests/diff.test.kscript",
     "samples/programs/tests/ledger.test.kscript",
     "samples/programs/tests/planner.test.kscript",
-    "samples/programs/tests/sudoku.test.kscript"
+    "samples/programs/tests/sudoku.test.kscript",
+    "samples/programs/tests/warehouse.test.kscript"
    ]
   },
   {

@@ -78,8 +78,9 @@ def dedent(text):
 # A gap that many samples meet can be looked past in the scratch copy, so that it
 # hides no second difference. The samples themselves are never rewritten.
 def lists_for_sets(text):
-    text = re.sub(r": set<(\w+)> = \[\]", r": list<\1> = []", text)
-    return re.sub(r"\b(\w+) = \1->add\(", r"\1 = \1->push(", text)
+    # `union` drops repeats in a list as `add` does in a set.
+    text = re.sub(r"\bset<([\w.]+)>", r"list<\1>", text)
+    return re.sub(r"->add\(((?:[^()]|\([^()]*\))*)\)", r"->union([\1])", text)
 
 
 PAST = {"fence-indent": dedent, "set-in-method": lists_for_sets}

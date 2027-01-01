@@ -1,0 +1,2 @@
+/// The way a robot faces.
+export enum Heading { north, east, south, west }
