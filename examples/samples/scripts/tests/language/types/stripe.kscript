@@ -1,0 +1,8 @@
+import "kscript/mask" as mask
+
+/// A stripe of one colour, then a gap of anything.
+export fn stripe(): mask.Mask => mask.define(
+    "Stripe",
+    "cc.",
+    { c: mask.capture(), ".": mask.any() }
+)

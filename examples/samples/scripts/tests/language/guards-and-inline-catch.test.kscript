@@ -1,0 +1,77 @@
+import "kscript/test" as test
+
+fn saveAge(age: int, enabled: bool): string {
+    if not enabled => return "Skipped"
+
+    throw if age < 0 {
+        type: "Validation",
+        message: "Age cannot be negative: {age}",
+    }
+
+    return "Saved"
+}
+
+fn a(value: int): int {
+    throw if value < 0 {
+        type: "Validation",
+        message: "a failed",
+    }
+    return value
+}
+
+fn b(): int => throw Validation "b failed"
+
+fn inlineFallback(): int => b() catch Validation => 7
+
+fn declarationFallback(): int => b() catch Validation {
+    return 8
+}
+
+/// Guards and inline catches › a failed guard returns before the rest of the function
+fn testAFailedGuardReturnsBeforeTheRestOfTheFunction() {
+    assert(saveAge(-1, false) == "Skipped")
+    assert(saveAge(1, true) == "Saved")
+}
+
+/// Guards and inline catches › catch returns its fallback with the original error in scope
+fn testCatchReturnsItsFallbackWithTheOriginalErrorInScope() {
+    let result = saveAge(-1, true) catch => err.message
+    assert(result == "Age cannot be negative: -1")
+    let typed = saveAge(-2, true) catch Validation => err.message
+    assert(typed == "Age cannot be negative: -2")
+}
+
+/// Guards and inline catches › a successful expression skips its fallback
+fn testASuccessfulExpressionSkipsItsFallback() {
+    assert((saveAge(1, true) catch => err.message) == "Saved")
+}
+
+/// Guards and inline catches › an unmatched error reaches the caller
+fn testAnUnmatchedErrorReachesTheCaller() {
+    test.fails(fn() {
+        let _ = saveAge(-1, true) catch NotFound => "Missing"
+    }, "Validation")
+}
+
+/// Guards and inline catches › postfix catch covers the whole expression unless grouped
+fn testPostfixCatchCoversTheWholeExpressionUnlessGrouped() {
+    assert((a(5) + b() catch => 0) == 0)
+    assert(a(5) + (b() catch => 0) == 5)
+    assert((a(-5) + b() catch Validation => 0) == 0)
+    test.fails(fn() {
+        let _ = a(-5) + (b() catch => 0)
+    }, "Validation")
+}
+
+/// Guards and inline catches › arrow and block handlers both work in expression-bodied functions
+fn testArrowAndBlockHandlersBothWorkInExpressionBodiedFunctions() {
+    assert(inlineFallback() == 7)
+    assert(declarationFallback() == 8)
+}
+
+/// Guards and inline catches › a null fallback propagates the original error
+fn testANullFallbackPropagatesTheOriginalError() {
+    test.fails(fn() {
+        let _ = b() catch => null
+    }, "Validation")
+}

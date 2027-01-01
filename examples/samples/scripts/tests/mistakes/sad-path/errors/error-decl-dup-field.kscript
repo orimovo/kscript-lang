@@ -1,0 +1,9 @@
+// expect check: error KS_DUPLICATE at 7:3: Duplicate or reserved error field
+// expect check: warning KS5016 at 9:1: This statement can let Oops escape the script. Handle the error with a matching catch.
+// expect run: KS_DUPLICATE at 7:3: Duplicate or reserved error field
+
+error Oops {
+  code: int
+  code: int
+}
+throw Oops(code: 1)

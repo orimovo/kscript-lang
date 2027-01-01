@@ -1,0 +1,4 @@
+// expect check: error KS_CALL at 4:6: Unknown function lenght
+// expect run: KS_CALL at 4:6: Unknown function lenght
+
+echo lenght('abc')

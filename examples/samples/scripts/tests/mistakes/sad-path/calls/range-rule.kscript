@@ -1,0 +1,8 @@
+// expect check: error KS_REFINEMENT at 7:20: Value does not satisfy the declared type
+// expect run: KS_REFINEMENT at 7:20: Value does not satisfy the declared type
+
+struct Age {
+  years: int with { min: 0, max: 150 }
+}
+let a = Age(years: 200)
+echo a

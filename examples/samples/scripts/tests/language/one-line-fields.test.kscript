@@ -1,0 +1,35 @@
+import "./types/rule.kscript" { Rule }
+import "./types/move.kscript" { Move }
+
+fn problems(data: any): list {
+    let _: Rule = data catch Type => return err.errors
+    return []
+}
+
+/// untyped and optional fields on one line
+fn testUntypedAndOptionalFieldsOnOneLine() {
+    let rule: Rule = { name: "start", kind: "at", x: 3 }
+    assert(rule.name == "start")
+    assert(rule.x == 3)
+    // y is optional (y?), so it is null when not given.
+    assert(rule.y == null)
+}
+
+/// a required field on one line is still required
+fn testARequiredFieldOnOneLineIsStillRequired() {
+    // kind has no ? and no default, so data without it has one problem.
+    assert(problems({ name: "start" }).length == 1)
+}
+
+/// typed fields on one line keep their types and defaults
+fn testTypedFieldsOnOneLineKeepTheirTypes() {
+    let move = Move(name: "up", steps: "4"->toInt())
+    assert(move.steps == 4)
+    assert(Move(name: "down").steps == 1)
+    assert(move.tags == ["a", "b"])
+}
+
+/// every field of a one-line type is listed
+fn testEveryFieldOfAOneLineTypeIsListed() {
+    assert(Rule.schema.properties->keys() == ["name", "kind", "x", "y", "dx", "dy"])
+}

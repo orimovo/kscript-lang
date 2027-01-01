@@ -1,0 +1,4 @@
+// expect check: error KS_RETURN at 4:1: Return outside a function
+// expect run: KS_RETURN at 4:1: Return outside a function
+
+return 5

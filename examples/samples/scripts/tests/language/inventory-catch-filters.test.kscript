@@ -1,0 +1,89 @@
+import "kscript/test" as test
+
+error StockShortage(message: "Insufficient stock") extends Conflict {
+    available: int
+    requested: int
+}
+
+fn takeStock(bin: map, count: int): map {
+    throw if count < 1 {
+        type: "Validation",
+        message: "Request at least one unit",
+    }
+    if count > bin.units {
+        throw StockShortage(available: bin.units, requested: count)
+    }
+    var taken = bin
+    taken.units = bin.units - count
+    return taken
+}
+
+// Each returns the bin with the units taken out: the bin passed in is the
+// caller's copy.
+fn fulfil(bin: map, count: int, allowPartial: bool): map {
+    try {
+        return takeStock(bin, count)
+    } catch StockShortage as err when allowPartial {
+        if err.available == 0 => throw
+        return takeStock(bin, err.available)
+    }
+}
+
+/// Fulfilling a stock reservation › an exact reservation consumes the last unit without recovery
+fn testAnExactReservationConsumesTheLastUnitWithoutRecovery() {
+    let bin = { units: 2 }
+    let left = fulfil(bin, 2, false)
+    assert(left.units == 0)
+    assert(bin.units == 2)
+}
+
+/// Fulfilling a stock reservation › partial fulfilment uses the available quantity reported by the
+/// error
+fn testPartialFulfilmentUsesTheAvailableQuantityReportedByTheError() {
+    var bin = { units: 3 }
+    bin = fulfil(bin, 8, true)
+    assert(bin.units == 0)
+}
+
+/// Fulfilling a stock reservation › a filtered-out shortage reaches callers catching its parent
+/// type
+fn testAFilteredOutShortageReachesCallersCatchingItsParentType() {
+    let bin = { units: 3 }
+    var caught = false
+    try {
+        let _ = fulfil(bin, 8, false)
+    } catch Conflict as err {
+        caught = true
+        assert(err.type == "StockShortage")
+        assert(err->get("available") == 3)
+        assert(err->get("requested") == 8)
+    }
+    assert(caught)
+    assert(bin.units == 3)
+}
+
+/// Fulfilling a stock reservation › the conditional rethrow retains the original shortage at zero
+/// stock
+fn testTheConditionalRethrowRetainsTheOriginalShortageAtZeroStock() {
+    let bin = { units: 0 }
+    var caught = false
+    try {
+        let _ = fulfil(bin, 2, true)
+    } catch StockShortage as err {
+        caught = true
+        assert(err.message == "Insufficient stock")
+        assert(err.requested == 2)
+        assert(err.available == 0)
+    }
+    assert(caught)
+}
+
+/// Fulfilling a stock reservation › an invalid request bypasses partial fulfilment and leaves stock
+/// intact
+fn testAnInvalidRequestBypassesPartialFulfilmentAndLeavesStockIntact() {
+    let bin = { units: 3 }
+    test.fails(fn() {
+        let _ = fulfil(bin, 0, true)
+    }, "Validation")
+    assert(bin.units == 3)
+}

@@ -1,0 +1,5 @@
+// expect check: error KS_METHOD at 5:9: function has no method call
+// expect run: KS_METHOD at 5:9: function has no method call
+
+let f = fn(a) => a
+echo f->call(1, 2)

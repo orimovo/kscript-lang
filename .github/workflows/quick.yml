@@ -54,7 +54,8 @@ jobs:
           cache-bin: 'false'
           shared-key: frontend-frontend
           save-if: false
-      - run: python3 -B tools/catalogue.py fetch --output target
+      # The converted samples run some tests with the service of the catalogue.
+      - run: python3 -B tools/catalogue.py fetch --services --output target
       - run: python3 -B tools/nextest.py
       - run: cargo nextest run --locked --no-fail-fast -p kscript-meter
       - name: Unit tests, CLI, diagnostics and directly affected test modules

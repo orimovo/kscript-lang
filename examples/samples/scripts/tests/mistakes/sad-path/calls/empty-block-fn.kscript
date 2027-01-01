@@ -1,0 +1,9 @@
+// expect check: warning KS6004 at 7:31: The lambda parameter $word is never used.
+// expect fix: Rename to _word (unused on purpose)
+// expect check: error KS_RETURN at 7:31: A block handler must return a value on every path
+// expect run: KS_RETURN at 7:31: A block handler must return a value on every path
+
+let words = ['fig']
+echo mostCommon(words, 1, by: fn(word) {
+})
+fn mostCommon(self: list<string>, count: int, least: bool = false, by?: fn(string): int): list<string> => least or by != null ? self->take(count) : self->take(count)

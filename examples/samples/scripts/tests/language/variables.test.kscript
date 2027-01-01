@@ -1,0 +1,77 @@
+// A variable is declared with var or let, and read by its name alone.
+
+const greeting = "Hello"
+
+fn countUp(to: int): int {
+    var total = 0
+    for step in 1 ..= to {
+        total += step
+    }
+    return total
+}
+
+/// Variables › the first $name = value declares the variable
+fn testTheFirstValueDeclaresTheVariable() {
+    let apples = 12
+    assert(apples == 12)
+}
+
+/// Variables › the same statement changes it after that
+fn testTheSameStatementChangesItAfterThat() {
+    var apples = 12
+    apples = 13
+    assert(apples == 13)
+}
+
+/// Variables › operators change it in place
+fn testOperatorsChangeItInPlace() {
+    var basket = 10
+    basket += 5 // 15 because 5 is added to 10
+    basket *= 2 // 30 because 15 is doubled
+    basket -= 4 // 26 because 4 is taken off
+    assert(basket == 26)
+}
+
+/// Variables › ??= sets it only while it is null
+fn testSetsItOnlyWhileItIsNull() {
+    var nickname: string? = null
+    nickname = nickname ?? "guest"
+    nickname = nickname ?? "someone else"
+    assert(nickname == "guest")
+}
+
+/// Variables › a type after the name converts the value
+fn testATypeAfterTheNameConvertsTheValue() {
+    let pears: int = "7"->toInt()
+    assert(pears + 1 == 8)
+}
+
+/// Variables › const declares a value that never changes
+fn testConstDeclaresAValueThatNeverChanges() {
+    assert(greeting == "Hello")
+}
+
+/// Variables › a field or an item is set through its variable
+fn testAFieldOrAnItemIsSetThroughItsVariable() {
+    var order = { fruit: "plum", count: 1 }
+    order.count = 3
+    var shelf = ["apple", "pear"]
+    shelf[1] = "plum"
+    assert(order.count == 3)
+    assert(shelf == ["apple", "plum"])
+}
+
+/// Variables › a block changes a variable declared outside it
+fn testABlockChangesAVariableDeclaredOutsideIt() {
+    assert(countUp(to: 4) == 10)
+}
+
+/// Variables › a loop can hand its value to a variable outside it
+fn testALoopCanHandItsValueToAVariableOutsideIt() {
+    var seen = "outside"
+    for fruit in ["plum"] {
+        let inner = fruit
+        seen = inner
+    }
+    assert(seen == "plum")
+}

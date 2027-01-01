@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 4:1: Missing */
+// expect run: KS_SYNTAX at 4:1: Missing */
+
+/* this comment
+echo 'x'

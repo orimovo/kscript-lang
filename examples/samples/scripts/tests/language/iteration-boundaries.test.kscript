@@ -1,0 +1,75 @@
+import "kscript/test" as test
+
+/// Iteration boundaries › descending ranges stop before the end even when a step lands on it
+fn testDescendingRangesStopBeforeTheEndEvenWhenAStepLandsOnIt() {
+    assert(3 .. 0 == [3, 2, 1])
+    var six: list<int> = []
+    for i in 6 .. 0 by -2 {
+        six->push(i)
+    }
+    assert(six == [6, 4, 2])
+    var five: list<int> = []
+    for i in 5 .. 0 by -2 {
+        five->push(i)
+    }
+    assert(five == [5, 3, 1])
+}
+
+/// Iteration boundaries › equal endpoints and steps facing away yield no values
+fn testEqualEndpointsAndStepsFacingAwayYieldNoValues() {
+    assert(2 .. 2 == [])
+    var down: list<int> = []
+    for i in 2 .. 8 by -1 {
+        down->push(i)
+    }
+    assert(down == [])
+    var up: list<int> = []
+    for i in 8 .. 2 by 1 {
+        up->push(i)
+    }
+    assert(up == [])
+    // A step of zero is refused when the file is compiled, so nothing can throw it here.
+    test.fails(fn() {
+    }, "Argument")
+}
+
+/// Iteration boundaries › a map supplies each key alongside its value
+fn testAMapSuppliesEachKeyAlongsideItsValue() {
+    let prices = { pencil: 3, book: 12 }
+    var discounted: map<int> = { }
+    for item, price in prices {
+        discounted[item] = price - 1
+    }
+    assert(discounted == { pencil: 2, book: 11 })
+}
+
+/// Iteration boundaries › a nested loop restores the outer loop metadata after each row
+fn testANestedLoopRestoresTheOuterLoopMetadataAfterEachRow() {
+    let rows = [["A", "B"], ["C"]]
+    var labels = []
+    for index in 0 .. rows.length {
+        let row = rows[index]
+        for at in 0 .. row.length {
+            if at == row.length - 1 => labels = labels->push(row[at])
+        }
+        labels = labels->push(index)
+    }
+    assert(labels == ["B", 0, "C", 1])
+}
+
+/// Iteration boundaries › loop else handles empty input even when a populated loop exits early
+fn testLoopElseHandlesEmptyInputEvenWhenAPopulatedLoopExitsEarly() {
+    fn firstItem(items: list): string {
+        var found = ""
+        if items.length == 0 {
+            found = "empty"
+        }
+        for item in items {
+            found = item
+            break
+        }
+        return found
+    }
+    assert(firstItem([]) == "empty")
+    assert(firstItem(["first", "second"]) == "first")
+}

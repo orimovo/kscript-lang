@@ -1,0 +1,62 @@
+import "kscript/test" as test
+import "./types/key-batch.kscript" { KeyBatch }
+
+// The paths of every failing field, as the C# check names them from the root.
+fn problems(input: map): list<string> {
+    let batch: KeyBatch = input catch Type => return err.errors->map(
+        fn(problem) => "$.{problem.path}"
+    )
+    return []
+}
+
+fn read(input: any): KeyBatch {
+    let batch: KeyBatch = input catch Type => throw err
+    return batch
+}
+
+/// Typed keys in incoming JSON › each key in a row is normalized independently
+fn testEachKeyInARowIsNormalizedIndependently() {
+    let body = '{"active":" key_Alpha ","candidates":[" key_alpha ","key_beta "]}'
+    let batch: KeyBatch = body->parseJson()
+    assert(batch.active == "key_Alpha")
+    assert(batch.candidates == ["key_alpha", "key_beta"])
+}
+
+/// Typed keys in incoming JSON › absent and explicit null previous keys both leave the required key
+/// intact
+fn testAbsentAndExplicitNullPreviousKeys() {
+    let withoutKey = KeyBatch(active: "key_Alpha", candidates: [])
+    let withNull = KeyBatch(active: "key_Alpha", previous: null, candidates: [])
+    assert(withoutKey.previous == null)
+    assert(withNull.previous == null)
+    assert(withNull.active == withoutKey.active)
+}
+
+/// Typed keys in incoming JSON › a present optional key is subject to the same rules as a required
+/// one
+fn testAPresentOptionalKeyIsSubjectToTheSameRules() {
+    let batch = KeyBatch(active: "key_alpha", previous: " key_beta ", candidates: [])
+    assert(batch.previous == "key_beta")
+    let found = problems({ active: "key_alpha", previous: "bad", candidates: [] })
+    assert(found->unique() == ["$.previous"])
+}
+
+/// Typed keys in incoming JSON › invalid and null list items report their own indices
+fn testInvalidAndNullListItemsReportTheirOwnIndices() {
+    let input = { active: "key_Alpha", candidates: ["key_alpha", "key_alpha2", null] }
+    let found = problems(input)
+    assert(found->unique() == ["$.candidates[1]", "$.candidates[2]"])
+    test.fails(fn() {
+        let _ = read(input)
+    }, "Type")
+}
+
+/// Typed keys in incoming JSON › a missing required array is distinct from an empty array
+fn testAMissingRequiredArrayIsDistinctFromAnEmptyArray() {
+    let input = '{"active":"key_Alpha"}'
+    test.fails(fn() {
+        let _ = read(input->parseJson())
+    }, "Type")
+    let empty: KeyBatch = '{"active":"key_Alpha","candidates":[]}'->parseJson()
+    assert(empty.candidates == [])
+}

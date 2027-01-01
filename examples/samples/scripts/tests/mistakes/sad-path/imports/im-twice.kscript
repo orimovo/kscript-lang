@@ -1,0 +1,7 @@
+// expect check: error KS_DUPLICATE_IMPORT at 6:1: Repeated import or module alias
+// expect fix: Remove the import
+// expect run: ok
+
+import "kscript/io" as io
+import "kscript/io" as io
+echo io.exists('a.txt')

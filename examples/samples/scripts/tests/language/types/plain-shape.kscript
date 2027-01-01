@@ -1,0 +1,4 @@
+/// A type with a layout that isn't a mask.
+export struct PlainShape {
+    layout: string = "#"
+}

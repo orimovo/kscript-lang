@@ -1,0 +1,6 @@
+export fn tidyTeam(text: string): string => text->trim()->lower()
+
+export type DispatchTeam with [string] {
+    tidy: tidyTeam
+    pattern: /[a-z]+/
+}

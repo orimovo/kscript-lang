@@ -1,0 +1,432 @@
+// MicrowaveButton, Reply and the types made from them are the project's native
+// types in the C# samples. Native has no global types, no factories and no
+// types made from another, so each is a struct of a union here and a function
+// reads the label.
+import "kscript/test" as test
+
+// A button on the microwave's keypad, read from its label: 7, [*2], [/3],
+// [5>8] or <.
+type Label with [string] {
+    pattern: /[^ ]*/ else "a label has no spaces"
+}
+
+struct NumberEntry {
+    kind: "number",
+    label: Label
+}
+struct MultiplierEntry {
+    kind: "multiplier",
+    label: Label
+}
+struct DivisionEntry {
+    kind: "division",
+    label: Label
+}
+struct ReplacementEntry {
+    kind: "replacement",
+    label: Label
+}
+struct BackspaceEntry {
+    kind: "backspace",
+    label: Label
+}
+type MicrowaveButton = NumberEntry | MultiplierEntry | DivisionEntry | ReplacementEntry | BackspaceEntry
+
+error Shape {
+}
+
+type Digits with [string] {
+    pattern: /[0-9]+/
+}
+type Times with [string] {
+    pattern: /\[\*[0-9]+\]/
+}
+type Divides with [string] {
+    pattern: /\[\/[0-9]+\]/
+}
+type Replaces with [string] {
+    pattern: /\[[0-9]+>[0-9]+\]/
+}
+
+fn inside(label: string): string => label->slice(2, label.length - 1)
+
+// [/3] divides the display, rounding down. Its rule divides by the number too,
+// so [/0] is a broken button, not another kind.
+fn divisionEntry(label: string): DivisionEntry {
+    let checked: Divides = label
+    let divisor = 60->divFloor(inside(checked)->toInt())
+    return DivisionEntry(label: checked)
+}
+
+fn button(text: string): MicrowaveButton {
+    let label: Label = text catch Type => throw Shape(message: err.message)
+    let number: Digits? = label catch Type => null
+    if number != null => return NumberEntry(label: label)
+    let times: Times? = label catch Type => null
+    if times != null => return MultiplierEntry(label: label)
+    let divides: Divides? = label catch Type => null
+    if divides != null => return divisionEntry(label)
+    let replaces: Replaces? = label catch Type => null
+    if replaces != null => return ReplacementEntry(label: label)
+    if label == "<" => return BackspaceEntry(label: label)
+    throw Shape "No kind of button reads '{label}'"
+}
+
+fn kindOf(button: MicrowaveButton): string => match button {
+    NumberEntry => "NumberEntry"
+    MultiplierEntry => "MultiplierEntry"
+    DivisionEntry => "DivisionEntry"
+    ReplacementEntry => "ReplacementEntry"
+    BackspaceEntry => "BackspaceEntry"
+}
+
+// The time on the display after pressing this button.
+fn apply(self: MicrowaveButton, total: int): int => match self {
+    NumberEntry => total * 10 ** self.label.length + self.label->toInt()
+    MultiplierEntry => total * inside(self.label)->toInt()
+    DivisionEntry => total->divFloor(inside(self.label)->toInt())
+    ReplacementEntry => replaced(total, self.label)
+    BackspaceEntry => total->divFloor(10)
+}
+
+fn replaced(total: int, label: string): int {
+    let parts = label->slice(1, label.length - 1)->split(">")
+    return "{total}"->replace(parts[0], parts[1])->toInt()
+}
+
+fn parseButtons(input: string): list<MicrowaveButton> {
+    return input->split(" ")->map(fn(label) => button(label))
+}
+
+// A chat reply. Every short reply is also any reply, so ShortReply is tried
+// first: the first type that fits wins.
+struct ShortReply {
+    kind: "short",
+    text: string with { max: 3 }
+}
+struct AnyReply {
+    kind: "any",
+    text: string with { min: 1 }
+}
+type Reply = ShortReply | AnyReply
+
+fn reply(text: string): Reply {
+    let short: ShortReply? = { kind: "short", text: text } catch Type => null
+    if short != null => return short
+    return AnyReply(text: text)
+}
+
+fn replyKind(value: Reply): string => match value {
+    ShortReply => "ShortReply"
+    AnyReply => "AnyReply"
+}
+
+// A floor tile read from its label, such as 'square 4' or 'long 2x3'.
+struct SquareTile {
+    kind: "square"
+    side: int
+    fn area(): int => this.side ** 2
+}
+struct LongTile {
+    kind: "long"
+    width: int
+    length: int
+    fn area(): int => this.width * this.length
+}
+type Tile = SquareTile | LongTile
+
+fn tile(label: string): Tile {
+    let parts = label->split(" ")
+    if parts[0] == "square" => return SquareTile(side: parts[1]->toInt())
+    let sides = parts[1]->split("x")
+    return LongTile(width: sides[0]->toInt(), length: sides[1]->toInt())
+}
+
+fn area(value: Tile): int => match value {
+    SquareTile => value->area()
+    LongTile => value->area()
+}
+
+fn calculate(buttons: list<MicrowaveButton>): int {
+    var total = 0
+    for item in buttons {
+        total = apply(item, total)
+    }
+    return total
+}
+
+fn kind(button: MicrowaveButton): string => match button {
+    NumberEntry => "number"
+    MultiplierEntry => "multiplier"
+    DivisionEntry => "other"
+    ReplacementEntry => "other"
+    BackspaceEntry => "other"
+}
+
+/// The number in text that is only digits.
+fn digits(text: string): int {
+    if not text->matches(/[0-9]+/) => throw Validation "'{text}' isn't digits"
+    return text->toInt()
+}
+
+/// The number in a word: one, two or three.
+fn word(text: string): int {
+    let numbers = { one: 1, two: 2, three: 3 }
+    if not numbers->has(text) => throw Validation "not a number word"
+    return numbers[text]
+}
+
+/// Sixty divided by the number in the text.
+fn sixtyOver(text: string): int => 60->divFloor(text->toInt())
+
+// The first of digits and word that accepts the text.
+fn digitsOrWord(text: string): int {
+    try {
+        return digits(text)
+    } catch Validation {
+    }
+    try {
+        return word(text)
+    } catch Validation {
+    }
+    throw Shape "Neither function accepts '{text}'"
+}
+
+fn digitsOrWordOrZero(text: string): int => digitsOrWord(text) catch Shape => 0
+
+fn sixtyOrDigits(text: string): int {
+    try {
+        return sixtyOver(text)
+    } catch Validation {
+    }
+    return digits(text)
+}
+
+// NumberEntry or the word function, whichever accepts the text.
+fn entryOrWord(text: string): any {
+    let number: Digits? = text catch Type => null
+    if number != null => return NumberEntry(label: text)
+    return word(text)
+}
+
+fn numberEntry(text: string): NumberEntry {
+    let label: Label = text catch Type => throw Shape(message: err.message)
+    let checked: Digits = label catch Type => throw Shape(message: err.message)
+    return NumberEntry(label: checked)
+}
+
+fn multiplierEntry(text: string): MultiplierEntry {
+    let label: Label = text catch Type => throw Shape(message: err.message)
+    let checked: Times = label catch Type => throw Shape(message: err.message)
+    return MultiplierEntry(label: checked)
+}
+
+/// A native type with a factory › calling the type gives back the first type in its try each that
+/// fits
+fn testCallingTheTypeGivesBackTheFirstTypeThatFits() {
+    assert(kindOf(button("[*11]")) == "MultiplierEntry")
+    assert(kindOf(button("42")) == "NumberEntry")
+    assert(kindOf(button("<")) == "BackspaceEntry")
+    assert(kindOf(button("[*11]")) != "NumberEntry")
+}
+
+/// A native type with a factory › factory: reads the value as $value, as factory(label) reads it by
+/// name
+fn testFactoryReadsTheValue() {
+    // Reply tries ShortReply and then AnyReply.
+    assert(replyKind(reply("ok")) == "ShortReply")
+    assert(replyKind(reply("hello")) == "AnyReply")
+}
+
+/// A native type with a factory › when two types fit, the one written first wins
+fn testWhenTwoTypesFitTheOneWrittenFirstWins() {
+    // ok fits ShortReply and AnyReply; reply tries ShortReply first.
+    assert(replyKind(reply("ok")) != "AnyReply")
+}
+
+fn isButton(value: MicrowaveButton): bool => true
+
+/// A native type with a factory › what the factory makes is still a value of the type, and of the
+/// string it is made from
+fn testWhatTheFactoryMakesIsStillAValueOfTheType() {
+    let made = button("[*11]")
+    assert(isButton(made))
+    assert(made.label == "[*11]")
+    assert(made.label.length == 5)
+}
+
+/// A native type with a factory › a method the type declares without a body runs the one each type
+/// it makes writes
+fn testEachTypeRunsItsOwnMethod() {
+    // Each kind of tile works out its own area.
+    let tiles = ["square 4", "long 2x3"]->map(fn(label) => tile(label))
+    assert(tiles->map(fn(one) => area(one)) == [16, 6])
+    assert(area(tile("long 1x5")) == 5)
+}
+
+fn typeOf(value: any): string => value->type()
+
+/// A native type with a factory › ->type() names the type the factory made, and a list of them the
+/// type they share
+fn testTypeNamesTheTypeTheFactoryMade() {
+    assert(typeOf(button("[*11]")) == "MultiplierEntry")
+    assert(typeOf(button("7")) == "NumberEntry")
+    // The first item of a typed list knows its neighbours, and still gives its
+    // own type.
+    let buttons: list<MicrowaveButton> = ["7", "[*2]"]->map(fn(label) => button(label))
+    assert(typeOf(buttons[0]) == "NumberEntry")
+    assert(buttons->type() == "MicrowaveButton[]")
+    let numbers: list<NumberEntry> = [numberEntry("7"), numberEntry("8")]
+    assert(numbers->type() == "NumberEntry[]")
+}
+
+/// A native type with a factory › each value keeps its own type when passed as the parent
+fn testEachValueKeepsItsOwnTypeAsTheParent() {
+    assert(kind(button("7")) == "number")
+    assert(kind(button("[*2]")) == "multiplier")
+    assert(kind(button("<")) == "other")
+}
+
+/// A native type with a factory › a typed list of the parent keeps the type of each item, so each
+/// runs its own method
+fn testATypedListKeepsTheTypeOfEachItem() {
+    let buttons = parseButtons("1 2 [*3] <")
+    assert(buttons->map(fn(item) => kind(item)) == ["number", "number", "multiplier", "other"])
+    // 1, then 12, then 36, then 3: the backspace drops the 6.
+    assert(calculate(buttons) == 3)
+    assert(calculate(parseButtons("5 [5>8] [/4]")) == 2)
+}
+
+/// A native type with a factory › the type rules run before the factory, so a value they reject
+/// never reaches it
+fn testTheTypeRulesRunBeforeTheFactory() {
+    try {
+        let none = button("1 2")
+        assert(none == null)
+    } catch Shape as err {
+        assert(err.message == "The value doesn't fit MicrowaveButton: a label has no spaces.")
+    }
+}
+
+/// A native type with a factory › a label no type fits is one Shape error naming the type, the
+/// label and every type tried
+fn testALabelNoTypeFitsIsOneShapeError() {
+    try {
+        let none = button("[x]")
+        assert(none == null)
+    } catch Shape as err {
+        assert(
+            err.message == "The value doesn't fit MicrowaveButton: the string '[x]' fits none of NumberEntry, MultiplierEntry, DivisionEntry, ReplacementEntry, BackspaceEntry."
+        )
+    }
+}
+
+/// A native type with a factory › making a type made from it directly checks the parent and that
+/// type only
+fn testMakingATypeDirectlyChecksTheParentAndThatType() {
+    assert(kindOf(multiplierEntry("[*3]")) == "MultiplierEntry")
+    // 12 is a NumberEntry, but multiplierEntry does not run the factory.
+    test.fails(fn() {
+        let _ = multiplierEntry("12")
+    }, "Shape")
+    // The parent's rules still run first.
+    test.fails(fn() {
+        let _ = numberEntry("1 2")
+    }, "Shape")
+}
+
+/// A native type with a factory › an error a rule throws goes on up rather than trying the next
+/// type
+fn testAnErrorARuleThrowsGoesOnUp() {
+    var failed = ""
+    try {
+        let _ = button("[/0]")
+    } catch Math as e {
+        failed = e.type
+    }
+    assert(failed == "Math")
+    assert(apply(button("[/2]"), 9) == 4)
+}
+
+/// A native type with a factory › a field of the type is made by the factory too
+fn testAFieldOfTheTypeIsMadeByTheFactory() {
+    let buttons = ["3", "[*2]"]->map(fn(label) => { label: button(label) })
+    assert(kindOf(buttons[1].label) == "MultiplierEntry")
+}
+
+/// try each › gives back what the first function that accepts the value gives
+fn testGivesBackWhatTheFirstFunctionThatAcceptsGives() {
+    assert(digitsOrWord("12") == 12)
+    assert(digitsOrWord("two") == 2)
+}
+
+/// try each › the _ => line is the value when nothing accepts it
+fn testTheLastLineIsTheValueWhenNothingAccepts() {
+    assert(digitsOrWordOrZero("many") == 0)
+}
+
+/// try each › in a call, the try each goes in brackets, since its items are separated by commas too
+fn testInACall() {
+    assert(digitsOrWord("one") == 1)
+}
+
+/// try each › items may go one per line
+fn testItemsMayGoOnePerLine() {
+    let made = digitsOrWordOrZero(
+        "three",
+    )
+    assert(made == 3)
+}
+
+/// try each › without a _ => line, nothing accepting the value is one Shape error naming each item
+/// tried
+fn testNothingAcceptingIsOneShapeError() {
+    try {
+        let none = digitsOrWord("many")
+        assert(none == null)
+    } catch Shape as err {
+        assert(err.message == "the string 'many' fits none of @digits, @word.")
+    }
+}
+
+/// try each › an error other than Shape or Validation goes on up
+fn testAnErrorOtherThanValidationGoesOnUp() {
+    var failed = ""
+    try {
+        let _ = sixtyOrDigits("0")
+    } catch Math as e {
+        failed = e.type
+    }
+    assert(failed == "Math")
+}
+
+/// try each › types and functions mix
+fn testTypesAndFunctionsMix() {
+    assert(entryOrWord("two") == 2)
+    assert(entryOrWord("7") == NumberEntry(label: "7"))
+}
+
+/// ->type() on a value a factory made › it names the type the factory picked, not the string it is
+/// made from
+fn testItNamesTheTypeTheFactoryPicked() {
+    assert(typeOf(button("42")) == "NumberEntry")
+    assert(typeOf(button("<")) == "BackspaceEntry")
+}
+
+/// ->type() on a value a factory made › a match on ->type() takes the arm that names that type
+fn testAMatchOnTypeTakesThatArm() {
+    let kinds = parseButtons("7 [*2] <")->map(fn(item) => match typeOf(item) {
+        "NumberEntry" => "number"
+        "MultiplierEntry" => "multiplier"
+        any => "other"
+    })
+    assert(kinds == ["number", "multiplier", "other"])
+}
+
+/// ->type() on a value a factory made › it compares equal with the type written bare or quoted
+fn testItComparesEqualWithTheTypeWrittenEitherWay() {
+    let made = button("[*3]")
+    assert(typeOf(made) == "MultiplierEntry")
+    assert(typeOf(made) == "MultiplierEntry")
+    assert(typeOf(made) != "NumberEntry")
+}

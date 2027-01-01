@@ -1,0 +1,7 @@
+import "./link.kscript" { Link }
+
+/// A titled list of links.
+export struct Bookmark {
+    title: string
+    links: list<Link> = []
+}

@@ -1,0 +1,6 @@
+// expect check: error KS_SYNTAX at 4:1: `finally` is a reserved word, so it names nothing here
+// expect run: KS_SYNTAX at 4:1: `finally` is a reserved word, so it names nothing here
+
+finally {
+  echo 'x'
+}

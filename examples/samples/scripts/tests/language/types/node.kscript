@@ -1,0 +1,15 @@
+import "./node-kind.kscript" { NodeKind }
+
+/// A value of either kind, with a field named like each of NodeKind's words.
+export struct Node {
+    kind: NodeKind
+    number: int = 0
+    name: string = ""
+
+    fn describe(): string => match this.kind {
+        number => "the number {this.number}"
+        name => "the name {this.name}"
+    }
+
+    fn isNumber(): bool => this.kind == number
+}

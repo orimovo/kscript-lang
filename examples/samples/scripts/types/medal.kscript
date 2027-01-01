@@ -1,0 +1,11 @@
+/// A prize with a place.
+export struct Medal {
+    place: int
+
+    /// The place in words.
+    fn spoken(): string => match this.place {
+        1 => "gold"
+        2 => "silver"
+        any => "bronze"
+    }
+}

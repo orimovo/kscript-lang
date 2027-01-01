@@ -1,0 +1,6 @@
+// expect check: error KS_IMPORT at 5:1: Expected a declared dependency in this environment or a relative .kscript file
+// expect fix: Change to KScript.Math
+// expect run: KS_IMPORT at 5:1: Expected a declared dependency in this environment or a relative .kscript file
+
+import "kscript/maths" as maths
+echo 1

@@ -1,0 +1,9 @@
+// expect check: error KS_SYNTAX at 8:8: Unexpected character
+// expect fix: Write Repo
+// expect run: KS_SYNTAX at 8:8: Unexpected character
+
+struct Repo {
+  name: string
+}
+let r: $Repo = '{"name":"a"}'->parseJson()
+echo r

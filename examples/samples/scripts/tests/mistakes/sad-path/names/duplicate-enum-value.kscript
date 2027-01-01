@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 4:20: Duplicate declaration member
+// expect run: KS_SYNTAX at 4:20: Duplicate declaration member
+
+enum Size { small, small, large }
+echo Size.small

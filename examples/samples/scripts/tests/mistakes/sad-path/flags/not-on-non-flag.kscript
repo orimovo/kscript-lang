@@ -1,0 +1,6 @@
+// expect check: error KS_NAME at 5:28: Unknown name count
+// expect run: KS_NAME at 5:28: Unknown name count
+
+let rolls = [4, 6]
+echo mostCommon(rolls, not count)
+fn mostCommon(self: list<int>, count: int, least: bool = false, by?: fn(int): int): list<int> => least or by != null ? self->take(count) : self->take(count)

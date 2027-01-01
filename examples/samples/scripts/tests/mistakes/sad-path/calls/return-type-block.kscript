@@ -1,0 +1,7 @@
+// expect check: error KS_TYPE at 5:10: Value does not satisfy the declared type
+// expect run: KS_TYPE at 5:10: Value does not satisfy the declared type
+
+fn label(): int {
+  return 'abc'
+}
+echo label()

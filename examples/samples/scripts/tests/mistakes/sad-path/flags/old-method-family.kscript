@@ -1,0 +1,6 @@
+// expect check: error KS_CALL at 5:15: Unknown function url
+// expect check: error KS5003 at 6:12: Unknown method ->without_query().
+// expect run: KS_CALL at 5:15: Unknown function url
+
+let address = url('https://a.com/b?c=1')
+echo address->withoutQuery()

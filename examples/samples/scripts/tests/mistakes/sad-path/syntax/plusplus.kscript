@@ -1,0 +1,7 @@
+// expect check: error KS_SYNTAX at 6:2: Write x += 1 to change x by one
+// expect fix:  += 1
+// expect run: KS_SYNTAX at 6:2: Write x += 1 to change x by one
+
+var x = 1
+x++
+echo x

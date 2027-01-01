@@ -1,0 +1,10 @@
+// expect check: error KS_SYNTAX at 7:12: Write a pattern: /[a-z]+/
+// expect run: KS_SYNTAX at 7:12: Write a pattern: /[a-z]+/
+
+const nameLine = /(?<name>[A-Z]+) is .+/
+
+type Line with [string] {
+  pattern: nameLines
+}
+
+echo Line('ADA is here')

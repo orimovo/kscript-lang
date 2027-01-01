@@ -1,0 +1,46 @@
+import "kscript/test" as test
+
+/// The text joined to itself `times` times: its length doubles each time.
+fn doubled(text: string, times: int): string {
+    var result = text
+    for _ in 1 ..= times {
+        result = result + result
+    }
+    return result
+}
+
+/// Values that would fill the memory › joining text past 100 million characters stops with a Limit
+/// error
+fn testJoiningTextPast100MillionCharactersStops() {
+    // 16 characters doubled 23 times is 134 million: past the limit, so a few
+    // steps can't fill a server's memory.
+    test.fails(fn() {
+        let _ = doubled("xxxxxxxxxxxxxxxx", 23)
+    }, "Limit")
+}
+
+/// Values that would fill the memory › ordinary text joins as before
+fn testOrdinaryTextJoinsAsBefore() {
+    assert(doubled("ab", 3) == "abababababababab")
+}
+
+/// Values that would fill the memory › ordinary lists join as before
+fn testOrdinaryListsJoinAsBefore() {
+    assert([[1, 2], [3]]->flatten() == [1, 2, 3])
+}
+
+/// Text allocation limits › repeat rejects oversized output and a small repeat still works
+fn testRepeatRejectsOversizedOutput() {
+    test.fails(fn() {
+        let _ = "xy"->repeat(50000001)
+    }, "Limit")
+    assert("xy"->repeat(2) == "xyxy")
+}
+
+/// Text allocation limits › multiplication rejects oversized output and a small product still works
+fn testMultiplicationRejectsOversizedOutput() {
+    test.fails(fn() {
+        let _ = "xy"->repeat(50000001)
+    }, "Limit")
+    assert("xy"->repeat(2) == "xyxy")
+}

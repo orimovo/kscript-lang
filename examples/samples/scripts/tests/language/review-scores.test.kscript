@@ -1,0 +1,77 @@
+import "kscript/test" as test
+import "./types/review-score.kscript" { ReviewScore, passes }
+
+type PassingScore with [ReviewScore] {
+    min: 60
+}
+
+fn passingScores(scores: list<ReviewScore>): list<ReviewScore> => scores->filter(->passes())
+
+fn reviewScore(value: any): ReviewScore {
+    let checked: ReviewScore = value catch Type => throw Type "not a ReviewScore"
+    return checked
+}
+
+fn passingScore(value: any): PassingScore {
+    let checked: PassingScore = value catch Type => throw Type "not a PassingScore"
+    return checked
+}
+
+// A made type does not take the functions of the type it is made from.
+fn passesAtBase(score: PassingScore): bool {
+    let base: ReviewScore = score
+    return base->passes()
+}
+
+/// Review score refinements › both ends of the scale are valid and neighboring integers fail
+fn testBothEndsOfTheScaleAreValid() {
+    assert(reviewScore("0"->toInt())->passes() == false)
+    assert(reviewScore("100"->toInt())->passes() == true)
+    test.fails(fn() {
+        let _ = reviewScore(-1)
+    }, "Type")
+    test.fails(fn() {
+        let _ = reviewScore(101)
+    }, "Type")
+}
+
+/// Review score refinements › typed list parameters convert every score before filtering in order
+fn testTypedListParametersFilterInOrder() {
+    let passed = passingScores(["59"->toInt(), 61, "60"->toInt(), 0, 61])
+    assert(passed->map(fn(score) => score) == [61, 60, 61])
+    test.fails(fn() {
+        let _ = passingScores([61, "absent"->toInt()])
+    }, "Type")
+}
+
+/// Review score refinements › a narrower score keeps the base method and accepts the threshold
+fn testANarrowerScoreKeepsTheBaseMethod() {
+    let pass = passingScore("60"->toInt())
+    assert(passesAtBase(pass) == true)
+    assert(pass == 60)
+    test.fails(fn() {
+        let _ = passingScore(59)
+    }, "Type")
+}
+
+/// Review score refinements › the outer refinement also enforces the upper bound inherited from the
+/// base
+fn testTheOuterRefinementEnforcesTheUpperBound() {
+    assert(passesAtBase(passingScore(100)) == true)
+    test.fails(fn() {
+        let _ = passingScore(101)
+    }, "Type")
+}
+
+/// Review score refinements › optional scores distinguish an absent grade from a failing zero
+fn testOptionalScoresDistinguishAbsentFromZero() {
+    let absent: ReviewScore? = null
+    let zero: ReviewScore? = 0
+    assert(absent == null)
+    assert(zero?->passes() == false)
+    // Text that isn't a number fails when it runs.
+    let word = "absent"
+    test.fails(fn() {
+        let _: ReviewScore? = word->toInt()
+    }, "Type")
+}

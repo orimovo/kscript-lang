@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 4:6: Unterminated string
+// expect run: KS_SYNTAX at 4:6: Unterminated string
+
+echo "Hello
+echo 'done'

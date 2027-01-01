@@ -1,0 +1,8 @@
+// expect check: error KS_ENTRY_CALL at 8:1: Remove this call. main() runs automatically.
+// expect fix: Remove the call to main
+// expect run: ok
+
+fn main() {
+  echo 'main ran'
+}
+main()

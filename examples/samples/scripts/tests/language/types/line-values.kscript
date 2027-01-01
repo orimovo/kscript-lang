@@ -1,0 +1,8 @@
+/// Line Values: a native type built on int. A type holds only its rules, so the
+/// method is a function with self.
+export type LineValues with [int] {
+    min: 1
+    max: 500
+}
+
+export fn isLong(self: LineValues): bool => self > 80

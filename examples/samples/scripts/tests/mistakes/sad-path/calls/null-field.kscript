@@ -1,0 +1,5 @@
+// expect check: error KS_FIELD at 5:11: Unknown property
+// expect run: KS_FIELD at 5:11: Unknown property
+
+let user = null
+echo user.name

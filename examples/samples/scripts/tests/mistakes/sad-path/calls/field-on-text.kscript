@@ -1,0 +1,6 @@
+// expect check: error KS_FIELD at 6:11: Unknown property
+// expect fix: Change to ->upper()
+// expect run: KS_FIELD at 6:11: Unknown property
+
+let name = 'abc'
+echo name.upper
