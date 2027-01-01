@@ -1,0 +1,89 @@
+import "kscript/collections" { flatMap, reduce }
+import "kscript/test" as test
+
+fn makeAdder(offset: int): function => fn(n: int) => n + offset
+
+fn applyTwice(action: function, value: int) => action(action(value))
+
+fn formatLabel(
+    text: string,
+    prefix: string = "[",
+    suffix: string = "]"
+): string => prefix + text + suffix
+
+struct Counter {
+    current: int
+    fn advance(step: int = 1): int {
+        this = Counter(current: this.current + step)
+        return this.current
+    }
+}
+
+fn makeCounter(start: int): Counter => Counter(current: start)
+
+/// Functions and closures › a word that is an operator between values can name a parameter
+fn testAWordThatIsAnOperatorBetweenValuesCanNameAParameter() {
+    // step is a keyword in for ... by, but fn(step) can't mean anything else.
+    let jobs = [["tea", ["boil", "warm"]], ["pour", ["tea"]]]
+    let pairs = jobs->flatMap(fn(step) => step[1]->map(fn(need) => [
+        need,
+        step[0],
+    ]))
+    assert(pairs == [["boil", "tea"], ["warm", "tea"], ["tea", "pour"]])
+    let numbers = [1, 2]
+    let add = fn(in: int, at: int) => in + at
+    assert((0 .. numbers.length)->map(fn(i) => add(numbers[i], i)) == [1, 3])
+}
+
+/// Functions and closures › callbacks returned by a factory retain their own arguments
+fn testCallbacksReturnedByAFactoryRetainTheirOwnArguments() {
+    let addThree = makeAdder(3)
+    let addTen = makeAdder(10)
+    assert(addTen(2) == 12)
+    assert(addThree(2) == 5)
+}
+
+/// Functions and closures › a named function can call a callback more than once
+fn testANamedFunctionCanCallACallbackMoreThanOnce() {
+    assert(applyTwice(fn(n) => n * 3, 2) == 18)
+    let addThree = makeAdder(3)
+    assert(applyTwice(addThree, 2) == 8)
+}
+
+/// Functions and closures › a returned named function retains mutable state between calls
+fn testAReturnedNamedFunctionRetainsMutableStateBetweenCalls() {
+    var left = makeCounter(0)
+    var right = makeCounter(10)
+    assert(left->advance() == 1)
+    assert(left->advance(4) == 5)
+    assert(right->advance() == 11)
+    assert(left->advance() == 6)
+}
+
+/// Functions and closures › named arguments can skip a default or arrive out of order
+fn testNamedArgumentsCanSkipADefaultOrArriveOutOfOrder() {
+    assert(formatLabel("cat") == "[cat]")
+    assert(formatLabel("cat", suffix: "!") == "[cat!")
+    assert(formatLabel(suffix: ">", text: "cat", prefix: "<") == "<cat>")
+}
+
+/// Functions and closures › a function reference keeps its defaults when called through a variable
+fn testAFunctionReferenceKeepsItsDefaultsWhenCalledThroughAVariable() {
+    let label = formatLabel
+    assert(label("cat") == "[cat]")
+    assert(label("cat", prefix: "(") == "(cat]")
+}
+
+/// Functions and closures › an indexed callback receives both each item and its position
+fn testAnIndexedCallbackReceivesBothEachItemAndItsPosition() {
+    let names = ["start", "end"]
+    let places = (0 .. names.length)->map(fn(index) => "{index}={names[index]}")
+    assert(places == ["0=start", "1=end"])
+}
+
+/// Functions and closures › reduce starts at the given seed even when no items are present
+fn testReduceStartsAtTheGivenSeedEvenWhenNoItemsArePresent() {
+    let add = fn(total: int, next: int) => total + next
+    assert([2, 3]->reduce(add, 10) == 15)
+    assert([]->reduce(add, 10) == 10)
+}

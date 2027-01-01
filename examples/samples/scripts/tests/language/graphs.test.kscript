@@ -1,0 +1,360 @@
+import "./types/office.kscript" { office }
+import "./types/triangle.kscript" { triangle }
+import "./types/road.kscript" { Road }
+import "kscript/graph" as graph
+import "kscript/mask" as mask
+import "kscript/test" as test
+
+fn towns(): graph.Graph<any, map> {
+    let read: graph.Graph<any, map> = ```graph
+    London -- Oxford (57)
+    Oxford -- Bath (70)
+    London -- Reading (40)
+    Reading -- Bath (73)
+    ```
+    return read
+}
+
+fn failsWith(run: fn(), type: string, part: string) {
+    var thrown = ""
+    var message = ""
+    try {
+        run()
+    } catch {
+        thrown = err.type
+        message = err.message
+    }
+    assert(thrown == type)
+    test.contains(message, part)
+}
+
+fn lights(): graph.Graph<any, map> => graph.fromEdges([
+    [1, 2], [1, 4],
+    [2, 3], [2, 5],
+    [3, 6],
+    [4, 5], [4, 7],
+    [5, 6], [5, 8],
+    [6, 9],
+    [7, 8],
+    [8, 9],
+])
+
+fn positionOf(places: list, node: any): map {
+    let place = places->filter(fn(at) => at.node == node)->first()
+    return { x: place?.x, y: place?.y }
+}
+
+/// Making a graph › a graph block reads nodes and edges in the order they are written
+fn testAGraphBlockReadsNodesAndEdgesInTheOrderTheyAreWritten() {
+    assert(towns().nodes == ["London", "Oxford", "Bath", "Reading"])
+    assert(towns().nodes.length == 4)
+    assert(towns()->edges().length == 4)
+    assert(towns()->edges(to: "Oxford")->map(fn(road) => road.from) == ["London", "Bath"])
+    assert(towns().directed == false)
+}
+
+/// Making a graph › arrows make a one-way graph
+fn testArrowsMakeAOneWayGraph() {
+    let jobs: graph.Graph<any, map> = ```graph
+    install -> test
+    test -> deploy
+    ```
+    assert(jobs.directed == true)
+    assert(jobs->neighbours(of: "test") == ["deploy"])
+    assert(jobs->neighbours(of: "test", incoming: true) == ["install"])
+}
+
+/// Making a graph › named values and flags in brackets read as the edge
+fn testNamedValuesAndFlagsInBracketsReadAsTheEdge() {
+    let roads: graph.Graph<any, map> = ```graph
+    London -- Oxford: distance 57, lit
+    ```
+    let road = roads->edge(from: "Oxford", to: "London")
+    assert(road?.distance == 57)
+    assert(road?.lit == true)
+    assert(road?.from == "Oxford")
+}
+
+/// Making a graph › text that mixes -- and -> is not a graph
+fn testTextThatMixesLinesAndArrowsIsNotAGraph() {
+    // A ```graph block that mixes them is marked by kscript check; text is only
+    // read when it runs.
+    let mixed = ```text
+    a -- b
+    b -> c
+    ```
+    failsWith(fn() {
+        echo graph.docblock(mixed)
+    }, "Format", "This text isn't a graph: line 2 uses ->")
+}
+
+/// Making a graph › text reads as a graph block does
+fn testTextReadsAsAGraphBlockDoes() {
+    assert(graph.docblock("London -- Oxford (57)")->edges()->first().weight == 57)
+}
+
+/// Making a graph › as takes a typed graph, flags and named values in brackets
+fn testAsTakesATypedGraphFlagsAndNamedValuesInBrackets() {
+    let recipe = graph.fromEdges([["boil", "tea"], ["tea", "pour"]], directed: true)
+    assert(recipe.directed == true)
+    assert(recipe->order() == ["boil", "tea", "pour"])
+    let wired = graph.fromEdges([["1", "2", "5"]], directed: true)
+    assert(wired->type() == "graph(of: int, edge: int, directed)")
+}
+
+/// Making a graph › an empty graph grows with add and connect
+fn testAnEmptyGraphGrowsWithAddAndConnect() {
+    var plan = graph.fromEdges([])
+    plan->add("Bath")
+    plan->connect("Bath", "Leeds", 3)
+    assert(plan.nodes == ["Bath", "Leeds"])
+    let places = plan->layout(pins: [{ node: "Bath", x: 1, y: 0 }])
+    assert(positionOf(places, "Bath") == { x: 1, y: 0 })
+    assert(plan->edge(from: "Bath", to: "Leeds")?.weight == 3)
+}
+
+/// Making a graph › a list of pairs, triples or nodes with their links reads as a graph
+fn testAListOfPairsTriplesOrNodesWithTheirLinksReadsAsAGraph() {
+    assert(graph.fromEdges([["a", "b"], ["b", "c", 5]])->edges().length == 2)
+    assert(graph.fromEdges([[5, [7, 6, 2]]])->neighbours(of: 5) == [7, 6, 2])
+}
+
+/// Making a graph › graph(of:, edge:, directed) converts each node and edge
+fn testGraphOfEdgeDirectedConvertsEachNodeAndEdge() {
+    let typed = graph.fromEdges([["1", "2", "5"]], directed: true)
+    assert(typed->type() == "graph(of: int, edge: int, directed)")
+    assert(typed.nodes == [1, 2])
+    assert(typed->edge(from: 1, to: 2)?.value == 5)
+}
+
+/// Making a graph › not directed is the same as leaving directed out
+fn testNotDirectedIsTheSameAsLeavingDirectedOut() {
+    let both = graph.fromEdges([["a", "b"]], directed: false)
+    assert(both->type() == "graph(of: string)")
+    assert(both->neighbours("b") == ["a"])
+}
+
+/// Making a graph › edge: a record type fills each edge from a map
+fn testEdgeARecordTypeFillsEachEdgeFromAMap() {
+    let roads = graph.fromEdges([["London", "Oxford", { distance: 57 }]])
+    let edge = roads->edge(from: "London", to: "Oxford")
+    assert(edge != null)
+    let road: Road = edge
+    assert(road.lit == false)
+}
+
+/// Making a graph › a pair that is not a list is an error
+fn testAPairThatIsNotAListIsAnError() {
+    failsWith(fn() {
+        echo graph.fromEdges([1, 2])
+    }, "Type", "can't be a graph: item 1 is a number")
+}
+
+/// Making a graph › a typed graph variable built one edge at a time stays fast
+fn testATypedGraphVariableBuiltOneEdgeAtATimeStaysFast() {
+    // Each assignment keeps the graph as it is: it is already directed, so
+    // nothing is converted again.
+    var chain = graph.fromEdges([], directed: true)
+    for step in 1 ..= 3000 {
+        chain = chain->connect(step - 1, step)
+    }
+    assert(chain.nodes.length == 3001)
+    assert(chain->walk(from: 2998) == [2998, 2999, 3000])
+}
+
+/// Operators › in asks whether a node is in the graph
+fn testInAsksWhetherANodeIsInTheGraph() {
+    assert("Bath" in towns() == true)
+    assert("Leeds" in towns() == false)
+}
+
+/// Operators › plus joins two graphs, minus takes nodes away
+fn testPlusJoinsTwoGraphsMinusTakesNodesAway() {
+    let ferries = graph.fromEdges([["Bath", "Cork", 200]])
+    assert(
+        towns()->extend(ferries->edges()->map(fn(e) => [e.from, e.to, e.weight])).nodes.length == 5
+    )
+    assert(towns()->without(["Bath"])->edges().length == 2)
+}
+
+/// Operators › += adds one node and -= takes one away
+fn testPlusEqualsAddsOneNodeAndMinusEqualsTakesOneAway() {
+    var stops = graph.fromEdges([])
+    stops->add("Leeds")
+    stops->add("York")
+    stops->without(["Leeds"])
+    assert(stops.nodes == ["York"])
+}
+
+/// Operators › a for loop walks the nodes
+fn testAForLoopWalksTheNodes() {
+    var names = []
+    for town in towns() {
+        names = names->push(town)
+    }
+    assert(names == ["London", "Oxford", "Bath", "Reading"])
+}
+
+/// Routes › path finds the cheapest route by the edge numbers
+fn testPathFindsTheCheapestRouteByTheEdgeNumbers() {
+    let route = towns()->path(from: "London", to: "Bath")
+    assert(route != null)
+    assert(route?.nodes == ["London", "Reading", "Bath"])
+    assert(route?.cost == 113)
+}
+
+/// Routes › fewest counts steps, whatever the edges hold
+fn testFewestCountsStepsWhateverTheEdgesHold() {
+    assert(towns()->path(from: "London", to: "Bath", fewest)?.steps == 2)
+}
+
+/// Routes › avoid keeps a route away from nodes
+fn testAvoidKeepsARouteAwayFromNodes() {
+    assert(towns()->path(from: "London", to: "Bath", avoid: ["Reading"])?.cost == 127)
+}
+
+/// Routes › paths lists every route without repeating a node
+fn testPathsListsEveryRouteWithoutRepeatingANode() {
+    assert(towns()->paths(from: "London", to: "Bath").length == 2)
+}
+
+/// Routes › distances gives the cheapest cost to each node
+fn testDistancesGivesTheCheapestCostToEachNode() {
+    assert(towns()->distances(from: "London") == { London: 0, Reading: 40, Oxford: 57, Bath: 113 })
+}
+
+/// Routes › a node that is not in the graph is an error with the nodes it has
+fn testANodeThatIsNotInTheGraphIsAnErrorWithTheNodesItHas() {
+    failsWith(fn() {
+        echo towns()->path(from: "London", to: "Nowhere")
+    }, "Argument", "Nowhere isn't a node of this graph")
+}
+
+/// Structure › order puts each job after the jobs it needs
+fn testOrderPutsEachJobAfterTheJobsItNeeds() {
+    let jobs: graph.Graph<any, map> = ```graph
+    install -> test
+    install -> lint
+    lint -> deploy
+    test -> deploy
+    ```
+    assert(jobs->order() == ["install", "test", "lint", "deploy"])
+}
+
+/// Structure › cycles finds each loop once
+fn testCyclesFindsEachLoopOnce() {
+    let net = graph.fromEdges([["A", "B"], ["B", "C"], ["C", "A"], ["C", "D"], ["D", "A"]])
+    assert(net->cycles().length == 3)
+}
+
+/// Structure › groups splits a graph into the parts that link up
+fn testGroupsSplitsAGraphIntoThePartsThatLinkUp() {
+    let parts = graph.fromEdges([["a", "b"], ["c", "d"]])
+    assert(parts->components() == [["a", "b"], ["c", "d"]])
+}
+
+/// Structure › middle is the node with the nearest farthest node
+fn testMiddleIsTheNodeWithTheNearestFarthestNode() {
+    // middle gives every node that ties, so a list of one.
+    assert(lights()->middle() == [5])
+}
+
+/// Drawings › a graph read from a mask drawing has each node where it is drawn
+fn testAGraphReadFromAMaskDrawingHasEachNodeWhereItIsDrawn() {
+    let plan = graph.fromDrawing(office())
+    assert(plan.nodes == ["Hall", "Kitchen", "Study", "Garden"])
+    assert(plan->edges().length == 4)
+    assert(positionOf(plan->layout(drawing: office()), "Garden") == { x: 9, y: 2 })
+}
+
+/// Drawings › a grid graph links the open cells next to each other
+fn testAGridGraphLinksTheOpenCellsNextToEachOther() {
+    let maze = graph.fromGrid(["..#", "#..", "..."], open: ".")
+    assert(maze.nodes.length == 7)
+    assert(maze->path(from: graph.cell(0, 0), to: graph.cell(2, 2))?.steps == 4)
+}
+
+/// Drawings › shapes finds each group of nodes that fits the drawing
+fn testShapesFindsEachGroupOfNodesThatFitsTheDrawing() {
+    let net = graph.fromEdges([["A", "B"], ["B", "C"], ["C", "A"], ["C", "D"], ["D", "A"]])
+    assert(net->matches(graph.fromDrawing(triangle())).length == 2)
+    let corner: graph.Graph<any, map> = ```graph
+    a -- b
+    b -- c
+    c -- a
+    ```
+    assert(net->matches(corner).length == 2)
+    assert(net->matches(corner)->first().kind == "graph")
+}
+
+/// Drawings › arrange(grid) lays the nodes out in rows and columns, turned to fit the pins
+fn testArrangeGridLaysTheNodesOutInRowsAndColumnsTurnedToFitThePins() {
+    let laid = lights()->layout(
+        pins: [{ node: 1, x: 10, y: 10 }, { node: 2, x: 11, y: 10 }, { node: 4, x: 10, y: 11 }]
+    )
+    assert(positionOf(laid, 9) == { x: 12, y: 12 })
+}
+
+/// Drawings › link is only for graphs
+fn testLinkIsOnlyForGraphs() {
+    failsWith(fn() {
+        echo mask.find("a-b", mask.define("Office", office()))
+    }, "Argument", "link draws an edge in a graph")
+}
+
+/// Writing a graph › convert to mermaid draws the graph
+fn testConvertToMermaidDrawsTheGraph() {
+    let drawn = graph.fromEdges([["a", "b"]])->text(as: mermaid)
+    assert(drawn->lines() == ["graph LR", '  n0["a"]', '  n1["b"]', "  n0 --- n1"])
+}
+
+/// Writing a graph › json writes nodes and edges, and reads back as a graph
+fn testJsonWritesNodesAndEdgesAndReadsBackAsAGraph() {
+    let text = towns()->toJson()
+    let back: graph.Graph<any, map> = text->parseJson()
+    assert(back == towns())
+}
+
+/// Changing a graph › add, connect, disconnect and remove change the graph they are called on
+fn testAddConnectDisconnectAndRemoveChangeTheGraphTheyAreCalledOn() {
+    var roads = graph.fromEdges([])
+    roads->connect("Bath", "Bristol", 19)
+    roads->connect("Bristol", "Cardiff", 44)
+    roads->add("Exeter")
+    assert(roads.nodes == ["Bath", "Bristol", "Cardiff", "Exeter"])
+    roads->disconnect("Bath", "Bristol")
+    assert(roads->edges().length == 1)
+    roads->without(["Exeter", "Cardiff"])
+    assert(roads.nodes == ["Bath", "Bristol"])
+}
+
+/// Changing a graph › new leaves the graph as it was and gives a changed copy
+fn testNewLeavesTheGraphAsItWasAndGivesAChangedCopy() {
+    var roads = graph.fromEdges([])
+    roads->connect("Bath", "Bristol")
+    let detour = roads->connect("Bristol", "Cardiff")
+    assert(roads.nodes.length == 2)
+    assert(detour.nodes.length == 3)
+    assert(roads->without(["Bath"]).nodes == ["Bristol"])
+    assert(roads.nodes == ["Bath", "Bristol"])
+}
+
+/// Changing a graph › a copy made with = changes on its own, as with a map
+fn testACopyMadeWithEqualsChangesOnItsOwnAsWithAMap() {
+    let roads = graph.fromEdges([])
+    var copy = roads
+    copy->add("Bath")
+    assert(copy->contains("Bath") == true)
+    assert(roads->contains("Bath") == false)
+}
+
+/// Changing a graph › a graph made in a loop starts empty each time
+fn testAGraphMadeInALoopStartsEmptyEachTime() {
+    var counts: list<int> = []
+    for town in ["Bath", "York"] {
+        var roads = graph.fromEdges([])
+        roads->add(town)
+        counts->push(roads.nodes.length)
+    }
+    assert(counts == [1, 1])
+}

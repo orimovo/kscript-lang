@@ -1,0 +1,5 @@
+/// What a road between two towns carries.
+export struct Road {
+    distance: int
+    lit: bool = false
+}

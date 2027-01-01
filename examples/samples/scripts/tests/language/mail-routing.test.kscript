@@ -1,0 +1,65 @@
+import "./types/team-address.kscript" { TeamAddress, mailbox }
+import "kscript/test" as test
+
+struct ForwardingRule {
+    sender: TeamAddress
+    recipient?: TeamAddress
+}
+
+fn asTeam(value: string): TeamAddress {
+    let address: TeamAddress = value catch Type => throw
+    return address
+}
+
+fn forwardedTo(rule: ForwardingRule, recipient: string): ForwardingRule {
+    let next: ForwardingRule = rule->set("recipient", recipient) catch Type => throw
+    return next
+}
+
+/// Mail routing with domain-limited email addresses › normalization lowercases the domain and
+/// preserves the mailbox case
+fn testNormalizationLowercasesTheDomainAndPreservesTheMailboxCase() {
+    let address: TeamAddress = "Desk@EXAMPLE.ORG"
+    assert(address->mailbox() == "Desk")
+    assert(address.domain == "example.org")
+}
+
+/// Mail routing with domain-limited email addresses › valid addresses outside the team domain are
+/// refused
+fn testValidAddressesOutsideTheTeamDomainAreRefused() {
+    let outside: email = "Desk@example.net"
+    assert(outside.domain == "example.net")
+    test.fails(fn() {
+        let _ = asTeam(outside->toString())
+    }, "Type")
+}
+
+/// Mail routing with domain-limited email addresses › a malformed mailbox cannot pass merely by
+/// using the right domain
+fn testAMalformedMailboxCannotPassMerelyByUsingTheRightDomain() {
+    test.fails(fn() {
+        let _ = asTeam("@example.org")
+    }, "Type")
+    test.fails(fn() {
+        let _ = asTeam("desk.example.org")
+    }, "Type")
+}
+
+/// Mail routing with domain-limited email addresses › optional recipients retain the type methods
+/// when present
+fn testOptionalRecipientsRetainTheTypeMethodsWhenPresent() {
+    let rule = ForwardingRule(sender: "alice@example.org", recipient: "Desk@EXAMPLE.ORG")
+    assert(rule.recipient?->mailbox() == "Desk")
+    let absent = ForwardingRule(sender: "alice@example.org")
+    assert(absent.recipient == null)
+}
+
+/// Mail routing with domain-limited email addresses › a refused forwarding update keeps the
+/// previous valid recipient
+fn testARefusedForwardingUpdateKeepsThePreviousValidRecipient() {
+    let rule = ForwardingRule(sender: "alice@example.org", recipient: "desk@example.org")
+    test.fails(fn() {
+        let _ = forwardedTo(rule, "desk@example.net")
+    }, "Type")
+    assert(rule.recipient?->mailbox() == "desk")
+}

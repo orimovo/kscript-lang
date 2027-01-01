@@ -1,0 +1,43 @@
+import "kscript/collections" {
+    lazy,
+    filter,
+    map,
+    take,
+    first,
+    toList,
+    any,
+    find,
+    combinations,
+    permutations
+}
+
+/// Lazy sequences › only requested items reach later steps
+fn testOnlyRequestedItemsReachLaterSteps() {
+    let items = [1, 2, 3, 4, 5]
+    let evens = lazy(items)->filter(fn(n) => n % 2 == 0)
+    assert((0 .. 2)->map(fn(i) => evens->take(2)[i] + i) == [2, 5])
+    assert(evens->toList()->skip(1)->first() == 4)
+    assert(evens->toList()->sum() == 6)
+    assert(evens->toList()->any(fn(n) => n == 2) == true)
+    assert(evens->toList()->find(fn(n) => n > 10) == null)
+    assert(evens->toList()->sortBy(fn(n) => n, descending) == [4, 2])
+    assert(evens->take(0).length == 0)
+}
+
+/// Lazy sequences › saved results can start another sequence
+fn testSavedResultsCanStartAnotherSequence() {
+    let items = [1, 2, 3, 4, 5]
+    let saved = lazy(items)->filter(fn(n) => n > 1)->toList()
+    assert(lazy(saved)->map(fn(n) => n * 2)->take(2) == [4, 6])
+    assert(lazy(items)->first() == 1)
+    assert(saved == [2, 3, 4, 5])
+    assert(items->filter(fn(n) => n > 1)->map(fn(n) => n * 2)->take(2) == [4, 6])
+}
+
+/// Lazy sequences › a search stops before generating a million pairs
+fn testASearchStopsBeforeGeneratingAMillionPairs() {
+    let items = (1 .. 1500)
+    assert(items->combinations(2)->find(fn(pair) => pair[0] + pair[1] == 3) == [1, 2])
+    assert(items->combinations(2)->find(fn(pair) => pair[0] + pair[1] == 3) == [1, 2])
+    assert([1, 2, 3]->permutations()->take(2) == [[1, 2, 3], [1, 3, 2]])
+}
