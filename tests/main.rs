@@ -44,6 +44,7 @@ mod component_dispatch;
 mod component_looks;
 mod computed_defaults;
 mod connect;
+mod constants_in_functions;
 mod contract_completion;
 mod contracts;
 mod copy;
