@@ -1,0 +1,15 @@
+import "./category.kscript" { Category }
+
+/// One row of a bank statement: money in is positive, money out negative.
+export interface Payment {
+  on: date
+  account: string
+  category: Category
+  amount: money
+  memo: string
+
+  /// The month the payment fell in, such as 2026-03.
+  fn month(): string => this.on->toString()->slice(0, 7)
+
+  fn is_income(): bool => this.category == Category.income
+}

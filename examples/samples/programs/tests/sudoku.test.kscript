@@ -1,0 +1,57 @@
+// The sudoku solver, run whole and timed: it fills the square with the fewest
+// candidates first and backs up when a square is left with none.
+import "../sudoku/reader.kscript" { read_board }
+import "../sudoku/solver.kscript" { solve }
+import "kscript/test" as test
+
+/// Sudoku solver › solves the boards and turns down a broken one
+fn testSudokuSolverSolvesTheBoardsAndTurnsDownABrokenOne() {
+let result = test.run('../sudoku/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  gentle: 30 given, solved after 51 guesses
+    534678912
+    672195348
+    198342567
+    859761423
+    426853791
+    713924856
+    961537284
+    287419635
+    345286179
+  valid: true
+  tricky: 23 given, solved after 217 guesses
+    162857493
+    534129678
+    789643521
+    475312986
+    913586742
+    628794135
+    356478219
+    241935867
+    897261354
+  valid: true
+  broken: 2 given, no solution after 0 guesses
+  ``` + "\n")
+}
+
+/// Sudoku solver › stays quick solving a gentle board
+fn testSudokuSolverStaysQuickSolvingAGentleBoard() {
+let board = read_board(```text
+  53..7....
+  6..195...
+  .98....6.
+  8...6...3
+  4..8.3..1
+  7...2...6
+  .6....28.
+  ...419..5
+  ....8..79
+  ```)
+for attempt in 1..=3 {
+test.within(steps: 1900000, run: fn() {
+  assert(solve(board).guesses == 51)
+})
+}
+}
+

@@ -1,0 +1,26 @@
+import "./types/board.kscript" { Board }
+import "./types/solution.kscript" { Solution }
+
+/// Solves a board by filling the square with the fewest candidates first, and
+/// backing up whenever a square is left with none. `guesses` counts every digit
+/// tried, so a harder board shows a bigger number.
+export fn solve(board: Board): Solution {
+  if not board->consistent() {
+    return {board: board, solved: false, guesses: 0}
+  }
+  return search(board, 0)
+}
+
+fn search(board: Board, guesses: int): Solution {
+  let at = board->tightest()
+  if at == -1 {
+    return {board: board, solved: true, guesses: guesses}
+  }
+  var tried = guesses
+  for digit in board->candidates(at) {
+    let found = search(board->with(at, digit), tried + 1)
+    if found.solved => return found
+    tried = found.guesses
+  }
+  return {board: board, solved: false, guesses: tried}
+}

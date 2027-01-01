@@ -7206,6 +7206,13 @@ mod tests {
     }
 
     #[test]
+    fn a_set_type_is_the_same_program_wherever_it_stands() {
+        let source = "fn f(a: set<int>) {\n}\n";
+        let moved = format!("\n// why\n{source}");
+        assert_eq!(super::wrap::program(source), super::wrap::program(&moved));
+    }
+
+    #[test]
     fn formatting_never_changes_a_program() {
         let mut folders = vec!["examples".into(), std::path::PathBuf::from("site")];
         let mut programs = 0;

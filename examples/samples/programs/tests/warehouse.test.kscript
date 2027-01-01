@@ -1,0 +1,77 @@
+// The warehouse program, run whole and timed in parts: points with operators,
+// sets of places, robots driven by scripts of moves, and a spill that spreads
+// across the floor a tick at a time.
+import "../warehouse/types/floor.kscript" { Floor, floorOf }
+import "../warehouse/types/point.kscript" { Point }
+import "../warehouse/types/move.kscript" { Move }
+import "../warehouse/types/robot.kscript" { Robot }
+import "kscript/test" as test
+
+/// Warehouse › drives the robots and spreads the spill
+fn testWarehouseDrivesTheRobotsAndSpreadsTheSpill() {
+let result = test.run('../warehouse/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  Floor 10 by 6, 18 shelf places
+  picker ends at (1, 3) facing north, 8 places, 0 bumps
+  sorter ends at (0, 7) facing west, 17 places, 0 bumps
+  loader ends at (0, 1) facing south, 7 places, 1 bumps
+  Floor covered: 28 places
+  Furthest from the dock: sorter (12 blocks)
+  picker drives home in 7 steps
+  sorter drives home in 12 steps
+  loader drives home in 6 steps
+  Spill from (3, 3), wet places each tick: 1, 5, 9, 14, 23, 30, 34
+  Whole floor wet after 10 ticks
+  ``` + "\n")
+}
+
+/// Warehouse › adds and scales points with their operators
+fn testWarehouseAddsAndScalesPointsWithTheirOperators() {
+let step = Point(row: 1, column: -2)
+assert((Point(row: 3, column: 3) + step * 2)->label() == '(5, -1)')
+}
+
+/// Warehouse › stays quick spreading a spill over a big floor
+fn testWarehouseStaysQuickSpreadingASpillOverABigFloor() {
+let rows = (0..40)
+  ->map(
+    fn(row) => row % 4 == 2
+        ? '.##########.##########.##########.##########.'
+        : '.............................................'
+  )
+let floor = floorOf(rows)
+for attempt in 1..=2 {
+test.within(steps: 3800000, run: fn() {
+  let sizes = floor->spill(from: Point(row: 0, column: 0), ticks: 200)
+  assert(sizes->last() == 45 * 40 - floor.shelves.length)
+})
+}
+}
+
+/// Warehouse › stays quick driving a long script
+fn testWarehouseStaysQuickDrivingALongScript() {
+let open = ```text
+  ............
+  ............
+  ............
+  ............
+  ............
+  ............
+  ............
+  ............
+  ```
+let floor = floorOf(open->lines())
+let moves: list<Move> = (0..200)->map(fn(step) => step % 2 == 0 ? 'F7' : 'R')
+// 80 ms on the reference machine, but GitHub's Linux runners interpret it
+// about 40% slower than their machine speed suggests (114 to 124 ms in two
+// release batches), so 100 ms failed on the runner, not on KScript.
+for attempt in 1..=5 {
+test.within(steps: 190000, run: fn() {
+  let robot = Robot(name: 'tester', at: Point(row: 4, column: 4))
+    ->run(moves, floor)
+  assert(robot.trail.length > 10)
+})
+}
+}
+

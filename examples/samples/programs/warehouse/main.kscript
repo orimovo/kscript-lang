@@ -1,0 +1,63 @@
+import "kscript/graph" as graphs
+import "./types/floor.kscript" { Floor, floorOf }
+import "./types/point.kscript" { Point }
+import "./types/move.kscript" { Move }
+import "./types/robot.kscript" { Robot }
+
+fn main() {
+  let plan = ```text
+    ..........
+    .##.##.##.
+    .##.##.##.
+    ..........
+    .##.##.##.
+    ..........
+    ```
+  let floor = floorOf(plan->lines())
+  echo "Floor { floor->width() } by { floor->height() }, " +
+    "{ floor.shelves.length } shelf places"
+
+  let dock = Point(row: 5, column: 0)
+  let scripts = {
+    picker: 'F2 R F3 L F2',
+    sorter: 'R F9 L F5 L F2',
+    loader: 'F5 R F1 R F4',
+  }
+  var robots: list<Robot> = []
+  for name, script in scripts {
+    let moves: list<Move> = script->split(' ')
+    let robot = Robot(name: name, at: dock, trail: [dock])->run(moves, floor)
+    robots = robots->push(robot)
+    echo "{ name } ends at { robot.at->label() } facing { robot.facing }, " +
+    "{ robot.trail.length } places, { robot.bumps } bumps"
+  }
+
+  var visited: set<Point> = []
+  for robot in robots {
+    visited = visited->union(robot.trail)
+  }
+  echo "Floor covered: { visited.length } places"
+  let furthest = robots
+    ->sortBy(fn(robot: Robot) => -robot.at->blocksTo(dock))
+    ->first()
+  echo "Furthest from the dock: { furthest.name } " +
+    "({ furthest.at->blocksTo(dock) } blocks)"
+
+  let aisles = graphs.fromGrid(plan->lines(), open: '.')
+  for robot in robots {
+    let start: graphs.Cell = {row: robot.at.row, column: robot.at.column}
+    let finish: graphs.Cell = {row: 5, column: 0}
+    let home = graphs.path(
+      aisles,
+      from: start,
+      to: finish
+    )
+    echo "{ robot.name } drives home in { home?.steps } steps"
+  }
+
+  let spread = floor->spill(from: Point(row: 3, column: 3), ticks: 6)
+  echo "Spill from (3, 3), wet places each tick: { spread->join(', ') }"
+  echo "Whole floor wet after " +
+    "{ floor->spill(from: Point(row: 3, column: 3), ticks: 100).length - 1 } " +
+    "ticks"
+}

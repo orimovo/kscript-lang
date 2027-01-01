@@ -194,6 +194,7 @@ mod route_literals;
 mod rule_match;
 mod rule_messages;
 mod safe_arrow;
+mod sample_parity;
 mod schedule;
 mod scope;
 mod script_arguments;

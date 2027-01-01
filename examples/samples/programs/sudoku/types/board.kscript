@@ -1,0 +1,67 @@
+import "kscript/collections" { all }
+
+/// A 9 by 9 sudoku board, read row by row. 0 is an empty square.
+export interface Board {
+  squares: list<int>
+
+  /// The digits no square in the same row, column or box already holds.
+  fn candidates(at: int): list<int> {
+    let row = at->divFloor(9) * 9
+    let column = at % 9
+    let box = at->divFloor(27) * 27 + column->divFloor(3) * 3
+    var used: set<int> = []
+    for step in 0..9 {
+      used = used->add(this.squares[row + step])
+      used = used->add(this.squares[column + step * 9])
+      used = used->add(this.squares[box + step->divFloor(3) * 9 + step % 3])
+    }
+    return (1..=9)->filter(fn(digit) => not (digit in used))
+  }
+
+  /// The empty square with the fewest candidates, or -1 when the board is full.
+  fn tightest(): int {
+    var best = -1
+    var fewest = 10
+    for at in 0..81 {
+      if this.squares[at] != 0 => continue
+      let count = this->candidates(at).length
+      if count < fewest {
+        best = at
+        fewest = count
+      }
+    }
+    return best
+  }
+
+  fn filled(): int => 81 - this.squares->count(fn(square) => square == 0)
+  fn row(index: int): list<int> => this.squares->slice(index * 9, index * 9 + 9)
+
+  /// True when every row, column and box holds each digit once.
+  fn valid(): bool => (0..9)->all(fn(index) => this->row(index)->unique().length == 9
+      and (0..9)
+        ->map(fn(row) => this.squares[row * 9 + index])
+        ->unique()
+        .length == 9
+      and (0..9)
+        ->map(fn(step) => this.squares[index->divFloor(3) * 27 + (index % 3) * 3 + step->divFloor(3) * 9 + step % 3]
+        )
+        ->unique()
+        .length == 9
+  )
+
+  /// The board as nine lines of digits.
+  fn rows(): list<string> => (0..9)->map(fn(index) => this->row(index)->join(''))
+
+  /// True when no given digit clashes with another in its row, column or box.
+  fn consistent(): bool => (0..81)->all(fn(at) => this.squares[at] == 0
+    or this.squares[at] in this->without(at)->candidates(at))
+
+  /// The same board with one square emptied.
+  fn without(at: int): Board => this->with(at, 0)
+
+  /// The same board with one square set.
+  fn with(at: int, digit: int): Board => Board(squares: this.squares->replaceAt(
+    at,
+    digit
+  ))
+}

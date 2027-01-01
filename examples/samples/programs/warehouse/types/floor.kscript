@@ -1,0 +1,44 @@
+import "kscript/collections" { flatMap }
+import "./point.kscript" { Point }
+
+/// The warehouse floor: shelves (#) robots can't drive through, and open floor.
+export interface Floor {
+  rows: list<string>
+  shelves: set<Point> = []
+
+  fn height(): int => this.rows.length
+  fn width(): int => this.rows->first().length
+
+  /// True for open floor inside the walls.
+  fn open(at: Point): bool => at.row >= 0 and at.row < this->height() and at.column >= 0 and at.column < this->width()
+    and not (at in this.shelves)
+
+  /// Every place a spill reaches, tick by tick, until it can spread no further
+  /// or `ticks` have passed.
+  fn spill(from: Point, ticks: int): list<int> {
+    var wet: set<Point> = [from]
+    var edge: list<Point> = [from]
+    var sizes: list<int> = [1]
+    while edge.length > 0 and sizes.length <= ticks {
+      let next: list<Point> = edge->flatMap(fn(point: Point) => point->beside())
+        ->filter(fn(point: Point) => this->open(point) and not (point in wet))
+        ->unique()
+      wet = wet->union(next)
+      edge = next
+      sizes = sizes->push(wet.length)
+    }
+    return sizes
+  }
+}
+
+/// A floor from its plan, with a shelf at each `#`.
+export fn floorOf(rows: list<string>): Floor {
+  var shelves: list<Point> = []
+  for row in 0..rows.length {
+    let marks = rows[row]->chars()
+    for column in 0..marks.length {
+      if marks[column] == '#' => shelves = shelves->push(Point(row: row, column: column))
+    }
+  }
+  return Floor(rows: rows, shelves: shelves)
+}

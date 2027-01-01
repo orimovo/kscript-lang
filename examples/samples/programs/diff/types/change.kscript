@@ -1,0 +1,14 @@
+import "./change-kind.kscript" { ChangeKind }
+
+/// One line of a diff: kept, added or removed.
+export interface Change {
+  kind: ChangeKind
+  text: string
+
+  /// The line as a diff prints it: `  ` kept, `+ ` added, `- ` removed.
+  fn line(): string => match this.kind {
+    kept => "  { this.text }"
+    added => "+ { this.text }"
+    removed => "- { this.text }"
+  }
+}
