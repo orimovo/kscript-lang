@@ -542,6 +542,8 @@ struct Constant {
     value: Val,
     kind: String,
     op: Option<Op>,
+    /// The text of a duration, money or handle literal, which its code reads.
+    written: Option<String>,
 }
 
 struct DeferredBody {
@@ -1255,12 +1257,22 @@ impl<'a> Context<'a> {
     // interpolation or construct collections when importing a package.
     fn check_constant(&self, owner: usize, declared: Option<&str>, e: &Expr) -> Result<Constant> {
         let at = span(e);
+        let written = match &e.kind {
+            E::Handle(s) | E::Duration(s) | E::Money(s) => Some(s.clone()),
+            _ => None,
+        };
         let value = match &e.kind {
-            E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Unary(..) => {
-                rule_literal(e, &self.blocks[owner])
-                    .transpose()
-                    .map_err(|code| err(&code, at, "Invalid constant literal"))?
-            }
+            E::Int(_)
+            | E::Float(_)
+            | E::Bool(_)
+            | E::Str(_)
+            | E::Unary(..)
+            | E::Handle(_)
+            | E::Duration(_)
+            | E::Money(_)
+            | E::Fence { .. } => rule_literal(e, &self.blocks[owner])
+                .transpose()
+                .map_err(|code| err(&code, at, "Invalid constant literal"))?,
             E::Property(_, member, false, _) if self.enum_member(owner, e)?.is_some() => {
                 Some(Val::Str(member.as_str().into()))
             }
@@ -1312,6 +1324,7 @@ impl<'a> Context<'a> {
             value,
             kind,
             op: None,
+            written,
         })
     }
 
@@ -5219,7 +5232,11 @@ impl Compiler<'_, '_> {
                 Val::Float(n) => Op::Float(n),
                 Val::Bool(b) => Op::Bool(b),
                 Val::Str(s) => Op::String(self.key(&s)),
-                _ => unreachable!("checked scalar constant"),
+                // A duration, money or a handle is read from its own text.
+                _ => {
+                    let written = self.cx.constant_values[index].written.clone();
+                    Op::Literal(self.key(&written.expect("checked scalar constant")))
+                }
             };
             self.cx.constant_values[index].op = Some(op);
             op
@@ -5841,6 +5858,7 @@ impl Compiler<'_, '_> {
                 let block = false;
                 let t = if let E::Name(local) = &v.kind
                     && !block
+                    && self.inline_constant(v).is_none()
                     && (self.find(local).is_ok() || !self.model_factory(local))
                 {
                     let field = self.at;
