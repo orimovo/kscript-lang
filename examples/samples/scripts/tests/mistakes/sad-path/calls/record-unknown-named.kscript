@@ -1,0 +1,8 @@
+// expect check: error KS_LABEL at 7:26: Unknown argument label
+// expect run: ok
+
+struct User {
+  login: string
+}
+let u = User(login: 'k', name: 'x')
+echo u

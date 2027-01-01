@@ -1,0 +1,53 @@
+import "kscript/test" as test
+import "./types/prefixed-key.kscript" { PrefixedKey }
+
+fn prefixedKey(text: any): PrefixedKey {
+    let checked: PrefixedKey = text catch Type => throw Type "not a PrefixedKey"
+    return checked
+}
+
+fn keyFor(label: string): PrefixedKey => prefixedKey("key_{label}")
+
+/// Refined string keys › typed assignments accept both bare static keys and interpolated labels
+fn testTypedAssignmentsAcceptKeys() {
+    let staticKey: PrefixedKey = "key_alpha"
+    assert(keyFor("alpha") == staticKey)
+    assert(keyFor("beta") == "key_beta")
+}
+
+/// Refined string keys › trimming outer whitespace leaves the case-sensitive suffix intact
+fn testTrimmingLeavesTheSuffixIntact() {
+    assert(prefixedKey("  key_Alpha  ") == "key_Alpha")
+    test.fails(fn() {
+        let _ = prefixedKey("  KEY_Alpha  ")
+    }, "Type")
+}
+
+/// Refined string keys › the shortest matching suffix has one letter
+fn testTheShortestSuffixHasOneLetter() {
+    assert(keyFor("a").length == 5)
+    test.fails(fn() {
+        let _ = keyFor("")
+    }, "Type")
+    test.fails(fn() {
+        let _ = keyFor("123")
+    }, "Type")
+}
+
+/// Refined string keys › a valid prefix cannot hide a punctuation mark later in the suffix
+fn testAPrefixCannotHidePunctuation() {
+    test.fails(fn() {
+        let _ = keyFor("Alpha.Beta")
+    }, "Type")
+    test.fails(fn() {
+        let _ = keyFor("Beta_")
+    }, "Type")
+}
+
+/// Refined string keys › only a trailing space is removed from the computed result
+fn testOnlyATrailingSpaceIsRemoved() {
+    assert(keyFor("alpha ") == "key_alpha")
+    test.fails(fn() {
+        let _ = keyFor(" alpha")
+    }, "Type")
+}

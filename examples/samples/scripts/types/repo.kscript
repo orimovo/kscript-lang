@@ -1,0 +1,22 @@
+// The shape of GitHub's repository data. Other scripts import it; each type it
+// uses has its own file.
+import "./owner.kscript" { Owner }
+import "./visibility.kscript" { Visibility }
+
+/// A GitHub repository.
+export struct Repo {
+    name: string
+    /// How many people starred it.
+    stars: int
+    owner: Owner
+    topics: list<string> = []
+    license?: string
+    visibility: Visibility
+    updated: date
+    fn label(): string => "{this.name} ({this.stars} stars)"
+}
+export json RepoApi for Repo {
+    stars: "stargazers_count"
+    license: "license.name"
+    updated: "updated_at"
+}

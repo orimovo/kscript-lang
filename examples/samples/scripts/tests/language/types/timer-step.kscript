@@ -1,0 +1,12 @@
+// A step of a microwave timer like 's30'. It reads as its seconds, and the
+// step beside it is found by its place in the list.
+export type TimerStep with [string] {
+    pattern: /s[0-9]+/
+}
+
+export fn seconds(step: TimerStep): int => step->slice(1)->toInt()
+
+export fn longerThanNext(
+    steps: list<TimerStep>,
+    at: int
+): bool => at + 1 < steps.length and seconds(steps[at]) > seconds(steps[at + 1])

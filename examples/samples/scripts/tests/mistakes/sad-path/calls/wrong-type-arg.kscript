@@ -1,0 +1,6 @@
+// expect check: error KS_TYPE at 6:17: Value does not satisfy the declared type
+// expect fix: Write '1'
+// expect run: KS_TYPE at 6:17: Value does not satisfy the declared type
+
+fn countTrees(input: string) => input.length
+echo countTrees(1)

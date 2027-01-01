@@ -1,0 +1,10 @@
+// expect check: error KS_SYNTAX at 7:8: A named bound is a const above the type, written as one whole number
+// expect run: KS_SYNTAX at 7:8: A named bound is a const above the type, written as one whole number
+
+var shortest = 3
+
+type Code with [string] {
+  min: shortest
+}
+
+echo Code('abcd')

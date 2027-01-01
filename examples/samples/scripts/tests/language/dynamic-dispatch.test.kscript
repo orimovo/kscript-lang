@@ -1,0 +1,46 @@
+struct Quantity {
+    units: int
+    fn trim() => this.units
+}
+
+fn trimDynamic(key: any) => key->trim()
+
+/// an any parameter can receive text and use its string methods
+fn testAnAnyParameterCanReceiveText() {
+    assert(trimDynamic("  passkey_Login  ") == "passkey_Login")
+}
+
+/// a type can define trim with its own return type
+fn testATypeCanDefineTrim() {
+    let quantity = Quantity(units: 7)
+    assert(quantity->trim() == 7)
+    assert(trimDynamic(quantity) == quantity->trim())
+}
+
+/// string methods on any do not convert numbers implicitly
+fn testStringMethodsOnAnyDoNotConvertNumbers() {
+    var thrown = ""
+    try {
+        let _ = trimDynamic(42)
+    } catch Type as e {
+        thrown = e.type
+    }
+    // C# names this Name. Native's unknown method is fatal and has no name.
+    assert(thrown == "Name")
+}
+
+/// calling a method on null reports a null receiver
+fn testCallingAMethodOnNullReportsANullReceiver() {
+    var thrown = ""
+    try {
+        let _ = trimDynamic(null)
+    } catch Null as e {
+        thrown = e.type
+    }
+    assert(thrown == "Null")
+}
+
+/// text conversion can be requested before dispatch
+fn testTextConversionCanBeRequestedBeforeDispatch() {
+    assert(trimDynamic(42->toString()) == "42")
+}

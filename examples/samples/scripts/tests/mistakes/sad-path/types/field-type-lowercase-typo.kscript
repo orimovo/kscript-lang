@@ -1,0 +1,8 @@
+// expect check: error KS_TYPE at 5:1: Unknown or private type
+// expect fix: Change to int
+// expect run: ok
+
+struct Repo {
+  stars: itn
+}
+echo Repo

@@ -1,0 +1,4 @@
+import "kscript/mask" as mask
+
+/// Two trees with a clearing between them.
+export fn gap(): mask.Mask => mask.define("Gap", "tot", { t: "#", o: "." })

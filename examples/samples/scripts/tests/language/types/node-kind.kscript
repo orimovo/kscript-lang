@@ -1,0 +1,5 @@
+/// What a Node holds.
+export enum NodeKind {
+    number,
+    name
+}

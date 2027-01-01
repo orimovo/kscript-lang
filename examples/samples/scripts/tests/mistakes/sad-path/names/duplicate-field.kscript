@@ -1,0 +1,8 @@
+// expect check: error KS_SYNTAX at 6:3: Duplicate declaration member
+// expect run: KS_SYNTAX at 6:3: Duplicate declaration member
+
+struct Point {
+  x: int
+  x: int
+}
+echo Point(x: 1)

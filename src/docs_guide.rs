@@ -210,6 +210,12 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "docs/performance.md"
     ),
     chapter!(
+        "moving-from-csharp",
+        "More guides",
+        "Moving from C#",
+        "docs/moving-from-csharp.md"
+    ),
+    chapter!(
         "docs-parity",
         "More guides",
         "`kscript docs` parity with the C# docs",

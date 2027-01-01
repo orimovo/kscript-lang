@@ -1,0 +1,5 @@
+/// An order that can't be found. A default message cannot name a field, so the
+/// one who throws it writes "No order 0".
+export error OrderNotFound extends NotFound {
+    id: int
+}

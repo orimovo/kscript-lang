@@ -1,0 +1,6 @@
+// expect check: error KS_SYNTAX at 5:13: Expected a name
+// expect fix: Quote as '1.2.3'
+// expect run: KS_SYNTAX at 5:13: Expected a name
+
+let x = 1.2.3
+echo x

@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 5:10: Expected a newline or ;
+// expect run: KS_SYNTAX at 5:10: Expected a newline or ;
+
+fn heads(side: string): string => side
+echo try each 'heads' heads

@@ -1,0 +1,37 @@
+// One component, drawn on a page, in the terminal and in a document.
+// Run with: kscript test samples/components
+import "kscript/document" as document
+import "kscript/test" as test
+import "kscript/test-app" as app
+import "../_components/recipe-card.kscript" { RecipeCard }
+import "../lib/recipes.kscript" { flapjacks }
+
+/// recipe card › on a page it draws its html render, and Method shows the steps
+fn testPage() {
+  var page = app.get('/')
+  test.contains(page->text(), 'Pancakes')
+  test.contains(page->text(), 'Serves 4')
+  test.contains(page.body, 'class="recipe compact"')
+  test.contains(page.body, '<ol hidden>')
+  page = page->press('Method', inside: 'article[class=recipe]')
+  test.contains(page.body, '<ol>')
+}
+
+/// recipe card › in the terminal it prints, and compact keeps it to one line
+fn testTerminal() {
+  let run = test.run('../print.kscript')
+  test.contains(run.output, 'Pancakes, serves 4')
+  test.contains(run.output, '  - Fry in a hot buttered pan')
+  test.contains(run.output, 'Flapjacks, serves 2')
+  assert(not run.output->contains('Stir in the oats'))
+}
+
+/// recipe card › in a document it is a section with numbered steps
+fn testDocument() {
+  let book = document.new(title: 'Recipes', numbered: true)
+    ->add(RecipeCard.document({recipe: flapjacks(), servings: 6}))
+  let text = book->toMarkdown()
+  test.contains(text, '## 1 Flapjacks')
+  test.contains(text, 'Serves 6')
+  test.contains(text, '2. Stir in the oats')
+}

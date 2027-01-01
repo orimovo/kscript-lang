@@ -1,0 +1,10 @@
+import "kscript/mask" as mask
+
+/// Three trees in a V, with anything between them.
+export fn fork(): mask.Mask {
+    let layout = ```text
+    t~t
+    ~t~
+    ```
+    return mask.define("Fork", layout, { t: ["#", "@"], "~": mask.any() })
+}

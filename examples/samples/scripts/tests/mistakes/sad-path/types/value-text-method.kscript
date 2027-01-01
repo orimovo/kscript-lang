@@ -1,0 +1,10 @@
+// expect check: error KS_SYNTAX at 6:3: Expected a type rule
+// expect run: KS_SYNTAX at 6:3: Expected a type rule
+
+type Multiplier with [string] {
+  pattern: /x(\d+)/
+  value: group(1)->toInt()
+}
+
+let entry = Multiplier('x11')
+echo entry->upper()

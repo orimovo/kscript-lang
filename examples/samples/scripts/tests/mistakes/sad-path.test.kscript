@@ -1,0 +1,131 @@
+// Sad paths: every script in sad-path/ is wrong on purpose, and its first lines
+// say what must be reported about it.
+//
+//   // expect check: error KS_CALL at 4:6: the whole message kscript check and
+// the editor give
+//   // expect fix: the replacement a quick fix of the problem above offers
+//   // expect run: KS_CALL at 4:6: the whole message the run stops with
+//   // expect run: ok, for a script that runs (a warning is not a stop)
+//
+// The run line is the first line of the run's message: a long one lists its
+// problems on the lines after. Its line and column are where the run points,
+// which is where the check points wherever both see the same mistake.
+//
+// kscript check must report exactly the errors listed, each at its line and
+// column, in those words (a line ending in ... only has to start the
+// message). A warning is checked when it is listed, and allowed
+// when it isn't (an unused variable next to the mistake). A script with no
+// expect run line isn't run. A new mistake is one more file with its expect
+// lines: nothing here needs to change.
+import "kscript/io" as io
+import "kscript/test" as test
+
+struct Script { name: string }
+struct Want { line: string, fixes: list<string> = [] }
+struct Wanted { checks: list<Want>, run?: string }
+const folder = "scripts/tests/mistakes"
+
+/// The expect lines of one script, read from its text.
+fn expectations(text: string): Wanted {
+    var checks: list<Want> = []
+    var runs: list<string> = []
+    for raw in text->lines() {
+        let line = raw->trim()
+        if line->startsWith('// expect check: ') {
+            checks->push(Want(line: line->after('// expect check: ')))
+            continue
+        }
+        if line->startsWith('// expect fix: ') {
+            var last = checks->last()
+            last = Want(line: last.line, fixes: last.fixes->push(line->after('// expect fix: ')))
+            checks = checks->replaceAt(checks.length - 1, last)
+            continue
+        }
+        if line->startsWith('// expect run: ') => runs->push(line->after('// expect run: '))
+    }
+    return Wanted(checks: checks, run: runs->first())
+}
+
+/// True when what was said is the expect line, or starts with it when the line
+/// ends in ...: a list that depends on the packages loaded is left off.
+fn fits(said: string, want: string): bool {
+    if want->endsWith('...') => return said->startsWith(want->before('...', last: true))
+    return said == want
+}
+
+fn line(problem: map): int => problem->get('span', {})->get('line', 0)
+fn column(problem: map): int => problem->get('span', {})->get('column', 0)
+
+/// A problem written as an expect check line writes it: error KS_CALL at 4:6:
+/// the message.
+fn described(problem: map): string {
+    let severity = problem->get('severity', 'error')
+    return "{severity} {problem->get('code', '')} at {line(problem)}:{column(problem)}: {problem->get('message', '')}"
+}
+
+fn report(command: string, path: string): list<map> {
+    let done = test.cli([command, path, "--json"])
+    // A script that runs prints what it echoes, not a report.
+    let found: map = done.output->parseJson() catch Type => {}
+    // A check that only warns gives its list under result.
+    return found->get('diagnostics', found->get('result', {})->get('diagnostics', []))
+}
+
+// A helper another script imports starts // sad-path helper: it has no
+// mistake of its own.
+fn scripts(): list<Script> => io.list("{folder}/sad-path", pattern: "*.kscript", deep: true).items
+    ->map(fn(file) => file.name->after("{folder}/"))
+    ->filter(fn(path) => not io.readText("{folder}/{path}")->startsWith('// sad-path helper'))
+    ->sortBy(fn(path) => path)
+    ->map(fn(path) => Script(name: path))
+
+fn runScripts(): list<Script> => scripts()->filter(
+    fn(script) => expectations(io.readText("{folder}/{script.name}")).run != null
+)
+
+/// Scripts that are wrong on purpose › there are scripts to check
+fn testThereAreScriptsToCheck() {
+    assert(scripts().length > 0)
+}
+
+/// Scripts that are wrong on purpose › {} › kscript check reports each mistake where it is, in its words
+@cases(scripts)
+fn testCheck(script: Script) {
+    let wanted = expectations(io.readText("{folder}/{script.name}"))
+    assert(wanted.checks.length > 0)
+    let found = report("check", script.name)
+    let said = found->map(fn(problem) => described(problem))
+    for want in wanted.checks {
+        let problem = found->filter(fn(problem) => fits(described(problem), want.line))->first()
+        if problem == null => throw TestFailure "expected {want.line}, got {said}"
+        for fix in want.fixes {
+            assert(problem->get('fix', '') == fix)
+        }
+    }
+    // Nothing else is an error: one mistake, one report.
+    let errors = said->filter(fn(said) => said->startsWith('error '))
+    let listed = wanted.checks
+        ->map(fn(want) => want.line)
+        ->filter(fn(line) => line->startsWith('error '))
+    assert(errors.length == listed.length)
+    for error in errors {
+        if not listed->map(fn(line) => fits(error, line))->contains(true) {
+            throw TestFailure "{error} isn't listed"
+        }
+    }
+}
+
+/// Scripts that are wrong on purpose › {} › the run stops with the same mistake
+@cases(runScripts)
+fn testRun(script: Script) {
+    let wanted = expectations(io.readText("{folder}/{script.name}")).run ?? ''
+    let found = report("run", script.name)
+    // A long message goes on over several lines; its first says what
+    // went wrong.
+    var said = 'ok'
+    if found.length > 0 {
+        let problem = found[0]
+        said = "{problem->get('code', '')} at {line(problem)}:{column(problem)}: {problem->get('message', '')->lines()->first()}"
+    }
+    if not fits(said, wanted) => throw TestFailure "expected {wanted}, got {said}"
+}

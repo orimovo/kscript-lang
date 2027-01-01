@@ -1,0 +1,4 @@
+// expect check: error KS_MISSING at 4:6: Missing width
+// expect run: KS_MISSING at 4:6: Missing width
+import "kscript/collections" { padStart }
+echo 'abc'->padStart()

@@ -1,0 +1,10 @@
+// expect check: warning KS6008 at 7:6: This file already declares NoteColor. Give each type its own file: move the type Note to types/note.kscript and import it where it is used.
+// expect fix: Move Note to types/note.kscript
+// expect check: error KS_ENUM at 8:32: Unknown enum member
+// expect run: KS_ENUM at 8:32: Unknown enum member
+
+enum NoteColor { yellow, pink }
+struct Note {
+  color: NoteColor = NoteColor.green
+}
+echo Note()

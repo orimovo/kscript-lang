@@ -1,0 +1,5 @@
+// expect check: error KS_ARGUMENT at 5:16: Expected a named argument
+// expect run: KS_ARGUMENT at 5:16: Expected a named argument
+
+fn double(n: int) => n * 2
+echo double(1, 2)

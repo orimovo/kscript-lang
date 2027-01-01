@@ -1,0 +1,6 @@
+// expect check: error KS_NAME at 5:1: Unknown name x
+// expect fix: Change to $x
+// expect run: KS_NAME at 5:1: Unknown name x
+
+x = 1
+echo x

@@ -1,0 +1,5 @@
+// expect check: error KS_SYNTAX at 5:24: Expected a name
+// expect fix: Remove the comma
+// expect run: KS_SYNTAX at 5:24: Expected a name
+import "kscript/collections" { padStart }
+echo 'abc'->padStart(6,, '*')
