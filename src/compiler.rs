@@ -369,6 +369,36 @@ pub(crate) fn docblock_result<'a>(
     }
 }
 
+/// In a program with a handler, a rule that refuses a value of the run raises
+/// a failure that the handler can take, as a typed boundary does. A value that
+/// is written in the program was already refused by `check`. Without a handler
+/// the instructions stay as they were.
+fn catch_refusals(program: &mut Program) {
+    let handles = |b: &Body| b.ops.iter().any(|op| matches!(op, Op::Guard(..)));
+    if !program.bodies.iter().any(handles) {
+        return;
+    }
+    let mut keys = BTreeMap::new();
+    let Program {
+        bodies, strings, ..
+    } = program;
+    for op in bodies.iter_mut().flat_map(|body| &mut body.ops) {
+        let ty = match *op {
+            Op::Refine(id, nullable, false) => {
+                format!("#{id}{}", if nullable { "?" } else { "" })
+            }
+            // A type that names a rule, such as that of a hidden field.
+            Op::Cast(k) if strings[k].contains('#') => strings[k].to_string(),
+            _ => continue,
+        };
+        let key = *keys.entry(ty).or_insert_with_key(|ty| {
+            strings.push(format!("*{ty}").into());
+            strings.len() - 1
+        });
+        *op = Op::Boundary(key);
+    }
+}
+
 /// Whether both sides are written amounts, in two currencies. One side may be
 /// written as text, which is read as money beside an amount.
 fn two_currencies(a: &Expr, b: &Expr) -> bool {
@@ -3032,6 +3062,7 @@ fn compile_with_root(
         own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
+    catch_refusals(&mut cx.program);
     cx.program.link_checks();
     let compiled = Compiled {
         entry: cx.entry,

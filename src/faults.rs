@@ -138,6 +138,14 @@ pub fn came(places: &[Place], table: &str) -> Val {
     made(first, 0)
 }
 
+/// A refused rule as a value keeps its code when a handler passes it on.
+pub fn keeps_code(failure: Val) -> Val {
+    match failure {
+        Val::Map(fields) => Val::Map(fields.with_mark(OUTSIDE)),
+        other => other,
+    }
+}
+
 /// Whether only a `catch` that names it takes this value.
 pub fn named_only(value: &Val) -> bool {
     matches!(value, Val::Map(fields) if fields.mark() == MISTAKE)

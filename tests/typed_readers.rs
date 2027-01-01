@@ -169,17 +169,20 @@ fn a_try_inside_the_function_does_not_take_its_result() {
 
 // Only a type written at the function: a mistake elsewhere stays fatal.
 #[test]
-fn a_named_function_and_a_type_from_the_slot_stay_fatal() {
-    for source in [
+fn a_named_function_and_a_type_from_the_slot_are_caught_where_a_try_is() {
+    // The library's own `try` takes the refused one and reads the next.
+    Script::new(
         r#"fn readAge(text: string): Age => text->toInt()
 echo own.first(["12", "21"], readAge)"#,
+    )
+    .both(Ok(&["no 12", "21"]));
+    Script::new(
         r#"fn call(read: fn(string): Age): string {
     try { return "{read("12")}" } catch Type => return "caught"
 }
 echo call(fn(text) => text->toInt())"#,
-    ] {
-        Script::new(source).both(Err("KS_REFINEMENT"));
-    }
+    )
+    .both(Ok(&["caught"]));
 }
 
 // A mistake that can be seen without running is still found while compiling.

@@ -1291,6 +1291,21 @@ pub fn boundary(
     if let Some(ty) = ty.strip_prefix('^') {
         return Ok(Ok(answer(value, ty, rules)));
     }
+    // `*` is a check that only a broken rule makes a failure of. It checks as
+    // the instruction it took the place of, and any other refusal stops the
+    // program, as without a handler.
+    if let Some(ty) = ty.strip_prefix('*') {
+        let kept = value.clone();
+        let checked = match crate::refinement::rule_id(ty.trim_end_matches('?')) {
+            Some(id) => crate::refinement::refine(rules, id, value, ty.ends_with('?'), false),
+            None => cast(value, ty, rules),
+        };
+        return match checked {
+            Ok(value) => Ok(Ok(value)),
+            Err(code) if code != "KS_REFINEMENT" => Err(code),
+            Err(_) => boundary(kept, ty, rules).map(|made| made.map_err(crate::faults::keeps_code)),
+        };
+    }
     // `>` is a list that is compared with a set: made one where its items are
     // the set's, and left as it is otherwise, so that it never fails.
     if let Some(ty) = ty.strip_prefix('>') {

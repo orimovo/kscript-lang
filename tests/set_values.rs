@@ -281,3 +281,57 @@ echo add(a, b) catch => "value form"
     assert_eq!(status, Some(3), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_CURRENCY", "{data}");
 }
+
+const REFUSED: &str = r#"type Pages with [int] { min: 1 }
+struct Book { pages: Pages, title: string = "x" }
+struct Secret { pin: hidden string with { min: 4 } }
+fn take(p: Pages) => p
+fn n(): int => 0
+fn deep() {
+  let p: Pages = n()
+  return p
+}
+"#;
+
+#[test]
+fn a_rule_that_refuses_a_value_of_the_run_is_caught() {
+    // A binding, a parameter, a constructor, `->set`, a store, a list and a
+    // call that holds the check inside it.
+    let tries = [
+        "let p: Pages = n()\n  echo p",
+        "echo take(n())",
+        "echo Book(pages: n())",
+        "var b = Book(pages: 1)\n  b->set(\"pages\", n())\n  echo b.pages",
+        "var p: Pages = 2\n  p = n()\n  echo p",
+        "let l: list<Pages> = [n()]\n  echo l",
+        "var l: list<Pages> = []\n  l->push(n())\n  echo l",
+        "echo Secret(pin: \"a{n()}\")",
+        "deep()",
+    ];
+    let mut source = REFUSED.to_owned();
+    for body in tries {
+        source.push_str(&format!(
+            "try {{\n  {body}\n}} catch Type {{ echo \"{{err.code}} {{err.rule}}\" }}\n"
+        ));
+    }
+    let expected = vec!["KS_REFINEMENT min"; tries.len()].join("\n");
+    assert_eq!(Folder::new(&source).everywhere(&[]), expected);
+}
+
+#[test]
+fn a_refused_rule_that_nothing_takes_keeps_its_code() {
+    for rest in [
+        "deep()\ntry { echo 1 } catch { echo 2 }\n",
+        "try { deep() } finally { echo \"tidied\" }\n",
+        "try { deep() } catch Math { echo 1 }\n",
+        "try { echo Secret(pin: \"a{n()}\") } catch Validation { echo 1 }\n",
+    ] {
+        let folder = Folder::new(&format!("{REFUSED}{rest}"));
+        let (status, data) = folder.kscript(&["run", "main.kscript"]);
+        assert_eq!(status, Some(3), "{rest}{data}");
+        let said = &data["diagnostics"][0];
+        assert_eq!(said["code"], "KS_REFINEMENT", "{rest}{data}");
+        // No value of the run is in the failure.
+        assert!(!data.to_string().contains("a0"), "{data}");
+    }
+}
