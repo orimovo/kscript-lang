@@ -160,3 +160,29 @@ echo kept.length
     let took = began.elapsed();
     assert!(took < std::time::Duration::from_secs(6), "{took:?}");
 }
+
+#[test]
+fn a_set_and_a_list_are_compared_as_sets() {
+    let folder = Folder::new(
+        r#"fn same(list: list<string>, set: set<string>): bool => list == set
+let s: set<string> = ["a", "b"]
+echo s == ["b", "a"]
+echo ["b", "a"] == s
+echo s == ["a", "a", "b"]
+echo s != ["a"]
+echo same(["b", "a"], s)
+echo ["a"] == ["a", "a"]
+let data: list = "[1]"->parseJson()
+echo s == data
+"#,
+    );
+    assert_eq!(
+        folder.everywhere(&[]),
+        "true\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse"
+    );
+    let refused =
+        Folder::new("let s: set<string> = [\"a\"]\nlet n: list<int> = [1]\necho s == n\n");
+    let (status, data) = refused.kscript(&["check", "main.kscript"]);
+    assert_eq!(status, Some(1), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
+}

@@ -4495,6 +4495,47 @@ impl Compiler<'_, '_> {
         }
     }
 
+    /// A set and a list are compared as two sets: the list, which is on the
+    /// stack under or over the set, is made one. Two lists stay in order.
+    fn as_sets(&mut self, left: String, right: String, at: Span) -> Result<(String, String)> {
+        let set = |cx: &Context, kind: &str| {
+            let id = rule_id(kind.trim_end_matches('?'))?;
+            cx.set_item(id).map(|item| (id, item.to_owned()))
+        };
+        let (on_left, on_right) = (set(self.cx, &left), set(self.cx, &right));
+        let ((id, item), list, under) = match (on_left, on_right) {
+            (Some(found), None) => (found, right.clone(), false),
+            (None, Some(found)) => (found, left.clone(), true),
+            _ => return Ok((left, right)),
+        };
+        let listed = self.cx.underlying(&list);
+        let listed = listed.trim_end_matches('?');
+        if receiver(listed) != "list" {
+            return Ok((left, right));
+        }
+        if let Some(given) = listed.strip_suffix("[]")
+            && arms::never_equal(given, &item)
+        {
+            let message = format!("A set of {item} is never equal to a list of {given}");
+            return Err(err("KS_TYPE", at, &message));
+        }
+        let held = match under {
+            true => {
+                let slot = self.declare("#set", right.clone(), false)?;
+                self.emit(Op::Store(slot));
+                Some(slot)
+            }
+            false => None,
+        };
+        // `>` leaves a list whose items the set does not take as it is.
+        let key = self.key(&format!(">#{id}"));
+        let pc = self.emit(Op::Boundary(key));
+        self.spans[pc] = at;
+        if let Some(slot) = held {
+            self.emit(Op::Load(slot));
+        }
+        Ok((left, right))
+    }
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
         let l = self.cx.underlying(left);
         let r = self.cx.underlying(right);
@@ -5736,6 +5777,10 @@ impl Compiler<'_, '_> {
                     t
                 } else {
                     self.expr(b)?
+                };
+                let (l, r) = match matches!(op.as_str(), "==" | "!=" | "===" | "!==") {
+                    true => self.as_sets(l, r, span(e))?,
+                    false => (l, r),
                 };
                 return self.binary(&l, op, &r);
             }

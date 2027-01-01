@@ -1291,6 +1291,12 @@ pub fn boundary(
     if let Some(ty) = ty.strip_prefix('^') {
         return Ok(Ok(answer(value, ty, rules)));
     }
+    // `>` is a list that is compared with a set: made one where its items are
+    // the set's, and left as it is otherwise, so that it never fails.
+    if let Some(ty) = ty.strip_prefix('>') {
+        let made = boundary(value.clone(), ty, rules)?;
+        return Ok(Ok(made.unwrap_or(value)));
+    }
     // `|` asks whether the value is one the type takes. It never fails: a
     // library asks this of a value that it read from storage.
     if let Some(ty) = ty.strip_prefix('|') {
