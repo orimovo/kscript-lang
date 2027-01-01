@@ -24,18 +24,18 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-2 | gap | `check` accepts an operation on constants that always fails. Ruled a fault (design, part B) | 2 |
 | B-3 | gap | `check` says nothing of a key that a written map does not have. Ruled a fault (design, part C: warning) | 4 |
 | B-4 | gap | `->set` of a field that a struct does not declare is accepted and the field is dropped without a word. Ruled a fault, fix now (design) | 6 |
-| B-5 | gap | `check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses | 5 |
-| B-6 | gap | A retired error name is accepted in `catch` | 3 |
-| B-7 | gap | Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own | 17 |
-| B-8 | gap | Where C# warns, native says nothing, or warns of something else: unused loop variables and parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types | 34 |
-| B-9 | gap | Where C# warns of a trap in the spelling, native says nothing: a duration in quotes, `//` read as division, single quotes with `$name`, needless double quotes, `flag: true`, `-2 ** 2`, and adding before `%` | 7 |
-| B-10 | gap | There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing | 19 |
-| B-11 | gap | A value has no neighbours (`.ahead`, `.behind`): the files read a field the struct does not have | 3 |
-| B-12 | gap | There are no `extend` blocks and no planned statements such as `render` | 6 |
+| B-5 | gap, ruled on purpose by the design owner: .name is a function value, and the parameters of main are the arguments of the command | `check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses | 5 |
+| B-6 | gap, ruled by the design owner: a catch of a name nothing throws should be reported; a warning, as native lets any new name be thrown | A retired error name is accepted in `catch` | 3 |
+| B-7 | gap, not ruled: native spellings of its own | Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own | 17 |
+| B-8 | gap, ruled by the design owner in part: a wrong @param name should warn; no deprecation mark exists and an unhandled throw ends the program, both on purpose | Where C# warns, native says nothing, or warns of something else: unused loop variables and parameters, unused imports, deprecated calls, a doc comment for a parameter there is not, two types in a file, unhandled throws, unknown or misspelt error types | 34 |
+| B-9 | gap, ruled by the design owner: -2 ** 2 should warn; text as a duration and `$` in single quotes are on purpose; the rest not ruled | Where C# warns of a trap in the spelling, native says nothing: a duration in quotes, `//` read as division, single quotes with `$name`, needless double quotes, `flag: true`, `-2 ** 2`, and adding before `%` | 7 |
+| B-10 | gap, ruled on purpose by the design owner, as for batch A, except methods inside a type (R-6) | There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing | 19 |
+| B-11 | gap, ruled on purpose by the design owner, as for batch A | A value has no neighbours (`.ahead`, `.behind`): the files read a field the struct does not have | 3 |
+| B-12 | gap, ruled on purpose by the design owner, as for batch A | There are no `extend` blocks and no planned statements such as `render` | 6 |
 | B-13 | gap | Native refuses, at check and at run, what C# only warned about or ran | 44 |
-| B-14 | gap | The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field | 58 |
+| B-14 | gap, ruled by the design owner for syntax errors: a fault, the span belongs at the end of the unfinished line; other places not ruled | The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field | 58 |
 | B-15 | gap | Native offers a fix for only a few mistakes, and its errors carry other or no replacement | 131 |
-| B-20 | worked around | A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function | 9 |
+| B-20 | worked around, ruled a fault by the design owner: a self function called as a method takes named parameters as the plain call does | A function with `self` called as a method refuses named arguments (`This method takes positional values`), so it is called as a function | 9 |
 | B-21 | worked around | `common` has no `by:` and no `least`: the file declares a function with the same parameters | 9 |
 | B-22 | worked around | There is no `.field` shorthand for the loop item or `this`: `row.idd`, `this.txt` | 2 |
 | B-23 | worked around | Padding is `padStart` of kscript/collections | 3 |
