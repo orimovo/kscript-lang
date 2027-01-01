@@ -294,22 +294,18 @@ impl Compiler<'_, '_> {
         inclusive: bool,
         step: &Expr,
     ) -> Result<()> {
-        let n = match &step.kind {
+        let written = match &step.kind {
             E::Int(n) => Some(*n),
             E::Unary(op, x) if op == "-" => match x.kind {
                 E::Int(n) => n.checked_neg(),
                 _ => None,
             },
             _ => None,
+        };
+        if written == Some(0) {
+            let message = "A range step is not 0. Use a step such as by -1";
+            return Err(err("KS_ARGUMENT", span(step), message));
         }
-        .filter(|n| *n != 0)
-        .ok_or_else(|| {
-            err(
-                "KS_ARGUMENT",
-                span(step),
-                "Expected a nonzero integer step, such as by -1",
-            )
-        })?;
         if l.value.is_some() {
             return Err(err(
                 "KS_TYPE",
@@ -324,21 +320,46 @@ impl Compiler<'_, '_> {
             self.cast(&kind, "int", Some(val))?;
             self.emit(Op::Store(slot));
         }
+        // A step that only the run knows is read once, before the first turn.
+        let by = match written {
+            Some(_) => None,
+            None => Some(self.run_step(step)?),
+        };
         self.range_variable(&l.name, counter)?;
         self.forget_assigned(&l.body);
         let entry = self.facts.clone();
-        let compare = match (n > 0, inclusive) {
-            (true, false) => "<",
-            (true, true) => "<=",
-            (false, false) => ">",
-            (false, true) => ">=",
+        let (up, down) = match inclusive {
+            false => ("<", ">"),
+            true => ("<=", ">="),
         };
-        let compare = self.key(compare);
+        let (up, down) = (self.key(up), self.key(down));
         let begin = self.body.ops.len();
-        self.emit(Op::Load(counter));
-        self.emit(Op::Load(bound));
-        self.emit(Op::Binary(compare));
-        let end = self.emit(Op::BranchFalse(0));
+        let end = match (written, by) {
+            (Some(n), _) => {
+                self.emit(Op::Load(counter));
+                self.emit(Op::Load(bound));
+                self.emit(Op::Binary(if n > 0 { up } else { down }));
+                self.emit(Op::BranchFalse(0))
+            }
+            (None, by) => {
+                // The sign of the step chooses the direction on each turn.
+                self.emit(Op::Load(by.expect("a step read above")));
+                self.emit(Op::Int(0));
+                let above = self.key(">");
+                self.emit(Op::Binary(above));
+                let falling = self.emit(Op::BranchFalse(0));
+                self.emit(Op::Load(counter));
+                self.emit(Op::Load(bound));
+                self.emit(Op::Binary(up));
+                let join = self.emit(Op::Jump(0));
+                self.patch(falling);
+                self.emit(Op::Load(counter));
+                self.emit(Op::Load(bound));
+                self.emit(Op::Binary(down));
+                self.patch(join);
+                self.emit(Op::BranchFalse(0))
+            }
+        };
         self.begin_loop_body();
         self.scoped_statements(&l.body)?;
         let lp = self.loops.pop().unwrap();
@@ -346,7 +367,10 @@ impl Compiler<'_, '_> {
             self.patch(i)
         }
         self.emit(Op::Load(counter));
-        self.emit(Op::Int(n));
+        match (written, by) {
+            (Some(n), _) => self.emit(Op::Int(n)),
+            (None, by) => self.emit(Op::Load(by.expect("a step read above"))),
+        };
         self.emit(Op::AddInt);
         self.emit(Op::Store(counter));
         self.emit(Op::Jump(begin));
@@ -358,6 +382,42 @@ impl Compiler<'_, '_> {
         self.pop_scope();
         self.facts = entry;
         Ok(())
+    }
+
+    /// The slot that holds a range step of the run. A step of 0 would never
+    /// end, and data can cause it, so it is a failure that can be caught.
+    fn run_step(&mut self, step: &Expr) -> Result<usize> {
+        let slot = self.slot()?;
+        let kind = self.expr(step)?;
+        self.cast(&kind, "int", Some(step))?;
+        self.emit(Op::Store(slot));
+        self.emit(Op::Load(slot));
+        self.emit(Op::Int(0));
+        let equal = self.key("==");
+        self.emit(Op::Binary(equal));
+        let moves = self.emit(Op::BranchFalse(0));
+        let text = |text: &str| Expr {
+            kind: E::Str(text.into()),
+            start: step.start,
+            end: step.end,
+        };
+        let fields = vec![
+            ("type".to_owned(), text("Argument")),
+            ("message".to_owned(), text("A range step cannot be 0")),
+        ];
+        let map = Expr {
+            kind: E::Map(fields, vec![(step.start, step.end); 2]),
+            start: step.start,
+            end: step.end,
+        };
+        self.expr(&Expr {
+            kind: E::Throw(Some(Box::new(map))),
+            start: step.start,
+            end: step.end,
+        })?;
+        self.emit(Op::Pop);
+        self.patch(moves);
+        Ok(slot)
     }
 
     // Resolve a function value: an `fn` expression, a shorthand such as

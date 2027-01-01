@@ -1440,7 +1440,7 @@ for i in 3..0 by -1 { echo i }
 for i in 0..=6 by 3 { echo i }
 ```
 
-A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is a nonzero integer literal, and the sign chooses the direction.
+A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is any whole number, and its sign chooses the direction. A written 0 is refused by `check`; a step of 0 that comes with the run is an `Argument` failure that can be caught.
 
 #### A loop over something that comes in parts
 

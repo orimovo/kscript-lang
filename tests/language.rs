@@ -822,7 +822,8 @@ echo (3..0).length
         ("for k, v in [1] { echo k }", "KS_TYPE"),
         ("for k, v in 0..2 { echo k }", "KS_TYPE"),
         ("for i in 0..3 by 0 { echo i }", "KS_ARGUMENT"),
-        ("var s = 1\nfor i in 0..3 by s { echo i }", "KS_ARGUMENT"),
+        // A step from a variable was refused here until 1 January 2027 (ruling
+        // on A-31): see `set_values::a_range_step_of_the_run_..`.
         ("for i in [1] by 1 { echo i }", "KS_ARGUMENT"),
     ] {
         Script::new(source).fails("check", code);

@@ -186,3 +186,29 @@ echo s == data
     assert_eq!(status, Some(1), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
 }
+
+#[test]
+fn a_range_step_of_the_run_counts_either_way_and_0_is_caught() {
+    let folder = Folder::new(
+        r#"fn steps(from: int, to: int, step: int): list<int> {
+    var seen: list<int> = []
+    for i in from..to by step { seen->push(i) }
+    return seen
+}
+echo steps(0, 6, 2)
+echo steps(5, 0, -2)
+echo steps(0, 5, -1)
+let by = 2
+for i in 5..=1 by -by { echo i }
+try { echo steps(0, 3, 0) } catch Argument { echo "caught" }
+"#,
+    );
+    assert_eq!(
+        folder.everywhere(&[]),
+        "[0, 2, 4]\n[5, 3, 1]\n[]\n5\n3\n1\ncaught"
+    );
+    let refused = Folder::new("for i in 0..3 by 0 { echo i }\n");
+    let (status, data) = refused.kscript(&["check", "main.kscript"]);
+    assert_eq!(status, Some(1), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_ARGUMENT", "{data}");
+}
