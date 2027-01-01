@@ -1,0 +1,28 @@
+/// One piece of a calculator program: a number, a name, an operator or
+/// punctuation, read from its text.
+export type Token with [string] { pattern: /^([0-9]+(\.[0-9]+)?|[a-z_][a-z0-9_]*|[-+*\/%^(),=;])$/ else "Unexpected." }
+
+export fn isNumber(self: Token): bool => self->matches(/^[0-9]+(\.[0-9]+)?$/)
+export fn isName(self: Token): bool => self->matches(/^[a-z_][a-z0-9_]*$/)
+export fn isOperator(self: Token): bool => self in ['+', '-', '*', '/', '%', '^']
+
+/// How tightly the token joins the values either side of it: 0 for a token
+/// that joins nothing.
+export fn binds(self: Token): int {
+  if not self->isOperator() => return 0
+  return match self {
+    '+', '-' => 1
+    '*', '/', '%' => 2
+    any => 3
+  }
+}
+
+/// True for a minus with no value before it, as in -4 or 2 * -x, which negates
+/// what follows rather than taking it away. `behind` is the token before it.
+export fn negates(self: Token, behind: Token?): bool {
+  if self != '-' => return false
+  return behind == null or behind->isOperator() or behind in ['(', ',', '=']
+}
+
+/// True when a ^ chain reads right to left: 2 ^ 3 ^ 2 is 2 ^ 9.
+export fn rightFirst(self: Token): bool => self == '^'

@@ -47,6 +47,15 @@ class QueueTests(unittest.TestCase):
                           "tests/x)|all().rs", "tools/check.py"], ROOT / "tests")
         self.assertEqual(names, "kind(bin) | test(/^(cli|diagnostics|echo)::/)")
 
+    def test_changed_samples_are_run(self):
+        names = selected(["examples/samples/programs/a.kscript"], ROOT / "tests")
+        self.assertEqual(names, "kind(bin) | test(/^(cli|diagnostics|sample_parity)::/)")
+        # The quick run leaves built programs to the full run, and only it does.
+        workflows = ROOT / ".github/workflows"
+        self.assertIn("KSCRIPT_SAMPLES_VM: '1'", (workflows / "quick.yml").read_text())
+        for name in ("ci.yml", "tests.yml"):
+            self.assertNotIn("KSCRIPT_SAMPLES_VM", (workflows / name).read_text())
+
     def test_queue_push_uses_the_merge_base_and_hosted_runners(self):
         workflows = ROOT / ".github/workflows"
         ci = (workflows / "ci.yml").read_text()
