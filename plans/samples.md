@@ -11,10 +11,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 266 |
+| Same | 274 |
 | Different on purpose | 23 |
 | Gap | 166 |
-| Not yet converted | 124 |
+| Not yet converted | 116 |
 
 ## Differences
 
@@ -256,6 +256,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-26 | worked around, sent to the design owner | Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first | 1 |
 | C-27 | worked around, sent to the design owner | A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui` | 4 |
 | C-28 | worked around, sent to the design owner | A file page, index.html, is a route of an entry script | 1 |
+| C-29 | worked around, sent to the design owner | Two models that name each other cannot stand in two files, which may not import each other: both are in product.kscript | 2 |
+| C-30 | worked around, sent to the design owner | An exported model of a module is a constant: an empty list or a bare enum member as a default is KS_CONST. The tags are optional and the member is written in full | 1 |
+| C-31 | worked around, sent to the design owner | `sum` of a field that a model takes from an interface is `Unknown field of this model`: the shop adds the stock in a loop | 1 |
+| C-32 | worked around, sent to the design owner | kscript/orm has no upsert, cursor_paginate, with_count or mixin scope: a lookup and a write, `after` with one row more, `counts`, and functions with `self: Product.Query`. A transaction is a function with `->atomic()` | 3 |
+| C-33 | worked around, sent to the design owner | A price is a float, as the field has no `number` type, and prints 12.0 where C# prints 12 | 2 |
 
 ## Added files
 
@@ -303,14 +308,14 @@ Needed by a conversion, with no original:
 | `samples/components/lib/recipes.kscript` | file | yes | yes | same (R-1) |
 | `samples/components/print.kscript` | file | yes | yes | same (C-27) |
 | `samples/components/tests/recipe-card.test.kscript` | test | yes, 3 of 3 | yes | gap (C-24, C-25, C-26) |
-| `samples/data/database/migrations/2026_11_22_114149_create_shop.kscript` | file | yes | no | not yet converted |
-| `samples/data/database/seeders/products.kscript` | file | yes | no | not yet converted |
-| `samples/data/models/order.kscript` | file | yes | no | not yet converted |
-| `samples/data/models/product.kscript` | file | yes | no | not yet converted |
-| `samples/data/models/stocked.kscript` | file | yes | no | not yet converted |
-| `samples/data/shop.kscript` | file | yes | no | not yet converted |
-| `samples/data/tests/product.test.kscript` | test | yes, 6 of 6 | no | not yet converted |
-| `samples/data/types/order-status.kscript` | file | yes | no | not yet converted |
+| `samples/data/database/migrations/2026_11_22_114149_create_shop.kscript` | file | yes | yes | same |
+| `samples/data/database/seeders/products.kscript` | file | yes | yes | same |
+| `samples/data/models/order.kscript` | file | yes | yes | same (C-29) |
+| `samples/data/models/product.kscript` | file | yes | yes | same (C-29, C-30, C-32, C-33) |
+| `samples/data/models/stocked.kscript` | file | yes | yes | same |
+| `samples/data/shop.kscript` | file | yes | yes | same (C-31, C-32, C-33) |
+| `samples/data/tests/product.test.kscript` | test | yes, 6 of 6 | yes | same (C-32) |
+| `samples/data/types/order-status.kscript` | file | yes | yes | same |
 | `samples/documents/invoice.kscript` | file | yes | yes | different on purpose (C-12, C-13, C-14, C-16) |
 | `samples/documents/letter.kscript` | file | yes | yes | different on purpose (C-12, C-16) |
 | `samples/documents/paper.kscript` | file | yes | yes | gap (C-12, C-15, C-22) |

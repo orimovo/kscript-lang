@@ -328,6 +328,58 @@
    "files": [
     "samples/components/main.kscript"
    ]
+  },
+  {
+   "id": "C-29",
+   "kind": "worked around",
+   "what": "Two models that name each other cannot stand in two files, which may not import each other: both are in product.kscript",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/data/models/product.kscript",
+    "samples/data/models/order.kscript"
+   ],
+   "example": "// a.kscript\nimport \"./b.kscript\" { B }\nexport struct A { b: B? = null }\n// b.kscript\nimport \"./a.kscript\" { A }\nexport struct B { a: A? = null }\n"
+  },
+  {
+   "id": "C-30",
+   "kind": "worked around",
+   "what": "An exported model of a module is a constant: an empty list or a bare enum member as a default is KS_CONST. The tags are optional and the member is written in full",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/data/models/product.kscript"
+   ],
+   "example": "// m.kscript, imported by another file\nimport \"kscript/orm\" as orm\nexport enum S { open }\nexport orm Book { id: orm.Id, tags: list<string> = [], state: S = open }\n"
+  },
+  {
+   "id": "C-31",
+   "kind": "worked around",
+   "what": "`sum` of a field that a model takes from an interface is `Unknown field of this model`: the shop adds the stock in a loop",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/data/shop.kscript"
+   ],
+   "example": "import \"kscript/orm\" as orm\ninterface Stocked { stock: int = 0 }\norm Book with [Stocked] { id: orm.Id }\necho Book->sum(.stock)\n"
+  },
+  {
+   "id": "C-32",
+   "kind": "worked around",
+   "what": "kscript/orm has no upsert, cursor_paginate, with_count or mixin scope: a lookup and a write, `after` with one row more, `counts`, and functions with `self: Product.Query`. A transaction is a function with `->atomic()`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/data/models/product.kscript",
+    "samples/data/shop.kscript",
+    "samples/data/tests/product.test.kscript"
+   ]
+  },
+  {
+   "id": "C-33",
+   "kind": "worked around",
+   "what": "A price is a float, as the field has no `number` type, and prints 12.0 where C# prints 12",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/data/models/product.kscript",
+    "samples/data/shop.kscript"
+   ]
   }
  ],
  "added": [

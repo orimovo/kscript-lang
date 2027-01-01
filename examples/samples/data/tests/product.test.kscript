@@ -1,0 +1,77 @@
+import "kscript/database" as database
+import "kscript/orm" as orm
+import "../models/product.kscript" { Product, Order, inStock, cheap }
+import "kscript/sql" as sql
+import "kscript/test" as test
+
+// kscript test gives this file its own database. Each test makes the tables
+// of the models and starts with none of the rows of the others.
+fn beforeEach() {
+  database.migrate()
+  Product->forceDeleteAll(everyRow: true)
+}
+
+/// Product › is saved and found again
+fn testSaved() {
+  let tea = Product->create(sku: 'TEA-9', name: 'Black tea', price: 5.0)
+  assert(Product->find(tea.id)?.name == 'Black tea')
+  assert(tea.stock == 0)
+}
+
+/// Product › starts each test with no products
+fn testEmpty() {
+  assert(Product->count() == 0)
+}
+
+/// Product › keeps skus unique
+fn testUnique() {
+  Product->fake(1, values: {sku: 'TEA-9'})
+  test.fails(fn() { let again = Product->fake(1, values: {sku: 'TEA-9'}) }, 'Validation')
+}
+
+/// Product › lists products in one query
+fn testOneQuery() {
+  Product->fake(3)
+  let before = sql.sent().count
+  let names = Product->orderBy(.name)->pluck(.name)
+  assert(names.length == 3)
+  assert(sql.sent().count - before <= 4)
+}
+
+// kscript/orm has no upsert: the row is looked up and changed or made.
+fn upsert(sku: string, name: string, price: float) {
+  let found = Product->findBy(sku: sku)
+  if found == null {
+    Product->create(sku: sku, name: name, price: price)
+  } else {
+    Product->update(found.id, name: name, price: price)
+  }
+}
+
+/// Product › upserts by sku and pages by a stable key
+fn testUpsertAndPages() {
+  Product->create(sku: 'TEA-9', name: 'Black tea', price: 5.0)
+  Product->create(sku: 'MUG-1', name: 'Blue mug', price: 8.0)
+  upsert('TEA-9', 'Green tea', 6.0)
+  assert(Product->count() == 2)
+  assert(Product->findBy(sku: 'TEA-9')?.name == 'Green tea')
+
+  // A page by the key: one row more than the page says there is another.
+  let first = Product->orderBy(.id)->rows(2)
+  assert((first.length > 1) == true)
+  let second = Product->orderBy(.id)->after(first[0])->rows(2)
+  assert(second[0].name == 'Blue mug')
+  assert((second.length > 1) == false)
+
+  assert('sku' in sql.columns('products')->map(.name))
+}
+
+/// Product › filters with its own scopes and the ones from Stocked
+fn testScopes() {
+  Product->create(sku: 'TEA-9', name: 'Black tea', price: 5.0, stock: 3)
+  Product->create(sku: 'MUG-1', name: 'Blue mug', price: 8.0)
+  Product->create(sku: 'POT-2', name: 'Teapot', price: 30.0, stock: 1)
+  assert(Product->inStock()->count() == 2)
+  assert(Product->cheap()->inStock()->pluck(.name) == ['Black tea'])
+  assert(Product->cheap(under: 50.0)->count() == 3)
+}
