@@ -173,6 +173,9 @@ impl Compiler<'_, '_> {
         };
         let known = self.scopes.iter().flat_map(|scope| scope.keys());
         let near = known.filter(near).min().filter(|_| name.len() <= LONGEST);
+        if let Some(error) = self.out_of_reach(name) {
+            return error;
+        }
         let Some(near) = near else {
             if matches!(name, "nil" | "None" | "undefined") {
                 return self.foreign("KS_NAME", &format!("{text}. Write null"), "null", name);
@@ -186,6 +189,35 @@ impl Compiler<'_, '_> {
             error["fix"] = json!(near);
         }
         error
+    }
+
+    /// A name of the script body that a function reads. It says why not, and
+    /// where the name is made.
+    fn out_of_reach(&self, name: &str) -> Option<Value> {
+        self.function?;
+        let stmts = &self.cx.modules[self.module].stmts;
+        let (declared, constant) = stmts.iter().find_map(|stmt| match &stmt.kind {
+            S::Bind {
+                mode,
+                name: bound,
+                value,
+                ..
+            } if bound == name => {
+                // A `const` points at its value, the part to change.
+                let constant = (mode == "const").then_some((value.start, value.end));
+                Some(((stmt.start, stmt.end), constant))
+            }
+            _ => None,
+        })?;
+        let text = format!(
+            "{name} is a value of the script body, which a function cannot see, because it is \
+             made when the script runs. Pass it as a parameter, or make it a constant made of \
+             constants"
+        );
+        let mut error = err("KS_NAME", self.at, &text);
+        let (start, end) = constant.unwrap_or(declared);
+        error["related"] = json!({"start": start, "end": end});
+        Some(error)
     }
 
     /// A word of another language, with the edit when its place is known.
