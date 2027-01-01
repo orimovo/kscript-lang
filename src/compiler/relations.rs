@@ -166,7 +166,11 @@ impl Context<'_> {
         self.opened.push((id, copy));
         self.opened.push((copy, copy));
         let mut rule = self.program.rules[id].clone();
-        rule.text.retain(|entry| !entry.starts_with("sealed "));
+        for entry in &mut rule.text {
+            if let Some(field) = entry.strip_prefix("sealed ") {
+                *entry = format!("open {field}");
+            }
+        }
         for kind in rule.fields.values_mut() {
             if let Some((start, end, held)) = named_rule(kind) {
                 let to = self.opened(held);

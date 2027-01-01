@@ -266,3 +266,63 @@ echo put(again)"
         "row->set(key, null)",
     );
 }
+
+/// Through a value with no type of its own, a write keeps the model only when
+/// it names ordinary fields.
+#[test]
+fn data_that_chooses_a_field_through_an_untyped_value_ends_the_model() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
+fn raw(v: any): any => v
+fn put(m: Member): string => Member->save(m)
+fn patch(value: any, sent: map): any => value->merge(sent)
+let row = Member->give({id: 1, name: \"a\", note: null})
+let key: string = raw(\"note\")
+var r: any = row
+";
+    for write in [
+        "r = r->set(key, null)",
+        "r = r->merge(raw({note: null}))",
+        "r = r->merge(raw({other: 1}))",
+        "r = r->remove(key)",
+        "r[key] = null",
+        "r.note = \"x\"",
+        "r = patch(row, raw({note: null}))",
+        "var held: map = row\nheld[key] = null\nr = held",
+    ] {
+        p.main(&format!("{MEMBER}{write}\necho put(r)"));
+        let (status, said) = p.invoke(&["run", "main.kscript"]);
+        let code = said["diagnostics"][0]["code"].as_str().unwrap_or_default();
+        assert_eq!(status, Some(3), "{write}\n{said}");
+        assert!(matches!(code, "KS_HIDDEN" | "KS_FIELD"), "{write}\n{said}");
+    }
+    p.parity(
+        &format!(
+            "{MEMBER}r = r->set(\"name\", \"b\")\necho put(r)
+r = r->merge({{name: \"c\"}})\necho put(r)
+r.name = \"d\"\necho put(r)"
+        ),
+        &[
+            "id:1 name:b note:null",
+            "id:1 name:c note:null",
+            "id:1 name:d note:null",
+        ],
+    );
+}
+
+#[test]
+fn a_hook_of_a_model_with_a_hidden_field_takes_a_map() {
+    let p = Project::new();
+    p.put("orm.kscript", &format!("{LIB}\n").replace(
+        "export fn block(name: string, table: string? = null): Model => {table: table ?? \"-\"}",
+        "export fn block(name: string, table: string? = null, created: any = null): Model => {table: table ?? \"-\"}",
+    ));
+    let found = p.refused(
+        "fn announce(m: Member) {}
+orm Member(created: announce) { id: orm.Id, note: hidden string? }",
+        "KS_HIDDEN",
+        "announce",
+    );
+    assert!(found["message"].as_str().unwrap().contains("row: map"));
+}

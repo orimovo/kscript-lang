@@ -361,9 +361,33 @@ impl Rule {
     /// `value`, which this rule accepted, as a struct of its type.
     fn typed(&self, value: Val) -> Val {
         match value {
-            Val::Map(items) if self.shape != 0 => Val::Map(items.with_shape(self.shape)),
+            Val::Map(items) if self.shape != 0 => {
+                self.say_open_keys();
+                Val::Map(items.with_shape(self.shape))
+            }
             other => other,
         }
+    }
+
+    /// For a model with a hidden field, say which fields a write may change.
+    fn say_open_keys(&self) {
+        let closed = |entry: &str| {
+            let sealed = entry.strip_prefix("sealed ");
+            sealed.or_else(|| entry.strip_prefix("open ")).is_some()
+        };
+        if self.base != "map" || !self.text.iter().any(|entry| closed(entry)) {
+            return;
+        }
+        let locked = |key: &str| {
+            let named = |entry: &str, mark: &str| entry.strip_prefix(mark) == Some(key);
+            self.private(key).is_some()
+                || self
+                    .text
+                    .iter()
+                    .any(|entry| named(entry, "sealed ") || named(entry, "open "))
+        };
+        let keys = self.fields.keys().map(|key| key.as_ref());
+        crate::values::open_keys(self.shape, keys.filter(|key| !locked(key)));
     }
 
     // A struct with private fields keeps them in the lists a struct rule

@@ -10,6 +10,9 @@ The compiler refuses, for a model library:
 | ⚠️ A `hidden` field as a member of an enum given for a column | `KS_HIDDEN` while compiling |
 | ⚠️ A `hidden` name in the model's `Field` type, also decoded from text | Not a member: `KS_ENUM` |
 
+| ⚠️ A write that chooses a `hidden` or `private` field through an untyped value | The value is no longer the model |
+| ⚠️ A hook of a model with a `hidden` field whose parameter is the model | `KS_HIDDEN` while compiling. It takes a `map` |
+
 Unchanged: conditions, field words, named fields, a `{...}` written at the call and the model's own values. An enum of the model's fields is the closed list for a column that a visitor chooses.
 
 Checked: `cargo test --test it -- model_visibility model_ orm sample docs_ diagnostics queries completion codes test_abilities make_fields` with the local catalogue.

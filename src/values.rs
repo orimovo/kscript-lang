@@ -1960,7 +1960,7 @@ impl Val {
             // An error stays the one it is, and a struct while no new field joins it.
             (Map(xs), "set" | "merge" | "remove" | "sortKeys", _) if xs.shape() != 0 => {
                 Ok(match map_method(&xs, name, args)? {
-                    Map(out) => Map(out.with_shape(xs.shape())),
+                    Map(out) if ordinary(xs.shape(), args) => Map(out.with_shape(xs.shape())),
                     other => other,
                 })
             }
@@ -1980,6 +1980,39 @@ impl Val {
             }
             _ => Err("KS_ARGUMENT".into()),
         }
+    }
+}
+
+// Each shape of a model with a hidden field, with the keys that a write may
+// change and keep the shape: its fields that are neither hidden nor private.
+static OPEN_KEYS: std::sync::Mutex<Vec<(u32, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
+/// Say which keys of a value of `shape` are ordinary fields. Two programs in
+/// one process may share a number, and then only what both allow stays.
+pub(crate) fn open_keys<'a>(shape: u32, keys: impl Iterator<Item = &'a str>) {
+    let mut table = OPEN_KEYS.lock().unwrap_or_else(|held| held.into_inner());
+    match table.iter_mut().find(|(at, _)| *at == shape) {
+        Some((_, open)) => {
+            let keys: Vec<_> = keys.collect();
+            open.retain(|key| keys.contains(&key.as_str()));
+        }
+        None => table.push((shape, keys.map(str::to_owned).collect())),
+    }
+}
+
+/// Whether a write of `key` leaves a value the model of its shape.
+pub(crate) fn keeps_shape(shape: u32, key: &str) -> bool {
+    let table = OPEN_KEYS.lock().unwrap_or_else(|held| held.into_inner());
+    let found = table.iter().find(|(at, _)| *at == shape);
+    found.is_none_or(|(_, open)| open.iter().any(|open| open == key))
+}
+
+/// Whether a call that changes a map touches ordinary fields only.
+fn ordinary(shape: u32, args: &[Val]) -> bool {
+    match args {
+        [Val::Str(key), ..] => keeps_shape(shape, key),
+        [Val::Map(other)] => other.iter().all(|(key, _)| keeps_shape(shape, key)),
+        _ => true,
     }
 }
 
@@ -2116,6 +2149,10 @@ fn update_map(
         ("set", [Str(_), _]) | ("merge", [Map(_)]) | ("remove", [Str(_)])
     ) {
         return Ok(false);
+    }
+    // Data that chooses a hidden field makes it a plain map.
+    if xs.shape() != 0 && !ordinary(xs.shape(), args) {
+        xs.unshape();
     }
     // As in a copy, no attached method survives.
     xs.metadata = Default::default();

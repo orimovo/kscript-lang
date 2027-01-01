@@ -187,6 +187,9 @@ impl Val {
                         *cost += xs.len();
                         crate::values::may_copy_map(xs)?;
                     }
+                    if last && xs.shape() != 0 && !crate::values::keeps_shape(xs.shape(), k) {
+                        xs.unshape();
+                    }
                     let map = xs.make_mut();
                     if last && extra != 0 {
                         crate::values::may_grow(map)?;

@@ -1192,6 +1192,7 @@ impl<'a> Context<'a> {
             cx.program.rules.push(rule);
         }
         cx.close_field_enums();
+        cx.typed_hooks(first)?;
         cx.kept()?;
         cx.finish_instances()?;
         cx.finish_checks(first)?;
@@ -1707,6 +1708,46 @@ impl<'a> Context<'a> {
                 variants.retain(|v| !hidden.iter().any(|h| h.as_str() == v.as_str()));
             }
         }
+    }
+    /// A hook gets its row from the library as a plain map, which is no
+    /// model with a hidden field, so such a signature is refused here.
+    fn typed_hooks(&self, first: usize) -> Result<()> {
+        const HOOKS: [&str; 6] = [
+            "creating", "saving", "created", "saved", "deleting", "deleted",
+        ];
+        for (owner, module) in self.modules.iter().enumerate().skip(first) {
+            for (name, &id) in &self.type_ids[owner] {
+                if id >= self.program.rules.len() || !self.closed(id) {
+                    continue;
+                }
+                let Some((_, header, _)) = exposure::declared(module, name) else {
+                    continue;
+                };
+                for arg in header {
+                    let hook = arg.label.as_deref().is_some_and(|l| HOOKS.contains(&l));
+                    let E::Name(function) = &arg.value.kind else {
+                        continue;
+                    };
+                    // The function table is not made yet, so read the file.
+                    let typed = hook
+                        && module.stmts.iter().any(|stmt| {
+                            let S::Fn(f) = &stmt.kind else {
+                                return false;
+                            };
+                            f.name == *function
+                                && f.params.iter().any(|p| p.ty.trim_end_matches('?') == *name)
+                        });
+                    if typed {
+                        let text = format!(
+                            "{name} has a hidden field, so a hook takes its row as a map: fn {function}(row: map)"
+                        );
+                        let at = (arg.value.start, arg.value.end);
+                        return Err(in_module(module, err("KS_HIDDEN", at, &text)));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
     /// What `Book.Query` names: the model `Book` and the type `Model` of the
     /// library that declared it.
