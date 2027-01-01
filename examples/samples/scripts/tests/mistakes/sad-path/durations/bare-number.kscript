@@ -1,0 +1,5 @@
+// expect check: error KS_TYPE at 5:6: Value does not satisfy the declared type
+// expect fix: Write 0.01s
+// expect run: ok
+
+wait(0.01)

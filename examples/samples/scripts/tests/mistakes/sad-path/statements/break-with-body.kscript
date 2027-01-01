@@ -1,0 +1,10 @@
+// expect check: warning KS6003 at 6:5: The loop variable $i is never used.
+// expect fix: Rename to _i (unused on purpose)
+// expect check: error KS_SYNTAX at 7:9: Expected a newline or ;
+// expect run: KS_SYNTAX at 7:9: Expected a newline or ;
+
+for i in 0..3 {
+  break {
+    echo 1
+  }
+}

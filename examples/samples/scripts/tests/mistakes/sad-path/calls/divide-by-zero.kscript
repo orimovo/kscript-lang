@@ -1,0 +1,4 @@
+// expect check: error KS5005 at 4:10: Division by zero in '1 / 0'.
+// expect run: KS_DIV_ZERO at 4:6: Execution failed
+
+echo 1 / 0

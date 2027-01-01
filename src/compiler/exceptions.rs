@@ -388,9 +388,28 @@ impl Compiler<'_, '_> {
             "null".into()
         };
         if let Some(t) = expected {
-            self.cast(&actual, &t, v)?
+            let before = self.body.ops.len();
+            self.cast(&actual, &t, v)?;
+            // What the data of a run gives back is caught as `Type`, as at
+            // other typed boundaries.
+            if self.body.ops.len() > before {
+                self.catchable(self.body.ops.len() - 1, &t);
+                // The check belongs to the call: no `try` of the function
+                // sees it, so it waits until the function has left them.
+                let at = self.body.ops.len() - 1;
+                if self.in_try() && matches!(self.body.ops[at], Op::Boundary(_)) {
+                    self.late_result = self.body.ops.pop().zip(self.spans.pop());
+                }
+            }
         }
-        self.finish_exit(Exit::Return)
+        if self.in_try() {
+            return self.finish_exit(Exit::Return);
+        }
+        // This return has been checked above, outside every `try`.
+        let late = self.late_result.take();
+        let done = self.finish_exit(Exit::Return);
+        self.late_result = late;
+        done
     }
     // Turn the check at `at` into one that raises a catchable failure.
     pub(super) fn catchable(&mut self, at: usize, expected: &str) {

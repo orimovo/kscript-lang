@@ -1,0 +1,7 @@
+// expect check: error KS_TYPE at 6:34: Expected bool, got map
+// expect fix: Write least on its own
+// expect run: KS_TYPE at 6:34: Expected bool, got map
+
+let rolls = [4, 6]
+echo mostCommon(rolls, 1, least: {})
+fn mostCommon(self: list<int>, count: int, least: bool = false, by?: fn(int): int): list<int> => least or by != null ? self->take(count) : self->take(count)

@@ -1,0 +1,7 @@
+// expect check: error KS_IMPORT at 7:6: Unknown import alias
+// expect fix: Add import KScript.IO
+// expect check: error KS5009 at 7:20: 'downlods' isn't a valid name for @known_folder(). Did you mean downloads? Use one of: home, desktop, documents, downloads, music, pictures, videos, appdata, temp.
+// expect fix: Change to downloads
+// expect run: KS_IMPORT at 7:6: Unknown import alias
+
+echo io.app(downlods)

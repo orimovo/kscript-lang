@@ -1,0 +1,7 @@
+// expect check: error KS_SYNTAX at 5:3: Expected a type rule
+// expect run: KS_SYNTAX at 5:3: Expected a type rule
+
+type Coin with [string] {
+  fn side(): string;
+}
+echo Coin('heads')

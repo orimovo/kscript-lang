@@ -173,6 +173,9 @@ impl Compiler<'_, '_> {
         };
         let known = self.scopes.iter().flat_map(|scope| scope.keys());
         let near = known.filter(near).min().filter(|_| name.len() <= LONGEST);
+        if let Some(error) = self.constant_name(name) {
+            return error;
+        }
         if let Some(error) = self.out_of_reach(name) {
             return error;
         }
@@ -189,6 +192,40 @@ impl Compiler<'_, '_> {
             error["fix"] = json!(near);
         }
         error
+    }
+
+    /// A constant that a function tries to change, or one that is named
+    /// above the line that declares it.
+    fn constant_name(&self, name: &str) -> Option<Value> {
+        if self.cx.hoisted.contains_key(&(self.module, name)) && self.function.is_some() {
+            let text = format!("{name} is a constant and cannot be changed");
+            return Some(err("KS_IMMUTABLE", self.at, &text));
+        }
+        let below = self.cx.modules[self.module].stmts.iter().any(|s| {
+            s.start > self.at.0
+                && matches!(&s.kind, S::Bind { name: n, .. } | S::Constant { name: n, .. } if n == name)
+        });
+        (self.function.is_none() && below).then(|| {
+            let text = format!("{name} is declared below. Move its line above this one");
+            err("KS_NAME", self.at, &text)
+        })
+    }
+
+    /// The first name in the value of a `const` that a later line declares.
+    pub(super) fn named_below(&mut self, value: &Expr) -> Option<Value> {
+        let mut found = None;
+        crate::naming::expr(value, &mut |item| {
+            if let crate::naming::Item::Expr(e) = item
+                && let E::Name(name) = &e.kind
+                && found.is_none()
+                && !self.scopes.iter().any(|s| s.contains_key(name))
+            {
+                found = Some((name.clone(), span(e)));
+            }
+        });
+        let (name, at) = found?;
+        self.at = at;
+        self.constant_name(&name)
     }
 
     /// A name of the script body that a function reads. It says why not, and

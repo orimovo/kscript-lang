@@ -1,0 +1,9 @@
+// expect check: error KS_SIGNATURE at 6:3: Unexpected child body
+// expect run: KS_SIGNATURE at 6:3: Unexpected child body
+
+import "kscript/migration" as migration
+export migration dropTeams {
+  drop('teams') {
+    echo 1
+  }
+}

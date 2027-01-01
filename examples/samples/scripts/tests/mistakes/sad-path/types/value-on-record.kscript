@@ -1,0 +1,9 @@
+// expect check: error KS_SYNTAX at 6:12: Expected member separator
+// expect run: KS_SYNTAX at 6:12: Expected member separator
+
+struct Point {
+  x: int
+  value: x + 1
+}
+
+echo Point(x: 1).x

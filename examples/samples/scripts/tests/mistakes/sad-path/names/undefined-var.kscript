@@ -1,0 +1,9 @@
+// expect check: warning KS6003 at 8:2: The variable $name is never used.
+// expect fix: Remove $name
+// expect fix: Rename to _name (unused on purpose)
+// expect check: error KS_NAME at 9:15: Unknown name nme. Did you mean name?
+// expect fix: name
+// expect run: KS_NAME at 9:15: Unknown name nme. Did you mean name?
+
+let name = 'Joan'
+echo "Hello { nme }"

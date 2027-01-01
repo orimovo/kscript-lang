@@ -1,0 +1,8 @@
+// expect check: error KS_SYNTAX at 5:3: Expected a type rule
+// expect run: KS_SYNTAX at 5:3: Expected a type rule
+
+type Pair with [string] {
+  value: fn(first, second) => first
+}
+
+echo Pair('a')

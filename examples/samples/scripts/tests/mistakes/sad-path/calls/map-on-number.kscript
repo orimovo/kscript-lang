@@ -1,0 +1,4 @@
+// expect check: error KS_METHOD at 4:9: int has no method map. Use ->max
+// expect run: KS_METHOD at 4:9: int has no method map. Use ->max
+
+echo 5->map(fn(n) => n)

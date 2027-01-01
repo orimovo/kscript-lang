@@ -1,0 +1,21 @@
+// The recipes every version of the card shows: the page, the window, the
+// terminal and the document all import this file.
+import "../_components/recipe-card.kscript" { Recipe }
+
+export fn pancakes(): Recipe => {
+  title: 'Pancakes',
+  steps: [
+    'Whisk flour, eggs and milk',
+    'Rest the batter for 10 minutes',
+    'Fry in a hot buttered pan'
+  ],
+}
+
+export fn flapjacks(): Recipe => {
+  title: 'Flapjacks',
+  steps: [
+    'Melt butter, sugar and syrup',
+    'Stir in the oats',
+    'Bake for 20 minutes'
+  ],
+}

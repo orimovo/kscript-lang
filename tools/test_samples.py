@@ -30,6 +30,17 @@ class Samples(unittest.TestCase):
         self.assertEqual(listed["samples/a.test.kscript"][0]["fails"], how)
         samples.gaps([dict(item, past="set-in-method")])
 
+    def test_a_decision_can_record_how_a_test_fails(self):
+        entry = "samples/a.test.kscript::One"
+        how = {"code": "KS_ASSERT", "value": "2"}
+        item = {"id": "X", "kind": "on purpose", "what": "w", "decision": "02-021", "files": [entry],
+                "fails": {entry: how}}
+        known = samples.gaps([item])["samples/a.test.kscript"]
+        self.assertEqual(samples.gapped(known), {"One": None})
+        self.assertEqual(known[0]["fails"], how)
+        del item["fails"]
+        self.assertEqual(samples.gapped(samples.gaps([item])["samples/a.test.kscript"]), {})
+
     def test_a_gap_of_a_program_cannot_accept_any_output(self):
         item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a/main.kscript"]}
         with self.assertRaises(ValueError):
@@ -101,6 +112,51 @@ class Added(unittest.TestCase):
             found = samples.added_problems("false", work, {"samples/a.kscript": " ", "samples/b.kscript": "w"}, {})
         self.assertEqual([problem.split(": ")[1].split(" file")[0] for problem in found],
                          ["added without saying why", "an added", "listed as added, and not there"])
+
+
+class Rights(unittest.TestCase):
+    def work(self, folder, manifest, test):
+        work = Path(folder).resolve() / "samples"
+        (work / "app").mkdir(parents=True)
+        if manifest is not None:
+            (work / "app" / "kscript.json").write_text(json.dumps(manifest))
+        (work / "app" / "a.test.kscript").write_text(test)
+        return work
+
+    def test_a_plain_test_gets_no_right(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = self.work(folder, None, "fn testA() { assert(true) }\n")
+            self.assertEqual(samples.rights_of(work, "samples/app/a.test.kscript"), [])
+
+    def test_the_service_follows_the_grant_and_the_listener_the_server(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = self.work(folder, {"dependencies": {"kscript/crypto": {"service": True}}},
+                             "fn testA() { let at = test.server('site.kscript') }\n")
+            flags = samples.rights_of(work, "samples/app/a.test.kscript")
+            self.assertEqual(flags[:3], ["--service", "local", "--listen"])
+            self.assertRegex(flags[3], r"^127\.0\.0\.1:\d+$")
+
+    def test_a_project_inside_takes_its_own_libraries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = self.work(folder, {}, 'import "kscript/clock" as clock\n')
+            (work / "b.kscript").write_text('import "kscript/test" as test\n')
+            projects = samples.projects_of(work)
+            self.assertEqual(projects, [work, work / "app"])
+            self.assertEqual(samples.libraries_of(work, projects), ["kscript/test"])
+            self.assertEqual(samples.libraries_of(work / "app", projects), ["kscript/clock"])
+
+    def test_the_service_is_never_skipped_when_it_is_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(ValueError):
+                samples.with_services("kscript", Path(folder, "bin"), {})
+
+    def test_only_a_named_test_of_a_decided_difference_gets_read(self):
+        item = {"id": "X", "kind": "on purpose", "what": "w", "decision": "a.md:1", "gives": "read",
+                "files": ["samples/a/a.test.kscript::One", "samples/a/a.kscript"]}
+        self.assertEqual(samples.reads_of(samples.gaps([item])["samples/a/a.test.kscript"]), ["One"])
+        for wrong in ({"gives": "write"}, {"kind": "gap"}, {"files": ["samples/a/a.test.kscript"]}):
+            with self.assertRaises(ValueError):
+                samples.gaps([dict(item, **wrong)])
 
 
 class _Text:

@@ -7933,8 +7933,21 @@ mod tests {
         let graph = project.parse(&format!("{IMPORT}\necho math.step")).unwrap();
         let err = crate::compiler::compile(&graph).err().unwrap();
         assert_eq!(err["code"], "KS_PRIVATE");
-        // The literals are those of an exported one.
-        project.write(INDEX, "const step = [1]\nexport fn answer(): int => 1");
+        // A list is a constant too, and stays as private.
+        project.write(
+            INDEX,
+            "const step = [41]\nexport fn answer(): int => step->sum() + 1",
+        );
+        let graph = project
+            .parse(&format!("{IMPORT}\necho math.answer()"))
+            .unwrap();
+        let compiled = crate::compiler::compile(&graph).unwrap();
+        assert_eq!(compiled.program.run().unwrap(), "42\n");
+        let graph = project.parse(&format!("{IMPORT}\necho math.step")).unwrap();
+        let err = crate::compiler::compile(&graph).err().unwrap();
+        assert_eq!(err["code"], "KS_PRIVATE");
+        // What is not written out is refused, as for an exported one.
+        project.write(INDEX, "const step = [1 + 2]\nexport fn answer(): int => 1");
         let graph = project.parse(IMPORT).unwrap();
         let err = crate::compiler::compile(&graph).err().unwrap();
         assert_eq!(err["code"], "KS_CONST");

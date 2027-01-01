@@ -1,0 +1,9 @@
+// expect check: error KS_FIELD at 7:22: Unknown field txt. Did you mean text?
+// expect fix: text
+// expect run: KS_FIELD at 7:22: Unknown field txt. Did you mean text?
+
+struct Note {
+  text: string
+  fn label() => this.txt->upper()
+}
+echo Note(text: 'a')->label()
