@@ -464,7 +464,7 @@ fn invalid_or_ambiguous_constant_exports_are_rejected_even_when_unused() {
     script.invalid_literal("codes.kscript", "99");
     for (source, code) in [
         ("export const x = hostRead(\"file\")", "KS_CONST"),
-        ("export const x = [1, 2]", "KS_CONST"),
+        ("export const x = [1 + 2]", "KS_CONST"),
         (r#"export const x = "value {read()}" "#, "KS_CONST"),
         ("export const x: bool = 1", "KS_TYPE"),
         (
