@@ -1,10 +1,11 @@
-//! The download of what the publisher's signature covers: a file from a release
-//! or the file that names the newest one. What comes is for the caller to check.
+//! Every download of KScript itself: a file of a release, the file that names
+//! the newest libraries, and the list of releases. What comes is for the caller
+//! to check.
+#[cfg(feature = "ide")]
 use crate::Result;
+use crate::named::{NO_DOWNLOADS, PASSED, certificates};
 use std::{
     env,
-    ffi::OsString,
-    fs::File,
     io::Read,
     path::PathBuf,
     process::{Command, Stdio},
@@ -18,48 +19,7 @@ const HOSTS: [&str; 4] = [
     "release-assets.githubusercontent.com",
     "raw.githubusercontent.com",
 ];
-/// What a proxy and its certificates are named by. Nothing else of the
-/// environment reaches curl.
-const PASSED: [&str; 6] = [
-    "https_proxy",
-    "HTTPS_PROXY",
-    "no_proxy",
-    "NO_PROXY",
-    "SSL_CERT_FILE",
-    "CURL_CA_BUNDLE",
-];
 const HEADERS: u64 = 64 << 10;
-
-/// The certificate file that the person named, taken in curl's own order. An
-/// empty value names none. One that cannot be read stops the download: curl
-/// must not fall back to another set.
-fn certificates(
-    value: impl Fn(&str) -> Option<OsString>,
-) -> std::result::Result<Option<PathBuf>, &'static str> {
-    let names = [
-        (
-            "CURL_CA_BUNDLE",
-            "CURL_CA_BUNDLE names a file that is missing or cannot be read",
-        ),
-        (
-            "SSL_CERT_FILE",
-            "SSL_CERT_FILE names a file that is missing or cannot be read",
-        ),
-    ];
-    for (name, unreadable) in names {
-        let Some(file) = value(name).filter(|value| !value.is_empty()) else {
-            continue;
-        };
-        let read = File::open(&file).and_then(|file| file.metadata());
-        if !read.is_ok_and(|found| found.is_file()) {
-            return Err(unreadable);
-        }
-        // Windows starts curl in another folder.
-        let whole = std::path::absolute(file).map_err(|_| unreadable)?;
-        return Ok(Some(whole));
-    }
-    Ok(None)
-}
 
 enum Failure {
     /// Another try can help.
@@ -73,10 +33,21 @@ enum Answer {
     Sent(String),
 }
 
-fn allowed(url: &str) -> bool {
+/// The list of releases is asked of GitHub's API and of nothing else.
+#[cfg(feature = "ide")]
+const LIST: [&str; 1] = ["api.github.com"];
+
+fn allowed(url: &str, hosts: &[&str]) -> bool {
     url.strip_prefix("https://")
         .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(host, _)| HOSTS.contains(&host))
+        .is_some_and(|(host, _)| hosts.contains(&host))
+}
+
+/// The curl of Windows reads neither certificate name, so it is told the file.
+fn trust(curl: &mut Command, file: Option<PathBuf>, windows: bool) {
+    if let Some(file) = file.filter(|_| windows) {
+        curl.arg("--cacert").arg(file);
+    }
 }
 
 /// One request, without following anywhere. `exit` gets curl's number when it
@@ -110,12 +81,7 @@ fn once(
             "30",
         ])
         .args(["--max-filesize", &limit.to_string()]);
-    // The curl of Windows reads neither name, so it is told the file.
-    if cfg!(windows)
-        && let Some(file) = certificates
-    {
-        curl.arg("--cacert").arg(file);
-    }
+    trust(&mut curl, certificates.map(|(_, file)| file), cfg!(windows));
     curl.arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -180,13 +146,27 @@ fn answer(mut said: Vec<u8>, limit: u64) -> std::result::Result<Answer, Failure>
     }
 }
 
+/// Where a redirect from `at` leads. A path alone stays on the same host.
+fn onward(at: &str, to: String) -> String {
+    let host = at
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next());
+    match host {
+        Some(host) if to.starts_with('/') && !to.starts_with("//") => {
+            format!("https://{host}{to}")
+        }
+        _ => to,
+    }
+}
+
 /// Three tries within one time limit, and at most five times sent on, only
-/// between the hosts that the publisher's files come from.
+/// between the hosts that are given.
 fn download(
     curl: &dyn Fn() -> Option<Command>,
     url: &str,
     limit: u64,
     allowance: Duration,
+    hosts: &[&str],
 ) -> std::result::Result<Vec<u8>, (&'static str, Option<i32>)> {
     let mut exit = None;
     let until = Instant::now() + allowance;
@@ -194,7 +174,7 @@ fn download(
     'tries: for _ in 0..3 {
         let mut at = url.to_owned();
         for _ in 0..=5 {
-            if !allowed(&at) {
+            if !allowed(&at, hosts) {
                 return Err(("The download was sent to another host", None));
             }
             let left = until.saturating_duration_since(Instant::now()).as_secs();
@@ -204,7 +184,7 @@ fn download(
             let program = curl().ok_or(("curl is not there", None))?;
             match once(program, &at, limit, left, &mut exit) {
                 Ok(Answer::Body(body)) => return Ok(body),
-                Ok(Answer::Sent(to)) => at = to,
+                Ok(Answer::Sent(to)) => at = onward(&at, to),
                 Err(Final(why)) => return Err((why, exit)),
                 Err(Passing(why)) => {
                     failed = why;
@@ -222,13 +202,14 @@ const TOO_LARGE: &str = "The file is larger than it can be";
 const REFUSED: &str = "GitHub refused the download";
 
 /// Whether the failure is of this one file, so that another may still come.
+#[cfg(feature = "ide")]
 fn of_the_file(why: &str) -> bool {
     [NOT_PUBLISHED, TOO_LARGE, REFUSED].contains(&why)
 }
 
-/// What a failed download tells: KScript's own sentence, and where curl failed
-/// its number, with a few words of KScript's own for the usual ones.
-fn failed_download(why: &str, exit: Option<i32>) -> serde_json::Value {
+/// KScript's own sentence, and where curl failed its number, with a few words
+/// of KScript's own for the usual ones.
+fn sentence(why: &str, exit: Option<i32>) -> String {
     let words = |code| match code {
         5 => ": the proxy cannot be found or read",
         6 => ": the name was not found",
@@ -238,26 +219,58 @@ fn failed_download(why: &str, exit: Option<i32>) -> serde_json::Value {
         60 => ": the certificate is not trusted",
         _ => "",
     };
-    let message = match exit {
+    match exit {
         Some(code) => format!("{why} (curl error {code}{})", words(code)),
         None => why.to_owned(),
-    };
-    let mut e = crate::diagnostic("KS_DOWNLOAD", &message);
+    }
+}
+
+fn fetched(
+    url: &str,
+    limit: u64,
+    allowance: Duration,
+    hosts: &[&str],
+) -> std::result::Result<Vec<u8>, (&'static str, Option<i32>)> {
+    // A program that a test started downloads only when the run allows it.
+    if env::var_os(NO_DOWNLOADS).is_some() {
+        return Err(("KSCRIPT_NO_DOWNLOADS is set", None));
+    }
+    download(&crate::curl::system, url, limit, allowance, hosts)
+}
+
+/// At most `limit` bytes of one URL over HTTPS within `seconds`, all tries
+/// together. A failure is told in one sentence.
+pub(crate) fn within(
+    url: &str,
+    limit: usize,
+    seconds: u32,
+) -> std::result::Result<Vec<u8>, String> {
+    let allowance = Duration::from_secs(seconds.into());
+    fetched(url, limit as u64, allowance, &HOSTS).map_err(|(why, exit)| sentence(why, exit))
+}
+
+/// The list of releases, as `within` gets a file.
+#[cfg(feature = "ide")]
+pub(crate) fn list(url: &str, limit: usize, seconds: u32) -> std::result::Result<Vec<u8>, String> {
+    let allowance = Duration::from_secs(seconds.into());
+    fetched(url, limit as u64, allowance, &LIST).map_err(|(why, exit)| sentence(why, exit))
+}
+
+/// A file for the signed libraries. The time allowed grows with the limit, for
+/// a slow line.
+#[cfg(feature = "ide")]
+pub(crate) fn get(url: &str, limit: u64) -> Result<Vec<u8>> {
+    let allowance = Duration::from_secs(60 + limit / (64 << 10));
+    fetched(url, limit, allowance, &HOSTS).map_err(|(why, exit)| failed_download(why, exit))
+}
+
+#[cfg(feature = "ide")]
+fn failed_download(why: &str, exit: Option<i32>) -> serde_json::Value {
+    let mut e = crate::diagnostic("KS_DOWNLOAD", &sentence(why, exit));
     e["network"] = crate::json::json!(!of_the_file(why));
     e
 }
 
-/// At most `limit` bytes of one URL over HTTPS. The time allowed grows with the
-/// limit, for a slow line.
-pub(crate) fn get(url: &str, limit: u64) -> Result<Vec<u8>> {
-    if env::var_os(crate::releases::NO_DOWNLOADS).is_some() {
-        return Err(failed_download("KSCRIPT_NO_DOWNLOADS is set", None));
-    }
-    let allowance = Duration::from_secs(60 + limit / (64 << 10));
-    download(&crate::curl::system, url, limit, allowance)
-        .map_err(|(why, exit)| failed_download(why, exit))
-}
-
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "ide"))]
 #[path = "download_tests.rs"]
 mod tests;

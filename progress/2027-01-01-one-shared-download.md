@@ -8,6 +8,7 @@ and reasons. Its callers name `download::get`. `src/releases.rs` and `src/update
 
 Checked: `cargo clippy --all-targets --features ide` and `cargo test --features ide,host --bin kscript download::` (4 passed).
 
-Open: whether `kscript update` may use a certificate file that the person names is the owner's
-decision. A shared download for the callers of `releases.rs` also needs an answer for
-`api.github.com`, which `kscript version` asks and the host list does not have.
+Correction: `kscript update` already used a certificate file that the person names, for the
+library lists, the bundle and the services. Open then was only the tool itself, through
+`releases.rs` and `update.sh`. The second half is in
+`2027-01-01-own-downloads-take-proxy.md`.

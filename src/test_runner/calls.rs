@@ -3,7 +3,7 @@
 //! here gives a test a right it does not have.
 use super::{guard, spawn};
 use crate::json::json;
-use crate::{Result, codes, compiler, doc, modules, releases, runtime, system, values::Val, words};
+use crate::{Result, codes, compiler, doc, modules, named, runtime, system, values::Val, words};
 use serde_json::Value;
 use std::{
     io::{BufRead, Read, Write},
@@ -387,7 +387,7 @@ fn restrict(command: &mut Command) {
         command.env("KSCRIPT_ENV", environment);
     }
     if !DOWNLOADS.load(Ordering::Relaxed) {
-        command.env(releases::NO_DOWNLOADS, "1");
+        command.env(named::NO_DOWNLOADS, "1");
     }
 }
 

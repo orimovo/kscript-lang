@@ -6,6 +6,7 @@
 //! read from it, and no command downloads because a project was opened.
 use crate::json::json;
 use crate::modules::{release, series};
+use crate::releases::{DOWNLOADS, LIST};
 use crate::{Result, diagnostic, usage};
 use serde_json::Value;
 use std::{
@@ -26,11 +27,9 @@ pub(crate) const GET: &str = "--install-version";
 const PROJECT_OLDEST: &str = "0.22.1-rc.1";
 const MARKER: &str = ".kscript-install";
 const MANIFEST: &str = "kscript.json";
-const DOWNLOADS: &str = "https://github.com/orimovo/kscript-lang/releases/download/v";
-const RELEASES: &str = "https://api.github.com/repos/orimovo/kscript-lang/releases?per_page=100";
 
 /// The text of a URL or a file of at most that many bytes.
-type Fetch<'a> = &'a dyn Fn(&str, usize) -> Option<Vec<u8>>;
+type Fetch<'a> = &'a dyn Fn(&str, usize) -> std::result::Result<Vec<u8>, String>;
 
 fn missing(message: &str) -> Value {
     diagnostic("KS_VERSION_MISSING", message)
@@ -43,6 +42,13 @@ fn failed(reason: &str) -> Value {
         "The versions on this computer were not changed",
     );
     e["reason"] = json!(reason);
+    e
+}
+
+/// A download that failed, with its sentence.
+fn unreached(why: String) -> Value {
+    let mut e = failed("download");
+    e["help"] = json!(why);
     e
 }
 
@@ -506,7 +512,7 @@ fn published(spec: &str, fetch: Fetch) -> Result<String> {
     if release(spec).is_some() {
         return Ok(spec.to_owned());
     }
-    let list = fetch(RELEASES, 8 << 20).ok_or_else(|| failed("download"))?;
+    let list = fetch(LIST, 8 << 20).map_err(unreached)?;
     let list: Value = serde_json::from_slice(&list).map_err(|_| failed("download"))?;
     let versions = list.as_array().ok_or_else(|| failed("download"))?;
     let versions = versions
@@ -552,10 +558,10 @@ fn fill(stage: &Path, version: &str, fetch: Fetch) -> Result<()> {
         env::consts::EXE_SUFFIX
     );
     let base = format!("{DOWNLOADS}{version}/");
-    let sums = fetch(&format!("{base}SHA256SUMS"), 64 << 10).ok_or_else(|| failed("download"))?;
+    let sums = fetch(&format!("{base}SHA256SUMS"), 64 << 10).map_err(unreached)?;
     let sums = String::from_utf8(sums).map_err(|_| failed("sums"))?;
     let hash = listed(&sums, &asset).ok_or_else(|| failed("sums"))?;
-    let bytes = fetch(&format!("{base}{asset}"), 32 << 20).ok_or_else(|| failed("download"))?;
+    let bytes = fetch(&format!("{base}{asset}"), 32 << 20).map_err(unreached)?;
     if crate::sha256::digest(&bytes) != hash {
         return Err(failed("checksum"));
     }
@@ -585,8 +591,12 @@ fn fill(stage: &Path, version: &str, fetch: Fetch) -> Result<()> {
     Ok(())
 }
 
-fn download(url: &str, size: usize) -> Option<Vec<u8>> {
-    crate::releases::fetch(url, size)
+fn download(url: &str, size: usize) -> std::result::Result<Vec<u8>, String> {
+    if url == LIST {
+        crate::releases::list(url, size)
+    } else {
+        crate::releases::fetch(url, size)
+    }
 }
 
 /// Whether the command is about the user's own tools, which no project's pin
@@ -1040,6 +1050,28 @@ mod tests {
     use super::*;
     use std::{cell::RefCell, collections::HashMap};
 
+    /// Whether this process runs the test `name` and no other, else it starts
+    /// one that does and holds it to success. An install writes a program and
+    /// runs it, which Linux refuses ("Text file busy") while a child that
+    /// another test's thread has just forked still holds the file open.
+    fn alone(name: &str) -> bool {
+        const ALONE: &str = "TEST_ALONE";
+        if env::var_os(ALONE).is_some_and(|test| test == name) {
+            return true;
+        }
+        let done = Command::new(env::current_exe().unwrap())
+            .args(["--exact", &format!("versions::tests::{name}")])
+            .env(ALONE, name)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&done.stdout);
+        assert!(
+            done.status.success() && said.contains("1 passed"),
+            "{done:?}"
+        );
+        false
+    }
+
     /// Stands in for the installer of a release.
     fn setup(version: &str) -> Vec<u8> {
         format!(
@@ -1070,13 +1102,14 @@ mod tests {
             files.insert(format!("{base}{asset}"), script);
         }
 
-        fn fetch(&self) -> impl Fn(&str, usize) -> Option<Vec<u8>> {
+        fn fetch(&self) -> impl Fn(&str, usize) -> std::result::Result<Vec<u8>, String> {
             |url, size| {
                 self.0
                     .borrow()
                     .get(url)
                     .filter(|b| b.len() <= size)
                     .cloned()
+                    .ok_or_else(|| "The file is not published".to_owned())
             }
         }
     }
@@ -1112,6 +1145,9 @@ mod tests {
 
     #[test]
     fn a_checked_release_gets_a_folder_of_its_own() {
+        if !alone("a_checked_release_gets_a_folder_of_its_own") {
+            return;
+        }
         let scratch = Scratch::new("good");
         let releases = Releases::new();
         releases.add("1.2.3", setup("1.2.3"), None);
@@ -1136,6 +1172,9 @@ mod tests {
 
     #[test]
     fn a_download_that_fails_a_check_changes_nothing() {
+        if !alone("a_download_that_fails_a_check_changes_nothing") {
+            return;
+        }
         let scratch = Scratch::new("bad");
         let releases = Releases::new();
         let zeros = "0".repeat(64);
@@ -1161,6 +1200,9 @@ mod tests {
     /// A release is kept only in real folders, for every use of it.
     #[test]
     fn a_kept_release_is_made_of_real_folders_only() {
+        if !alone("a_kept_release_is_made_of_real_folders_only") {
+            return;
+        }
         let releases = Releases::new();
         releases.add("1.0.0", setup("1.0.0"), None);
         for (label, part) in [("folder", ""), ("release", "1.0.0"), ("bin", "1.0.0/bin")] {
@@ -1183,6 +1225,9 @@ mod tests {
 
     #[test]
     fn a_folder_that_was_there_before_stays() {
+        if !alone("a_folder_that_was_there_before_stays") {
+            return;
+        }
         let scratch = Scratch::new("occupied");
         let releases = Releases::new();
         releases.add("1.0.0", setup("1.0.0"), None);
@@ -1197,6 +1242,9 @@ mod tests {
 
     #[test]
     fn a_stopped_install_or_removal_is_cleaned_up_by_the_next() {
+        if !alone("a_stopped_install_or_removal_is_cleaned_up_by_the_next") {
+            return;
+        }
         let scratch = Scratch::new("left");
         let releases = Releases::new();
         releases.add("1.0.0", setup("1.0.0"), None);
@@ -1216,6 +1264,9 @@ mod tests {
 
     #[test]
     fn a_project_chooses_from_the_floor_up() {
+        if !alone("a_project_chooses_from_the_floor_up") {
+            return;
+        }
         let scratch = Scratch::new("floor");
         let releases = Releases::new();
         let home = &scratch.0;
@@ -1242,6 +1293,9 @@ mod tests {
 
     #[test]
     fn an_older_release_in_use_leaves_the_installed_one_as_it_was() {
+        if !alone("an_older_release_in_use_leaves_the_installed_one_as_it_was") {
+            return;
+        }
         use crate::update::Computer;
         let scratch = Scratch::new("older");
         let releases = Releases::new();
@@ -1277,14 +1331,17 @@ mod tests {
             item("../../x", false),
         ])
         .to_string();
-        let fetch = |url: &str, _: usize| (url == RELEASES).then(|| list.clone().into_bytes());
+        let fetch = |url: &str, _: usize| {
+            let listed = (url == LIST).then(|| list.clone().into_bytes());
+            listed.ok_or_else(|| "not the list".to_owned())
+        };
         assert_eq!(published("0.66", &fetch).unwrap(), "0.66.2");
         assert_eq!(published("latest", &fetch).unwrap(), "0.66.2");
         // An exact release needs no list.
         assert_eq!(published("0.67.0-rc.1", &fetch).unwrap(), "0.67.0-rc.1");
         let error = published("0.67", &fetch).unwrap_err();
         assert_eq!(error["code"], "KS_VERSION_MISSING");
-        let error = published("latest", &|_, _| None).unwrap_err();
+        let error = published("latest", &|_, _| Err("offline".into())).unwrap_err();
         assert_eq!(error["code"], "KS_VERSION_INSTALL");
     }
 
