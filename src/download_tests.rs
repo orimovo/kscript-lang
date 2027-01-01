@@ -270,3 +270,40 @@ fn a_release_file_stays_on_https_and_the_listed_hosts() {
     }
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// A renamed repository answers with a redirect to another path of the same
+/// host: for files, for the lines of the installer and for the list of releases.
+#[test]
+fn a_redirect_to_another_path_of_the_same_host_is_followed() {
+    const MOVED: &str = r#"for url; do :; done
+case $url in
+  */new) printf 'HTTP/2 200\r\n\r\nbytes' ;;
+  */whole) host=${url#https://}; printf 'HTTP/2 301\r\nLocation: https://%s/new\r\n\r\n' "${host%%/*}" ;;
+  */path) printf 'HTTP/2 301\r\nLocation: /repositories/1/new\r\n\r\n' ;;
+  */other) printf 'HTTP/2 301\r\nLocation: //example.com/new\r\n\r\n' ;;
+esac"#;
+    let curl = || {
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", MOVED, "curl"]);
+        Some(shell)
+    };
+    let get = |url: String, hosts: &[&str]| {
+        let done = download(&curl, &url, 5, Duration::from_secs(30), hosts);
+        done.map_err(|(why, _)| why)
+    };
+    for (host, hosts) in [
+        ("github.com", &HOSTS[..]),
+        ("raw.githubusercontent.com", &HOSTS[..]),
+        ("api.github.com", &LIST[..]),
+    ] {
+        for old in ["whole", "path"] {
+            let url = format!("https://{host}/repos/o/n/{old}");
+            assert_eq!(get(url, hosts).unwrap(), b"bytes", "{host} {old}");
+        }
+        let url = format!("https://{host}/other");
+        assert_eq!(
+            get(url, hosts),
+            Err("The download was sent to another host")
+        );
+    }
+}

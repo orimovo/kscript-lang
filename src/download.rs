@@ -146,6 +146,19 @@ fn answer(mut said: Vec<u8>, limit: u64) -> std::result::Result<Answer, Failure>
     }
 }
 
+/// Where a redirect from `at` leads. A path alone stays on the same host.
+fn onward(at: &str, to: String) -> String {
+    let host = at
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next());
+    match host {
+        Some(host) if to.starts_with('/') && !to.starts_with("//") => {
+            format!("https://{host}{to}")
+        }
+        _ => to,
+    }
+}
+
 /// Three tries within one time limit, and at most five times sent on, only
 /// between the hosts that are given.
 fn download(
@@ -171,7 +184,7 @@ fn download(
             let program = curl().ok_or(("curl is not there", None))?;
             match once(program, &at, limit, left, &mut exit) {
                 Ok(Answer::Body(body)) => return Ok(body),
-                Ok(Answer::Sent(to)) => at = to,
+                Ok(Answer::Sent(to)) => at = onward(&at, to),
                 Err(Final(why)) => return Err((why, exit)),
                 Err(Passing(why)) => {
                     failed = why;

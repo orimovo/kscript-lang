@@ -3,6 +3,21 @@ use serde_json::Value;
 
 const RELEASES: &str = "https://github.com/orimovo/kscript-libraries/releases";
 
+/// An address of KScript's own repository, whose name stands here alone.
+#[cfg(any(feature = "ide", feature = "fast-build"))]
+macro_rules! own {
+    ($before:literal, $after:literal) => {
+        concat!($before, "orimovo/kscript-lang", $after)
+    };
+}
+
+/// Before the version of a release and the name of a file of it.
+#[cfg(any(feature = "ide", feature = "fast-build"))]
+pub(crate) const DOWNLOADS: &str = own!("https://github.com/", "/releases/download/v");
+/// The list of releases.
+#[cfg(feature = "ide")]
+pub(crate) const LIST: &str = own!("https://api.github.com/repos/", "/releases?per_page=100");
+
 /// One file of a release, as the signed catalogue names it.
 #[derive(Clone, Copy)]
 pub(crate) struct File<'a> {
@@ -64,7 +79,6 @@ pub(crate) fn list(url: &str, size: usize) -> Result<Vec<u8>, String> {
 /// A file of the release this command came from, of at most `size` bytes.
 #[cfg(feature = "fast-build")]
 pub(crate) fn own(name: &str, size: usize, seconds: u32) -> Result<Vec<u8>, String> {
-    const OWN: &str = "https://github.com/orimovo/kscript-lang/releases/download/v";
-    let url = format!("{OWN}{}/{name}", env!("CARGO_PKG_VERSION"));
+    let url = format!("{DOWNLOADS}{}/{name}", env!("CARGO_PKG_VERSION"));
     crate::download::within(&url, size, seconds)
 }

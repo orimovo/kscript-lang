@@ -10,6 +10,9 @@ itself may trust a certificate file that the person names, as the installer does
 | `install.ps1` under `update` read `CURL_CA_BUNDLE` only | `update` gives it the chosen file of either name |
 | `kscript update` ignored `KSCRIPT_NO_DOWNLOADS` | It stops |
 
+A redirect to another path of the same host is followed, also written as a path alone, so that the
+repository can be renamed. Its name stands in one place in `releases.rs`.
+
 `api.github.com` is allowed for the release list of `kscript version` and for nothing else.
 The time limit of each download of `releases.rs` is what it was, now for all tries together.
 

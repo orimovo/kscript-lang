@@ -6,6 +6,7 @@
 //! read from it, and no command downloads because a project was opened.
 use crate::json::json;
 use crate::modules::{release, series};
+use crate::releases::{DOWNLOADS, LIST};
 use crate::{Result, diagnostic, usage};
 use serde_json::Value;
 use std::{
@@ -26,8 +27,6 @@ pub(crate) const GET: &str = "--install-version";
 const PROJECT_OLDEST: &str = "0.22.1-rc.1";
 const MARKER: &str = ".kscript-install";
 const MANIFEST: &str = "kscript.json";
-const DOWNLOADS: &str = "https://github.com/orimovo/kscript-lang/releases/download/v";
-const RELEASES: &str = "https://api.github.com/repos/orimovo/kscript-lang/releases?per_page=100";
 
 /// The text of a URL or a file of at most that many bytes.
 type Fetch<'a> = &'a dyn Fn(&str, usize) -> std::result::Result<Vec<u8>, String>;
@@ -513,7 +512,7 @@ fn published(spec: &str, fetch: Fetch) -> Result<String> {
     if release(spec).is_some() {
         return Ok(spec.to_owned());
     }
-    let list = fetch(RELEASES, 8 << 20).map_err(unreached)?;
+    let list = fetch(LIST, 8 << 20).map_err(unreached)?;
     let list: Value = serde_json::from_slice(&list).map_err(|_| failed("download"))?;
     let versions = list.as_array().ok_or_else(|| failed("download"))?;
     let versions = versions
@@ -593,7 +592,7 @@ fn fill(stage: &Path, version: &str, fetch: Fetch) -> Result<()> {
 }
 
 fn download(url: &str, size: usize) -> std::result::Result<Vec<u8>, String> {
-    if url == RELEASES {
+    if url == LIST {
         crate::releases::list(url, size)
     } else {
         crate::releases::fetch(url, size)
@@ -1290,7 +1289,7 @@ mod tests {
         ])
         .to_string();
         let fetch = |url: &str, _: usize| {
-            let listed = (url == RELEASES).then(|| list.clone().into_bytes());
+            let listed = (url == LIST).then(|| list.clone().into_bytes());
             listed.ok_or_else(|| "not the list".to_owned())
         };
         assert_eq!(published("0.66", &fetch).unwrap(), "0.66.2");
