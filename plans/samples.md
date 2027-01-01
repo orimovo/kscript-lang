@@ -11,9 +11,9 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 157 |
-| Different on purpose | 1 |
-| Gap | 124 |
+| Same | 160 |
+| Different on purpose | 6 |
+| Gap | 116 |
 | Not yet converted | 297 |
 
 ## Differences
@@ -51,7 +51,6 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-19 | gap | A function value has no `->call`, with any number of arguments, so the file proves nothing about their number | 1 |
 | B-36 | gap | `pattern:` takes a written regex only, never a const, so a wrong const cannot be told from a right one | 1 |
 | B-37 | worked around | Refused at the same place, but for the spelling of something native does not have (`variants:`, `.ahead`, a const as a `pattern:`): the file proves nothing about its mistake (as B-10, B-11, B-36) | 4 |
-| S-1 | gap | A fenced text block keeps the indentation of its lines. C# takes off that of the closing fence, and refuses a line indented less | 14 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 7 |
@@ -151,13 +150,13 @@ Needed by a conversion, with no original:
 | `samples/programs/calculator/types/node.kscript` | file | yes | yes | same |
 | `samples/programs/diff/distance.kscript` | file | yes | yes | same (R-8, R-9) |
 | `samples/programs/diff/lines.kscript` | file | yes | yes | same (R-8) |
-| `samples/programs/diff/main.kscript` | program | yes | yes | gap (R-10, S-1) |
+| `samples/programs/diff/main.kscript` | program | yes | yes | same (R-10) |
 | `samples/programs/diff/packing.kscript` | file | yes | yes | same (R-8) |
 | `samples/programs/diff/types/change-kind.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/change.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/parcel.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/ledger.kscript` | file | yes | yes | same (R-10, R-2, R-8) |
-| `samples/programs/ledger/main.kscript` | program | yes | yes | gap (P-2, R-1, R-10, R-12, R-13, R-3, R-4, R-7, R-8, S-1) |
+| `samples/programs/ledger/main.kscript` | program | yes | yes | different on purpose (P-2, R-1, R-10, R-12, R-13, R-3, R-4, R-7, R-8) |
 | `samples/programs/ledger/types/category.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/types/payment.kscript` | file | yes | yes | same (R-3) |
 | `samples/programs/ledger/types/summary.kscript` | file | yes | yes | same (R-11) |
@@ -177,11 +176,11 @@ Needed by a conversion, with no original:
 | `samples/programs/natives/range-cell.kscript` | file | yes | no | not yet converted |
 | `samples/programs/natives/sum-cell.kscript` | file | yes | no | not yet converted |
 | `samples/programs/natives/token.kscript` | file | yes | yes | same (R-16) |
-| `samples/programs/pathfinder/main.kscript` | program | yes | yes | gap (L-1, S-1) |
+| `samples/programs/pathfinder/main.kscript` | program | yes | yes | same (L-1) |
 | `samples/programs/pathfinder/search.kscript` | file | yes | yes | same (R-10, R-17) |
 | `samples/programs/pathfinder/types/heap.kscript` | file | yes | yes | same (L-1, R-14) |
 | `samples/programs/pathfinder/types/terrain.kscript` | file | yes | yes | same |
-| `samples/programs/planner/main.kscript` | program | yes | yes | gap (L-1, R-10, S-1) |
+| `samples/programs/planner/main.kscript` | program | yes | yes | same (L-1, R-10) |
 | `samples/programs/planner/order.kscript` | file | yes | yes | same (R-10, R-9) |
 | `samples/programs/planner/types/groups.kscript` | file | yes | yes | same (L-1) |
 | `samples/programs/planner/types/step.kscript` | file | yes | yes | same (R-6) |
@@ -195,22 +194,22 @@ Needed by a conversion, with no original:
 | `samples/programs/spreadsheet/sheet.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/address.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/tally.kscript` | file | yes | no | not yet converted |
-| `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-1, S-2) |
+| `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-2) |
 | `samples/programs/sudoku/reader.kscript` | file | yes | yes | gap (R-10, S-2) |
 | `samples/programs/sudoku/solver.kscript` | file | yes | yes | gap (S-2) |
 | `samples/programs/sudoku/types/board.kscript` | file | yes | yes | gap (R-10, R-14, S-2) |
 | `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | gap (S-2) |
-| `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-1, S-3) |
-| `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, S-1) |
-| `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, P-2, R-4, S-1) |
+| `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-3) |
+| `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (P-1) |
+| `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1, P-2, R-4) |
 | `samples/programs/tests/library.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-1) |
-| `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-1) |
+| `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
+| `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-1, S-2) |
-| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-1, S-2) |
-| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (L-1, R-10, R-5, S-1, S-2) |
+| `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-2) |
+| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-2) |
+| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (L-1, R-10, R-5, S-2) |
 | `samples/programs/warehouse/types/floor.kscript` | file | yes | yes | same (R-10, R-5) |
 | `samples/programs/warehouse/types/heading.kscript` | file | yes | yes | same |
 | `samples/programs/warehouse/types/move.kscript` | file | yes | yes | same (R-6) |

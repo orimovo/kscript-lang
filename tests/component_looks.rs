@@ -37,7 +37,7 @@ export fn look(value: string): string => value->replace("\t", " ")
 export fn plain(value: string): string => value
 "#;
 
-const CARD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\nimport './ui.kscript' as ui\nimport './terminal.kscript' as terminal\n\ncomponent Card {\n    title: string\n    count: int = 0\n    computed line(): string => \"{title}: {count}\"\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    fn clear() => {count: 0}\n    ```html\n<p>{title}</p><button on={up}>+</button>\n    ```\n    look ui => count < 9 ? ui.button(line(), up) : ui.slider(line(), add)\n    look terminal {\n        if count == 0 => return \"{title}\\tis new\"\n        return line()\n    }\n}\n";
+const CARD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\nimport './ui.kscript' as ui\nimport './terminal.kscript' as terminal\n\ncomponent Card {\n    title: string\n    count: int = 0\n    computed line(): string => \"{title}: {count}\"\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    fn clear() => {count: 0}\n    ```html\n<p>{title}</p><button on={up}>+</button>\n```\n    look ui => count < 9 ? ui.button(line(), up) : ui.slider(line(), add)\n    look terminal {\n        if count == 0 => return \"{title}\\tis new\"\n        return line()\n    }\n}\n";
 
 const STATE: &str = "let s: Card = {title: \"Tea\", count: 1}\n";
 
@@ -312,7 +312,7 @@ fn look_is_a_word_only_before_a_library_and_a_body() {
 #[test]
 fn only_a_component_has_a_look() {
     let p = Project::new("model");
-    let source = "import './component.kscript' as component\nimport './ui.kscript' as ui\nimport './view.kscript' as view\nview Card(title: string) {\n    look ui => ui.button(title, fn() => 1)\n    ```html\n<p>{title}</p>\n    ```\n}\n";
+    let source = "import './component.kscript' as component\nimport './ui.kscript' as ui\nimport './view.kscript' as view\nview Card(title: string) {\n    look ui => ui.button(title, fn() => 1)\n    ```html\n<p>{title}</p>\n```\n}\n";
     p.put(source);
     let (status, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(status, Some(1), "{data}");

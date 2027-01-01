@@ -50,7 +50,23 @@ echo fruit->count(fn(f) => f.price > 4)                 // 2
 echo fruit->sortBy(.price)->first()->get("name")        // apple
 ```
 
-There is no `min`, `max` or `sort` on a list. Use `sortBy` with `first` or `last`. Other useful methods are `contains`, `indexOf` (-1 when absent), `countOf`, `join`, `reverse`, `take`, `skip`, `slice`, `average`, `product` and `flatten`. `first` and `last` return `null` for an empty list.
+`min` and `max` give the smallest and largest item. Give them the function that `sortBy` takes to compare by a key: the answer is the item, not its key. Of equal items the first one wins, and an empty list gives `null`.
+
+```kscript
+let stock = [{name: "plum", price: 5}, {name: "fig", price: 9}, {name: "date", price: 9}]
+echo stock->max(.price)->get("name")        // fig
+echo stock->min(.price)->get("name")        // plum
+echo [3, 9, 2]->max()                       // 9
+```
+
+A list as the key sorts by several keys at once. The first items that differ decide, and a list that runs out first is smaller. `descending` reverses the whole comparison. `<` and `>` still take no lists.
+
+```kscript
+let scores = [{name: "Bo", points: 7}, {name: "Al", points: 7}, {name: "Cy", points: 2}]
+echo scores->sortBy(fn(s) => [s.points, s.name])->map(.name)   // [Cy, Al, Bo]
+```
+
+Decision, 1 January 2027: a list has `min` and `max`, and a list is a key of `sortBy`, `min` and `max`. This replaces the earlier rule that a list has no `min` or `max` (parity 03-049). There is still no `sort`: use `sortBy`. Other useful methods are `contains`, `indexOf` (-1 when absent), `countOf`, `join`, `reverse`, `take`, `skip`, `slice`, `average`, `product` and `flatten`. `first` and `last` return `null` for an empty list.
 
 `countOf`, `indexOf` and `split` take a value, or a check that they run on each item, as `filter` does.
 

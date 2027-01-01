@@ -812,6 +812,15 @@ fn a_csv_or_yaml_block_that_cannot_be_read_is_reported() {
     }
 }
 
+/// A checker reads the value of a block, not the indentation around it.
+#[cfg(feature = "lsp")]
+#[test]
+fn a_block_indented_with_tabs_is_read_without_its_indentation() {
+    let source = "fn text(): string {\n\treturn ```yaml\n\ta:\n\t  b: 1\n\t```\n}\necho text()\n";
+    let found = Project::new(&[("main.kscript", source)]).codes("main.kscript");
+    expect(&found, &[]);
+}
+
 // The keys of one map are looked up, not searched through: this stays quick.
 #[cfg(feature = "lsp")]
 #[test]
