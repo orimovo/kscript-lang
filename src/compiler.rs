@@ -3787,8 +3787,9 @@ impl Compiler<'_, '_> {
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
-                || (base == "string" && matches!(rule.base, "handle" | "email" | "uuid"))
-                || text_to_value
+                // As the type it is made on, which reads text.
+                || (base == "string"
+                    && matches!(rule.base, "handle" | "email" | "uuid" | "money" | "duration"))
                 || (text_native(base) && rule.base == "string");
             if !compatible {
                 // An exported block of another file is a function that builds it.

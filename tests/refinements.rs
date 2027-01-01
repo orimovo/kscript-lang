@@ -172,9 +172,16 @@ fn later(wait: Wait) => wait + 1m
 var price: Price = GBP1.00
 price = "GBP3.00"
 let job = Job(wait: "4m")
-echo "{later("5m")} {job.wait + 1m} {Job().wait + 1m} {give() + GBP1.00} {price + GBP1.00}""#,
+echo "{later("5m")} {job.wait + 1m} {Job().wait + 1m} {give() + GBP1.00} {price + GBP1.00}"
+let text = "7m"
+let read: Wait = text
+let either: Wait = text == "7m" ? "8m" : "9m"
+let data: Job = '{"wait": "9m"}'->parseJson()
+var all: list<Wait> = ["10m"]
+all->push("11m")
+echo "{read + 1m} {either + 1m} {data.wait + 1m} {all[0] + all[1]}""#,
     );
-    script.parity(Ok("6m 5m 3m GBP3.00 GBP4.00"));
+    script.parity(Ok("6m 5m 3m GBP3.00 GBP4.00\n8m 9m 10m 21m"));
     let refused = Script::new(
         r#"type Wait with [duration] { max: 1h }
 fn later(wait: Wait) => wait
