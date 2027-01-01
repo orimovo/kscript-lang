@@ -1,0 +1,18 @@
+// Run this, then `kscript worker --stop-when-empty` to run the jobs it queued.
+import "kscript/job" as job
+import "kscript/queue" as queue
+import "./jobs/send-welcome.kscript" { SendWelcome }
+import "./jobs/orders.kscript" { ChargeCard, ShipOrder, SendReceipt }
+
+let queued = SendWelcome()->dispatch(user_id: 7, email: 'joan@example.com', name: 'Joan')
+echo "Queued SendWelcome {queued} on mail"
+
+job.chain([
+  ChargeCard()->prepare(order_id: 42, amount: 19.99),
+  ShipOrder()->prepare(order_id: 42),
+  SendReceipt()->prepare(order_id: 42)
+])->send()
+echo 'Queued order 42: charge, ship, then receipt'
+
+SendReceipt()->dispatch(order_id: 43, delay: 10m)
+echo "Order 43's receipt waits 10 minutes"

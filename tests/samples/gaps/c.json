@@ -380,6 +380,65 @@
     "samples/data/models/product.kscript",
     "samples/data/shop.kscript"
    ]
+  },
+  {
+   "id": "C-36",
+   "kind": "on purpose",
+   "what": "There is no `fake_queue()` that catches a dispatch and runs it: a test reads what was queued with `job.fake()->collect` and calls each handler",
+   "decision": "docs/testing.md:191, ruled by the design owner",
+   "files": [
+    "samples/queue-app/tests/jobs.test.kscript"
+   ]
+  },
+  {
+   "id": "C-37",
+   "kind": "on purpose",
+   "what": "`test.fails` around a call into kscript/job is KS_GRANT, as every package in the chain needs the right and kscript/test has none: the test catches the refusal itself",
+   "decision": "docs/security.md:65, agreed by the security reviewer",
+   "files": [
+    "samples/queue-app/tests/jobs.test.kscript"
+   ]
+  },
+  {
+   "id": "C-38",
+   "kind": "worked around",
+   "what": "A rule that a call's argument breaks stops the program, and a literal is refused at `check`: the job's fields are read as data with `catch Type`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/queue-app/tests/jobs.test.kscript"
+   ],
+   "example": "type N with [int] { min: 1 }\nfn take(n: N) {}\nfn main() {\n let zero = 1 - 1\n try { take(zero) } catch Type => echo 'no'\n}\n"
+  },
+  {
+   "id": "C-39",
+   "kind": "worked around",
+   "what": "A queue or job of another file is called: `Mail()`, `ChargeCard()->prepare(..)`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/queue-app/jobs/send-welcome.kscript",
+    "samples/queue-app/signup.kscript",
+    "samples/queue-app/tests/jobs.test.kscript"
+   ]
+  },
+  {
+   "id": "C-40",
+   "kind": "gap",
+   "what": "A job has no `unique_for`, `unique_by`, `retry_on` or `fail_on`, `failed` gets a reason and not the error, and kscript.json names no queues and how long failures are kept. Tries and waits belong to the queue",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/queue-app/jobs/orders.kscript",
+    "samples/queue-app/jobs/send-welcome.kscript"
+   ]
+  },
+  {
+   "id": "C-41",
+   "kind": "worked around",
+   "what": "`dispatch` gives the number of the job and no more, so signup.kscript prints less, and a number is formatted with kscript/i18n",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/queue-app/signup.kscript",
+    "samples/queue-app/jobs/orders.kscript"
+   ]
   }
  ],
  "added": [
