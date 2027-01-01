@@ -12,8 +12,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
 | Same | 274 |
-| Different on purpose | 26 |
-| Gap | 168 |
+| Different on purpose | 25 |
+| Gap | 169 |
 | Not yet converted | 111 |
 
 ## Differences
@@ -211,7 +211,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-33 | worked around | There is no `expect_error(contains:)`: `try`, `catch` and asserts on the error | 1 |
 | B-34 | gap, ruled by the design owner: on purpose, a date is a day and that text a moment (native-types.md:119) | A `date` does not read a timestamp such as `2026-11-20T10:00:00Z` from data: `KS_DATE` | 1 |
 | B-35 | gap, documented: types.md, data from outside may not leave it out | A field with a default is required in data from outside, so one problem more is reported than on C# | 1 |
-| B-40 | worked around, ruled by the design owner: on purpose, the design of the library | A memory store of kscript/cache holds at most 256 entries (C#: 10,000), holds texts only, and takes the time and the life of each; there is no lazy `remember` | 1 |
+| B-40 | gap, ruled by the design owner: 256 entries, texts and explicit time are on purpose; the cost of a full store is not ruled yet | A full store of kscript/cache reads and sorts every key to make room, the fault the test is named for: a new key costs about 80 times what it does while there is room. The store also holds at most 256 entries (C#: 10,000), texts only, takes the time and the life of each, and has no lazy `remember` | 1 |
 | B-41 | worked around, ruled by the design owner: on purpose, as A-108 and A-142 | No `**=` and no `??=` | 1 |
 | B-42 | worked around, ruled by the design owner: on purpose, as A-106; the message should name `and` | Comparisons do not chain | 1 |
 | B-43 | worked around, ruled by the design owner: on purpose, as A-73 | A range with a step is written only in a `for` loop, not as a value | 1 |
@@ -224,6 +224,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-50 | worked around, ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter | `test.within` has no limit on the bytes allocated a run (`budget(allocates:)`); its `memory:` bounds what is held, so no limit on allocation is checked | 2 |
 | B-51 | gap, gap, ruled by the design owner: a line break at the very end makes no extra item | `->lines()` of a text that ends in a line break gives an empty last line, so a test that reads a script's lines sees one more | 1 |
 | B-52 | worked around | `echo` of a list prints it in brackets, where C# prints its items with commas: `->join(', ')` | 1 |
+| B-53 | worked around | There is no `as` cast: `->toInt()` | 1 |
 | S-2 | gap | An imported interface cannot use set<T>, as a field or inside a method: KS_TYPE, unknown or private type | 13 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 10 |
@@ -236,13 +237,13 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | R-5 | worked around, on purpose, ruled by the design owner: language.md:518 | No `construct`: a function builds the value, and the field it computes is `private set` with no default, so no other file can skip it | 3 |
 | R-6 | worked around, gap to close, ruled by the design owner | A checked text type has no methods of its own: they are functions with `self` | 12 |
 | R-7 | worked around, on purpose: parity 03-034 | `xs[-1]` is written `xs->last()` | 3 |
-| R-8 | worked around, gap to close, ruled by the design owner, who overturns parity 03-049 | A list has no `min` or `max`: `sortBy` and `first` or `last` | 11 |
+| R-8 | worked around, gap to close, ruled by the design owner, who overturns parity 03-049 | A list has no `min` or `max`: `sortBy` and `first` or `last` | 10 |
 | R-9 | worked around, gap to close, ruled by the design owner | Several sort keys are one stable `sortBy` each, not a list as the key | 3 |
 | R-10 | worked around, helpers go to kscript/collections; `sum(.field)` and `as set` are on purpose and get better messages | No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `all`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections | 26 |
-| R-11 | worked around, on purpose: parity 02-095 | `operator +` and `*` are `plus` and `times` on a struct | 3 |
+| R-11 | worked around, on purpose: parity 02-095 | `operator +` and `*` are `plus` and `times` on a struct | 5 |
 | R-12 | worked around, on purpose, ruled by the design owner: language.md:2556 | `cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let` | 1 |
 | R-13 | worked around, on purpose: parity 02-038 | No month literal `1mo`: `calendar.addMonths` | 1 |
-| R-14 | worked around, on purpose: parity 02-017 | `~/` and `%%` are `->divFloor` and `->modFloor` | 4 |
+| R-14 | worked around, on purpose: parity 02-017 | `~/` and `%%` are `->divFloor` and `->modFloor` | 5 |
 | R-15 | worked around, on purpose: parity 02-014 | `->sqrt()` and `->round(places)` are `sqrt` and `round` of kscript/math | 2 |
 | R-16 | worked around, on purpose: parity 02-091 | A factory choosing among subtypes is one checked type with a function for each question; a token's neighbour, C# `.behind`, is passed in | 6 |
 | R-17 | worked around, on purpose: parity 03-034 | Native stops where C# gave null, past the end of a list or on a nullable result, so a bound check or `??` is written | 2 |
@@ -445,7 +446,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/natives/short-reply.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/natives/square-tile.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/natives/tile.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/oldest.kscript` | file | yes | yes | same (R-8) |
+| `samples/scripts/oldest.kscript` | file | yes | yes | same |
 | `samples/scripts/repos.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/tests/highlight.test.kscript` | test | yes, 10 of 10 | no | not yet converted |
 | `samples/scripts/tests/language/block-functions.test.kscript` | test | yes, 8 of 8 | yes | same (A-75, R-10) |
@@ -838,11 +839,11 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/mistakes/text-arguments.test.kscript` | test | yes, 7 of 7 | no | not yet converted |
 | `samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript` | file | yes | yes | same (B-52) |
 | `samples/scripts/tests/mistakes/trailing-commas.kscript` | file | refuses it, as meant | yes | gap (B-20, B-21, B-7) |
-| `samples/scripts/tests/performance/cache.test.kscript` | test | yes, 1 of 1 | yes | different on purpose (B-40, P-1) |
+| `samples/scripts/tests/performance/cache.test.kscript` | test | yes, 1 of 1 | yes | gap (B-40, P-1) |
 | `samples/scripts/tests/performance/errors/too-big.kscript` | file | yes | yes | same |
 | `samples/scripts/tests/performance/graphs.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (B-50, P-1) |
-| `samples/scripts/tests/performance/syntax.test.kscript` | test | yes, 16 of 16 | yes | different on purpose (B-30, B-31, B-41, B-42, B-43, B-44, B-45, B-46, B-47, B-48, B-49, B-50, P-1) |
-| `samples/scripts/tests/performance/types/box.kscript` | file | yes | yes | same |
+| `samples/scripts/tests/performance/syntax.test.kscript` | test | yes, 16 of 16 | yes | different on purpose (B-30, B-31, B-41, B-42, B-43, B-44, B-45, B-46, B-47, B-48, B-49, B-50, B-53, P-1, R-11, R-14) |
+| `samples/scripts/tests/performance/types/box.kscript` | file | yes | yes | same (R-11) |
 | `samples/scripts/tests/random-bytes.test.kscript` | test | yes, 1 of 1 | yes | same |
 | `samples/scripts/tests/run/setup-handle.test.kscript` | test | yes, 2 of 2 | no | not yet converted |
 | `samples/scripts/tests/scripts.test.kscript` | test | yes, 6 of 6 | yes | same (B-30, B-33) |

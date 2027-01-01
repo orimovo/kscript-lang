@@ -1596,20 +1596,20 @@
    ]
   },
   {
-   "id": "R-8",
-   "files": [
-    "samples/scripts/oldest.kscript"
-   ]
-  },
-  {
    "id": "B-40",
-   "kind": "worked around",
-   "what": "A memory store of kscript/cache holds at most 256 entries (C#: 10,000), holds texts only, and takes the time and the life of each; there is no lazy `remember`",
-   "example": "cache.memory(10000)",
-   "files": [
-    "samples/scripts/tests/performance/cache.test.kscript"
+   "kind": "gap",
+   "what": "A full store of kscript/cache reads and sorts every key to make room, the fault the test is named for: a new key costs about 80 times what it does while there is room. The store also holds at most 256 entries (C#: 10,000), texts only, takes the time and the life of each, and has no lazy `remember`",
+   "decision": "ruled by the design owner: 256 entries, texts and explicit time are on purpose; the cost of a full store is not ruled yet",
+   "example": "full->remember('new', 'x', now, 1h)",
+   "instead": [
+    [
+     "steps: 104000",
+     "steps: 8400000"
+    ]
    ],
-   "decision": "ruled by the design owner: on purpose, the design of the library"
+   "files": [
+    "samples/scripts/tests/performance/cache.test.kscript::The memory cache › keeping new keys once the store is full"
+   ]
   },
   {
    "id": "B-41",
@@ -1742,6 +1742,28 @@
    "example": "echo [12, 18]",
    "files": [
     "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript"
+   ]
+  },
+  {
+   "id": "B-53",
+   "kind": "worked around",
+   "what": "There is no `as` cast: `->toInt()`",
+   "example": "let size = '12' as int",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ]
+  },
+  {
+   "id": "R-11",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript",
+    "samples/scripts/tests/performance/types/box.kscript"
+   ]
+  },
+  {
+   "id": "R-14",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
    ]
   }
  ],

@@ -1,9 +1,8 @@
-// Performance budgets for the memory cache. A store keeps at most 10,000 keys,
+// Performance budgets for the memory cache. A store keeps at most 256 keys,
 // and once it is full each new key must still cost about the same: a store that
 // read and sorted every key to make room for each new one (as it once did) made
-// a script that kept more than 10,000 keys crawl. Counting the store on every
-// write cost more than the write: 500 new keys take about 3 ms on the reference
-// machine, and took 8 ms while each one counted it.
+// a script crawl. The budget is about twice the steps that 500 new keys cost
+// while the store still has room, about 52,000.
 import "kscript/cache" as cache
 import "kscript/clock" as clock
 import "kscript/test" as test
@@ -15,7 +14,7 @@ fn testKeepingNewKeysOnceTheStoreIsFull() {
   for key in 1..=256 {
     store->put("filler { key }", "{ key }", now, 1h)
   }
-  test.within(steps: 8400000, run: fn() {
+  test.within(steps: 104000, run: fn() {
     var full = store
     var next = 0
     for run in 1..=500 {
