@@ -18,3 +18,5 @@ Rows called `SILENT` in `a.json`: the same code means something else natively an
 `python3 -B tools/check.py`, `python3 -B tools/samples.py native` with a build of this revision and catalogue `catalog/1405.1` (719 tests and 5 programs, 0 files not as recorded), and `kscript-fmt --check` on the converted scripts, on Linux.
 
 Not checked: Windows and macOS.
+
+[Moving from C#](../docs/moving-from-csharp.md) lists the silent differences that are on purpose.
