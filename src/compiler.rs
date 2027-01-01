@@ -3747,9 +3747,6 @@ impl Compiler<'_, '_> {
             } else {
                 value.and_then(|e| rule_literal(e, self.blocks()))
             };
-            // Written text whose value is not text, such as money or a
-            // duration, is converted by the check when it runs.
-            let mut text_to_value = false;
             if let Some(lit) = literal {
                 let text = "Value does not satisfy the declared type";
                 let lit = lit.map_err(|code| err(&code, where_, text))?;
@@ -3761,7 +3758,9 @@ impl Compiler<'_, '_> {
                 // where the source literal has a different base type.
                 // An email or uuid has no constant of its own, so the check
                 // below converts the text when it runs.
-                text_to_value = matches!(lit, Val::Str(_))
+                // Written text whose value is not text, such as money or a
+                // duration, is converted by the check when it runs.
+                let text_to_value = matches!(lit, Val::Str(_))
                     && checked
                         .as_ref()
                         .is_some_and(|c| !matches!(c, Val::Str(_) | Val::Handle(_)));
