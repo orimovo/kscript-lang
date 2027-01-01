@@ -3747,6 +3747,9 @@ impl Compiler<'_, '_> {
             } else {
                 value.and_then(|e| rule_literal(e, self.blocks()))
             };
+            // Written text whose value is not text, such as money or a
+            // duration, is converted by the check when it runs.
+            let mut text_to_value = false;
             if let Some(lit) = literal {
                 let text = "Value does not satisfy the declared type";
                 let lit = lit.map_err(|code| err(&code, where_, text))?;
@@ -3758,8 +3761,12 @@ impl Compiler<'_, '_> {
                 // where the source literal has a different base type.
                 // An email or uuid has no constant of its own, so the check
                 // below converts the text when it runs.
+                text_to_value = matches!(lit, Val::Str(_))
+                    && checked
+                        .as_ref()
+                        .is_some_and(|c| !matches!(c, Val::Str(_) | Val::Handle(_)));
                 if let Some(checked) =
-                    checked.filter(|c| !matches!(c, Val::Email(_) | Val::Uuid(_)))
+                    checked.filter(|c| !text_to_value && !matches!(c, Val::Email(_) | Val::Uuid(_)))
                 {
                     let op = match checked {
                         Val::Handle(s) => Op::Handle(self.key(&s)),
@@ -3781,6 +3788,7 @@ impl Compiler<'_, '_> {
                 || base.contains('|')
                 || (choice && base == "bool")
                 || (base == "string" && matches!(rule.base, "handle" | "email" | "uuid"))
+                || text_to_value
                 || (text_native(base) && rule.base == "string");
             if !compatible {
                 // An exported block of another file is a function that builds it.

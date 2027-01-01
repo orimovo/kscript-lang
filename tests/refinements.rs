@@ -159,6 +159,30 @@ echo relay(relay(copy))
     script.parity(Ok("7"));
 }
 
+// Written text for a type over money or a duration has to become the value: kept
+// as text, `+` glued it on and said nothing.
+#[test]
+fn written_text_becomes_the_value_of_a_type_over_money_or_a_duration() {
+    let script = Script::new(
+        r#"type Wait with [duration] { max: 1h }
+type Price with [money] { max: GBP10.00 }
+struct Job { wait: Wait = "2m" }
+fn give(): Price => "GBP2.00"
+fn later(wait: Wait) => wait + 1m
+var price: Price = GBP1.00
+price = "GBP3.00"
+let job = Job(wait: "4m")
+echo "{later("5m")} {job.wait + 1m} {Job().wait + 1m} {give() + GBP1.00} {price + GBP1.00}""#,
+    );
+    script.parity(Ok("6m 5m 3m GBP3.00 GBP4.00"));
+    let refused = Script::new(
+        r#"type Wait with [duration] { max: 1h }
+fn later(wait: Wait) => wait
+echo later("2h")"#,
+    );
+    refused.invalid_literal("main.test.kscript", "\"2h\"");
+}
+
 #[test]
 fn dynamic_inputs_and_transformations_are_checked_again() {
     let blocked = format!("{USERNAME}let raw = \" @AdMiN \"\nlet user: Username = raw");
