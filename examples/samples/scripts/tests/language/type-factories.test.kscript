@@ -272,11 +272,15 @@ fn testTypeNamesTheTypeTheFactoryMade() {
     // C# answers the name of the type: MultiplierEntry, NumberEntry, NumberEntry,
     // MicrowaveButton[] and NumberEntry[]. A native struct is a map to ->type().
     assert(typeOf(button("[*11]")) == "map")
+    assert(kindOf(button("[*11]")) == "MultiplierEntry")
     assert(typeOf(button("7")) == "map")
+    assert(kindOf(button("7")) == "NumberEntry")
     // The first item of a typed list knows its neighbours, and still gives its
     // own type.
     let buttons: list<MicrowaveButton> = ["7", "[*2]"]->map(fn(label) => button(label))
     assert(typeOf(buttons[0]) == "map")
+    assert(kindOf(buttons[0]) == "NumberEntry")
+    assert(kindOf(buttons[1]) == "MultiplierEntry")
     assert(buttons->type() == "list")
     let numbers: list<NumberEntry> = [numberEntry("7"), numberEntry("8")]
     assert(numbers->type() == "list")
@@ -413,7 +417,9 @@ fn testTypesAndFunctionsMix() {
 fn testItNamesTheTypeTheFactoryPicked() {
     // C# answers NumberEntry and BackspaceEntry.
     assert(typeOf(button("42")) == "map")
+    assert(kindOf(button("42")) == "NumberEntry")
     assert(typeOf(button("<")) == "map")
+    assert(kindOf(button("<")) == "BackspaceEntry")
 }
 
 /// ->type() on a value a factory made › a match on ->type() takes the arm that names that type
@@ -426,6 +432,10 @@ fn testAMatchOnTypeTakesThatArm() {
     // C# answers ["number", "multiplier", "other"]: no name of a type comes out
     // of ->type() natively, so every item takes the last arm.
     assert(kinds == ["other", "other", "other"])
+    // The variant still says which type the factory picked.
+    assert(
+        parseButtons("7 [*2] <")->map(fn(item) => kind(item)) == ["number", "multiplier", "other"]
+    )
 }
 
 /// ->type() on a value a factory made › it compares equal with the type written bare or quoted
@@ -435,4 +445,5 @@ fn testItComparesEqualWithTheTypeWrittenEitherWay() {
     assert(typeOf(made) == "map")
     assert(typeOf(made) == "map")
     assert(typeOf(made) != "NumberEntry")
+    assert(kindOf(made) == "MultiplierEntry")
 }
