@@ -195,6 +195,9 @@ def gaps(differences):
             raise ValueError(f"{item['id']}: on purpose names its plans/parity row or the line that decides it")
         for entry in item["files"]:
             path, _, case = entry.partition("::")
+            if item["kind"] == "gap" and not item.get("past") and path.endswith("/main.kscript"):
+                # Without a way past it, any other output of the program would do.
+                raise ValueError(f"{item['id']}: a gap of a program says how it is looked past")
             of.setdefault(path, []).append(dict(item, case=case))
     return of
 
@@ -248,6 +251,10 @@ def inventory(root=ROOT):
         f"Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand. Originals: `samples/` of "
         f"[orimovo/kscript](https://github.com/orimovo/kscript) at `{csharp['revision']}`, run with C# "
         f"{csharp['version']}. A converted sample has the same path under [examples](../examples/samples).",
+        "",
+        "**Whoever writes a sample differently adds a row under [Differences](#differences), also when the output is "
+        "the same.** The same thing in the native spelling of the language itself (decided 24 December) needs none; "
+        "a library, a function or a way round that has to be used instead does.",
         "",
         "| | Count |",
         "| --- | ---: |",
@@ -311,7 +318,7 @@ def test_problems(kscript, work, path, sample, known, env):
     return problems, len(cases)
 
 
-def program_problems(kscript, work, path, sample, env):
+def program_problems(kscript, work, path, sample, env, known):
     """What differs in a program, on the VM and built."""
     file = work.parent / path
     built = file.parent / ("built.exe" if os.name == "nt" else "built.bin")
@@ -319,10 +326,13 @@ def program_problems(kscript, work, path, sample, env):
     made = run([kscript, "build", file.name, "--out", str(built), "--env", "dev"], file.parent, env, 600)
     program = run([str(built)], file.parent, env) if made["code"] == 0 else made
     built.unlink(missing_ok=True)
+    # Money is translated only for the files that the decision on it lists.
+    money = any(item.get("prints") == "money" for item in known)
+    want = (expected if money else normalised)(sample["output"])
     problems = []
     for label, result in (("VM", vm), ("built", program)):
         out = result["out"].replace(str(work.parent), "<root>")
-        if result["code"] != sample["code"] or normalised(out) != expected(sample["output"]):
+        if result["code"] != sample["code"] or normalised(out) != want:
             problems.append(f"{label}: exit {result['code']}, output differs\n{(out + result['err'])[:600]}")
     return problems
 
@@ -348,7 +358,7 @@ def unneeded(kscript, work, path, sample, known, env):
                 problems, _ = test_problems(kscript, copy, path, sample, listed, env)
                 stale = any("passes now" in problem for problem in problems)
             else:
-                stale = not program_problems(kscript, copy, path, sample, env)
+                stale = not program_problems(kscript, copy, path, sample, env, known)
             if stale:
                 found.append(f"{listed[0]['id']} is not needed any more: take this file off its list")
     return found
@@ -378,7 +388,7 @@ def native(kscript, root=ROOT):
                 counted["tests"] += ran
             else:
                 counted["programs"] += 1
-                problems = program_problems(kscript, work, path, sample, env)
+                problems = program_problems(kscript, work, path, sample, env, known)
                 if any(item["kind"] == "gap" for item in known):
                     problems = [] if problems else ["is the same now. Close its gap in tests/samples/gaps/"]
             if any(item.get("past") for item in known):
@@ -390,9 +400,7 @@ def native(kscript, root=ROOT):
                     if sample["kind"] == "test":
                         more, _ = test_problems(kscript, copy, path, sample, unmarked, env)
                     else:
-                        more = program_problems(kscript, copy, path, sample, env)
-                        if any(item["kind"] == "gap" for item in unmarked):
-                            more = []
+                        more = program_problems(kscript, copy, path, sample, env, known)
                     problems += [f"past its gap: {problem}" for problem in more]
             problems += unneeded(kscript, work, path, sample, known, env)
             if problems:

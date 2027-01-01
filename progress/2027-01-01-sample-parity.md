@@ -22,7 +22,7 @@ Converted: the `diff`, `ledger`, `planner`, `sudoku` and `warehouse` programs an
 | S-2 | Gap: an imported interface cannot use `set<T>`, as a field or inside a method |
 | 02-021, 15-115 | Decided: money prints as `GBP12.50`, and a test limits steps, not milliseconds |
 
-Spelled differently, with the same behaviour: operators are `plus` on a struct (02-095), several sort keys take one stable `sortBy` each, and `scan`, `group_by` and `to_map` are loops. The rows `R-1` to `R-3` in [gaps](../tests/samples/gaps/batch-1.json) are what a conversion had to write around.
+Spelled differently, with the same behaviour: operators are `plus` on a struct (02-095), several sort keys take one stable `sortBy` each, and `scan`, `group_by` and `to_map` are loops. Each thing a conversion had to write another way has a row (`L-1`, `R-1` and on) in [gaps](../tests/samples/gaps/batch-1.json).
 
 ## Fixed on the way
 

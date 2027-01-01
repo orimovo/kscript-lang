@@ -2,6 +2,8 @@
 
 Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand. Originals: `samples/` of [orimovo/kscript](https://github.com/orimovo/kscript) at `86248ad2`, run with C# 0.72.0. A converted sample has the same path under [examples](../examples/samples).
 
+**Whoever writes a sample differently adds a row under [Differences](#differences), also when the output is the same.** The same thing in the native spelling of the language itself (decided 24 December) needs none; a library, a function or a way round that has to be used instead does.
+
 | | Count |
 | --- | ---: |
 | Sample files | 579 |
@@ -23,8 +25,20 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 5 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
 | R-1 | worked around, gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not | A top-level const holding a list or a fenced block is `Unknown name` inside a fn | 1 |
-| R-2 | worked around, on purpose, with a better message, ruled by the design owner: language.md:24 | A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them | 0 |
-| R-3 | worked around, no format on date is on purpose (native-types.md:176); that the calendar takes no date is a gap of kscript-libraries | kscript/calendar does not take a native date, and a date has no format of its own | 1 |
+| R-2 | worked around, on purpose, with a better message, ruled by the design owner: language.md:24 | A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them | 1 |
+| R-3 | worked around, no format on date is on purpose (native-types.md:176); that the calendar takes no date is a gap of kscript-libraries | kscript/calendar does not take a native date, and a date has no format of its own | 2 |
+| L-1 | worked around, gap: the design owner accepts the short form (1 January) | A method cannot write a field of `this` or an item of it; it assigns `this = this->set(..)` | 2 |
+| R-4 | worked around, sent to the design owner | A duration has no `iso()`: the text is built by hand, and is right for whole days only | 1 |
+| R-5 | worked around, sent to the design owner, first of all | A `construct` of a type became a function, `floorOf`. Silent: `Floor(rows: ..)` still compiles and gives a floor with no shelves | 3 |
+| R-6 | worked around, sent to the design owner | A checked text type has no methods of its own: they are functions with `self` | 2 |
+| R-7 | worked around, on purpose: parity 03-034 | `xs[-1]` is written `xs->last()` | 1 |
+| R-8 | worked around, sent to the design owner | A list has no `min` or `max`: `sortBy` and `first` or `last` | 5 |
+| R-9 | worked around, sent to the design owner | Several sort keys are one stable `sortBy` each, not a list as the key | 2 |
+| R-10 | worked around, sent to the design owner | No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections | 8 |
+| R-11 | worked around, on purpose: parity 02-095 | `operator +` and `*` are `plus` and `times` on a struct | 2 |
+| R-12 | worked around, sent to the design owner | `cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let` | 1 |
+| R-13 | worked around, on purpose: parity 02-038 | No month literal `1mo`: `calendar.addMonths` | 1 |
+| R-14 | worked around, on purpose: parity 02-017 | `~/` is `->divFloor` | 1 |
 
 ## Every sample
 
@@ -94,18 +108,18 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/calculator/parser.kscript` | file | yes | no | not yet converted |
 | `samples/programs/calculator/types/node-kind.kscript` | file | yes | no | not yet converted |
 | `samples/programs/calculator/types/node.kscript` | file | yes | no | not yet converted |
-| `samples/programs/diff/distance.kscript` | file | yes | yes | same |
-| `samples/programs/diff/lines.kscript` | file | yes | yes | same |
-| `samples/programs/diff/main.kscript` | program | yes | yes | gap (S-1) |
-| `samples/programs/diff/packing.kscript` | file | yes | yes | same |
+| `samples/programs/diff/distance.kscript` | file | yes | yes | same (R-8, R-9) |
+| `samples/programs/diff/lines.kscript` | file | yes | yes | same (R-8) |
+| `samples/programs/diff/main.kscript` | program | yes | yes | gap (R-10, S-1) |
+| `samples/programs/diff/packing.kscript` | file | yes | yes | same (R-8) |
 | `samples/programs/diff/types/change-kind.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/change.kscript` | file | yes | yes | same |
 | `samples/programs/diff/types/parcel.kscript` | file | yes | yes | same |
-| `samples/programs/ledger/ledger.kscript` | file | yes | yes | same |
-| `samples/programs/ledger/main.kscript` | program | yes | yes | gap (P-2, R-1, R-3, S-1) |
+| `samples/programs/ledger/ledger.kscript` | file | yes | yes | same (R-10, R-2, R-8) |
+| `samples/programs/ledger/main.kscript` | program | yes | yes | gap (P-2, R-1, R-10, R-12, R-13, R-3, R-4, R-7, R-8, S-1) |
 | `samples/programs/ledger/types/category.kscript` | file | yes | yes | same |
-| `samples/programs/ledger/types/payment.kscript` | file | yes | yes | same |
-| `samples/programs/ledger/types/summary.kscript` | file | yes | yes | same |
+| `samples/programs/ledger/types/payment.kscript` | file | yes | yes | same (R-3) |
+| `samples/programs/ledger/types/summary.kscript` | file | yes | yes | same (R-11) |
 | `samples/programs/library/desk.kscript` | file | yes | no | not yet converted |
 | `samples/programs/library/main.kscript` | program | yes | no | not yet converted |
 | `samples/programs/library/types/genre.kscript` | file | yes | no | not yet converted |
@@ -126,10 +140,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/pathfinder/search.kscript` | file | yes | no | not yet converted |
 | `samples/programs/pathfinder/types/heap.kscript` | file | yes | no | not yet converted |
 | `samples/programs/pathfinder/types/terrain.kscript` | file | yes | no | not yet converted |
-| `samples/programs/planner/main.kscript` | program | yes | yes | gap (S-1) |
-| `samples/programs/planner/order.kscript` | file | yes | yes | same |
-| `samples/programs/planner/types/groups.kscript` | file | yes | yes | same |
-| `samples/programs/planner/types/step.kscript` | file | yes | yes | same |
+| `samples/programs/planner/main.kscript` | program | yes | yes | gap (R-10, S-1) |
+| `samples/programs/planner/order.kscript` | file | yes | yes | same (R-10, R-9) |
+| `samples/programs/planner/types/groups.kscript` | file | yes | yes | same (L-1) |
+| `samples/programs/planner/types/step.kscript` | file | yes | yes | same (R-6) |
 | `samples/programs/routes/main.kscript` | program | yes | no | not yet converted |
 | `samples/programs/routes/network.kscript` | file | yes | no | not yet converted |
 | `samples/programs/routes/rounds.kscript` | file | yes | no | not yet converted |
@@ -141,9 +155,9 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/spreadsheet/types/address.kscript` | file | yes | no | not yet converted |
 | `samples/programs/spreadsheet/types/tally.kscript` | file | yes | no | not yet converted |
 | `samples/programs/sudoku/main.kscript` | program | yes | yes | gap (S-1, S-2) |
-| `samples/programs/sudoku/reader.kscript` | file | yes | yes | same |
+| `samples/programs/sudoku/reader.kscript` | file | yes | yes | same (R-10) |
 | `samples/programs/sudoku/solver.kscript` | file | yes | yes | same |
-| `samples/programs/sudoku/types/board.kscript` | file | yes | yes | same |
+| `samples/programs/sudoku/types/board.kscript` | file | yes | yes | same (R-14) |
 | `samples/programs/sudoku/types/solution.kscript` | file | yes | yes | same |
 | `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, S-1) |
@@ -154,13 +168,13 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | gap (P-1, S-1, S-2) |
-| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, S-1, S-2) |
-| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (S-1, S-2) |
-| `samples/programs/warehouse/types/floor.kscript` | file | yes | yes | same |
+| `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | gap (P-1, R-5, S-1, S-2) |
+| `samples/programs/warehouse/main.kscript` | program | yes | yes | gap (R-10, R-5, S-1, S-2) |
+| `samples/programs/warehouse/types/floor.kscript` | file | yes | yes | same (R-10, R-5) |
 | `samples/programs/warehouse/types/heading.kscript` | file | yes | yes | same |
-| `samples/programs/warehouse/types/move.kscript` | file | yes | yes | same |
-| `samples/programs/warehouse/types/point.kscript` | file | yes | yes | same |
-| `samples/programs/warehouse/types/robot.kscript` | file | yes | yes | same |
+| `samples/programs/warehouse/types/move.kscript` | file | yes | yes | same (R-6) |
+| `samples/programs/warehouse/types/point.kscript` | file | yes | yes | same (R-11) |
+| `samples/programs/warehouse/types/robot.kscript` | file | yes | yes | same (L-1) |
 | `samples/queue-app/jobs/orders.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/jobs/send-welcome.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/signup.kscript` | file | yes | no | not yet converted |

@@ -57,7 +57,8 @@
    "files": [
     "samples/programs/ledger/main.kscript",
     "samples/programs/tests/ledger.test.kscript"
-   ]
+   ],
+   "prints": "money"
   },
   {
    "id": "R-1",
@@ -75,7 +76,9 @@
    "what": "A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them",
    "decision": "on purpose, with a better message, ruled by the design owner: language.md:24",
    "example": "struct M { a: int\n fn plus(o: M): M => M(a: this.a + o.a) }\nfn main() {\n var m = {}\n m = m->set('k', M(a: 1))\n echo m->get('k') + M(a: 2)\n}",
-   "files": []
+   "files": [
+    "samples/programs/ledger/ledger.kscript"
+   ]
   },
   {
    "id": "R-3",
@@ -84,7 +87,144 @@
    "decision": "no format on date is on purpose (native-types.md:176); that the calendar takes no date is a gap of kscript-libraries",
    "example": "import \"kscript/calendar\" as calendar\nfn main() { echo calendar.addMonths(\"2026-01-05\"->toDate(), 1) }",
    "files": [
+    "samples/programs/ledger/main.kscript",
+    "samples/programs/ledger/types/payment.kscript"
+   ]
+  },
+  {
+   "id": "L-1",
+   "kind": "worked around",
+   "what": "A method cannot write a field of `this` or an item of it; it assigns `this = this->set(..)`",
+   "decision": "gap: the design owner accepts the short form (1 January)",
+   "files": [
+    "samples/programs/planner/types/groups.kscript",
+    "samples/programs/warehouse/types/robot.kscript"
+   ],
+   "example": "struct Box { count: int = 0\n fn bump() { this.count += 1 } }\nfn main() {\n var b = Box()\n b->bump()\n echo b\n}\n"
+  },
+  {
+   "id": "R-4",
+   "kind": "worked around",
+   "what": "A duration has no `iso()`: the text is built by hand, and is right for whole days only",
+   "decision": "sent to the design owner",
+   "files": [
     "samples/programs/ledger/main.kscript"
+   ],
+   "example": "fn main() {\n let d: duration = 288h\n echo d->iso()\n}\n"
+  },
+  {
+   "id": "R-5",
+   "kind": "worked around",
+   "what": "A `construct` of a type became a function, `floorOf`. Silent: `Floor(rows: ..)` still compiles and gives a floor with no shelves",
+   "decision": "sent to the design owner, first of all",
+   "files": [
+    "samples/programs/warehouse/types/floor.kscript",
+    "samples/programs/warehouse/main.kscript",
+    "samples/programs/tests/warehouse.test.kscript"
+   ],
+   "example": "interface Floor {\n rows: list<string>\n shelves: list<int> = []\n}\nfn floorOf(rows: list<string>): Floor => Floor(rows: rows, shelves: [1])\nfn main() {\n echo floorOf(['#']).shelves\n echo Floor(rows: ['#']).shelves\n}\n"
+  },
+  {
+   "id": "R-6",
+   "kind": "worked around",
+   "what": "A checked text type has no methods of its own: they are functions with `self`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/programs/planner/types/step.kscript",
+    "samples/programs/warehouse/types/move.kscript"
+   ],
+   "example": "type Step with [string] { pattern: /^[a-z]+$/\n fn shout(): string => this->upper() }\nfn main() {\n let s: Step = 'a'\n echo s->shout()\n}\n"
+  },
+  {
+   "id": "R-7",
+   "kind": "worked around",
+   "what": "`xs[-1]` is written `xs->last()`",
+   "decision": "on purpose: parity 03-034",
+   "files": [
+    "samples/programs/ledger/main.kscript"
+   ],
+   "example": "fn main() {\n let xs = [1, 2]\n echo xs[-1]\n}\n"
+  },
+  {
+   "id": "R-8",
+   "kind": "worked around",
+   "what": "A list has no `min` or `max`: `sortBy` and `first` or `last`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/programs/diff/distance.kscript",
+    "samples/programs/diff/lines.kscript",
+    "samples/programs/diff/packing.kscript",
+    "samples/programs/ledger/main.kscript",
+    "samples/programs/ledger/ledger.kscript"
+   ],
+   "example": "fn main() {\n let xs = [2, 1]\n echo xs->max()\n}\n"
+  },
+  {
+   "id": "R-9",
+   "kind": "worked around",
+   "what": "Several sort keys are one stable `sortBy` each, not a list as the key",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/programs/diff/distance.kscript",
+    "samples/programs/planner/order.kscript"
+   ],
+   "example": "fn main() {\n let xs = [2, 1]\n echo xs->sortBy(fn(x) => [x, x])\n}\n"
+  },
+  {
+   "id": "R-10",
+   "kind": "worked around",
+   "what": "No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/programs/diff/main.kscript",
+    "samples/programs/ledger/ledger.kscript",
+    "samples/programs/ledger/main.kscript",
+    "samples/programs/planner/order.kscript",
+    "samples/programs/planner/main.kscript",
+    "samples/programs/sudoku/reader.kscript",
+    "samples/programs/warehouse/types/floor.kscript",
+    "samples/programs/warehouse/main.kscript"
+   ],
+   "example": "fn main() {\n let xs = [2, 1]\n echo xs->scan(fn(a, x) => a + x, 0)\n}\n"
+  },
+  {
+   "id": "R-11",
+   "kind": "worked around",
+   "what": "`operator +` and `*` are `plus` and `times` on a struct",
+   "decision": "on purpose: parity 02-095",
+   "files": [
+    "samples/programs/ledger/types/summary.kscript",
+    "samples/programs/warehouse/types/point.kscript"
+   ],
+   "example": "struct P { a: int\n operator +(o: P): P => P(a: this.a + o.a) }\nfn main() {\n echo P(a: 1) + P(a: 2)\n}\n"
+  },
+  {
+   "id": "R-12",
+   "kind": "worked around",
+   "what": "`cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/programs/ledger/main.kscript"
+   ],
+   "example": "struct R { a: int }\nfn main() {\n let t = ```csv\na\n1\n```\n echo t->cells(as: R)\n}\n"
+  },
+  {
+   "id": "R-13",
+   "kind": "worked around",
+   "what": "No month literal `1mo`: `calendar.addMonths`",
+   "decision": "on purpose: parity 02-038",
+   "files": [
+    "samples/programs/ledger/main.kscript"
+   ],
+   "example": "fn main() {\n echo \"2026-03-01\"->toDate() + 1mo\n}\n"
+  },
+  {
+   "id": "R-14",
+   "kind": "worked around",
+   "what": "`~/` is `->divFloor`",
+   "decision": "on purpose: parity 02-017",
+   "files": [
+    "samples/programs/sudoku/types/board.kscript"
    ]
   }
  ]
