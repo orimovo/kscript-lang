@@ -62,7 +62,7 @@ fn direct_alias_calls_a_typed_handler_with_literal_data_on_both_backends() {
     let raw = "\\frac{a}{b} + {assert(false)}\r\n  λ \"hi\"  ";
     let app = Project::new(&format!(
         "import './math.kscript' as latex\nimport './size.kscript' as count\n\
-         let x = ```latex\r\n{raw}\r\n  ```\n\
+         let x = ```latex\r\n{raw}\r\n```\n\
          echo latex.read(x)\necho ```count\nabc\n``` + 2"
     ));
     app.write(
@@ -75,6 +75,8 @@ fn direct_alias_calls_a_typed_handler_with_literal_data_on_both_backends() {
         "size.kscript",
         "export fn docblock(source: string): int => source.length",
     );
+    // The value has LF line ends, whatever the file has.
+    let raw = raw.replace("\r\n", "\n");
     app.invoke(&["lock", "main.kscript"], None);
     let code = app.invoke(&["bytecode", "main.kscript", "--locked"], None);
     let instructions = &code["bodies"][0]["instructions"];

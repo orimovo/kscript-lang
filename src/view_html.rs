@@ -890,15 +890,50 @@ fn opening(parts: &mut [Expr], attribute: &str) -> String {
     before.split_off(from)
 }
 
+/// A piece of a view's text without the indentation of the closing fence. The
+/// piece may start and end within a line.
+fn dedent(text: &str, indent: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut lines = text.split('\n').enumerate().peekable();
+    while let Some((number, line)) = lines.next() {
+        let last = lines.peek().is_none();
+        let line = match last {
+            true => line,
+            false => line.strip_suffix('\r').unwrap_or(line),
+        };
+        if number == 0 {
+            out.push_str(line);
+            continue;
+        }
+        out.push('\n');
+        match line.strip_prefix(indent) {
+            Some(rest) => out.push_str(rest),
+            None if !last && line.trim_start_matches([' ', '\t']).is_empty() => {}
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// `indent` is the whitespace before the closing fence. The text is checked as
+/// the file has it, and what the view writes is without that indentation.
 pub(crate) fn lower(
     source: &str,
+    indent: &str,
     base: usize,
     params: &[&str],
     component: Option<&Component<'_>>,
     alias: &str,
     at: Range,
 ) -> Result<Lowered, Rejection> {
-    let pieces = check(source, base, params, component)?;
+    let mut pieces = check(source, base, params, component)?;
+    for piece in &mut pieces {
+        if let Piece::Static(text) = piece
+            && (!indent.is_empty() || text.contains('\r'))
+        {
+            *text = dedent(text, indent);
+        }
+    }
     let mut padded = " ".repeat(base);
     padded.push_str(source);
     let mut lower = Lower {

@@ -378,7 +378,7 @@ fn a_budget_is_asked_once_and_never_skips_a_check() {
 view Page(form: routes.Form) {{
     ```html
 <p>{{form.shown->toJson()}} {{form.errors->map(fn(e) => "{{e.path}}:{{e.code}}")->join(" ")}}</p>
-    ```
+```
 }}
 fn page(form: routes.Form): view.Html => Page(form)
 fn known(request: http.Request, user: auth.Me, id: int): bool {{

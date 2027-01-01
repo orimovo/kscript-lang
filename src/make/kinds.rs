@@ -1068,7 +1068,7 @@ impl Build<'_> {
         }
         let back: Vec<_> = sets.clone();
         let text = format!(
-            "{}// Whoever sees this can change the row. Ask a policy before the update.\nexport component {title} {{\n{}\n    action save({}) {{\n        {name}->update(id, {})\n        return {{{}}}\n    }}\n\n    ```html\n    <form on:submit={{save}}>\n{inputs}      <button>Save</button>\n    </form>\n    ```\n}}\n",
+            "{}// Whoever sees this can change the row. Ask a policy before the update.\nexport component {title} {{\n{}\n    action save({}) {{\n        {name}->update(id, {})\n        return {{{}}}\n    }}\n\n    ```html\n    <form on:submit={{save}}>\n{inputs}      <button>Save</button>\n    </form>\n```\n}}\n",
             imports.text(),
             lines(&state),
             takes.join(", "),
@@ -1828,7 +1828,7 @@ fn paragraphs(fields: &[Field], indent: &str) -> String {
 
 fn markup(file: &str, fields: &[Field]) -> String {
     format!(
-        "    ```html\n    <article class=\"{file}\">\n{}    </article>\n    ```\n",
+        "    ```html\n    <article class=\"{file}\">\n{}    </article>\n```\n",
         paragraphs(fields, "      ")
     )
 }
