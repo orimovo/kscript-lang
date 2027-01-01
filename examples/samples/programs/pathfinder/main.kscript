@@ -1,0 +1,41 @@
+import "./search.kscript" { cheapest, draw }
+import "./types/heap.kscript" { Heap }
+import "./types/terrain.kscript" { Terrain }
+
+fn main() {
+  var queue = Heap()
+  for number in [7, 3, 9, 1, 8, 2, 6] {
+    queue->push(number, "job { number }")
+  }
+  var order = []
+  while queue->count() > 0 {
+    order = order->push(queue->pop())
+  }
+  echo "Heap order: { order->join(', ') }"
+
+  let map = ```text
+    1111111111
+    1#####1#11
+    1111191#11
+    199#1911#1
+    11#11#1111
+    1#11111#91
+    1111#11111
+    ```
+  let ground = Terrain(rows: map->lines())
+  let start = [0, 0]
+  let goal = [6, 9]
+  let plain = cheapest(ground, start, goal, false)
+  let guided = cheapest(ground, start, goal, true)
+  echo "Cheapest crossing: { guided.cost } over { guided.path.length - 1 } " +
+    "steps"
+  echo "Squares settled: { plain.settled } without a guide, " +
+    "{ guided.settled } with A*"
+  echo "Both find the same cost: { plain.cost == guided.cost }"
+  for line in draw(ground, guided.path) {
+    echo "  { line }"
+  }
+  let walled = Terrain(rows: ['1#1', '##1', '111'])
+  echo "Walled in: " +
+    "{ cheapest(walled, [0, 0], [2, 2], true).cost ?? 'no way through' }"
+}

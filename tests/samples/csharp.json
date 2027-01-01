@@ -6880,19 +6880,67 @@
   },
   "samples/scripts/tests/mistakes/sad-path/calls/assign-typed-var.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/assign-typed-var.kscript",
+     "code": "KS5012",
+     "line": 4,
+     "column": 15,
+     "at": "abc",
+     "message": "This value must be an int, but got the string 'abc'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript",
+     "code": "KS3009",
+     "line": 7,
+     "column": 6,
+     "at": "known_folder",
+     "message": "@known_folder() is part of KScript.IO. Add import KScript.IO at the top of the script."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript",
+     "code": "KS5009",
+     "line": 7,
+     "column": 20,
+     "at": "downlods",
+     "message": "'downlods' isn't a valid name for @known_folder(). Did you mean downloads? Use one of: home, desktop, documents, downloads, music, pictures, videos, appdata, temp."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript",
+     "code": "KS5004",
+     "line": 4,
+     "column": 13,
+     "at": "pad",
+     "message": "->pad() doesn't take 0 arguments. Use ->pad(width: number, char?, start?: bool)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-many.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-many.kscript",
+     "code": "KS5004",
+     "line": 4,
+     "column": 13,
+     "at": "upper",
+     "message": "->upper() doesn't take 1 argument. Use ->upper()."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/call-variable-not-fn.kscript": {
    "kind": "file",
@@ -6900,23 +6948,73 @@
   },
   "samples/scripts/tests/mistakes/sad-path/calls/callback-number.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/callback-number.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 28,
+     "at": "3",
+     "message": "The 'by' argument needs a function, but this is a number. Pass a function such as fn(item) => ..., or a function reference such as @handler."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/count-as-command.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/count-as-command.kscript",
+     "code": "KS5001",
+     "line": 5,
+     "column": 6,
+     "at": "count",
+     "message": "KScript has no @count. Use the count method: $list->count()."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/divide-by-zero.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/divide-by-zero.kscript",
+     "code": "KS5005",
+     "line": 4,
+     "column": 10,
+     "at": "0",
+     "message": "Division by zero in '1 / 0'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/email-invalid.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/email-invalid.kscript",
+     "code": "KS5012",
+     "line": 7,
+     "column": 23,
+     "at": "not",
+     "message": "'not-an-email' isn't an email: it has no @."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/empty-block-fn.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/empty-block-fn.kscript",
+     "code": "KS5005",
+     "line": 7,
+     "column": 37,
+     "at": "{",
+     "message": "This fn block is empty, so it gives null each time it is called, and 'by' uses what it gives. Return a value: fn(item) { return ... }, or write fn(item) => value."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/field-on-text.kscript": {
    "kind": "file",
@@ -6928,15 +7026,45 @@
   },
   "samples/scripts/tests/mistakes/sad-path/calls/field-unknown-record.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/field-unknown-record.kscript",
+     "code": "KS5010",
+     "line": 8,
+     "column": 9,
+     "at": "email",
+     "message": "User has no field 'email'. Its fields are: login."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/flag-map.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/flag-map.kscript",
+     "code": "KS5005",
+     "line": 6,
+     "column": 31,
+     "at": "{",
+     "message": "The 'least' argument needs true or false, but this is a map. It is a flag: write least on its own for true, or not least for false."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/flag-on-non-bool.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/flag-on-non-bool.kscript",
+     "code": "KS5008",
+     "line": 5,
+     "column": 13,
+     "at": "who",
+     "message": "'who' isn't a true/false parameter of @greet(), so it can't be written as a flag. Give it a value: who: ..."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/index-on-number.kscript": {
    "kind": "file",
@@ -6944,11 +7072,31 @@
   },
   "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript",
+     "code": "KS5004",
+     "line": 5,
+     "column": 18,
+     "at": "2",
+     "message": "This fn takes 1 argument but was given 2."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript",
+     "code": "KS5004",
+     "line": 5,
+     "column": 12,
+     "at": "2",
+     "message": "$f takes 1 argument but was given 2."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/list-plus-number.kscript": {
    "kind": "file",
@@ -6964,135 +7112,465 @@
   },
   "samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript",
+     "code": "KS5005",
+     "line": 4,
+     "column": 4,
+     "at": "label",
+     "message": "label() says it returns string, but it never returns a value, so every call gets null. Return one: return ..., or write string? if it may give nothing."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/named-twice.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/named-twice.kscript",
+     "code": "KS5008",
+     "line": 5,
+     "column": 23,
+     "at": "who",
+     "message": "'who' is given twice."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/null-field.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/null-field.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 12,
+     "at": "name",
+     "message": "Can't read .name of null in '$user'. Use ?. if it may be missing: $user?.name"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 13,
+     "at": "upper",
+     "message": "->upper() works on strings, but this value is a null."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/null-to-fn-param.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/null-to-fn-param.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 19,
+     "at": "null",
+     "message": "The 'action' argument needs a function, but this value is null. Pass a function such as fn(item) => ..., or a function reference such as @handler."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/one-of-both.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/one-of-both.kscript",
+     "code": "KS5008",
+     "line": 6,
+     "column": 25,
+     "at": "remove",
+     "message": "@file() takes add: or remove:, not both."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/one-of-neither.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/one-of-neither.kscript",
+     "code": "KS5004",
+     "line": 5,
+     "column": 6,
+     "at": "file",
+     "message": "@file() needs add: or remove:."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/positional-and-named-same.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/positional-and-named-same.kscript",
+     "code": "KS5008",
+     "line": 5,
+     "column": 18,
+     "at": "who",
+     "message": "'who' is already given as argument 1."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/range-rule.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/range-rule.kscript",
+     "code": "KS5012",
+     "line": 7,
+     "column": 17,
+     "at": "200",
+     "message": "This doesn't fit int(min: 0, max: 150): it must be at most 150."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var-list.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var-list.kscript",
+     "code": "KS5012",
+     "line": 5,
+     "column": 10,
+     "at": "[",
+     "message": "$count is declared int, but this value is a list, not a number."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/reassign-typed-var.kscript",
+     "code": "KS5012",
+     "line": 5,
+     "column": 10,
+     "at": "abc",
+     "message": "This value must be an int, but got the string 'abc'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/record-missing-field.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/record-missing-field.kscript",
+     "code": "KS5004",
+     "line": 8,
+     "column": 6,
+     "at": "User",
+     "message": "User() needs id: it has no default and isn't optional. Give it here (id: ...), or give the field a default or a ? (id?: ...)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/record-unknown-named.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/record-unknown-named.kscript",
+     "code": "KS5007",
+     "line": 7,
+     "column": 23,
+     "at": "name",
+     "message": "User has no field 'name'. Its fields are: login."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/record-wrong-field-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/record-wrong-field-type.kscript",
+     "code": "KS5012",
+     "line": 8,
+     "column": 27,
+     "at": "abc",
+     "message": "This value must be an int, but got the string 'abc'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/repeat-text.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/repeat-text.kscript",
+     "code": "KS5005",
+     "line": 4,
+     "column": 19,
+     "at": "x",
+     "message": "The 'count' argument needs a number, but 'x' is text."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/return-type-block.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/return-type-block.kscript",
+     "code": "KS5012",
+     "line": 5,
+     "column": 10,
+     "at": "abc",
+     "message": "This value must be an int, but got the string 'abc'. (the function returns int)"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/return-type-mismatch.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/return-type-mismatch.kscript",
+     "code": "KS5012",
+     "line": 4,
+     "column": 20,
+     "at": "abc",
+     "message": "This value must be an int, but got the string 'abc'. (the function returns int)"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/set-unknown-field.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/set-unknown-field.kscript",
+     "code": "KS5010",
+     "line": 8,
+     "column": 4,
+     "at": "email",
+     "message": "User has no field 'email'. Its fields are: login."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/string-min.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/string-min.kscript",
+     "code": "KS5012",
+     "line": 7,
+     "column": 18,
+     "at": "a",
+     "message": "This doesn't fit string(min: 3): it must be at least 3 characters."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/too-few-args.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/too-few-args.kscript",
+     "code": "KS5004",
+     "line": 5,
+     "column": 6,
+     "at": "add",
+     "message": "@add(a: int, b: int) takes 2 arguments, but 1 was given."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/too-many-args.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/too-many-args.kscript",
+     "code": "KS5004",
+     "line": 5,
+     "column": 6,
+     "at": "double",
+     "message": "@double(n: int) takes 1 argument, but 2 were given."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/unknown-command.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-command.kscript",
+     "code": "KS5001",
+     "line": 4,
+     "column": 6,
+     "at": "lenght",
+     "message": "Unknown command @lenght. Declare it with fn lenght() { }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/unknown-method-list.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-method-list.kscript",
+     "code": "KS5003",
+     "line": 4,
+     "column": 14,
+     "at": "lenght",
+     "message": "Unknown method ->lenght()."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/unknown-method.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-method.kscript",
+     "code": "KS5003",
+     "line": 5,
+     "column": 13,
+     "at": "uper",
+     "message": "Unknown method ->uper(). Did you mean ->upper()?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript",
+     "code": "KS5007",
+     "line": 5,
+     "column": 17,
+     "at": "widht",
+     "message": "->pad() has no parameter named 'widht'. Did you mean 'width'? Its parameters are: width, char, start."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg.kscript",
+     "code": "KS5007",
+     "line": 6,
+     "column": 13,
+     "at": "whom",
+     "message": "@greet() has no parameter named 'whom'. Did you mean 'who'? Its parameters are: who."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-arg.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-arg.kscript",
+     "code": "KS5005",
+     "line": 6,
+     "column": 19,
+     "at": "1",
+     "message": "The 'input' argument needs string, but this value is a number, not text."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-int.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-int.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 14,
+     "at": "two",
+     "message": "The 'n' argument needs a number, but 'two' is text."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-list.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/calls/wrong-type-list.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 13,
+     "at": "abc",
+     "message": "The 'items' argument needs a list, but 'abc' is text."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript",
+     "code": "KS5010",
+     "line": 10,
+     "column": 9,
+     "at": "idd",
+     "message": "Row has no field 'idd'. Did you mean id?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript",
+     "code": "KS5010",
+     "line": 7,
+     "column": 18,
+     "at": "txt",
+     "message": "Note has no field 'txt'. Did you mean text?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/dot-members/outside-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/dot-members/outside-type.kscript",
+     "code": "KS2001",
+     "line": 4,
+     "column": 6,
+     "at": ".",
+     "message": ".name needs a type here: nothing around it says what name belongs to. Write it on a value, such as $row.name, or inside a for loop or a type's method."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript",
+     "code": "KS5010",
+     "line": 8,
+     "column": 6,
+     "at": "txt",
+     "message": "Note has no field 'txt'. Did you mean text?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/durations/bare-number.kscript": {
    "kind": "file",
@@ -7100,11 +7578,31 @@
   },
   "samples/scripts/tests/mistakes/sad-path/durations/date-minus-text.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/durations/date-minus-text.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 6,
+     "at": "today",
+     "message": "A date moves by a duration ($date + 1d, $date - 2h) or by calendar units ($date->add(days: 1)), not by a string ('abc')."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/durations/date-plus-number.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/durations/date-plus-number.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 6,
+     "at": "today",
+     "message": "A date moves by a duration ($date + 1d, $date - 2h) or by calendar units ($date->add(days: 1)), not by a plain number."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/durations/quoted.kscript": {
    "kind": "file",
@@ -7112,11 +7610,31 @@
   },
   "samples/scripts/tests/mistakes/sad-path/durations/unknown-unit.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/durations/unknown-unit.kscript",
+     "code": "KS2001",
+     "line": 4,
+     "column": 7,
+     "at": "q",
+     "message": "5q isn't a number or a length of time: a length of time ends in its unit, one of y, mo, w, d, h, min, m, s, ms (30s, 1h30m, 5y10mo)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript",
+     "code": "KS3008",
+     "line": 6,
+     "column": 28,
+     "at": "{",
+     "message": "DropTable doesn't take a body; remove the { } after it."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/entry/main-called-at-top.kscript": {
    "kind": "file",
@@ -7124,51 +7642,171 @@
   },
   "samples/scripts/tests/mistakes/sad-path/entry/main-two-parameters.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/entry/main-two-parameters.kscript",
+     "code": "KS5004",
+     "line": 4,
+     "column": 4,
+     "at": "main",
+     "message": "main runs by itself when the script runs, so it can take one parameter at most: the script's arguments, as in fn main(args: list)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/arg-bad-text.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/arg-bad-text.kscript",
+     "code": "KS5009",
+     "line": 6,
+     "column": 12,
+     "at": "huge",
+     "message": "'huge' isn't a Size. Use one of: small, medium, large."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/assign-enum-var.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/assign-enum-var.kscript",
+     "code": "KS5012",
+     "line": 5,
+     "column": 12,
+     "at": "huge",
+     "message": "'huge' isn't a Size. Use one of: small, medium, large."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/compare-unknown.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/compare-unknown.kscript",
+     "code": "KS5012",
+     "line": 6,
+     "column": 11,
+     "at": "huge",
+     "message": "Size has no 'huge'. Use one of: small, medium, large."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/default-bad.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/default-bad.kscript",
+     "code": "KS5012",
+     "line": 8,
+     "column": 23,
+     "at": "green",
+     "message": "NoteColor has no 'green'. Use one of: yellow, pink."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/dot-no-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/dot-no-type.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 6,
+     "at": ".",
+     "message": ".red needs a type here: nothing around it says what red belongs to. Write it in full, such as Color.red."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/dot-wrong-value.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/dot-wrong-value.kscript",
+     "code": "KS5012",
+     "line": 6,
+     "column": 13,
+     "at": "huge",
+     "message": "Size has no 'huge'. Use one of: small, medium, large."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/empty.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/empty.kscript",
+     "code": "KS3006",
+     "line": 4,
+     "column": 13,
+     "at": "}",
+     "message": "enum Size needs at least one value: enum Size { small, large }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/field-default-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/field-default-type.kscript",
+     "code": "KS5012",
+     "line": 5,
+     "column": 16,
+     "at": "abc",
+     "message": "This value must be an int, but got the string 'abc'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/match-unknown.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/match-unknown.kscript",
+     "code": "KS5012",
+     "line": 8,
+     "column": 4,
+     "at": "huge",
+     "message": "Size has no 'huge'. Use one of: small, medium, large."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/enums/unknown-member.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/enums/unknown-member.kscript",
+     "code": "KS5012",
+     "line": 5,
+     "column": 11,
+     "at": "huge",
+     "message": "Size has no 'huge'. Use one of: small, medium, large."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/errors/catch-without-try.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/errors/catch-without-try.kscript",
+     "code": "KS3007",
+     "line": 4,
+     "column": 1,
+     "at": "catch",
+     "message": "'catch' goes straight after the } of a try."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/errors/err-field-typo.kscript": {
    "kind": "file",
@@ -7176,15 +7814,45 @@
   },
   "samples/scripts/tests/mistakes/sad-path/errors/error-decl-dup-field.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/errors/error-decl-dup-field.kscript",
+     "code": "KS4004",
+     "line": 7,
+     "column": 3,
+     "at": "code",
+     "message": "The field 'code' is listed twice."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/errors/finally-alone.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/errors/finally-alone.kscript",
+     "code": "KS3007",
+     "line": 4,
+     "column": 1,
+     "at": "finally",
+     "message": "'finally' goes straight after the } of a try."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/errors/renamed.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/errors/renamed.kscript",
+     "code": "KS5011",
+     "line": 7,
+     "column": 9,
+     "at": "QueryError",
+     "message": "The error type QueryError was renamed to Query."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/errors/throw-unknown.kscript": {
    "kind": "file",
@@ -7192,7 +7860,17 @@
   },
   "samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript",
+     "code": "KS3005",
+     "line": 4,
+     "column": 1,
+     "at": "try",
+     "message": "This try has no catch or finally, so an error in it still stops the script. Add one after its }: try { ... } catch NotFound as e { ... }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/errors/unhandled.kscript": {
    "kind": "file",
@@ -7204,95 +7882,333 @@
   },
   "samples/scripts/tests/mistakes/sad-path/factories/factory-calls-itself.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-calls-itself.kscript",
+     "code": "KS3006",
+     "line": 5,
+     "column": 31,
+     "at": "Coin",
+     "message": "Coin's factory calls Coin, which runs the factory again, forever. Call the types made from Coin instead."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/factory-dot-value.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-dot-value.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 21,
+     "at": ".",
+     "message": ".value needs a type here: nothing around it says what value belongs to. Write it on a value, such as $row.value, or inside a for loop or a type's method."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/factory-gives-text.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-gives-text.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 12,
+     "at": "value",
+     "message": "Coin's factory gave back a string, but it must give a value of Coin or of a type made from it (type NumberEntry with [Coin])."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/factory-not-a-child.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-not-a-child.kscript",
+     "code": "KS3006",
+     "line": 5,
+     "column": 38,
+     "at": "Edge",
+     "message": "Edge is made from string, not Coin, so Coin's factory can't give it back. Declare it as type Edge with [Coin] { ... }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/factory-on-record.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-on-record.kscript",
+     "code": "KS3007",
+     "line": 6,
+     "column": 12,
+     "at": "value",
+     "message": "factory goes on a type made from one other type, such as type MicrowaveButton with [string] { factory(label) => try each $label |> NumberEntry, MultiplierEntry }. Toss has fields, so it has no single value for a factory to read."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/factory-two-parameters.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/factory-two-parameters.kscript",
+     "code": "KS5004",
+     "line": 5,
+     "column": 10,
+     "at": "(",
+     "message": "A factory takes one parameter, the value being made: factory(label) => try each $label |> NumberEntry, MultiplierEntry."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/signature-not-written.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-not-written.kscript",
+     "code": "KS3006",
+     "line": 8,
+     "column": 6,
+     "at": "Heads",
+     "message": "Heads must implement fn side(): string, which Coin declares without a body."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/signature-without-factory.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-without-factory.kscript",
+     "code": "KS3006",
+     "line": 5,
+     "column": 6,
+     "at": "side",
+     "message": "fn side(): string has no body, so every value of Coin must be made as a type that writes it. Give Coin a factory (factory(label) => try each $label |> NumberEntry, MultiplierEntry) whose types each declare fn side(): string, or write its body here."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript",
+     "code": "KS3006",
+     "line": 9,
+     "column": 6,
+     "at": "side",
+     "message": "Heads must match the signature fn side(): string, which Coin declares without a body."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 6,
+     "at": "try",
+     "message": "try each needs the types or functions to try after |>, in order: try each $value |> NumberEntry, MultiplierEntry."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/try-each-fallback-not-last.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/try-each-fallback-not-last.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 45,
+     "at": ",",
+     "message": "The _ => line comes last in a try each: nothing after it is ever tried."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/try-each-missing-pipe.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/try-each-missing-pipe.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 23,
+     "at": "heads",
+     "message": "Write |> after the value to try: try each 'heads' |> NumberEntry, MultiplierEntry."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/factories/variants-retired.kscript",
+     "code": "KS3006",
+     "line": 5,
+     "column": 3,
+     "at": "variants",
+     "message": "variants was replaced by factory: write factory(value) => try each $value |> Heads, Tails."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/flags/bool-param-number.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/flags/bool-param-number.kscript",
+     "code": "KS5005",
+     "line": 6,
+     "column": 28,
+     "at": "2",
+     "message": "The 'overwrite' argument needs true or false, but this is a number. It is a flag: write overwrite on its own for true, or not overwrite for false."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/flags/bool-param-text.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/flags/bool-param-text.kscript",
+     "code": "KS5005",
+     "line": 6,
+     "column": 28,
+     "at": "maybe",
+     "message": "The 'overwrite' argument needs true or false, but 'maybe' is text. It is a flag: write overwrite on its own for true, or not overwrite for false."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/flags/flag-twice.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/flags/flag-twice.kscript",
+     "code": "KS5008",
+     "line": 5,
+     "column": 31,
+     "at": "not",
+     "message": "'least' is given twice."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/flags/flag-unknown-word.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/flags/flag-unknown-word.kscript",
+     "code": "KS5007",
+     "line": 6,
+     "column": 24,
+     "at": "leest",
+     "message": "->common() has no flag 'leest'. Did you mean 'least'?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript",
+     "code": "KS5008",
+     "line": 5,
+     "column": 21,
+     "at": "not",
+     "message": "'count' isn't a true/false parameter of ->common(), so it can't be written as a flag. Give it a value: count: ..."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript",
+     "code": "KS5001",
+     "line": 5,
+     "column": 8,
+     "at": "url",
+     "message": "Unknown command @url. Declare it with fn url() { }."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript",
+     "code": "KS5003",
+     "line": 6,
+     "column": 12,
+     "at": "without_query",
+     "message": "Unknown method ->without_query()."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-alias-missing-member.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/imports/im-alias-missing-member.kscript",
+     "code": "KS4005",
+     "line": 6,
+     "column": 11,
+     "at": "gret",
+     "message": "The import 'lib' has no 'gret'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript",
+     "code": "KS3011",
+     "line": 4,
+     "column": 9,
+     "at": "im",
+     "message": "im-cycle-b.kscript imports this script back (directly or through other scripts). Imports can't go round in a circle."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript",
+     "code": "KS3011",
+     "line": 4,
+     "column": 9,
+     "at": "im",
+     "message": "im-cycle-a.kscript imports this script back (directly or through other scripts). Imports can't go round in a circle."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-file-not-found.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/imports/im-file-not-found.kscript",
+     "code": "KS3012",
+     "line": 3,
+     "column": 9,
+     "at": "types",
+     "message": "There is no file at types/lnk.kscript."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-lib.kscript": {
    "kind": "file",
@@ -7300,7 +8216,17 @@
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-missing-import.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/imports/im-missing-import.kscript",
+     "code": "KS3009",
+     "line": 5,
+     "column": 9,
+     "at": "exists",
+     "message": "@exists() is part of KScript.IO. Add import KScript.IO at the top of the script."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-twice.kscript": {
    "kind": "file",
@@ -7308,7 +8234,17 @@
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-unknown-package.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/imports/im-unknown-package.kscript",
+     "code": "KS3010",
+     "line": 5,
+     "column": 8,
+     "at": "KScript",
+     "message": "There is no package called KScript.Maths. Did you mean KScript.Math? Packages: KScript.Terminal, KScript.Math, KScript.IO, KScript.Net, KScript.Markdown, KScript.Web, KScript.Style, KScript.Storage, KScript.Document, KScript.Data, KScript.Cache, KScript.Search, KScript.Run, KScript.Queue, KScript.Mail, KScript.Http, KScript.Auth, KScript.Test, KScript.UI, KScript.AI."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/imports/im-unused.kscript": {
    "kind": "file",
@@ -7316,19 +8252,59 @@
   },
   "samples/scripts/tests/mistakes/sad-path/lists/string-list.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/lists/string-list.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 18,
+     "at": "a",
+     "message": "The 'names' argument needs a list, but 'a, b' is text."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/assign-const.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/assign-const.kscript",
+     "code": "KS4003",
+     "line": 5,
+     "column": 2,
+     "at": "max",
+     "message": "$max is const, so it can't be changed."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript",
+     "code": "KS4001",
+     "line": 11,
+     "column": 7,
+     "at": "shout",
+     "message": "$shout is not defined."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/const-plus-equals.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/const-plus-equals.kscript",
+     "code": "KS4003",
+     "line": 5,
+     "column": 2,
+     "at": "max",
+     "message": "$max is const, so it can't be changed."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/deprecated.kscript": {
    "kind": "file",
@@ -7340,35 +8316,115 @@
   },
   "samples/scripts/tests/mistakes/sad-path/names/duplicate-enum-value.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-enum-value.kscript",
+     "code": "KS3006",
+     "line": 4,
+     "column": 20,
+     "at": "small",
+     "message": "'small' is listed twice."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/duplicate-field.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-field.kscript",
+     "code": "KS4004",
+     "line": 6,
+     "column": 3,
+     "at": "x",
+     "message": "The field 'x' is listed twice."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/duplicate-fn.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-fn.kscript",
+     "code": "KS4004",
+     "line": 5,
+     "column": 4,
+     "at": "greet",
+     "message": "A function named 'greet' is already declared."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/duplicate-param.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-param.kscript",
+     "code": "KS4004",
+     "line": 6,
+     "column": 16,
+     "at": "a",
+     "message": "The parameter 'a' is listed twice."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/duplicate-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/duplicate-type.kscript",
+     "code": "KS4004",
+     "line": 9,
+     "column": 6,
+     "at": "Point",
+     "message": "A type named 'Point' is already declared."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/field-and-method.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/field-and-method.kscript",
+     "code": "KS4004",
+     "line": 8,
+     "column": 6,
+     "at": "scheduled",
+     "message": "Job has a field and a method both called 'scheduled'. Rename one of them."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/loop-var-after-loop.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/loop-var-after-loop.kscript",
+     "code": "KS4001",
+     "line": 7,
+     "column": 7,
+     "at": "i",
+     "message": "$i is not defined."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/param-typo.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/param-typo.kscript",
+     "code": "KS4001",
+     "line": 7,
+     "column": 28,
+     "at": "numbr",
+     "message": "$numbr is not defined. Did you mean $number?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/pascal-type.kscript": {
    "kind": "file",
@@ -7376,7 +8432,25 @@
   },
   "samples/scripts/tests/mistakes/sad-path/names/plus-equals-undeclared.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/plus-equals-undeclared.kscript",
+     "code": "KS4002",
+     "line": 5,
+     "column": 2,
+     "at": "count",
+     "message": "$count is not defined, so it can't be updated. Give it a starting value first: $count = ..."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/plus-equals-undeclared.kscript",
+     "code": "KS4001",
+     "line": 6,
+     "column": 7,
+     "at": "count",
+     "message": "$count is not defined."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/snake-case-fn.kscript": {
    "kind": "file",
@@ -7384,39 +8458,129 @@
   },
   "samples/scripts/tests/mistakes/sad-path/names/undefined-fn.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/undefined-fn.kscript",
+     "code": "KS5001",
+     "line": 8,
+     "column": 6,
+     "at": "gret",
+     "message": "Unknown command @gret. Did you mean @greet?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/undefined-var.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/undefined-var.kscript",
+     "code": "KS4001",
+     "line": 9,
+     "column": 16,
+     "at": "nme",
+     "message": "$nme is not defined. Did you mean $name?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/used-before-declared.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/used-before-declared.kscript",
+     "code": "KS4001",
+     "line": 7,
+     "column": 7,
+     "at": "total",
+     "message": "$total is not defined."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/names/var-out-of-scope.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/names/var-out-of-scope.kscript",
+     "code": "KS4001",
+     "line": 9,
+     "column": 7,
+     "at": "inner",
+     "message": "$inner is not defined."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript",
+     "code": "KS5010",
+     "line": 6,
+     "column": 9,
+     "at": "ahead",
+     "message": ".ahead is read inside MicrowaveButton's own methods, such as fn next(): MicrowaveButton? => .ahead, where a value knows the list it was read into."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/neighbours/made-alone.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/neighbours/made-alone.kscript",
+     "code": "KS5005",
+     "line": 5,
+     "column": 15,
+     "at": "undoes",
+     "message": "->undoes() reads .behind, but this BackspaceEntry was made on its own, not read into a typed list, so it has no neighbours. A value knows its neighbours when its list is typed, such as $labels as MicrowaveButton[], or a MicrowaveButton[] parameter, field or variable."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript",
+     "code": "KS5010",
+     "line": 5,
+     "column": 66,
+     "at": "ahead",
+     "message": ".ahead is read inside MicrowaveButton's own methods, such as fn next(): MicrowaveButton? => .ahead, where a value knows the list it was read into."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/neighbours/outside-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/neighbours/outside-type.kscript",
+     "code": "KS5010",
+     "line": 5,
+     "column": 18,
+     "at": "behind",
+     "message": ".behind is read inside MicrowaveButton's own methods, such as fn next(): MicrowaveButton? => .behind, where a value knows the list it was read into."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/statements/break-with-body.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/statements/break-with-body.kscript",
+     "code": "KS3008",
+     "line": 7,
+     "column": 9,
+     "at": "{",
+     "message": "break doesn't take a body; remove the { } after it."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/statements/dropped-graph-result.kscript": {
    "kind": "file",
@@ -7424,59 +8588,207 @@
   },
   "samples/scripts/tests/mistakes/sad-path/statements/extend-non-fn.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/statements/extend-non-fn.kscript",
+     "code": "KS3008",
+     "line": 8,
+     "column": 3,
+     "at": "x",
+     "message": "extend string { } holds fn methods only, not other statements such as $x = 1."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/statements/extend-unknown-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/statements/extend-unknown-type.kscript",
+     "code": "KS3006",
+     "line": 5,
+     "column": 8,
+     "at": "strng",
+     "message": "There is no type called strng to extend. Did you mean string?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/statements/planned-feature.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/statements/planned-feature.kscript",
+     "code": "KS3005",
+     "line": 5,
+     "column": 1,
+     "at": "render",
+     "message": "render needs the 'target' argument: The statement to fill, as a CSS selector."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/statements/planned-feature.kscript",
+     "code": "KS5006",
+     "line": 5,
+     "column": 1,
+     "at": "render",
+     "message": "render is planned but not built yet, so it can't run."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/statements/retired-command.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/statements/retired-command.kscript",
+     "code": "KS5002",
+     "line": 4,
+     "column": 1,
+     "at": "fetch",
+     "message": "@fetch was removed in KScript 2. Use @api(url), its new name (KScript.Net)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/statements/unknown-stmt-arg.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/statements/unknown-stmt-arg.kscript",
+     "code": "KS3005",
+     "line": 6,
+     "column": 1,
+     "at": "wait",
+     "message": "wait needs the 'duration' argument: How long to wait: 500ms, 2s, 1m30s. A plain number is seconds."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/ampamp.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/ampamp.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 7,
+     "at": "&",
+     "message": "Use 'and' instead of '&&'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/arrow-before-block.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/arrow-before-block.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 33,
+     "at": "=",
+     "message": "fn(...) => { ... } makes a map. For statements, write the block without =>: fn(item) { return ... }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/arrow-no-method.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/arrow-no-method.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 8,
+     "at": "-",
+     "message": "Expected a method name after '->'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/assign-in-if.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/assign-in-if.kscript",
+     "code": "KS2002",
+     "line": 5,
+     "column": 11,
+     "at": "=",
+     "message": "Assignment isn't allowed here. Use == (or ===) to compare; assign on a line of its own: $x = 1."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/assign-no-dollar.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/assign-no-dollar.kscript",
+     "code": "KS6010",
+     "line": 5,
+     "column": 1,
+     "at": "x",
+     "message": "Write $x = ...: a variable has its $ where it is set, as well as where it is read."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/bare-word.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/bare-word.kscript",
+     "code": "KS4001",
+     "line": 5,
+     "column": 9,
+     "at": "Kyle",
+     "message": "No type named Kyle is declared or imported here. Text needs quotes ('Kyle')."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/break-outside-loop.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/break-outside-loop.kscript",
+     "code": "KS3007",
+     "line": 4,
+     "column": 1,
+     "at": "break",
+     "message": "'break' only works inside a loop (for or while)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 19,
+     "at": ",",
+     "message": "Nothing comes before this comma. Remove it: each comma follows an item."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/catch-comma.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/catch-comma.kscript",
+     "code": "KS6012",
+     "line": 7,
+     "column": 17,
+     "at": ",",
+     "message": "Join error types with |: catch NotFound | Conflict as e."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/comment-division.kscript": {
    "kind": "file",
@@ -7484,35 +8796,115 @@
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/continue-outside-loop.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/continue-outside-loop.kscript",
+     "code": "KS3007",
+     "line": 6,
+     "column": 3,
+     "at": "continue",
+     "message": "'continue' only works inside a loop (for or while)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/double-comma.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/double-comma.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 9,
+     "at": ",",
+     "message": "Nothing comes before this comma. Remove it: each comma follows an item."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/double-operator.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/double-operator.kscript",
+     "code": "KS2001",
+     "line": 4,
+     "column": 14,
+     "at": "*",
+     "message": "Expected a value, found '*'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/elif-without-if.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/elif-without-if.kscript",
+     "code": "KS3007",
+     "line": 8,
+     "column": 1,
+     "at": "elif",
+     "message": "'elif' goes straight after the } of an if (or for)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/else-alone.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/else-alone.kscript",
+     "code": "KS3007",
+     "line": 4,
+     "column": 1,
+     "at": "else",
+     "message": "'else' goes straight after the } of an if (or for)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/elseif.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/elseif.kscript",
+     "code": "KS6012",
+     "line": 8,
+     "column": 3,
+     "at": "else",
+     "message": "Write elif: 'else if' is spelled elif in a .kscript file."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/empty-interp.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/empty-interp.kscript",
+     "code": "KS2001",
+     "line": 4,
+     "column": 15,
+     "at": "}",
+     "message": "Expected a value, found '}'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/extra-close-brace.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/extra-close-brace.kscript",
+     "code": "KS1001",
+     "line": 5,
+     "column": 1,
+     "at": "}",
+     "message": "This } doesn't close anything."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/flag-true.kscript": {
    "kind": "file",
@@ -7520,11 +8912,31 @@
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/fn-no-body.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/fn-no-body.kscript",
+     "code": "KS1001",
+     "line": 6,
+     "column": 23,
+     "at": "",
+     "message": "Write { to start the body of this fn."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/fn-no-name.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/fn-no-name.kscript",
+     "code": "KS3005",
+     "line": 4,
+     "column": 4,
+     "at": "(",
+     "message": "Write the function's name: fn greet(who) { }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/fn-printed.kscript": {
    "kind": "file",
@@ -7532,75 +8944,287 @@
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-in.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-in.kscript",
+     "code": "KS3005",
+     "line": 4,
+     "column": 7,
+     "at": "0",
+     "message": "Write 'in' and what to loop over: for item in $list { }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-source.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-source.kscript",
+     "code": "KS3005",
+     "line": 4,
+     "column": 10,
+     "at": "{",
+     "message": "Write what to loop over after in: for item in $list { }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript",
+     "code": "KS3001",
+     "line": 7,
+     "column": 1,
+     "at": "foreach",
+     "message": "KScript writes for, not foreach: for item in $list { }"
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript",
+     "code": "KS4001",
+     "line": 8,
+     "column": 9,
+     "at": "x",
+     "message": "$x is not defined."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript",
+     "code": "KS1001",
+     "line": 9,
+     "column": 1,
+     "at": "}",
+     "message": "This } doesn't close anything."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/function-keyword.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/function-keyword.kscript",
+     "code": "KS3001",
+     "line": 8,
+     "column": 1,
+     "at": "function",
+     "message": "Functions start with fn, not function: fn greet(who) { }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 1,
+     "at": "1abc",
+     "message": "Unexpected character '$'."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 6,
+     "at": "1abc",
+     "message": "Unexpected character '$'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/if-missing-arrow.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/if-missing-arrow.kscript",
+     "code": "KS1001",
+     "line": 8,
+     "column": 17,
+     "at": "break",
+     "message": "Did you mean =>? Write => before what the one-line if does (if $done => return), or put it in a block."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/if-no-cond.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/if-no-cond.kscript",
+     "code": "KS3005",
+     "line": 4,
+     "column": 4,
+     "at": "{",
+     "message": "Write the condition after if: if $count > 0 { }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/if-then.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/if-then.kscript",
+     "code": "KS1001",
+     "line": 7,
+     "column": 16,
+     "at": "then",
+     "message": "Did you mean =>? A one-line if writes => where other languages write then (if $done => return)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript",
+     "code": "KS6012",
+     "line": 6,
+     "column": 26,
+     "at": "",
+     "message": "Write count: ...: an argument is named with a colon, not =."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/lambda-no-body.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/lambda-no-body.kscript",
+     "code": "KS2001",
+     "line": 4,
+     "column": 13,
+     "at": ">",
+     "message": "Expected an expression after '=>'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/leading-comma.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/leading-comma.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 7,
+     "at": ",",
+     "message": "Nothing comes before this comma. Remove it: each comma follows an item."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/let.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/let.kscript",
+     "code": "KS3002",
+     "line": 5,
+     "column": 1,
+     "at": "let",
+     "message": "Drop 'let': in a .kscript file, $x = 3 declares $x the first time and changes it after that."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/match-arm-no-arrow.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/match-arm-no-arrow.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 1,
+     "at": "match",
+     "message": "This match has no arms, so it never matches anything. Write one arm for each case: match $x { 1 => 'one', _ => 'other' }."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/match-arm-no-arrow.kscript",
+     "code": "KS3007",
+     "line": 7,
+     "column": 3,
+     "at": "1",
+     "message": "Inside match, write arms: 1, 2 => ... for values, _ when $n > 9 => ... for a test, and _ => ... for anything else."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/match-no-arms.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/match-no-arms.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 6,
+     "at": "match",
+     "message": "This match has no arms, so it never matches anything. Write one arm for each case: match $x { 1 => 'one', _ => 'other' }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/member-trailing-dot.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/member-trailing-dot.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 8,
+     "at": ".",
+     "message": "Expected a field name after '.'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 13,
+     "at": "upper",
+     "message": "Expected '(' after ->upper. Methods are always called with parentheses: ->upper()."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/missing-colon-map.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/missing-colon-map.kscript",
+     "code": "KS2001",
+     "line": 4,
+     "column": 18,
+     "at": "Joan",
+     "message": "Expected ':' after the key 'name', found ''Joan''."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/missing-comma-list.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/missing-comma-list.kscript",
+     "code": "KS2001",
+     "line": 4,
+     "column": 13,
+     "at": "2",
+     "message": "Expected ']' to close the list, found '2'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/needless-double.kscript": {
    "kind": "file",
@@ -7608,19 +9232,59 @@
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/number-two-dots.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/number-two-dots.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 6,
+     "at": "1",
+     "message": "1.2.3 isn't a number. Without quotes it works only where the type reads text, such as an ip or a semver; anywhere else, put it in quotes: '1.2.3'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/param-with-dollar.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/param-with-dollar.kscript",
+     "code": "KS6010",
+     "line": 5,
+     "column": 11,
+     "at": "n",
+     "message": "Declare the parameter as n: a name is declared without $, and read with it (fn double(n) => $n * 2)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/pipepipe.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/pipepipe.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 7,
+     "at": "|",
+     "message": "Use 'or' instead of '||'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/plusplus.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/plusplus.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 3,
+     "at": "+",
+     "message": "KScript has no ++. Write $x += 1."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/power-negative.kscript": {
    "kind": "file",
@@ -7628,11 +9292,31 @@
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/print.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/print.kscript",
+     "code": "KS3001",
+     "line": 5,
+     "column": 1,
+     "at": "print",
+     "message": "KScript prints with echo, not print: echo 'Hello'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/return-outside-fn.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/return-outside-fn.kscript",
+     "code": "KS3007",
+     "line": 4,
+     "column": 1,
+     "at": "return",
+     "message": "'return' only works inside fn."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/single-quote-var.kscript": {
    "kind": "file",
@@ -7640,71 +9324,281 @@
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript",
+     "code": "KS3001",
+     "line": 10,
+     "column": 1,
+     "at": "switch",
+     "message": "KScript writes match, not switch: match $value { 1 => { } _ => { } }"
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript",
+     "code": "KS2003",
+     "line": 11,
+     "column": 3,
+     "at": "1",
+     "message": "This statement does nothing. Assign it ($x = ...) or call something."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript",
+     "code": "KS2003",
+     "line": 11,
+     "column": 5,
+     "at": "=",
+     "message": "Expected ';' between statements, found '=>'."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript",
+     "code": "KS1001",
+     "line": 12,
+     "column": 1,
+     "at": "}",
+     "message": "This } doesn't close anything."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/trailing-comma.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/trailing-comma.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 11,
+     "at": ",",
+     "message": "Nothing follows this comma. Remove it: a trailing comma only goes after the last item of a list written one per line."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/trailing-operator.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/trailing-operator.kscript",
+     "code": "KS2001",
+     "line": 4,
+     "column": 12,
+     "at": "+",
+     "message": "Expected an expression after '+'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript",
+     "code": "KS2003",
+     "line": 6,
+     "column": 1,
+     "at": "x",
+     "message": "This compares $x and does nothing with the answer. To give $x a value, write $x = ...; to test it, write if $x == ... { }."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript",
+     "code": "KS4001",
+     "line": 6,
+     "column": 2,
+     "at": "x",
+     "message": "$x is not defined."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/two-statements.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/two-statements.kscript",
+     "code": "KS2003",
+     "line": 4,
+     "column": 8,
+     "at": "b",
+     "message": "Expected ';' between statements, found '$b'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unbraced-interp.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unbraced-interp.kscript",
+     "code": "KS6019",
+     "line": 6,
+     "column": 13,
+     "at": "name",
+     "message": "Wrap an interpolated value in { } inside a double-quoted string."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-block.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-block.kscript",
+     "code": "KS1003",
+     "line": 6,
+     "column": 1,
+     "at": "",
+     "message": "This for block is missing its closing }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-comment.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-comment.kscript",
+     "code": "KS1001",
+     "line": 4,
+     "column": 1,
+     "at": "/",
+     "message": "This comment is missing its closing */."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-interp.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-interp.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 13,
+     "at": "{",
+     "message": "This '{' is never closed with '}'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-list.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-list.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 1,
+     "at": "echo",
+     "message": "Expected ']' to close the list, found 'echo'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-map.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-map.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 1,
+     "at": "echo",
+     "message": "Expected '}' to close the map, found 'echo'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-paren.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-paren.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 1,
+     "at": "echo",
+     "message": "Expected ')' to close the bracket, found 'echo'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript",
+     "code": "KS1001",
+     "line": 5,
+     "column": 9,
+     "at": "Joan",
+     "message": "This string is missing its closing '."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 9,
+     "at": "Joan",
+     "message": "This string is missing its closing '."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-string.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-string.kscript",
+     "code": "KS1001",
+     "line": 4,
+     "column": 6,
+     "at": "Hello",
+     "message": "This text is missing its closing \"."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/useless-expr.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/useless-expr.kscript",
+     "code": "KS2003",
+     "line": 6,
+     "column": 1,
+     "at": "total",
+     "message": "This statement does nothing. Assign it ($x = ...) or call something."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/var.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/var.kscript",
+     "code": "KS3002",
+     "line": 5,
+     "column": 1,
+     "at": "var",
+     "message": "Drop 'var': in a .kscript file, $x = 3 declares $x the first time and changes it after that."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript",
+     "code": "KS3005",
+     "line": 4,
+     "column": 7,
+     "at": "{",
+     "message": "Write the condition after while: while $count > 0 { }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/wrap-mod.kscript": {
    "kind": "file",
@@ -7712,71 +9606,249 @@
   },
   "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript",
+     "code": "KS6011",
+     "line": 6,
+     "column": 31,
+     "at": "yes",
+     "message": "Write least: in a .kscript file yes and no aren't true and false, and a true/false option is a flag (least on its own for true, not least for false)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/as-unknown-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/as-unknown-type.kscript",
+     "code": "KS3006",
+     "line": 4,
+     "column": 36,
+     "at": "Rpo",
+     "message": "Unknown type 'Rpo'. Write a type such as string, int or one you declared, with [] for a list: int[]."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/convert-unknown-format.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/convert-unknown-format.kscript",
+     "code": "KS5009",
+     "line": 5,
+     "column": 26,
+     "at": "jsn",
+     "message": "'jsn' isn't a valid from for ->convert(). Did you mean json? Use one of: json, yaml, csv, markdown, latex."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/dollar-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/dollar-type.kscript",
+     "code": "KS6014",
+     "line": 8,
+     "column": 46,
+     "at": "Repo",
+     "message": "Write Repo, without $: a type is named bare. $ reads a variable."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript",
+     "code": "KS3006",
+     "line": 9,
+     "column": 26,
+     "at": "Summary",
+     "message": "NoteSummary must implement fn label(prefix: string): string to extend Summary."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript",
+     "code": "KS3006",
+     "line": 4,
+     "column": 26,
+     "at": "Summry",
+     "message": "Unknown type 'Summry'. Declare it before NoteSummary or import its file."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript",
+     "code": "KS3006",
+     "line": 11,
+     "column": 3,
+     "at": "fn",
+     "message": "NoteSummary must match the signature fn label(prefix: string): string to extend Summary."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript",
+     "code": "KS3006",
+     "line": 4,
+     "column": 18,
+     "at": "explode",
+     "message": "'explode' isn't a valid extra. Use one of: drop, keep, error."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/field-type-lowercase-typo.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/field-type-lowercase-typo.kscript",
+     "code": "KS3006",
+     "line": 6,
+     "column": 10,
+     "at": "itn",
+     "message": "Unknown type 'itn'. Did you mean int?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript",
+     "code": "KS5009",
+     "line": 10,
+     "column": 18,
+     "at": "titel",
+     "message": "'titel' isn't one of Post's fields. Did you mean title? Use one of: title, body."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/new-method.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/new-method.kscript",
+     "code": "KS5003",
+     "line": 8,
+     "column": 12,
+     "at": "new",
+     "message": "->new() is gone: call the type to make a value of it, Repo(...)."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/optional-on-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/optional-on-type.kscript",
+     "code": "KS6014",
+     "line": 6,
+     "column": 12,
+     "at": "string",
+     "message": "Mark an optional field on its name: license?: string."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/private-access.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/private-access.kscript",
+     "code": "KS5007",
+     "line": 12,
+     "column": 14,
+     "at": "secret",
+     "message": "'secret' is private to Account and can't be passed in."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/private-access.kscript",
+     "code": "KS5010",
+     "line": 13,
+     "column": 9,
+     "at": "secret",
+     "message": "'secret' is private to Account. Only Account's own methods can use it."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript",
+     "code": "KS3006",
+     "line": 7,
+     "column": 12,
+     "at": "limit",
+     "message": "pattern: needs a regular expression, and $limit is a number. Declare it as const $limit = /^[a-z]+$/."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript",
+     "code": "KS4001",
+     "line": 7,
+     "column": 12,
+     "at": "name_lines",
+     "message": "pattern: names $name_lines, which isn't declared. Did you mean $name_line?"
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/rule-const-variable.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/rule-const-variable.kscript",
+     "code": "KS3006",
+     "line": 7,
+     "column": 8,
+     "at": "shortest",
+     "message": "min: takes a written value or a const, and $shortest is a variable that can change. Declare it with const $shortest = ... so the rule stays the same."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/rule-unknown.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/rule-unknown.kscript",
+     "code": "KS3006",
+     "line": 5,
+     "column": 10,
+     "at": "string",
+     "message": "string(minimum: 3) has no rule or option 'minimum'. Use min, max, pattern, one_of, not."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/two-types-file.kscript": {
    "kind": "file",
@@ -7784,43 +9856,143 @@
   },
   "samples/scripts/tests/mistakes/sad-path/types/union-wrong.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/union-wrong.kscript",
+     "code": "KS5012",
+     "line": 5,
+     "column": 12,
+     "at": "nope",
+     "message": "This doesn't fit int|uuid: needs int or uuid, but got the string 'nope'."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript",
+     "code": "KS3006",
+     "line": 5,
+     "column": 10,
+     "at": "Usr",
+     "message": "Unknown type 'Usr'. Declare it with type Usr { ... } or enum Usr { ... }, or import the file that declares it."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript",
+     "code": "KS3006",
+     "line": 4,
+     "column": 15,
+     "at": "Repoo",
+     "message": "Unknown type 'Repoo'. Use one of: string, int, float, number, bool, list, map, fn, date, any, email, password, handle, uuid, regex, url, domain, ip, cidr, mac, port, slug, slash_path, file_path, semver, mime, hex, base64, jwt, key, json, csv, phone, country, currency, locale, timezone, duration, date_format, cron, color, iban, card, money, or declare it with enum Repoo { ... }."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/value-callback-two-params.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/value-callback-two-params.kscript",
+     "code": "KS5004",
+     "line": 5,
+     "column": 10,
+     "at": "fn",
+     "message": "A value: callback takes exactly one parameter, the checked value."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/value-on-record.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/value-on-record.kscript",
+     "code": "KS3007",
+     "line": 6,
+     "column": 3,
+     "at": "value",
+     "message": "value: only goes in a type made from one other type, such as type MultiplierEntry with [string] { value: .group(1)->to_int() }. A type with fields reads as its record."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/value-pattern-still-checks.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/value-pattern-still-checks.kscript",
+     "code": "KS5012",
+     "line": 9,
+     "column": 22,
+     "at": "y11",
+     "message": "'y11' doesn't fit Multiplier: it must match /^x(\\d+)$/."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/value-text-method.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/value-text-method.kscript",
+     "code": "KS5005",
+     "line": 10,
+     "column": 14,
+     "at": "upper",
+     "message": "->upper() works on strings, but this value is declared as a number. Use ->to_string()->upper() to work on its text."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/value-twice.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/value-twice.kscript",
+     "code": "KS4004",
+     "line": 6,
+     "column": 3,
+     "at": "value",
+     "message": "A type can only have one value: rule."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/value-typed-param-takes-text.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/value-typed-param-takes-text.kscript",
+     "code": "KS5012",
+     "line": 11,
+     "column": 13,
+     "at": "11",
+     "message": "'11' doesn't fit Multiplier: it must match /^x(\\d+)$/."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript",
+     "code": "KS5009",
+     "line": 6,
+     "column": 19,
+     "at": "drafty",
+     "message": "'drafty' isn't one of these words. Did you mean draft? Use one of: draft, live."
+    }
+   ]
   },
   "samples/scripts/tests/mistakes/text-arguments.test.kscript": {
    "kind": "test",
@@ -7863,7 +10035,57 @@
   },
   "samples/scripts/tests/mistakes/trailing-commas.kscript": {
    "kind": "file",
-   "passes": false
+   "passes": false,
+   "errors": [
+    {
+     "file": "samples/scripts/tests/mistakes/trailing-commas.kscript",
+     "code": "KS3006",
+     "line": 4,
+     "column": 14,
+     "at": ",",
+     "message": "Nothing follows this comma. Remove it: a trailing comma only goes after the last item of a list written one per line."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/trailing-commas.kscript",
+     "code": "KS2001",
+     "line": 5,
+     "column": 35,
+     "at": ",",
+     "message": "Nothing follows this comma. Remove it: a trailing comma only goes after the last item of a list written one per line."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/trailing-commas.kscript",
+     "code": "KS2001",
+     "line": 6,
+     "column": 26,
+     "at": ",",
+     "message": "Nothing follows this comma. Remove it: a trailing comma only goes after the last item of a list written one per line."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/trailing-commas.kscript",
+     "code": "KS2001",
+     "line": 7,
+     "column": 11,
+     "at": ",",
+     "message": "Nothing follows this comma. Remove it: a trailing comma only goes after the last item of a list written one per line."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/trailing-commas.kscript",
+     "code": "KS2001",
+     "line": 8,
+     "column": 15,
+     "at": ",",
+     "message": "Nothing follows this comma. Remove it: a trailing comma only goes after the last item of a list written one per line."
+    },
+    {
+     "file": "samples/scripts/tests/mistakes/trailing-commas.kscript",
+     "code": "KS2001",
+     "line": 9,
+     "column": 20,
+     "at": ",",
+     "message": "Nothing follows this comma. Remove it: a trailing comma only goes after the last item of a list written one per line."
+    }
+   ]
   },
   "samples/scripts/tests/performance/cache.test.kscript": {
    "kind": "test",

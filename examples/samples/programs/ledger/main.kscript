@@ -59,7 +59,7 @@ fn main() {
 
   echo "Every month: { regulars(payments)->join(', ') }"
   echo "Longest gap on the card: " +
-    "P{ longest_gap(payments->filter(fn(payment) => payment.account == 'card')).days->floor() }D"
+    "PT{ longest_gap(payments->filter(fn(payment) => payment.account == 'card')).seconds->floor() }S"
 
   let rent = payments->filter(fn(payment) => payment.category == Category.rent)->last()
   // The calendar takes no date: R-3 (tests/samples/gaps).

@@ -1,0 +1,27 @@
+/// A map of ground to cross: a digit is what a square costs to enter, `#`
+/// can't be entered at all.
+export interface Terrain {
+  rows: list<string>
+
+  fn height(): int => this.rows.length
+  fn width(): int => this.rows[0].length
+
+  /// What it costs to step onto a square, or null for a wall or off the map.
+  fn cost(row: int, column: int): int? {
+    if row < 0 or row >= this->height() or column < 0 or column >= this->width() {
+      return null
+    }
+    let mark = this.rows[row][column]
+    return mark == '#' ? null : mark->toInt()
+  }
+
+  /// The squares one step away that can be entered.
+  fn stepsFrom(row: int, column: int): list<list<int>> => [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1]
+  ]
+    ->map(fn(step) => [row + step[0], column + step[1]])
+    ->filter(fn(next) => this->cost(next[0], next[1]) != null)
+}
