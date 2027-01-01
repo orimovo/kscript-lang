@@ -1223,6 +1223,25 @@ echo route("rethrow", 0)"#,
     assert_eq!(data["output"], "failed Type", "{data}");
 }
 
+#[test]
+fn a_hook_takes_no_run_past_the_step_limit() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    p.main(
+        r#"fn spin() {
+    var n = 0
+    while true {
+        n += 1
+    }
+}
+echo tag { page('home') { spin()
+return 'x' } }
+echo "after""#,
+    );
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked", "--steps", "100000"], "KS_STEP_LIMIT");
+}
+
 const ORM: &str = r#"
 export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
 export interface Model { table: string, columns: map }

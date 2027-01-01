@@ -1291,19 +1291,30 @@ pub fn boundary(
     if let Some(ty) = ty.strip_prefix('^') {
         return Ok(Ok(answer(value, ty, rules)));
     }
-    // `*` is a check that only a broken rule makes a failure of. It checks as
-    // the instruction it took the place of, and any other refusal stops the
-    // program, as without a handler.
-    if let Some(ty) = ty.strip_prefix('*') {
+    // `*` and `$` are the checks `Refine` and `Cast` where a handler can take
+    // the failure. They check as those do. What stops a run, and what keeps a
+    // value from being seen, stays fatal. `@` names the field of a constructor.
+    let checked = ty.strip_prefix('*').map(|ty| (true, ty));
+    if let Some((rule, ty)) = checked.or_else(|| ty.strip_prefix('$').map(|ty| (false, ty))) {
+        let (ty, at) = match ty.split_once('@') {
+            Some((ty, at)) => (ty, Some(at)),
+            None => (ty, None),
+        };
         let kept = value.clone();
         let checked = match crate::refinement::rule_id(ty.trim_end_matches('?')) {
-            Some(id) => crate::refinement::refine(rules, id, value, ty.ends_with('?'), false),
-            None => cast(value, ty, rules),
+            Some(id) if rule => {
+                crate::refinement::refine(rules, id, value, ty.ends_with('?'), false)
+            }
+            _ => cast(value, ty, rules),
         };
         return match checked {
             Ok(value) => Ok(Ok(value)),
-            Err(code) if code != "KS_REFINEMENT" => Err(code),
-            Err(_) => boundary(kept, ty, rules).map(|made| made.map_err(crate::faults::keeps_code)),
+            Err(code) if stops(&code) => Err(code),
+            Err(code) if matches!(code.as_str(), "KS_HIDDEN" | "KS_PRIVATE" | "KS_CHECK") => {
+                Err(code)
+            }
+            Err(_) => boundary(kept, ty, rules)
+                .map(|made| made.map_err(|failure| crate::faults::refused(failure, at))),
         };
     }
     // `>` is a list that is compared with a set: made one where its items are

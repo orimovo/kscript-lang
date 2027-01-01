@@ -369,10 +369,10 @@ pub(crate) fn docblock_result<'a>(
     }
 }
 
-/// In a program with a handler, a rule that refuses a value of the run raises
-/// a failure that the handler can take, as a typed boundary does. A value that
-/// is written in the program was already refused by `check`. Without a handler
-/// the instructions stay as they were.
+/// In a program with a handler, a value of the run that does not fit its type
+/// or rule raises a failure that the handler can take, as a typed boundary
+/// does. A value that is written in the program was already refused by `check`.
+/// Without a handler the instructions stay as they were.
 fn catch_refusals(program: &mut Program) {
     let handles = |b: &Body| b.ops.iter().any(|op| matches!(op, Op::Guard(..)));
     if !program.bodies.iter().any(handles) {
@@ -383,36 +383,42 @@ fn catch_refusals(program: &mut Program) {
         bodies, strings, ..
     } = program;
     for op in bodies.iter_mut().flat_map(|body| &mut body.ops) {
-        let ty = match *op {
-            Op::Refine(id, nullable, false) => {
-                format!("#{id}{}", if nullable { "?" } else { "" })
-            }
-            // A type that names a rule, such as that of a hidden field.
-            Op::Cast(k) if strings[k].contains('#') => strings[k].to_string(),
-            _ => continue,
+        let Some(ty) = checked(*op, strings) else {
+            continue;
         };
         let key = *keys.entry(ty).or_insert_with_key(|ty| {
-            strings.push(format!("*{ty}").into());
+            strings.push(ty.as_str().into());
             strings.len() - 1
         });
         *op = Op::Boundary(key);
     }
 }
 
-/// Whether both sides are written amounts, in two currencies. One side may be
-/// written as text, which is read as money beside an amount.
-fn two_currencies(a: &Expr, b: &Expr) -> bool {
+/// The key of the boundary that checks as `op` does, if it is a check.
+fn checked(op: Op, strings: &[std::rc::Rc<str>]) -> Option<String> {
+    match op {
+        Op::Refine(id, nullable, false) => {
+            Some(format!("*#{id}{}", if nullable { "?" } else { "" }))
+        }
+        Op::Cast(k) => Some(format!("${}", strings[k])),
+        _ => None,
+    }
+}
+
+/// The currencies of two written amounts that differ. One side may be written
+/// as text, which is read as money beside an amount.
+fn two_currencies(a: &Expr, b: &Expr) -> Option<(String, String)> {
     if !matches!(a.kind, E::Money(_)) && !matches!(b.kind, E::Money(_)) {
-        return false;
+        return None;
     }
     let currency = |e: &Expr| match &e.kind {
         E::Money(s) | E::Str(s) => match Val::literal(s) {
-            Ok(Val::Money(currency, _)) => Some(currency),
+            Ok(Val::Money(currency, _)) => Some((*currency).to_owned()),
             _ => None,
         },
         _ => None,
     };
-    currency(a).zip(currency(b)).is_some_and(|(a, b)| a != b)
+    currency(a).zip(currency(b)).filter(|(a, b)| a != b)
 }
 
 fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -3429,6 +3435,15 @@ impl Compiler<'_, '_> {
         self.cx.program.slots.push(slots);
         i
     }
+    /// Make the checks from `from` on say which field they refuse.
+    fn name_field(&mut self, from: usize, field: &str) {
+        for at in from..self.body.ops.len() {
+            if let Some(ty) = checked(self.body.ops[at], &self.cx.program.strings) {
+                let key = self.key(&format!("{ty}@{field}"));
+                self.body.ops[at] = Op::Boundary(key);
+            }
+        }
+    }
     fn key(&mut self, text: &str) -> usize {
         if let Some(i) = self.cx.strings.get(text) {
             return *i;
@@ -4916,7 +4931,9 @@ impl Compiler<'_, '_> {
             self.emit(Op::String(k));
             if let Some(kind) = kind {
                 let actual = self.expr_for(item, &kind)?;
+                let from = self.body.ops.len();
                 self.cast(&actual, &kind, Some(item))?;
+                self.name_field(from, key);
             } else {
                 let kind = ids.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned());
                 self.with_ids(item, kind.as_deref().unwrap_or("any"))?;
@@ -5864,9 +5881,17 @@ impl Compiler<'_, '_> {
                 "bool"
             }
             E::Binary(a, op, b) => {
-                if matches!(op.as_str(), "+" | "-" | "/") && two_currencies(a, b) {
-                    let message = "These amounts are in two currencies";
-                    return Err(err("KS_CURRENCY", span(e), message));
+                if matches!(op.as_str(), "+" | "-" | "/")
+                    && let Some((first, second)) = two_currencies(a, b)
+                {
+                    let done = match op.as_str() {
+                        "-" => "subtracted",
+                        "/" => "divided",
+                        _ => "added",
+                    };
+                    let message =
+                        format!("`{first}` and `{second}` cannot be {done}; convert one first");
+                    return Err(err("KS_CURRENCY", span(e), &message));
                 }
                 let l = self.expr(a)?;
                 if let Some(kind) = self.struct_operator(&l, op, a, b)? {
@@ -7584,6 +7609,10 @@ impl Compiler<'_, '_> {
                     self.guard_frame(&arg.value)?;
                 }
                 checks |= self.checks_since(from);
+                // A refused argument of a constructor names its field.
+                if self.cx.constructs(owner, id).is_some() {
+                    self.name_field(from, &p.name);
+                }
             }
             if read.contains(&p.name) {
                 self.keep(&p.name, &mut kept)?;

@@ -335,3 +335,106 @@ fn a_refused_rule_that_nothing_takes_keeps_its_code() {
         assert!(!data.to_string().contains("a0"), "{data}");
     }
 }
+
+/// A type, a text that does not fit it and the code that says so.
+const MISFITS: [(&str, &str, &str); 9] = [
+    ("email", "x", "KS_EMAIL"),
+    ("uuid", "x", "KS_UUID"),
+    ("date", "x", "KS_DATE"),
+    ("money", "x", "KS_MONEY"),
+    // A duration without a unit is read as a number first.
+    ("duration", "x", "KS_DECIMAL"),
+    ("handle", "x", "KS_HANDLE"),
+    ("semver", "x", "KS_SEMVER"),
+    ("Colour", "x", "KS_ENUM"),
+    ("Code", "x", "KS_REFINEMENT"),
+];
+const NAMED: &str = "enum Colour { red, blue }\ntype Code with [string] { min: 2 }\n";
+
+#[test]
+fn a_value_that_does_not_fit_its_type_is_caught_and_a_written_one_refused() {
+    let mut source = NAMED.to_owned();
+    let mut expected = vec![];
+    for (at, (ty, bad, code)) in MISFITS.iter().enumerate() {
+        source.push_str(&format!(
+            "fn f{at}(s: string) {{\n  let v: {ty} = s\n  echo v\n}}\ntry {{ f{at}(\"{bad}\") }} catch Type {{ echo err.code }}\n"
+        ));
+        expected.push(*code);
+        // Uncaught, it keeps its code.
+        let uncaught = Folder::new(&format!(
+            "{NAMED}fn f(s: string) {{\n  let v: {ty} = s\n  echo v\n}}\ntry {{ echo 1 }} catch {{ echo 2 }}\nf(\"{bad}\")\n"
+        ));
+        let (status, data) = uncaught.kscript(&["run", "main.kscript"]);
+        assert_eq!(status, Some(3), "{ty}{data}");
+        assert_eq!(data["diagnostics"][0]["code"], *code, "{ty}{data}");
+        let written = Folder::new(&format!("{NAMED}let v: {ty} = \"{bad}\"\necho v\n"));
+        let (status, data) = written.kscript(&["check", "main.kscript"]);
+        assert_eq!(status, Some(1), "{ty}{data}");
+        assert_eq!(data["diagnostics"][0]["code"], *code, "{ty}{data}");
+    }
+    assert_eq!(Folder::new(&source).everywhere(&[]), expected.join("\n"));
+}
+
+#[test]
+fn a_refused_constructor_argument_says_which_field() {
+    let folder = Folder::new(
+        r#"struct Guest { name: string with { min: 2 }, mail: email }
+fn make(n: string, m: string) => Guest(name: n, mail: m)
+fn bind(n: string, m: string) {
+  let g: Guest = {name: n, mail: m}
+  return g
+}
+for run in [fn() => make("a", "a@b.co"), fn() => bind("a", "a@b.co")] {
+  try { run() } catch Type { echo "{err.code} {err.path} {err.errors[0].path}" }
+}
+try { make("ab", "no") } catch Type { echo "{err.code} {err.path}" }
+"#,
+    );
+    assert_eq!(
+        folder.everywhere(&[]),
+        "KS_REFINEMENT name name\nKS_REFINEMENT name name\nKS_EMAIL mail"
+    );
+}
+
+#[test]
+fn a_caught_currency_failure_says_which_of_the_two_it_is() {
+    let folder = Folder::new(
+        r#"fn read(s: string): money => s
+let a: money = "GBP1"
+let b: money = "EUR1"
+try { echo a + b } catch err { echo err.message }
+try { echo a - b } catch err { echo err.message }
+try { echo read("XYZ1") } catch err { echo err.message }
+"#,
+    );
+    assert_eq!(
+        folder.everywhere(&[]),
+        "`GBP` and `EUR` cannot be added; convert one first\n\
+         `GBP` and `EUR` cannot be subtracted; convert one first\n\
+         `XYZ` is not a currency"
+    );
+}
+
+#[test]
+fn a_method_that_fails_after_it_changed_this_leaves_the_value_as_it_was() {
+    let folder = Folder::new(
+        r#"type Small with [int] { max: 5 }
+struct Box {
+  n: int = 1,
+  fn bump(by: int): Small {
+    this = Box(n: this.n + by)
+    return this.n
+  }
+  fn store(by: int) {
+    this = Box(n: this.n + by)
+    let s: Small = this.n
+  }
+}
+var b = Box()
+try { echo b->bump(9) } catch Type { echo b.n }
+try { b->bump(9) } catch Type { echo b.n }
+try { b->store(9) } catch Type { echo b.n }
+"#,
+    );
+    assert_eq!(folder.everywhere(&[]), "1\n1\n1");
+}

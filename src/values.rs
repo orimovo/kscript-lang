@@ -682,9 +682,25 @@ const UNITS: &[(&str, i64)] = &[
     ("ms", 1),
 ];
 
+thread_local! {
+    /// What the last `KS_CURRENCY` of this thread was about. The code has two
+    /// causes, and a caught failure says which.
+    static CURRENCY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cold]
+fn currency(said: String) -> String {
+    CURRENCY.set(Some(said));
+    "KS_CURRENCY".into()
+}
+
+pub(crate) fn currency_said() -> Option<String> {
+    CURRENCY.take()
+}
+
 // Never guess the precision of an unknown currency.
 fn digits(code: &str) -> Result<u32, String> {
-    crate::currencies::decimals(code).ok_or_else(|| "KS_CURRENCY".into())
+    crate::currencies::decimals(code).ok_or_else(|| currency(format!("`{code}` is not a currency")))
 }
 
 // Convert decimal text to an integer ratio without floating point.
@@ -1680,7 +1696,16 @@ impl Val {
             }
             (Money(c, a), _, Money(d, b)) => {
                 if c != d {
-                    return Err("KS_CURRENCY".into());
+                    let done = match op {
+                        "-" => "subtracted",
+                        "/" => "divided",
+                        _ => "added",
+                    };
+                    let said = format!(
+                        "`{}` and `{}` cannot be {done}; convert one first",
+                        &*c, &*d
+                    );
+                    return Err(currency(said));
                 }
                 match op {
                     "+" => Ok(Money(c, a.checked_add(b).ok_or(OVERFLOW)?)),

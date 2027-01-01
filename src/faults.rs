@@ -44,17 +44,43 @@ pub fn said(code: &str) -> &'static str {
 #[allow(dead_code)]
 pub fn known(code: &str, null: bool) -> bool {
     mistake(code, null).is_some()
-        || code == CURRENCY
+        || any_catch(code)
         || code == STOPPED && crate::meter::tidy::pending()
 }
 
-/// Two amounts of different currencies, or a code that is no currency. The data
-/// of a run causes it, so any `catch` that takes `Type` does, without a name.
-const CURRENCY: &str = "KS_CURRENCY";
+/// A value that does not fit its type, or two amounts of different
+/// currencies. The data of a run causes it, so any `catch` that takes `Type`
+/// does, without a name.
+const VALUES: [&str; 24] = [
+    "KS_CIDR",
+    "KS_CURRENCY",
+    "KS_DATE",
+    "KS_DATETIME",
+    "KS_DAYS",
+    "KS_DECIMAL",
+    "KS_NUMBER",
+    "KS_DURATION",
+    "KS_DURATION_PRECISION",
+    "KS_EMAIL",
+    "KS_ENUM",
+    "KS_HANDLE",
+    "KS_HEX",
+    "KS_IP",
+    "KS_IP_VERSION",
+    "KS_MAC",
+    "KS_MONEY",
+    "KS_MONEY_PRECISION",
+    "KS_PORT",
+    "KS_REFINEMENT",
+    "KS_REGEX",
+    "KS_SEMVER",
+    "KS_SEMVER_RANGE",
+    "KS_UUID",
+];
 
 /// Whether a handler that names no mistake takes this one too.
 pub fn any_catch(code: &str) -> bool {
-    code == CURRENCY
+    VALUES.contains(&code) || matches!(code, "KS_UUID_VERSION" | "KS_UUID_VARIANT" | "KS_SLUG")
 }
 
 /// The code of a run that Ctrl+C stopped.
@@ -76,21 +102,39 @@ fn made(fields: Vec<(&str, Val)>, mark: u32) -> Val {
 #[cold]
 #[inline(never)]
 pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
-    let mark = if code == CURRENCY { OUTSIDE } else { MISTAKE };
-    let (kind, said) = match code {
-        CURRENCY => ("Type", "Invalid or mismatched currency"),
-        // No name catches it, so only a `finally` takes it on the way out.
-        STOPPED if crate::meter::tidy::take() => ("#stop", "Stopped with Ctrl+C"),
-        _ => mistake(code, null)?,
+    let value = if any_catch(code) {
+        let said = crate::values::currency_said().filter(|_| code == "KS_CURRENCY");
+        let entry = made(vec![("code", text(code)), ("path", text(""))], 0);
+        made(
+            vec![
+                ("type", text("Type")),
+                (
+                    "message",
+                    text(said.as_deref().unwrap_or("Invalid value type")),
+                ),
+                ("code", text(code)),
+                (
+                    "errors",
+                    Val::List(Shared::new([entry].into_iter().collect())),
+                ),
+            ],
+            OUTSIDE,
+        )
+    } else {
+        let (kind, said) = match code {
+            // No name catches it, so only a `finally` takes it on the way out.
+            STOPPED if crate::meter::tidy::take() => ("#stop", "Stopped with Ctrl+C"),
+            _ => mistake(code, null)?,
+        };
+        made(
+            vec![
+                ("type", text(kind)),
+                ("message", text(said)),
+                ("code", text(code)),
+            ],
+            MISTAKE,
+        )
     };
-    let value = made(
-        vec![
-            ("type", text(kind)),
-            ("message", text(said)),
-            ("code", text(code)),
-        ],
-        mark,
-    );
     runtime::first(&value, places.into_iter());
     Some(value)
 }
@@ -138,12 +182,42 @@ pub fn came(places: &[Place], table: &str) -> Val {
     made(first, 0)
 }
 
-/// A refused rule as a value keeps its code when a handler passes it on.
-pub fn keeps_code(failure: Val) -> Val {
-    match failure {
-        Val::Map(fields) => Val::Map(fields.with_mark(OUTSIDE)),
-        other => other,
+/// A refused value keeps its code when a handler passes it on. `at` names the
+/// field of a constructor that it was given to.
+pub fn refused(failure: Val, at: Option<&str>) -> Val {
+    let Val::Map(fields) = failure else {
+        return failure;
+    };
+    let mut fields = (*fields).clone();
+    let currency = crate::values::currency_said();
+    if let (Some(said), Some(Val::Str(code))) = (currency, fields.get("code"))
+        && &**code == "KS_CURRENCY"
+    {
+        fields.insert("message".into(), text(&said));
     }
+    if let Some(at) = at {
+        let below = |fields: &mut crate::values::Entries| {
+            let path = match fields.get("path") {
+                Some(Val::Str(path)) if !path.is_empty() => format!("{at}.{}", &**path),
+                _ => at.to_owned(),
+            };
+            fields.insert("path".into(), text(&path));
+        };
+        below(&mut fields);
+        if let Some(Val::List(all)) = fields.get("errors") {
+            let all = all.iter().cloned().map(|entry| match entry {
+                Val::Map(entry) => {
+                    let mut entry = (*entry).clone();
+                    below(&mut entry);
+                    Val::Map(Shared::new(entry))
+                }
+                other => other,
+            });
+            let all = Val::List(Shared::new(all.collect()));
+            fields.insert("errors".into(), all);
+        }
+    }
+    Val::Map(Shared::new(fields).with_mark(OUTSIDE))
 }
 
 /// Whether only a `catch` that names it takes this value.
