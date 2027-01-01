@@ -1,4 +1,5 @@
 import "kscript/document" as document
+import "kscript/i18n" as i18n
 import "kscript/io" as io
 import "kscript/math" as math
 import "kscript/pdf" as pdf
@@ -36,7 +37,7 @@ fn main() {
   report->heading('Growth')
   report->table(
     ['Quarter', 'Visitors', 'Sign-ups'],
-    quarters->map(fn(q: Quarter) => [q.quarter, q.visitors, q.signups]),
+    quarters->map(fn(q: Quarter) => [q.quarter, i18n.number(q.visitors, 'en'), i18n.number(q.signups, 'en')]),
     align: ['left', 'right', 'right'],
     caption: 'Visitors and sign-ups by quarter.',
     id: 'tab-growth'

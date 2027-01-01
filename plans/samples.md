@@ -12,8 +12,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
 | Same | 25 |
-| Different on purpose | 7 |
-| Gap | 22 |
+| Different on purpose | 8 |
+| Gap | 21 |
 | Not yet converted | 525 |
 
 ## Differences
@@ -63,8 +63,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-18 | worked around, sent to the design owner | A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it | 1 |
 | C-19 | worked around, sent to the design owner | The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet | 1 |
 | C-20 | worked around, sent to the design owner | The question for a number shows its default as 30.0, where C# shows 30 | 1 |
-| C-21 | gap, sent to the design owner | A number in a table of kscript/document has no thousands separators: 12400 and 1020, where C# writes 12,400 and 1,020 | 1 |
-| C-22 | gap, sent to the design owner | A BibTeX entry loses its volume, number and pages in the references (PDF, Word and LaTeX), where C# writes 223(4):120–123 and 10:1–35. A title keeps its TeX quote marks, ``Life'' | 1 |
+| C-21 | on purpose, docs/documents.md:3, ruled by the design owner | A number in a table is written as it is, 12400, where C# writes 12,400: digits are grouped by asking, with i18n.number of kscript/i18n | 1 |
+| C-22 | gap, a fault of kscript/document, ruled by the design owner | A BibTeX entry loses its volume, number and pages in the references (PDF, Word and LaTeX), where C# writes 223(4):120–123 and 10:1–35. A title keeps its TeX quote marks, ``Life'' | 1 |
 | C-23 | on purpose, docs/testing.md:532 | Native needs `--read` even to ask whether a name is a file, and C# asks without. The person has to grant it: `kscript life.kscript NAME --read .`. The test gets `--read` for the folder of the sample | 2 |
 
 ## Every sample
@@ -117,7 +117,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | `samples/documents/invoice.kscript` | file | yes | yes | different on purpose (C-12, C-13, C-14, C-16) |
 | `samples/documents/letter.kscript` | file | yes | yes | different on purpose (C-12, C-16) |
 | `samples/documents/paper.kscript` | file | yes | yes | gap (C-12, C-15, C-22) |
-| `samples/documents/report.kscript` | file | yes | yes | gap (C-12, C-21, C-3) |
+| `samples/documents/report.kscript` | file | yes | yes | different on purpose (C-12, C-21, C-3) |
 | `samples/http-app/api.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/controllers/people.kscript` | file | yes | no | not yet converted |
 | `samples/http-app/middleware/security.kscript` | file | yes | no | not yet converted |

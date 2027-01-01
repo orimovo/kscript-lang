@@ -239,9 +239,9 @@
   },
   {
    "id": "C-21",
-   "kind": "gap",
-   "what": "A number in a table of kscript/document has no thousands separators: 12400 and 1020, where C# writes 12,400 and 1,020",
-   "decision": "sent to the design owner",
+   "kind": "on purpose",
+   "what": "A number in a table is written as it is, 12400, where C# writes 12,400: digits are grouped by asking, with i18n.number of kscript/i18n",
+   "decision": "docs/documents.md:3, ruled by the design owner",
    "files": [
     "samples/documents/report.kscript"
    ],
@@ -251,7 +251,7 @@
    "id": "C-22",
    "kind": "gap",
    "what": "A BibTeX entry loses its volume, number and pages in the references (PDF, Word and LaTeX), where C# writes 223(4):120–123 and 10:1–35. A title keeps its TeX quote marks, ``Life''",
-   "decision": "sent to the design owner",
+   "decision": "a fault of kscript/document, ruled by the design owner",
    "files": [
     "samples/documents/paper.kscript"
    ],
