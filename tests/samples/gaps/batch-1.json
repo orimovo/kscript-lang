@@ -36,7 +36,12 @@
     "samples/programs/tests/warehouse.test.kscript::Warehouse › adds and scales points with their operators",
     "samples/programs/tests/warehouse.test.kscript::Warehouse › drives the robots and spreads the spill",
     "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick driving a long script",
-    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick spreading a spill over a big floor"
+    "samples/programs/tests/warehouse.test.kscript::Warehouse › stays quick spreading a spill over a big floor",
+    "samples/programs/sudoku/reader.kscript",
+    "samples/programs/sudoku/solver.kscript",
+    "samples/programs/sudoku/types/board.kscript",
+    "samples/programs/sudoku/types/solution.kscript",
+    "samples/programs/warehouse/types/robot.kscript"
    ]
   },
   {
@@ -123,7 +128,9 @@
     "samples/programs/planner/main.kscript",
     "samples/programs/pathfinder/main.kscript",
     "samples/programs/calculator/main.kscript",
-    "samples/programs/warehouse/main.kscript"
+    "samples/programs/warehouse/main.kscript",
+    "samples/programs/calculator/parser.kscript",
+    "samples/programs/pathfinder/types/heap.kscript"
    ],
    "example": "struct Box { count: int = 0\n fn bump() { this.count += 1 } }\nfn main() {\n var b = Box()\n b->bump()\n echo b\n}\n"
   },
@@ -187,7 +194,8 @@
     "samples/programs/diff/lines.kscript",
     "samples/programs/diff/packing.kscript",
     "samples/programs/ledger/main.kscript",
-    "samples/programs/ledger/ledger.kscript"
+    "samples/programs/ledger/ledger.kscript",
+    "samples/programs/calculator/evaluator.kscript"
    ],
    "example": "fn main() {\n let xs = [2, 1]\n echo xs->max()\n}\n"
   },
@@ -216,7 +224,9 @@
     "samples/programs/sudoku/reader.kscript",
     "samples/programs/warehouse/types/floor.kscript",
     "samples/programs/warehouse/main.kscript",
-    "samples/programs/sudoku/types/board.kscript"
+    "samples/programs/sudoku/types/board.kscript",
+    "samples/programs/calculator/evaluator.kscript",
+    "samples/programs/pathfinder/search.kscript"
    ],
    "example": "fn main() {\n let xs = [2, 1]\n echo xs->scan(fn(a, x) => a + x, 0)\n}\n"
   },
@@ -254,10 +264,46 @@
   {
    "id": "R-14",
    "kind": "worked around",
-   "what": "`~/` is `->divFloor`",
+   "what": "`~/` and `%%` are `->divFloor` and `->modFloor`",
    "decision": "on purpose: parity 02-017",
    "files": [
-    "samples/programs/sudoku/types/board.kscript"
+    "samples/programs/sudoku/types/board.kscript",
+    "samples/programs/calculator/evaluator.kscript",
+    "samples/programs/pathfinder/types/heap.kscript"
+   ]
+  },
+  {
+   "id": "R-15",
+   "kind": "worked around",
+   "what": "`->sqrt()` and `->round(places)` are `sqrt` and `round` of kscript/math",
+   "decision": "on purpose: parity 02-014",
+   "files": [
+    "samples/programs/calculator/evaluator.kscript",
+    "samples/programs/calculator/main.kscript"
+   ]
+  },
+  {
+   "id": "R-16",
+   "kind": "worked around",
+   "what": "A factory choosing among subtypes is one checked type with a function for each question; a token's neighbour, C# `.behind`, is passed in",
+   "decision": "on purpose: parity 02-091",
+   "files": [
+    "samples/programs/natives/token.kscript",
+    "samples/programs/natives/number-token.kscript",
+    "samples/programs/natives/name-token.kscript",
+    "samples/programs/natives/operator-token.kscript",
+    "samples/programs/natives/mark-token.kscript",
+    "samples/programs/calculator/parser.kscript"
+   ]
+  },
+  {
+   "id": "R-17",
+   "kind": "worked around",
+   "what": "Native stops where C# gave null, past the end of a list or on a nullable result, so a bound check or `??` is written",
+   "decision": "on purpose: parity 03-034",
+   "files": [
+    "samples/programs/calculator/parser.kscript",
+    "samples/programs/pathfinder/search.kscript"
    ]
   }
  ]

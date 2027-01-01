@@ -1,0 +1,42 @@
+{
+ "samples/programs/sudoku/reader.kscript": [
+  {
+   "file": "samples/programs/sudoku/types/board.kscript",
+   "code": "KS_TYPE",
+   "line": 12,
+   "column": 5
+  }
+ ],
+ "samples/programs/sudoku/solver.kscript": [
+  {
+   "file": "samples/programs/sudoku/types/board.kscript",
+   "code": "KS_TYPE",
+   "line": 12,
+   "column": 5
+  }
+ ],
+ "samples/programs/sudoku/types/board.kscript": [
+  {
+   "file": "samples/programs/sudoku/types/board.kscript",
+   "code": "KS_TYPE",
+   "line": 12,
+   "column": 5
+  }
+ ],
+ "samples/programs/sudoku/types/solution.kscript": [
+  {
+   "file": "samples/programs/sudoku/types/board.kscript",
+   "code": "KS_TYPE",
+   "line": 12,
+   "column": 5
+  }
+ ],
+ "samples/programs/warehouse/types/robot.kscript": [
+  {
+   "file": "samples/programs/warehouse/types/robot.kscript",
+   "code": "KS_TYPE",
+   "line": 8,
+   "column": 8
+  }
+ ]
+}
