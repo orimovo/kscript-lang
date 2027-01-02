@@ -11,7 +11,7 @@ fn sendsJson(request: http.Request): bool => jsonOnly(request)
 /// The C# sample's api group has a throttle. kscript/shared counts the calls, and
 /// needs the service.
 fn limited(request: http.Request): bool {
-  if not shared.take("api:{request.visitor}", limit: 60, per: 1m).allowed {
+  if not shared.take("api:{request.visitor}:{request.method}:{request.route}", limit: 60, per: 1m).allowed {
     throw TooManyRequests 'Try again in a minute.'
   }
   return true

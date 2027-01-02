@@ -2,8 +2,8 @@ import "kscript/socket" as socket
 import "kscript/rooms" as rooms
 
 /// A visitor joins a room: the others hear about it, and they are told who is
-/// there. Gives the visitor's name.
-export fn join(id: int, room: string): string {
+/// there.
+export fn join(id: int, room: string) {
   // The visitor names the room, so it is kept apart from the room `all`.
   let place = "chat:{room}"
   // Every open socket is counted in one room of its own.
@@ -11,8 +11,9 @@ export fn join(id: int, room: string): string {
   let name = "guest {rooms.members('all').length}"
   rooms.send(place, {joined: name}->toJson())
   rooms.join(place, id, name)
+  // Kept before the welcome: the visitor can answer it, or leave, at once.
+  rooms.keep(id, {route: 'chat', room: room, name: name}->toJson())
   socket.send(id, {room: room, name: name, online: rooms.members(place).length}->toJson())
-  return name
 }
 
 /// A message goes to everyone in the room, the sender too.

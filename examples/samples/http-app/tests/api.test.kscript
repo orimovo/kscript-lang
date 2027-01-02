@@ -1,4 +1,5 @@
-// Who may change people. Run with: kscript test samples/http-app --service local
+// Who may change people, and that the pages answer. Run with:
+// kscript test samples/http-app --service local --read samples/http-app/data
 // The token is made up, and `.env.test` gives it to the test alone.
 import "kscript/test" as test
 import "kscript/test-app" as app
@@ -27,4 +28,13 @@ fn testLimited() {
   var status = 0
   for _ in 0..61 { status = add('Bearer made-up-token-for-this-tesT').status }
   test.equal(status, 429)
+}
+
+/// pages › the home page and the list are HTML
+fn testPages() {
+  for path in ['/', '/people', '/people?min_age=18', '/people/1'] {
+    let page = app.get(path)
+    test.equal(page.status, 200)
+    test.contains(page->header('content-type') ?? '', 'text/html')
+  }
 }

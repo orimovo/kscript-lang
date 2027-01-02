@@ -1,9 +1,12 @@
 // A chat room over WebSockets: the page connects to /chat/{room}, and every
-// message a visitor sends goes to everyone in that room.
+// message a visitor sends goes to everyone in that room. Run it with:
+// kscript serve routes.kscript --public public --service local
+// kscript.json lets the page load the script and the style of this site.
 import "kscript/socket" as socket
 import "kscript/rooms" as rooms
 import "kscript/routes" as routes
 import "kscript/http" as http
+import "kscript/web" as web
 import "./controllers/chat.kscript" as chat
 import "./controllers/echo.kscript" as answers
 import "./middleware/invited.kscript" { invited }
@@ -15,8 +18,8 @@ const origins = ['http://localhost:8080']
 /// What a socket is, kept with it for its later events.
 struct Seat { route: string, room: string = "", name: string = "" }
 
-fn keep(id: int, route: string, room: string = '', name: string = '') {
-  rooms.keep(id, {route: route, room: room, name: name}->toJson())
+fn keep(id: int, route: string) {
+  rooms.keep(id, {route: route, room: '', name: ''}->toJson())
 }
 
 fn accept(): int? => socket.accept(maxMessage: 4096, origins: origins)
@@ -25,8 +28,9 @@ fn accept(): int? => socket.accept(maxMessage: 4096, origins: origins)
 fn open(route: string): int? {
   let id = accept()
   if id != null {
-    rooms.join('all', id, "socket-{id}")
+    // Kept first: a message can follow the opening at once.
     keep(id, route)
+    rooms.join('all', id, "socket-{id}")
   }
   return id
 }
@@ -40,7 +44,7 @@ fn upgrade(request: socket.Upgrade) {
       socket.refuse(404)
     } else {
       let id = accept()
-      if id != null => keep(id, 'chat', "{room}", chat.join(id, "{room}"))
+      if id != null => chat.join(id, "{room}")
     }
   } else if request.path == '/echo' or request.path == '/react' {
     let _id = open(request.path)
@@ -56,7 +60,7 @@ fn upgrade(request: socket.Upgrade) {
   }
 }
 
-fn home() => Index()
+fn home(): web.Response => routes.html(Index())
 
 let event = rooms.receive()
 if event.kind == 'http' {

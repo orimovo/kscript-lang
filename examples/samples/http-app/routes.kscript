@@ -1,11 +1,12 @@
 // Web routes: pages that controllers render with data.
 import "kscript/http" as http
 import "kscript/routes" as routes
+import "kscript/web" as web
 import "./controllers/people.kscript" as people
 import "./views.kscript" { Home }
 
 fn ping(): string => 'pong'
-fn home() => Home()
+fn home(): web.Response => routes.html(Home())
 fn team(): routes.Redirect => routes.redirect(peopleList, status: http.movedPermanently)
 
 routes {

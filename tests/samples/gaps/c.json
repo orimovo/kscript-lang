@@ -831,6 +831,15 @@
    "files": [
     "samples/http-app/controllers/people.kscript"
    ]
+  },
+  {
+   "id": "C-75",
+   "kind": "worked around",
+   "what": "A page is sent with `default-src 'none'`, so kscript.json gives the chat page `default-src 'self'`, and its script and style are served with `--public public`; C# served the files of the folder as they were",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/routes.kscript"
+   ]
   }
  ],
  "added": [

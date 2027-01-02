@@ -33,11 +33,11 @@ fn nobody(id: int): Person {
 
 // Pages
 export fn list(min_age: string = '0'): web.Response {
-  let min = min_age->toNumber() catch Type => 0.0
+  let min = min_age->toNumber() catch Type => 0
   let people = all()
     ->filter(fn(p) => p.age >= min)
     ->sortBy(fn(p) => p.name)
-  return routes.html(PeopleIndex(people: people, min: min == min->floor() ? "{min->floor()}" : "{min}"))
+  return routes.html(PeopleIndex(people: people, min: "{min}"))
     ->withHeader('Cache-Control', 'public, max-age=60')
 }
 
