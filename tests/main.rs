@@ -19,6 +19,7 @@ mod answer_functions;
 mod app_bootstrap;
 mod app_file_grants;
 mod app_omitted;
+mod append;
 mod asking;
 mod asks;
 mod assertions;

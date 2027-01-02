@@ -191,7 +191,7 @@ impl Compiler<'_, '_> {
                 Op::LocalField(slot, _, _) if mutable.contains(&(slot as usize)) => {
                     return reject(MUTABLE);
                 }
-                Op::Store(slot) if slot < outer => return reject(MUTABLE),
+                Op::Store(slot) | Op::Append(slot) if slot < outer => return reject(MUTABLE),
                 Op::SetPath(slot, _) if (slot as usize) < outer => return reject(MUTABLE),
                 Op::Attach(_, _, layout) | Op::Closure(_, layout, _)
                     if self.cx.program.slots[layout as usize]
