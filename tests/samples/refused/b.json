@@ -609,7 +609,7 @@
   {
    "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript",
    "code": "KS_SYNTAX",
-   "line": 9,
+   "line": 10,
    "column": 3
   }
  ],

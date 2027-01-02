@@ -190,6 +190,7 @@ fn method_or_function(stmts: &[Stmt]) -> Result<()> {
     }
     Ok(())
 }
+const NOT_A_RULE: &str = "Expected a type rule: a type block holds rules and then methods";
 /// What a `type` block writes before its methods.
 const RULE_KEYS: [&str; 11] = [
     "hidden", "min", "max", "pattern", "not", "oneOf", "tidy", "check", "trim", "lower", "upper",
@@ -4055,8 +4056,7 @@ impl<'a> Parser<'a> {
                     *slot = Some(Box::new(named));
                 }
                 _ => {
-                    let message = "Expected a type rule: a type block holds rules and then methods";
-                    return Err(rule.error(message));
+                    return Err(rule.error(NOT_A_RULE));
                 }
             }
             if matches!(
@@ -4113,7 +4113,16 @@ impl<'a> Parser<'a> {
     fn type_method(&mut self, name: &str, methods: &mut Vec<String>) -> Result<()> {
         self.tokens[self.at].statement = true;
         let token = self.peek();
-        let mut method = self.function()?;
+        // A signature with no body is read too, so that it is named for what it
+        // is and not as a missing brace.
+        self.bodyless_ok = true;
+        self.bodyless = false;
+        let method = self.function();
+        self.bodyless_ok = false;
+        let mut method = method?;
+        if std::mem::take(&mut self.bodyless) {
+            return Err(token.error(NOT_A_RULE));
+        }
         if RULE_KEYS.contains(&method.name.as_str()) {
             let message = "A method does not take the name of a type rule";
             return Err(token.error(message));

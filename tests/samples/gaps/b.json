@@ -596,7 +596,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/rule-unknown.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
-     "value": "expected ok, got KS_SYNTAX at 5:24: Expected a type rule"
+     "value": "expected ok, got KS_SYNTAX at 5:24: Expected a type rule: a type block holds rules and then methods"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/field-type-lowercase-typo.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",

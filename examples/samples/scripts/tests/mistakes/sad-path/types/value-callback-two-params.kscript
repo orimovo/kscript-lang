@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 5:3: Expected a type rule
-// expect run: KS_SYNTAX at 5:3: Expected a type rule
+// expect check: error KS_SYNTAX at 5:3: Expected a type rule: a type block holds rules and then methods
+// expect run: KS_SYNTAX at 5:3: Expected a type rule: a type block holds rules and then methods
 
 type Pair with [string] {
   value: fn(first, second) => first
