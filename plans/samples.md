@@ -220,7 +220,6 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-48 | worked around | A number is `int` or `float`, not `number` | 1 |
 | B-49 | worked around, ruled by the design owner: on purpose (AGENTS.md) | There is no `->!` negation and no `guard`: `not` and `if not` | 1 |
 | B-50 | worked around, ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter | `test.within` has no limit on the bytes allocated a run (`budget(allocates:)`); its `memory:` bounds what is held, so no limit on allocation is checked | 2 |
-| B-51 | gap, gap, ruled by the design owner: a line break at the very end makes no extra item | `->lines()` of a text that ends in a line break gives an empty last line, so a test that reads a script's lines sees one more | 1 |
 | B-52 | worked around | `echo` of a list prints it in brackets, where C# prints its items with commas: `->join(', ')` | 1 |
 | B-53 | worked around | There is no `as` cast: `->toInt()` | 1 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
@@ -536,7 +535,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/language/test-checks-and-fakes.test.kscript` | test | yes, 6 of 6 | yes | gap (A-54, A-56, A-57, A-58, A-59) |
 | `samples/scripts/tests/language/text-and-collection-helpers.test.kscript` | test | yes, 12 of 12 | yes | gap (A-152, A-153, A-16, A-52, A-55, A-77, R-10) |
 | `samples/scripts/tests/language/throw-values.test.kscript` | test | yes, 10 of 10 | yes | different on purpose (A-4) |
-| `samples/scripts/tests/language/trailing-commas.test.kscript` | test | yes, 3 of 3 | yes | gap (A-60, B-51) |
+| `samples/scripts/tests/language/trailing-commas.test.kscript` | test | yes, 3 of 3 | yes | gap (A-60) |
 | `samples/scripts/tests/language/type-factories.test.kscript` | test | yes, 23 of 23 | yes | gap (A-14, A-150, A-50, A-51, R-10) |
 | `samples/scripts/tests/language/type-neighbours.test.kscript` | test | yes, 7 of 7 | yes | same (A-150, A-151) |
 | `samples/scripts/tests/language/type-operators.test.kscript` | test | yes, 3 of 3 | yes | same (A-147, R-11) |

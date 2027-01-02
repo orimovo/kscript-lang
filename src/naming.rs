@@ -500,7 +500,8 @@ impl Lint<'_> {
                 Item::Expr(e) => {
                     if let E::Catch(input, Some(kind), _) = &e.kind {
                         let at = self.word(kind, input.end, e.end, Some("catch"));
-                        self.catch_name(kind, at)
+                        self.catch_name(kind, at);
+                        self.thrown_by_nothing(kind, input.end, e.end)
                     }
                 }
             }
@@ -559,6 +560,11 @@ impl Lint<'_> {
                 }
             }
             S::Try(_, catches, _) => {
+                for c in catches {
+                    if let Some(kind) = &c.kind {
+                        self.thrown_by_nothing(kind, c.kind_at.0, c.kind_at.1)
+                    }
+                }
                 for c in catches.iter().filter(|c| c.kind.is_none()) {
                     // A shared class handler follows the method it was copied into.
                     let at = self.word(&c.name, start, self.source.len(), Some("catch"));
@@ -591,6 +597,21 @@ impl Lint<'_> {
             if p.name != "this" {
                 self.binding(&p.name, (p.start, p.end))
             }
+        }
+    }
+    /// A `catch` of a name that no file declares or throws never runs.
+    fn thrown_by_nothing(&mut self, kind: &str, from: usize, to: usize) {
+        for part in kind.split('|') {
+            if !part.starts_with(char::is_uppercase)
+                || part.contains('.')
+                || self.errors.contains(part)
+                || crate::compiler::error_names::given(part)
+            {
+                continue;
+            }
+            let at = self.word(part, from, to, None);
+            let said = format!("Nothing here throws {part}, so this catch never runs");
+            self.warn("KS_CATCH_UNUSED", at, &said)
         }
     }
     // A lowercase word binds every failure. Flag one that names a known
