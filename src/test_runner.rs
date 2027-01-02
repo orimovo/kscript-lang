@@ -130,6 +130,12 @@ impl From<Value> for Outcome {
     }
 }
 
+/// How kscript/orm begins when the database has no table for a model.
+#[cfg(feature = "host")]
+const NO_TABLE: &str = "The table of the model is not in the database";
+#[cfg(feature = "host")]
+const FRESH: &str = "Each case starts with empty data. If this one counted on an earlier case, migrate in it, or share the data with \"data\": \"file\".";
+
 /// What `kscript.json` says under `test`, once the run has read it.
 static SETTINGS: std::sync::OnceLock<modules::TestSettings> = std::sync::OnceLock::new();
 
@@ -694,6 +700,9 @@ fn suite(
         }
     }
     let length = graph[0].stmts.len();
+    // Where the first case of the file starts.
+    #[cfg(feature = "host")]
+    let opening = cases.first().map(|case| case.3);
     for (name, params, mark, start, end) in cases {
         let about = mark.about.as_deref();
         let at = |kind| Expr { kind, start, end };
@@ -809,7 +818,9 @@ fn suite(
                     .collect()
             }
         };
-        for (name, stmts) in runs {
+        for (row, (name, stmts)) in runs.into_iter().enumerate() {
+            #[cfg(not(feature = "host"))]
+            let _ = row;
             #[cfg(feature = "host")]
             // Without data of its own there is nothing to start again.
             if std::mem::replace(&mut used, true)
@@ -836,6 +847,18 @@ fn suite(
                 outcome.took += after.took;
                 // What ended the case is told before what failed after it.
                 outcome.failure = outcome.failure.or(after.failure);
+            }
+            // A later case that finds no table may have counted on an earlier one.
+            #[cfg(feature = "host")]
+            if run.temp_data
+                && !settings().data_per_file
+                && (row > 0 || opening != Some(start))
+                && let Some(failure) = outcome.failure.as_mut()
+                && failure["message"]
+                    .as_str()
+                    .is_some_and(|message| message.starts_with(NO_TABLE))
+            {
+                failure["help"] = json!(FRESH);
             }
             report(&name, about, outcome);
         }

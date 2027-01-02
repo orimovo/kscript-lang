@@ -17,3 +17,7 @@ The sample runner on Linux x64, 4 cores, debug build, 228 s with data per file a
 The runner does not release the locks of a server it stopped. A lock row of the store has a key, a token and an expiry, and no holder, so the runner has no way of the store's own to know which to free. Under `"data": "file"` such a lock still lasts until its lease ends, as `docs/testing.md` says. Left so: the default no longer shares a store between cases, and a holder for each lease is more than this is worth.
 
 Not checked: Windows, macOS.
+
+## A note on a missing table
+
+A case that counted on an earlier one's migration now fails like a missing migration. Where such a failure comes with fresh data, on a case that is not the first of its file, its help says that each case starts with empty data and how to share it. No other failure is changed: a row that an earlier case made cannot be told from any other wrong expectation. `test --help` names `"data": "file"` too.

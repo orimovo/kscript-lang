@@ -378,6 +378,49 @@ done
     assert_eq!(databases.len(), 4);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_later_case_that_finds_no_table_is_told_that_its_data_is_empty() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new();
+    p.write(
+        "libs/host/index.kscript",
+        "export fn count(): int => throw ModelError \"The table of the model is not in the database. Check that a migration made it\"\n\
+         export fn other(): int => throw ModelError \"No such record\"\n",
+    );
+    p.test(
+        "a.test.kscript",
+        "fn testOne() { assert(host.count() == 0) }\n\
+         fn testTwo() { assert(host.count() == 0) }\n\
+         fn testThree() { assert(host.other() == 0) }",
+    );
+    p.write("service/run", "#!/bin/sh\ncat > /dev/null\n");
+    let program = p.0.join("service/run");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let args = [
+        "test",
+        "--service",
+        program.to_str().unwrap(),
+        "--temp-data",
+    ];
+    let told = |result: &Value, case: usize| {
+        let help = &result["result"]["cases"][case]["diagnostic"]["help"];
+        help.as_str()
+            .is_some_and(|help| help.starts_with("Each case starts with empty data."))
+    };
+    let given = p.run(&args);
+    let found: Vec<bool> = (0..3).map(|case| told(&given, case)).collect();
+    assert_eq!(found, [false, true, false], "{given}");
+    // Shared data is not empty.
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    let mut shared: Value = serde_json::from_str(&manifest).unwrap();
+    shared["test"] = json!({"data":"file"});
+    p.write("kscript.json", &shared.to_string());
+    p.run(&["lock", "--tests"]);
+    let given = p.run(&args);
+    assert!((0..3).all(|case| !told(&given, case)), "{given}");
+}
+
 // Answers every request with the one text `v`.
 #[cfg(unix)]
 #[test]
