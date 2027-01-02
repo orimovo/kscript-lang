@@ -10,3 +10,5 @@ Rows C-3, C-4 and the quadratic list sets of the move.
 ## Checks
 
 `cargo test --features ide,testing,host --test it -- round:: list_sets:: test_runner::`, `tools/growth.py --only '^list\.(difference|union|intersect|unique|common)' --backends fast,native`, clippy with all features and `tools/check.py`. Not measured: the size of the production build. The full suite is for CI.
+
+Review (Hollis): places that are no int rounded to a whole number. Now `KS_ARGUMENT`, at `check` for a text, float, bool or null written there. The warehouse sample's budget is 1,500,000 steps: the spill takes between 740,000 and 760,000 since `union` looks up. With #1054's weights on top it takes between 3,000,000 and 3,200,000, so whichever merges second sets 6,000,000, and #1054 charges `grouped` with `room::copied(size)` where this has `room::work(size)`. Hover on `x->round(2)` still shows the form without places, as for other methods with two forms.

@@ -1957,7 +1957,7 @@ impl Val {
                 }
                 Ok(Float(round_to(n, *places)))
             }
-            (Float(n), "round" | "floor" | "ceil", _) => {
+            (Float(n), "round" | "floor" | "ceil", []) => {
                 let whole = match name {
                     "round" => n.round(),
                     "floor" => n.floor(),
