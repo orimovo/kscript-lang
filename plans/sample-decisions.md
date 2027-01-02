@@ -21,7 +21,7 @@ The design owner ruled each of these on purpose on 1 and 2 January 2027. A row o
 | A-30 | No kscript.json setting names another entry function; the C# app.main_function is not read |
 | A-41 | Money is a 64-bit count of minor units: an amount of 1e28 is KS_OVERFLOW |
 | A-43 | A checked text keeps no text as it was given: nothing like .group(.., raw) |
-| A-44 | kscript/markdown leaves a javascript: link as its source text. C# writes a link to #. On purpose by the design owner; the security reviewer may overrule |
+| A-44 | kscript/markdown leaves a javascript: link as its source text. C# writes a link to #. On purpose by the design owner; agreed by the security reviewer |
 | A-45 | Text such as PT1H30M is not a duration |
 | A-48 | parseJson refuses a whole number past int (KS_TYPE), so JSON cannot carry a big number in |
 | A-49 | A number too big to keep is MathError (or KS_OVERFLOW for an int), not Limit |

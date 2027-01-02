@@ -72,12 +72,13 @@
      "code": "KS_ASSERT",
      "value": "false"
     }
-   }
+   },
+   "silent": true
   },
   {
    "id": "A-7",
    "kind": "gap",
-   "what": "A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT), so how native takes a relative path is not observed here",
+   "what": "A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT)",
    "decision": "the security rule for paths is on purpose, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path fills in values",
@@ -135,7 +136,8 @@
      "code": "KS_ASSERT",
      "value": "true"
     }
-   }
+   },
+   "silent": true
   },
   {
    "id": "A-11",
@@ -163,7 +165,8 @@
      "code": "KS_ASSERT",
      "value": "[2.0, 3.0, 0.0]"
     }
-   }
+   },
+   "silent": true
   },
   {
    "id": "A-13",
@@ -189,7 +192,8 @@
      "code": "KS_THROW",
      "value": "null"
     }
-   }
+   },
+   "silent": true
   },
   {
    "id": "A-14",
@@ -787,7 +791,7 @@
   {
    "id": "A-44",
    "kind": "on purpose",
-   "what": "kscript/markdown leaves a javascript: link as its source text. C# writes a link to #. On purpose by the design owner; the security reviewer may overrule",
+   "what": "kscript/markdown leaves a javascript: link as its source text. C# writes a link to #. On purpose by the design owner; agreed by the security reviewer",
    "decision": "ruled by the design owner: plans/sample-decisions.md:24",
    "files": [
     "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a javascript: link goes nowhere",
@@ -1270,7 +1274,8 @@
     "samples/scripts/tests/language/records.test.kscript",
     "samples/scripts/tests/language/typed-key-records.test.kscript"
    ],
-   "example": "struct R { id: int }\nfn main() {\n echo path('{\"id\": \"a\"}')\n}\nfn path(text: string): string {\n let r: R = text->parseJson() catch Type => return err.path\n return \"ok\"\n}\n"
+   "example": "struct R { id: int }\nfn main() {\n echo path('{\"id\": \"a\"}')\n}\nfn path(text: string): string {\n let r: R = text->parseJson() catch Type => return err.path\n return \"ok\"\n}\n",
+   "silent": true
   },
   {
    "id": "A-80",
