@@ -20,6 +20,8 @@ export migration createShop {
     enum("status", ["open", "paid", "shipped", "cancelled"])->default("open")
     timestamps()
     softDeletes()
+    index(["status", "created_at"])
+    index(["product_id"])
   }
   down() {
     drop("orders")

@@ -1,4 +1,5 @@
-// Run this, then `kscript worker --stop-when-empty` to run the jobs it queued.
+// Run this, then `kscript worker once` to run the jobs it queued.
+// The worker needs `kscript lib add kscript/worker --allow service` once.
 import "kscript/job" as job
 import "kscript/queue" as queue
 import "./jobs/send-welcome.kscript" { SendWelcome }

@@ -11,8 +11,8 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 275 |
-| Different on purpose | 24 |
+| Same | 271 |
+| Different on purpose | 28 |
 | Gap | 168 |
 | Not yet converted | 112 |
 
@@ -256,17 +256,20 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | C-26 | worked around, sent to the design owner | Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first | 1 |
 | C-27 | worked around, sent to the design owner | A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui` | 4 |
 | C-28 | worked around, sent to the design owner | A file page, index.html, is a route of an entry script | 1 |
-| C-29 | worked around, sent to the design owner | Two models that name each other cannot stand in two files, which may not import each other: both are in product.kscript | 2 |
-| C-30 | worked around, sent to the design owner | An exported model of a module is a constant: an empty list or a bare enum member as a default is KS_CONST. The tags are optional and the member is written in full | 1 |
-| C-31 | worked around, sent to the design owner | `sum` of a field that a model takes from an interface is `Unknown field of this model`: the shop adds the stock in a loop | 1 |
-| C-32 | worked around, sent to the design owner | kscript/orm has no upsert, cursor_paginate, with_count or mixin scope: a lookup and a write, `after` with one row more, `counts`, and functions with `self: Product.Query`. A transaction is a function with `->atomic()` | 3 |
-| C-33 | worked around, sent to the design owner | A price is a float, as the field has no `number` type, and prints 12.0 where C# prints 12 | 2 |
+| C-29 | on purpose, docs/packages.md:195, ruled by the design owner: models that name each other stay in one file | Two models that name each other cannot stand in two files, which may not import each other: both are in product.kscript | 2 |
+| C-30 | worked around, a fault of kscript-lang, ruled by the design owner | An exported model of a module is a constant: an empty list or a bare enum member as a default is KS_CONST. The tags are optional and the member is written in full | 1 |
+| C-31 | worked around, a fault of kscript-lang, ruled by the design owner | `sum` of a field that a model takes from an interface is `Unknown field of this model`: the shop adds the stock in a loop | 1 |
+| C-32 | worked around, ruled by the design owner: upsert, withCount and cursor paginate are missing in kscript/orm, a mixin scope is a function on purpose | kscript/orm has no upsert, cursor_paginate, with_count or mixin scope: a lookup and a write, `after` with one row more, `counts`, and functions with `self: Product.Query`. A transaction is a function with `->atomic()` | 3 |
+| C-33 | on purpose, docs/native-types.md:119, ruled by the design owner: a float prints as a float | A price is a float, as the field has no `number` type, and prints 12.0 where C# prints 12 | 2 |
 | C-36 | on purpose, docs/testing.md:191, ruled by the design owner | There is no `fake_queue()` that catches a dispatch and runs it: a test reads what was queued with `job.fake()->collect` and calls each handler | 1 |
 | C-37 | on purpose, docs/security.md:65, agreed by the security reviewer | `test.fails` around a call into kscript/job is KS_GRANT, as every package in the chain needs the right and kscript/test has none: the test catches the refusal itself | 1 |
-| C-38 | worked around, sent to the design owner | A rule that a call's argument breaks stops the program, and a literal is refused at `check`: the job's fields are read as data with `catch Type` | 1 |
-| C-39 | worked around, sent to the design owner | A queue or job of another file is called: `Mail()`, `ChargeCard()->prepare(..)` | 3 |
-| C-40 | gap, sent to the design owner | A job has no `unique_for`, `unique_by`, `retry_on` or `fail_on`, `failed` gets a reason and not the error, and kscript.json names no queues and how long failures are kept. Tries and waits belong to the queue | 2 |
-| C-41 | worked around, sent to the design owner | `dispatch` gives the number of the job and no more, so signup.kscript prints less, and a number is formatted with kscript/i18n | 2 |
+| C-38 | worked around, ruled by the design owner: catchable where the value is not a constant, built in #1009 | A rule that a call's argument breaks stops the program, and a literal is refused at `check`: the job's fields are read as data with `catch Type` | 1 |
+| C-39 | on purpose, docs/blocks.md:1, ruled by the design owner | A queue or job of another file is called: `Mail()`, `ChargeCard()->prepare(..)` | 3 |
+| C-40 | gap, ruled by the design owner: missing in kscript/job | A job has no `unique_for`, `unique_by`, `retry_on` or `fail_on`, `failed` gets a reason and not the error, and kscript.json names no queues and how long failures are kept. Tries and waits belong to the queue. The receipt is tried 5 times where C# tried it 3 times, as one queue holds both mail jobs, and a worker runs the mail job before the high one | 2 |
+| C-41 | on purpose, docs/queues.md:1, ruled by the design owner | `dispatch` gives the number of the job and no more, so signup.kscript prints less, and a number is formatted with kscript/i18n | 2 |
+| C-42 | worked around, sent to the design owner | `kscript worker` needs an entry script, so kscript.json names signup.kscript as `main`, and the package kscript/worker with the service right. The original needs neither. `--stop-when-empty` is `worker once` | 1 |
+| C-43 | worked around, sent to the design owner | The C# shop keeps its database in memory. With `--service local` it stays, so a second run stops on the unique sku | 1 |
+| C-44 | worked around, sent to the design owner | A taken unique value is `Validation`, where C# throws `UniqueViolation` | 1 |
 
 ## Added files
 
@@ -316,11 +319,11 @@ Needed by a conversion, with no original:
 | `samples/components/tests/recipe-card.test.kscript` | test | yes, 3 of 3 | yes | gap (C-24, C-25, C-26) |
 | `samples/data/database/migrations/2026_11_22_114149_create_shop.kscript` | file | yes | yes | same |
 | `samples/data/database/seeders/products.kscript` | file | yes | yes | same |
-| `samples/data/models/order.kscript` | file | yes | yes | same (C-29) |
-| `samples/data/models/product.kscript` | file | yes | yes | same (C-29, C-30, C-32, C-33) |
+| `samples/data/models/order.kscript` | file | yes | yes | different on purpose (C-29) |
+| `samples/data/models/product.kscript` | file | yes | yes | different on purpose (C-29, C-30, C-32, C-33) |
 | `samples/data/models/stocked.kscript` | file | yes | yes | same |
-| `samples/data/shop.kscript` | file | yes | yes | same (C-31, C-32, C-33) |
-| `samples/data/tests/product.test.kscript` | test | yes, 6 of 6 | yes | same (C-32) |
+| `samples/data/shop.kscript` | file | yes | yes | different on purpose (C-31, C-32, C-33, C-43) |
+| `samples/data/tests/product.test.kscript` | test | yes, 6 of 6 | yes | same (C-32, C-44) |
 | `samples/data/types/order-status.kscript` | file | yes | yes | same |
 | `samples/documents/invoice.kscript` | file | yes | yes | different on purpose (C-12, C-13, C-14, C-16) |
 | `samples/documents/letter.kscript` | file | yes | yes | different on purpose (C-12, C-16) |
@@ -412,7 +415,7 @@ Needed by a conversion, with no original:
 | `samples/programs/warehouse/types/robot.kscript` | file | yes | yes | gap (L-1, S-2) |
 | `samples/queue-app/jobs/orders.kscript` | file | yes | yes | gap (C-40, C-41) |
 | `samples/queue-app/jobs/send-welcome.kscript` | file | yes | yes | gap (C-39, C-40) |
-| `samples/queue-app/signup.kscript` | file | yes | yes | same (C-39, C-41) |
+| `samples/queue-app/signup.kscript` | file | yes | yes | different on purpose (C-39, C-41, C-42) |
 | `samples/queue-app/tests/jobs.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (C-36, C-37, C-38, C-39) |
 | `samples/scripts/counter.kscript` | file | yes | no | not yet converted |
 | `samples/scripts/errors.kscript` | file | yes | no | not yet converted |

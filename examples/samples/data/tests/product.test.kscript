@@ -31,8 +31,8 @@ fn testUnique() {
 
 /// Product › lists products in one query
 fn testOneQuery() {
-  Product->fake(3)
   let before = sql.sent().count
+  Product->fake(3)
   let names = Product->orderBy(.name)->pluck(.name)
   assert(names.length == 3)
   assert(sql.sent().count - before <= 4)
