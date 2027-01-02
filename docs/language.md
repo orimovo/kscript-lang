@@ -527,6 +527,7 @@ This prints `5`.
 | Storage | JSON drops `private` values, so stored or queued data cannot be decoded back with them |
 | Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields. A checked `A` can become a composed struct, in a typed binding, a parameter or a field, when `A`'s private fields are all `private set`: the value was made by `A`'s file, and the new rules are checked. That is how `struct Photo with [http.Upload] { rule size <= 5000000 }` takes an upload |
 | Equality | A checked struct with private fields does not equal a plain map with the same entries |
+| Models | ⚠️ A [model](blocks.md#typed-blocks-from-libraries) of a library that keeps records takes no struct with a `private` or `private set` field: `KS_PRIVATE` |
 | `describe` | Omits `private` fields, constructor parameters included, and lists `private set` under `access` |
 
 `private hidden` is `KS_SYNTAX`: `private` already covers the value. A literal inside a list or a `match`, ternary or `??` branch is not yet treated as the declaring file's own, and fails with `KS_PRIVATE` when it runs; call the constructor there.
@@ -2461,7 +2462,7 @@ let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 | Data (`map`, `any`, parsed JSON) | Checked when the call runs. Extra fields are dropped and defaults never fill it, so a missing field is `KS_FIELD`. ⚠️ A person who writes the JSON sets every field, `role` included. Name the fields, or check the data as a struct of the public ones first |
 | `null`, a number, a list, text | `KS_TYPE`. A `Note?` is `KS_NULLABLE`: unwrap it first |
 | `hidden` field | Set it by name at the call or in a `{...}` written there. Another struct's value cannot (`KS_HIDDEN` while compiling), and neither can a `map` or `any` given whole (`KS_HIDDEN` when it runs). The model's own value keeps it. The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
-| `private` or `private set` field | A literal sets it only in the file that declares it. In data it is `KS_PRIVATE`. So is another struct's value, in every file: only the model's own value carries it. ⚠️ Arguments given by name do not check this yet |
+| `private` or `private set` field | ⚠️ A model takes none from a struct: `KS_PRIVATE` while compiling. Write the field on the model without a mark |
 | Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. Only a relation given by name to `Self.Partial` reaches the library, which decides. A value's loaded relations are removed. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
 
 | `Self.Partial` | Rule |

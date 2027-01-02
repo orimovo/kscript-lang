@@ -1164,6 +1164,14 @@ impl<'a> Context<'a> {
                     cx.mark_private(id, at, &mut rule)?;
                     let library = exposure::library(&modules[owner], &decl.name);
                     if library.is_some_and(|library| modules[library].keeps_records()) {
+                        // Refused here, before a program can keep one.
+                        let marked = rule.fields.iter().find(|f| rule.private(&f.0).is_some());
+                        if let Some((name, _)) = marked {
+                            let text = format!(
+                                "A model cannot take the private or private set field {name} from a struct. Write the field on the model without a mark"
+                            );
+                            return Err(err("KS_PRIVATE", at, &text));
+                        }
                         // A private field has a lock of its own.
                         let hidden = rule
                             .fields

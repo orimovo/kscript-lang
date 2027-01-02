@@ -253,80 +253,39 @@ fn only_a_record_is_a_record() {
 }
 
 #[test]
-fn private_fields_stay_with_their_file() {
+fn a_model_takes_no_private_field_from_a_struct() {
     let p = Project::new();
-    let account = "struct Account { balance: private set int = 0, secret?: private string }\n";
-    p.put("account.kscript", &format!("export {account}"));
-    p.parity(
-        &format!(
-            "{account}orm Note with [Account] {{ id: orm.Id }}
-fn raw(v: any): any => v
-let note: Note = {{id: 1, secret: \"s\"}}
-echo Note->add({{id: 1, balance: 3, secret: \"x\"}})
-echo Note->add(note)
-echo Note->add(raw({{id: 1, balance: 3, secret: \"x\"}})) catch Type => \"{{err.code}} {{err.errors->map(fn(e) => e.path)}}\""
-        ),
-        &[
-            "id:1 balance:3 secret:hidden x1",
-            "id:1 secret:hidden balance:0 x1",
-            "KS_PRIVATE [balance, secret]",
-        ],
-    );
-    let elsewhere =
-        "import './account.kscript' as account\norm Note with [account.Account] { id: orm.Id }\n";
-    let literal = format!("{elsewhere}echo Note->add({{id: 1, balance: 3, secret: \"x\"}})");
-    p.refused(&literal, "KS_PRIVATE", "balance");
-    let data = format!(
-        "{elsewhere}fn raw(v: any): any => v\nlet data = raw({{id: 1, balance: 3}})\necho Note->say(data)"
-    );
-    p.stops(&data, "KS_PRIVATE", "data");
-}
-
-/// A struct of a stranger's own could be filled from data, so its value says
-/// nothing about who may set the model's private field.
-#[test]
-fn another_structs_value_never_sets_a_private_field() {
-    let p = Project::new();
-    let account = "struct Account { balance: private set int = 0, secret?: private string }\n";
-    p.put(
-        "account.kscript",
-        &format!("export {account}export fn made(): Account => Account(balance: 7)\n"),
-    );
-    let elsewhere = "import './account.kscript' as account\norm Note with [account.Account] { id: orm.Id }\nfn raw(v: any): any => v\n";
-    let own =
-        format!("{account}orm Note with [Account] {{ id: orm.Id }}\nfn raw(v: any): any => v\n");
-    let lookalikes = [
-        "struct Some { balance?: int }\nlet some: Some = raw({balance: 3})",
-        "struct Some { secret?: string }\nlet some: Some = raw({secret: \"x\"})",
-        "struct Some { id?: int, balance: int }\nlet some = Some(balance: 3)",
-        "struct Some<T> { balance: T }\nlet some: Some<int> = raw({balance: 3})",
-    ];
-    for declared in [elsewhere, &own] {
-        for some in lookalikes {
-            let update = format!("{declared}{some}\necho Note->update(1, some)");
-            p.refused(&update, "KS_PRIVATE", "some");
-            let caught = format!("{update} catch Type => \"\"");
-            p.refused(&caught, "KS_PRIVATE", "some");
-        }
-        let search = format!(
-            "{declared}{}\necho Note->search(values: some)",
-            lookalikes[0]
+    for (mark, field) in [
+        ("private set int = 0", "balance"),
+        ("private string = \"s\"", "secret"),
+        ("private string?", "optional"),
+    ] {
+        let account = format!("struct Account {{ {field}: {mark} }}\n");
+        p.put("account.kscript", &format!("export {account}"));
+        let model = "orm Note with [Account] { id: orm.Id }";
+        let found = p.refused(&format!("{account}{model}\necho 1"), "KS_PRIVATE", model);
+        assert!(
+            found["message"].as_str().unwrap().contains(field),
+            "{found}"
         );
-        p.refused(&search, "KS_PRIVATE", "some");
+        // Also of a struct of another file, also through one more struct.
+        let model = "orm Note with [account.Account] { id: orm.Id }";
+        let import = "import './account.kscript' as account\n";
+        p.refused(&format!("{import}{model}\necho 1"), "KS_PRIVATE", model);
+        let model = "orm Note with [Wrapped] { id: orm.Id }";
+        let wrapped = "struct Wrapped with [account.Account] { other: int = 1 }\n";
+        p.refused(
+            &format!("{import}{wrapped}{model}\necho 1"),
+            "KS_PRIVATE",
+            model,
+        );
     }
-    let composed = format!("{elsewhere}let some = account.made()\necho Note->update(1, some)");
-    p.refused(&composed, "KS_PRIVATE", "some");
-    // The model's own value was checked as one, and other fields are free.
+    // A struct that is no model keeps its marks.
     p.parity(
-        "struct Kept { balance: private set int = 0 }
-orm Note with [Kept] { id: orm.Id }
-struct Some { id?: int }
-fn raw(v: any): any => v
-let some: Some = raw({id: 2})
-let note: Note = {id: 1, balance: 3}
-echo Note->update(1, some)
-echo Note->update(1, note)",
-        &["id:2", "id:1 balance:3"],
+        "struct Account { balance: private set int = 0 }
+struct Card with [Account] { id: int = 1 }
+echo Card().balance",
+        &["0"],
     );
 }
 
