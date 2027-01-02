@@ -1,12 +1,14 @@
 //! A syntax error of a line that stops short is reported on that line, at its
 //! last word, and not at whatever the next line starts with.
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn at(source: &str) -> (u64, u64) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let folder = std::env::temp_dir().join(format!(
         "ks-unfinished-{}-{}",
         std::process::id(),
-        source.len()
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("main.kscript"), source).unwrap();

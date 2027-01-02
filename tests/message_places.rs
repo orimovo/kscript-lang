@@ -1,11 +1,19 @@
 //! Where a message points (docs/errors.md, "Where a message points"): at the
 //! text that has to change, or at the word that opened what is unfinished.
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A folder of its own for each case, whatever two cases are called.
+fn scratch(name: &str) -> std::path::PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("ks-place-{}-{next}-{name}", std::process::id()))
+}
 
 /// `check` of these files, whose `main.kscript` has the mistake: the first
 /// message, its line and columns.
 fn checked(name: &str, files: &[(&str, &str)]) -> (String, u64, u64, u64) {
-    let folder = std::env::temp_dir().join(format!("ks-place-{}-{name}", std::process::id()));
+    let folder = scratch(name);
     std::fs::create_dir_all(&folder).unwrap();
     for (file, source) in files {
         std::fs::write(folder.join(file), source).unwrap();
@@ -30,7 +38,7 @@ fn checked(name: &str, files: &[(&str, &str)]) -> (String, u64, u64, u64) {
 
 /// The messages of `check`, together.
 fn said(name: &str, source: &str) -> String {
-    let folder = std::env::temp_dir().join(format!("ks-said-{}-{name}", std::process::id()));
+    let folder = scratch(name);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("main.kscript"), source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
