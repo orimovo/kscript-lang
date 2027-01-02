@@ -26,9 +26,9 @@ impl Reads {
     pub(super) fn read(&mut self, path: &Path, budget: &mut u64) -> Result<String> {
         let text = match self.open.get(path) {
             Some(text) => {
-                *budget = budget
-                    .checked_sub(text.len() as u64)
-                    .ok_or_else(|| error("KS_MODULE_LIMIT", "Module graph exceeds size limit"))?;
+                *budget = budget.checked_sub(text.len() as u64).ok_or_else(|| {
+                    error("KS_MODULE_LIMIT", text!("Module graph exceeds size limit"))
+                })?;
                 text.clone()
             }
             None => read(path, budget)?,
@@ -165,13 +165,13 @@ struct Buffers<'a> {
 impl Buffers<'_> {
     fn visit(&mut self, path: &Path, depth: usize) -> Result<usize> {
         if let Some(id) = self.seen.get(path) {
-            return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
+            return id.ok_or_else(|| error("KS_IMPORT_CYCLE", text!("Cyclic module import")));
         }
         let id = self.modules.len();
         if depth > 32 {
             return Err(error(
                 "KS_MODULE_LIMIT",
-                "Too many modules or imports too deeply nested",
+                text!("Too many modules or imports too deeply nested"),
             ));
         }
         self.reads.enter(path);
@@ -214,14 +214,14 @@ impl Buffers<'_> {
             {
                 return Err(here(error(
                     "KS_DUPLICATE_IMPORT",
-                    "Repeated import or module alias",
+                    text!("Repeated import or module alias"),
                 )));
             }
             let target = self.visit(&target, depth + 1).map_err(here)?;
             if !test && (self.test)(&self.modules[target].path) {
                 return Err(here(error(
                     "KS_TEST_ONLY",
-                    "Only .test.kscript files can import test modules",
+                    text!("Only .test.kscript files can import test modules"),
                 )));
             }
             imports.insert(alias.clone(), target);

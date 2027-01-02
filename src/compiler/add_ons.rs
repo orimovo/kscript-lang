@@ -99,7 +99,7 @@ pub(super) fn check_body(module: &Module, add_on: &AddOn, at: Span) -> Result<()
         return Err(err(
             "KS_SIGNATURE",
             at,
-            "An add-on with a body declares its result, as in on fn(..): T",
+            text!("An add-on with a body declares its result, as in on fn(..): T"),
         ));
     }
     // None of these silently hides a name of the library.
@@ -123,7 +123,7 @@ pub(super) fn check_body(module: &Module, add_on: &AddOn, at: Span) -> Result<()
         return Err(err(
             "KS_DUPLICATE",
             at,
-            "A file cannot declare next, or call or slot where an add-on uses them",
+            text!("A file cannot declare next, or call or slot where an add-on uses them"),
         ));
     }
     let mut called: HashSet<*const Expr> = HashSet::new();
@@ -140,7 +140,7 @@ pub(super) fn check_body(module: &Module, add_on: &AddOn, at: Span) -> Result<()
                 if !args.is_empty() {
                     fail(
                         span(e),
-                        "next() takes no arguments. It passes the caller's own",
+                        text!("next() takes no arguments. It passes the caller's own"),
                     );
                 }
             }
@@ -160,7 +160,7 @@ pub(super) fn check_body(module: &Module, add_on: &AddOn, at: Span) -> Result<()
                 misused.get_or_insert(span(e));
             }
             E::Name(_) if is_next(e) && !called.contains(&std::ptr::from_ref(e)) => {
-                fail(span(e), "next is not a value. Call it as next()");
+                fail(span(e), text!("next is not a value. Call it as next()"));
             }
             E::Fn(_) | E::Scope(..) | E::Parallel(_) => {
                 naming::expr(e, &mut |inner| {
@@ -207,7 +207,7 @@ pub(super) fn check_body(module: &Module, add_on: &AddOn, at: Span) -> Result<()
     misused.map_or(Ok(()), |at| {
         Err(slot_error(
             at,
-            "Use call.key, slot.get(call.key) and slot.put(call.key, value, 5m)",
+            text!("Use call.key, slot.get(call.key) and slot.put(call.key, value, 5m)"),
         ))
     })
 }
@@ -364,7 +364,7 @@ impl<'a> Context<'a> {
                 E::Name(n) => (modules[module].imports.get(n).copied(), name),
                 _ => (None, name),
             },
-            _ => return Err(err("KS_CALL", at, "Expected a declared add-on")),
+            _ => return Err(err("KS_CALL", at, text!("Expected a declared add-on"))),
         };
         owner
             .and_then(|owner| {
@@ -379,7 +379,7 @@ impl<'a> Context<'a> {
                 err(
                     "KS_CALL",
                     at,
-                    "Expected a declared add-on. Import it by name.",
+                    text!("Expected a declared add-on. Import it by name."),
                 )
             })
     }
@@ -434,12 +434,16 @@ impl<'a> Context<'a> {
                 || self.constants[module].contains_key(name)
                 || self.local_constants[module].contains_key(name)
             {
-                return Err(err("KS_DUPLICATE", at, "The name is already declared"));
+                return Err(err(
+                    "KS_DUPLICATE",
+                    at,
+                    text!("The name is already declared"),
+                ));
             }
             if !INPUTS.contains(&p.ty.as_str()) {
                 return Err(input_error(
                     at,
-                    "An add-on takes only int, float, bool, string or duration",
+                    text!("An add-on takes only int, float, bool, string or duration"),
                 ));
             }
             if let Some(default) = &p.default {
@@ -465,7 +469,7 @@ impl<'a> Context<'a> {
         let refuse = || {
             input_error(
                 span(e),
-                "Expected a literal or a named constant of the declared type",
+                text!("Expected a literal or a named constant of the declared type"),
             )
         };
         // The function's own parameter is a caller's value, not a constant.
@@ -544,7 +548,10 @@ impl<'a> Context<'a> {
                         _ => false,
                     })
                 {
-                    return Err(input_error(range, "Another name hides this flag. Label it"));
+                    return Err(input_error(
+                        range,
+                        text!("Another name hides this flag. Label it"),
+                    ));
                 }
                 named = true;
                 (i, E::Bool(on))
@@ -556,12 +563,12 @@ impl<'a> Context<'a> {
                     }
                     None => Some(position).filter(|&i| !named && i < given.len()),
                 }
-                .ok_or_else(|| input_error(range, "The add-on takes no such argument"))?;
+                .ok_or_else(|| input_error(range, text!("The add-on takes no such argument")))?;
                 let value = self.input(module, Some(f), &add_on.inputs[i], &arg.value)?;
                 (i, value)
             };
             if given[i].replace(value).is_some() {
-                return Err(input_error(range, "Duplicate argument"));
+                return Err(input_error(range, text!("Duplicate argument")));
             }
         }
         let mut bound = vec![];
@@ -623,7 +630,7 @@ impl<'a> Context<'a> {
                 return Err(err(
                     "KS_ADDON_TARGET",
                     at,
-                    "Add-ons go on declared functions",
+                    text!("Add-ons go on declared functions"),
                 ));
             }
             let (owner, add_on) = self.find_add_on(module, target, at)?;
@@ -631,14 +638,14 @@ impl<'a> Context<'a> {
                 return Err(err(
                     "KS_ADDON_TARGET",
                     at,
-                    "The add-on does not fit this function's signature",
+                    text!("The add-on does not fit this function's signature"),
                 ));
             }
             let Some(body) = &add_on.body else {
                 return Err(err(
                     "KS_ADDON_PENDING",
                     at,
-                    "The add-on declares no body, so it cannot run",
+                    text!("The add-on declares no body, so it cannot run"),
                 ));
             };
             // Using an add-on calls its library, with the same check.
@@ -661,7 +668,11 @@ impl<'a> Context<'a> {
             given.extend(body.iter().cloned());
             around.push((owner, add_on, given));
             if *source > MAX_SOURCE || made.len() + around.len() >= MAX_BODIES {
-                return Err(err("KS_LIMIT", at, "Too many add-ons in one program"));
+                return Err(err(
+                    "KS_LIMIT",
+                    at,
+                    text!("Too many add-ons in one program"),
+                ));
             }
         }
         // IDs start at 1, after the functions declared so far.
@@ -753,13 +764,17 @@ impl<'a> Context<'a> {
         {
             return Err(slot_error(
                 at,
-                "This add-on makes a key of every argument. A hidden value or function has none",
+                text!(
+                    "This add-on makes a key of every argument. A hidden value or function has none"
+                ),
             ));
         }
         if kept.is_some_and(|kind| closed(kind) || self.holds_sealed(kind)) {
             return Err(slot_error(
                 at,
-                "This add-on keeps results. A hidden or sealed value or a function is never kept",
+                text!(
+                    "This add-on keeps results. A hidden or sealed value or a function is never kept"
+                ),
             ));
         }
         Ok(())
@@ -909,7 +924,9 @@ impl<'a> Context<'a> {
             return Err(err(
                 "KS_TYPE",
                 at,
-                "An add-on returns what next() gave it, and nothing else fits every function",
+                text!(
+                    "An add-on returns what next() gave it, and nothing else fits every function"
+                ),
             ));
         }
         Ok(())
@@ -966,7 +983,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ADDON_TARGET",
                 self.at,
-                "Add-ons go on declared functions",
+                text!("Add-ons go on declared functions"),
             ));
         };
         let (id, params) = (outer.clone()?, f.params.len());
@@ -979,7 +996,11 @@ impl Compiler<'_, '_> {
     fn forward(&mut self, id: usize, params: usize) -> Result<()> {
         self.cx.forwarded += params;
         if self.cx.forwarded > MAX_FORWARDED {
-            return Err(err("KS_LIMIT", self.at, "Too many add-ons in one program"));
+            return Err(err(
+                "KS_LIMIT",
+                self.at,
+                text!("Too many add-ons in one program"),
+            ));
         }
         for slot in 0..params {
             self.emit(Op::Load(slot));
@@ -997,7 +1018,11 @@ impl Compiler<'_, '_> {
         let (function, params) = (next.function.clone(), next.params);
         self.cx.forwarded += params;
         if self.cx.forwarded > MAX_FORWARDED {
-            return Err(err("KS_LIMIT", self.at, "Too many add-ons in one program"));
+            return Err(err(
+                "KS_LIMIT",
+                self.at,
+                text!("Too many add-ons in one program"),
+            ));
         }
         let function = self.key(&function);
         self.emit(Op::String(function));
@@ -1068,7 +1093,7 @@ impl Compiler<'_, '_> {
         if args.len() != count || args.iter().any(|a| a.label.is_some()) {
             return Err(slot_error(
                 at,
-                "Expected slot.get(call.key) or slot.put(call.key, value, 5m)",
+                text!("Expected slot.get(call.key) or slot.put(call.key, value, 5m)"),
             ));
         }
         // Any other key could hand one caller what another one's arguments
@@ -1076,7 +1101,7 @@ impl Compiler<'_, '_> {
         if !self.call_key(&args[0].value)? {
             return Err(slot_error(
                 (args[0].start, args[0].end),
-                "A slot is read and written only under call.key",
+                text!("A slot is read and written only under call.key"),
             ));
         }
         if let [_, value, age] = args {
@@ -1161,7 +1186,7 @@ impl Compiler<'_, '_> {
                 .any(|part| part.rsplit('.').next() == Some("Forbidden"))
         };
         if self.wraps() && kind.is_some_and(names) {
-            return Err(next_error(at, "An add-on cannot catch Forbidden"));
+            return Err(next_error(at, text!("An add-on cannot catch Forbidden")));
         }
         Ok(())
     }
@@ -1175,7 +1200,7 @@ impl Compiler<'_, '_> {
         {
             return Err(next_error(
                 self.at,
-                "A finally in an add-on cannot return, break or continue out of it",
+                text!("A finally in an add-on cannot return, break or continue out of it"),
             ));
         }
         Ok(())

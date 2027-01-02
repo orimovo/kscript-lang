@@ -1,0 +1,12 @@
+import "kscript/migration" as migration
+
+export migration createProfiles {
+  create("profiles") {
+    id()
+    string("subject", length: 64)->unique()
+    string("bio", length: 160)->default("")
+  }
+  down() {
+    drop("profiles")
+  }
+}

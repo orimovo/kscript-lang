@@ -1,0 +1,34 @@
+// API routes: everything here is under /api and answers errors with JSON.
+import "kscript/routes" as routes
+import "kscript/shared" as shared
+import "kscript/http" as http
+import "./controllers/people.kscript" as people
+import "./middleware/security.kscript" { jsonOnly }
+import "./middleware/auth.kscript" { signedIn }
+
+fn sendsJson(request: http.Request): bool => jsonOnly(request)
+
+/// The C# sample's api group has a throttle. kscript/shared counts the calls, and
+/// needs the service.
+fn limited(request: http.Request): bool {
+  if not shared.take("api:{request.visitor}:{request.method}:{request.route}", limit: 60, per: 1m).allowed {
+    throw TooManyRequests 'Try again in a minute.'
+  }
+  return true
+}
+
+// A write is counted before its token is looked at, so wrong tokens are limited too.
+fn allowed(request: http.Request): bool => limited(request) and signedIn(request)
+
+// Every site may call this API, as corsOrigins of kscript.json says. That suits a
+// bearer token, and not cookies.
+routes {
+  get("/health", people.health)->use(limited)
+  resource("/people", people, only: [index, show])->use(limited)
+  group("/people", use: allowed, failure: http.unauthorized) {
+    post("/", people.store)->use(sendsJson)
+    put("/:id", people.update)->use(sendsJson)
+    patch("/:id", people.update)->use(sendsJson)
+    delete("/:id", people.destroy)
+  }
+}

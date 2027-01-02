@@ -70,7 +70,13 @@ impl Compiler<'_, '_> {
             return Err(err("KS_DUPLICATE", at(second), "A route has one budget"));
         }
         let check = match modifier.args.as_slice() {
-            [] => return Err(err("KS_MISSING", at(modifier), "Expected a function")),
+            [] => {
+                return Err(err(
+                    "KS_MISSING",
+                    at(modifier),
+                    text!("Expected a function"),
+                ));
+            }
             [arg] if arg.label.is_none() => &arg.value,
             [arg] => {
                 return Err(err(
@@ -389,7 +395,7 @@ impl Compiler<'_, '_> {
         let record = self.cx.declarations[question.model];
         if let Some(edited) = edited {
             let key = super::exposure::key_field(&self.cx.modules[holder], record);
-            let key = key.ok_or_else(|| err("KS_TYPE", at, "This model has no key"))?;
+            let key = key.ok_or_else(|| err("KS_TYPE", at, text!("This model has no key")))?;
             let hidden = format!("#{}", edited.param);
             scope.insert(hidden.clone(), self.find(&hidden)?);
             let of = Box::new(node(E::Name(hidden)));

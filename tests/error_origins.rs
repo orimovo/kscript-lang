@@ -52,7 +52,7 @@ fn every_kind_of_failure_says_where_it_came_from() {
 fn a_catch_without_braces_and_a_function_in_it_can_ask() {
     prints(
         &format!(
-            "{AT}fn bad(): int => [1][4]\n\
+            "{AT}fn bad(): int => [1][4 + 0]\n\
              echo (bad() catch Index => at(err->where()))\n\
              try {{ echo bad() }} catch Index as e {{\n    let tell = fn(): string => at(e->where())\n    echo tell()\n}}"
         ),
@@ -77,8 +77,8 @@ fn an_error_that_goes_on_keeps_its_first_place() {
 fn a_failure_inside_the_handler_does_not_change_the_answer() {
     prints(
         &format!(
-            "{AT}try {{ echo [1][4] }} catch Index as e {{\n    let n = 1 / 0 catch Math => 2\n    \
-             try {{ echo [1][5] }} catch Index as inner {{ echo at(inner->where()) }}\n    echo at(e->where())\n}}"
+            "{AT}try {{ echo [1][4 + 0] }} catch Index as e {{\n    let n = 1 / (1 - 1) catch Math => 2\n    \
+             try {{ echo [1][5 + 0] }} catch Index as inner {{ echo at(inner->where()) }}\n    echo at(e->where())\n}}"
         ),
         "main.kscript:4:16 []\nmain.kscript:2:12 []",
     );
@@ -95,7 +95,8 @@ fn the_error_itself_names_no_place() {
 
 #[test]
 fn a_program_without_places_answers_null() {
-    let program = Program::new("try { echo [1][4] } catch Index as e { echo e->where() == null }");
+    let program =
+        Program::new("try { echo [1][4 + 0] } catch Index as e { echo e->where() == null }");
     for flags in [&["--no-places"][..], &["--no-places", "--native"]] {
         assert_eq!(built(&program, flags), "true");
     }
