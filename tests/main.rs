@@ -5,6 +5,7 @@ mod block_line_rules;
 mod date_sums;
 mod error_origins;
 mod fence_indent;
+mod field_writes;
 mod generic_graph_blocks;
 mod inline_types_at_the_end;
 mod parser_rulings;

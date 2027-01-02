@@ -229,7 +229,8 @@ impl<'a> Compiler<'a, '_> {
             && given(&parts.params[0].ty)
             && parts.result.as_deref() == Some("list");
         if !parts_fit {
-            let text = "Expected export fn docblockParts(parsed): list, taking what docblock gives";
+            let text =
+                text!("Expected export fn docblockParts(parsed): list, taking what docblock gives");
             return Err(err("KS_SIGNATURE", at, text));
         }
         let of_fits = plain(of, 3)
@@ -250,8 +251,10 @@ impl<'a> Compiler<'a, '_> {
                     && head.is_some_and(|head| self.cx.lookup(owner, head) == Some(made))
             });
         if !of_fits {
-            let text = "Expected export fn docblockOf<N, E>(parsed, nodes: list<N>, edges: list<E>) \
-                        with the wanted type of <N, E> as its result";
+            let text = text!(
+                "Expected export fn docblockOf<N, E>(parsed, nodes: list<N>, edges: list<E>) \
+                        with the wanted type of <N, E> as its result"
+            );
             return Err(err("KS_SIGNATURE", at, text));
         }
         Ok(of.result.clone().unwrap_or_default())

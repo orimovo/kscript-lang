@@ -443,6 +443,16 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | --- | ---: | --- |
 | `-Cllvm-args=-enable-machine-outliner` | −4.1% | Programs that `kscript` runs take 14 to 18% longer over 12 timings, single ones up to 73% |
 
+#### Packed message texts
+
+2 January 2027, on `main` at `bfff24d0`, production command for `x86_64-unknown-linux-musl`, built on one machine as [tools/pgo.py](../tools/pgo.py) builds it.
+
+| Change | Bytes | Why it was there | Evidence |
+| --- | ---: | --- | --- |
+| Pack about a thousand messages and help texts ([texts.rs](../src/texts.rs)) | −25,000 | They stood as plain text. One is unpacked with all the others when the first is shown | The same words: a build fails if a packed text differs from the source. A `check` that finds nothing wrong unpacks none (513 sample files). A run that shows an error takes about 0.5 ms more |
+
+A new message is written `text!("…")`. Leave a text plain where a run without anything wrong reads it, and where it is data, such as generated code.
+
 #### One copy of the same code
 
 24 December, base `7422d7b5`, the last row at `31582ea1`. Each row comes on top of the rows before it. Musl bytes are local builds with `rust-lld`. The glibc column takes one part out of the finished build, made in a Debian 12 container.
