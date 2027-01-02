@@ -258,6 +258,12 @@ fn fa(v: string): A => A(s: v)
         "{TWO}echo [A(s: \"1\"), Bb(s: \"2\")]->map(fn(z) => z->who())"
     ))
     .prints("[a, b]");
+    // The one is not taken for the other.
+    let (failed, _) = Program::new(&format!(
+        "{TWO}fn raw(v: any): any => v\nfn take(a: A) {{ echo a.s }}\ntake(raw(Bb(s: \"2\")))"
+    ))
+    .stops("KS_TYPE");
+    assert!(failed["code"] == "KS_TYPE", "{failed}");
     let (failed, _) = Program::new(&format!(
         "{TWO}echo Bb(s: \"9\")->toJson()\necho A(s: \"9\")"
     ))
