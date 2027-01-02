@@ -33,14 +33,14 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
                     .entry(target)
                     .or_insert_with(|| declarations(&graph[target].stmts));
                 match known.get(name.as_str()) {
-                    None => return fail("KS_IMPORT", "The module has no such name"),
-                    Some(false) => return fail("KS_PRIVATE", "The name is not exported"),
+                    None => return fail("KS_IMPORT", text!("The module has no such name")),
+                    Some(false) => return fail("KS_PRIVATE", text!("The name is not exported")),
                     Some(true) => {}
                 }
                 if graph[id].imports.contains_key(name)
                     || named.insert(name.clone(), alias.clone()).is_some()
                 {
-                    return fail("KS_DUPLICATE_IMPORT", "The name is already imported");
+                    return fail("KS_DUPLICATE_IMPORT", text!("The name is already imported"));
                 }
             }
         }
@@ -66,13 +66,13 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
             }
             graph[id].stmts = stmts;
             if let Some((index, span)) = clash {
-                let message = "An imported name is already in scope";
+                let message = text!("An imported name is already in scope");
                 return Err(at(&graph[id], index, "KS_DUPLICATE", message, span));
             }
         }
         graph[id].named = named;
         if let Some((index, span)) = super::members::rename(&mut graph[id]) {
-            let message = "The name is the alias of an import";
+            let message = text!("The name is the alias of an import");
             return Err(at(&graph[id], index, "KS_DUPLICATE", message, span));
         }
     }

@@ -1,4 +1,11 @@
 //! Standalone source formatter. Use the compiler's grammar without loading modules.
+// This command has its texts as they are written: it is small without them
+// packed (src/texts.rs).
+macro_rules! text {
+    ($words:literal $(,)?) => {
+        $words
+    };
+}
 #[path = "../currencies.rs"]
 mod currencies;
 #[path = "../fmt_settings.rs"]

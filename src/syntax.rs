@@ -515,7 +515,7 @@ fn route(text: &str, at: usize) -> Result<E> {
             if part.contains([':', '*', '<', '>']) {
                 return Err(diagnostic_at(
                     "KS_SYNTAX",
-                    "A route segment is fixed text or a whole :name<Type>",
+                    text!("A route segment is fixed text or a whole :name<Type>"),
                     start,
                     end,
                 ));
@@ -528,7 +528,7 @@ fn route(text: &str, at: usize) -> Result<E> {
         if ty.is_empty() && ident(bare) && !param.contains('<') {
             return Err(diagnostic_at(
                 "KS_ROUTE_PARAM",
-                "Give the segment a type, such as :user<int>",
+                text!("Give the segment a type, such as :user<int>"),
                 start,
                 end,
             ));
@@ -537,7 +537,7 @@ fn route(text: &str, at: usize) -> Result<E> {
         let Some(ty) = ty.filter(|_| ident(bare)) else {
             return Err(diagnostic_at(
                 "KS_SYNTAX",
-                "A route segment is fixed text or a whole :name<Type>",
+                text!("A route segment is fixed text or a whole :name<Type>"),
                 start,
                 end,
             ));
@@ -783,7 +783,7 @@ fn under_indented(body: &str, indent: &str, from: usize) -> Result<()> {
         if !text.trim_start_matches([' ', '\t']).is_empty() && !text.starts_with(indent) {
             let mut error = diagnostic_at(
                 "KS_SYNTAX",
-                "This line is indented less than the closing fence of its block",
+                text!("This line is indented less than the closing fence of its block"),
                 at,
                 at + text.len(),
             );
@@ -1180,11 +1180,16 @@ fn closing_slash(source: &str, start: usize) -> Result<usize> {
     if let Some(at) = class
         && source[at..].lines().next().is_some_and(|s| s.contains('/'))
     {
-        return Err(diagnostic_at("KS_REGEX", "Close this [ with ]", at, at + 1));
+        return Err(diagnostic_at(
+            "KS_REGEX",
+            text!("Close this [ with ]"),
+            at,
+            at + 1,
+        ));
     }
     Err(diagnostic_at(
         "KS_SYNTAX",
-        "Close this pattern with /",
+        text!("Close this pattern with /"),
         start,
         start + 1,
     ))
@@ -1415,7 +1420,7 @@ impl<'a> Lexer<'a> {
             return Ok(self.token(start));
         };
         if level > LIMIT {
-            return Err(self.token(start).error("Nesting limit exceeded"));
+            return Err(self.token(start).error(text!("Nesting limit exceeded")));
         }
         if self.view == MARKUP {
             self.pos = start;
@@ -1475,10 +1480,10 @@ impl<'a> Lexer<'a> {
             if !(self.eat("\n") || self.eat("\r\n")) {
                 return Err(self
                     .token(start)
-                    .error("Expected newline after opening fence"));
+                    .error(text!("Expected newline after opening fence")));
             }
             let Some(end) = self.rest().find(fence) else {
-                return Err(self.token(start).error("Unterminated text block"));
+                return Err(self.token(start).error(text!("Unterminated text block")));
             };
             self.pos += end + fence.len();
         } else if c == '"' || c == '\'' {
@@ -1490,7 +1495,7 @@ impl<'a> Lexer<'a> {
                         self.interpolation(level + 1)?;
                     }
                     Some('\n' | '\r') | None => {
-                        return Err(self.token(start).error("Unterminated string"));
+                        return Err(self.token(start).error(text!("Unterminated string")));
                     }
                     _ => {}
                 }
@@ -1498,7 +1503,7 @@ impl<'a> Lexer<'a> {
         } else if c == '@' {
             self.take(ident);
             if self.pos == start + 1 {
-                return Err(self.token(start).error("Expected handle name"));
+                return Err(self.token(start).error(text!("Expected handle name")));
             }
         } else if c.is_ascii_digit() {
             self.number();
@@ -1518,14 +1523,14 @@ impl<'a> Lexer<'a> {
                 let suffix = self.pos;
                 self.take(|x| x.is_ascii_alphabetic());
                 if !matches!(self.token(suffix).text, "ms" | "s" | "m" | "h" | "d" | "w") {
-                    return Err(self.token(suffix).error("Unknown number suffix"));
+                    return Err(self.token(suffix).error(text!("Unknown number suffix")));
                 }
                 if !self.digit() {
                     break;
                 }
                 self.number();
                 if !self.rest().starts_with(|x: char| x.is_ascii_alphabetic()) {
-                    return Err(self.token(start).error("Expected duration unit"));
+                    return Err(self.token(start).error(text!("Expected duration unit")));
                 }
             }
         } else if self.source[start..].get(..4).is_some_and(money_literal) {
@@ -1544,7 +1549,7 @@ impl<'a> Lexer<'a> {
                 }
             }
         } else {
-            return Err(self.token(start).error("Unexpected character"));
+            return Err(self.token(start).error(text!("Unexpected character")));
         }
         let token = Token {
             newline: self.source[from..start].contains(['\r', '\n']),
@@ -1585,9 +1590,9 @@ impl<'a> Lexer<'a> {
                     || more.trim_start().starts_with(['\\', '+', '*', '?', '|']))
                 || closes(more))
         {
-            return Err(self
-                .token(start)
-                .error("Write \\, for the comma in this pattern, or name the pattern with let"));
+            return Err(self.token(start).error(text!(
+                "Write \\, for the comma in this pattern, or name the pattern with let"
+            )));
         }
         let after = rest.trim_start_matches([' ', '\t']);
         let ends = after.is_empty() || after.starts_with([',', ')', '\r', '\n']);
@@ -1759,7 +1764,7 @@ impl<'a> Lexer<'a> {
                             tail.starts_with(b"--!>").then_some(n + 4)
                         }
                     })
-                    .ok_or_else(|| unclosed("A comment is not closed"))?
+                    .ok_or_else(|| unclosed(text!("A comment is not closed")))?
             };
             self.pos += 4 + end;
             return Ok(());
@@ -1774,14 +1779,14 @@ impl<'a> Lexer<'a> {
             let after = start + rest.len() - tail.len() + 2;
             let end = Lexer::new(self.source, after)
                 .angle(level + 1)?
-                .ok_or_else(|| unclosed("Expected > to close this k: tag"))?;
+                .ok_or_else(|| unclosed(text!("Expected > to close this k: tag")))?;
             self.pos = end + 1;
             let raw = !closing && self.source[after..end].trim() == "raw";
             if raw {
                 let len = self
                     .rest()
                     .find("</k:raw>")
-                    .ok_or_else(|| unclosed("k:raw is not closed"))?;
+                    .ok_or_else(|| unclosed(text!("k:raw is not closed")))?;
                 self.pos += len;
             }
             return Ok(());
@@ -1796,7 +1801,7 @@ impl<'a> Lexer<'a> {
         loop {
             let rest = self.rest();
             let Some(c) = rest.chars().next() else {
-                return Err(unclosed("A tag is not closed"));
+                return Err(unclosed(text!("A tag is not closed")));
             };
             match c {
                 '{' if opens_slot(rest) => {
@@ -1808,7 +1813,7 @@ impl<'a> Lexer<'a> {
                     let at = self.pos;
                     return Err(diagnostic_at(
                         "KS_VIEW",
-                        "Write &#123; or &#125; for a brace inside a tag",
+                        text!("Write &#123; or &#125; for a brace inside a tag"),
                         at,
                         at + 1,
                     ));
@@ -1844,7 +1849,7 @@ impl<'a> Lexer<'a> {
                 let at = self.pos + len;
                 return Err(diagnostic_at(
                     "KS_VIEW",
-                    "Braces in <style> or <script> need the fenced ```html form",
+                    text!("Braces in <style> or <script> need the fenced ```html form"),
                     at,
                     at + 1,
                 ));
@@ -1873,7 +1878,9 @@ const MOST_MEMBERS: usize = 4096;
 
 fn record_limit(token: &Token<'_>, members: usize, name: &str) -> Result<()> {
     if members > 256 || name.len() > 128 {
-        let mut error = token.error("A record has at most 256 fields, each name at most 128 bytes");
+        let mut error = token.error(text!(
+            "A record has at most 256 fields, each name at most 128 bytes"
+        ));
         error["limit"] = json!(if members > 256 { 256 } else { 128 });
         return Err(error);
     }
@@ -1963,7 +1970,7 @@ impl<'a> Parser<'a> {
                 (t, _) => t?,
             };
             if tokens.len() + comments.len() >= 150_000 {
-                return Err(t.error("Token budget exceeded"));
+                return Err(t.error(text!("Token budget exceeded")));
             }
             if t.comment() {
                 comments.push(t);
@@ -2093,7 +2100,7 @@ impl<'a> Parser<'a> {
         if !name.starts_with(char::is_uppercase) {
             return Err(diagnostic_at(
                 "KS_NAMING",
-                "Start a type name with a capital letter",
+                text!("Start a type name with a capital letter"),
                 token.start,
                 token.end,
             ));
@@ -2102,7 +2109,7 @@ impl<'a> Parser<'a> {
     }
     fn enter(&mut self) -> Result<()> {
         if self.depth >= LIMIT {
-            return Err(self.peek().error("Nesting limit exceeded"));
+            return Err(self.peek().error(text!("Nesting limit exceeded")));
         }
         self.depth += 1;
         Ok(())
@@ -2133,7 +2140,7 @@ impl<'a> Parser<'a> {
         let attributed = top && self.attributes()?;
         if top && self.text() == "export" && self.ahead(1) == "{" {
             if attributed {
-                return Err(self.attribute_error("Attributes must precede a declaration"));
+                return Err(self.attribute_error(text!("Attributes must precede a declaration")));
             }
             self.export_list()?;
         } else if top && self.record_ahead() {
@@ -2143,7 +2150,7 @@ impl<'a> Parser<'a> {
             if attributed && !documented(&stmt.kind) {
                 return Err(diagnostic_at(
                     "KS_ATTRIBUTE",
-                    "Attributes must precede a declaration",
+                    text!("Attributes must precede a declaration"),
                     stmt.start,
                     stmt.end,
                 ));
@@ -2156,7 +2163,7 @@ impl<'a> Parser<'a> {
             result.append(&mut self.variants);
         }
         if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
-            return Err(self.peek().error("Expected a newline or ;"));
+            return Err(self.peek().error(text!("Expected a newline or ;")));
         }
         Ok(())
     }
@@ -2219,7 +2226,7 @@ impl<'a> Parser<'a> {
             if self.listed.iter().any(|(n, ..)| *n == name) {
                 return Err(diagnostic_at(
                     "KS_DUPLICATE",
-                    "This name is already exported",
+                    text!("This name is already exported"),
                     t.start,
                     t.end,
                 ));
@@ -2293,16 +2300,19 @@ impl<'a> Parser<'a> {
                 }
             }
             let (code, message) = if repeated {
-                ("KS_DUPLICATE", "This name is already exported")
+                ("KS_DUPLICATE", text!("This name is already exported"))
             } else if found {
                 continue;
             } else if private {
                 (
                     "KS_SYNTAX",
-                    "Export a fn, type, interface, enum, const or named declaration",
+                    text!("Export a fn, type, interface, enum, const or named declaration"),
                 )
             } else {
-                ("KS_NAME", "An export list names a declaration of this file")
+                (
+                    "KS_NAME",
+                    text!("An export list names a declaration of this file"),
+                )
             };
             return Err(diagnostic_at(code, message, start, end));
         }
@@ -2321,7 +2331,7 @@ impl<'a> Parser<'a> {
         let from = self.peek().start;
         while let Some(name) = self.text().strip_prefix('@') {
             if !ATTRIBUTES.contains(&name) {
-                return Err(self.attribute_error("Unknown attribute"));
+                return Err(self.attribute_error(text!("Unknown attribute")));
             }
             any = true;
             self.tokens[self.at].statement = true;
@@ -2337,7 +2347,7 @@ impl<'a> Parser<'a> {
         if any && matches!(self.text(), "" | "}") {
             return Err(diagnostic_at(
                 "KS_ATTRIBUTE",
-                "Attributes must precede a declaration",
+                text!("Attributes must precede a declaration"),
                 from,
                 self.end(),
             ));
@@ -2356,7 +2366,7 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].statement = true;
             self.statement(true)?;
             if !self.take(";") && !self.peek().newline && self.text() != "}" {
-                return Err(self.peek().error("Expected a newline or ;"));
+                return Err(self.peek().error(text!("Expected a newline or ;")));
             }
         }
         self.allow_assert = assert;
@@ -2388,7 +2398,7 @@ impl<'a> Parser<'a> {
         };
         let keyword = self.bump();
         if !matches!(keyword.text, "interface" | "struct") && !self.legacy {
-            let mut error = keyword.error("Use interface instead of type or class");
+            let mut error = keyword.error(text!("Use interface instead of type or class"));
             error["code"] = json!("KS_RENAMED");
             error["replacement"] = json!("interface");
             return Err(error);
@@ -2398,7 +2408,7 @@ impl<'a> Parser<'a> {
         if let Some((parent, _)) = parent {
             name = format!("{parent}.{name}");
             if matches!(self.text(), "<" | "with") {
-                return Err(self.peek().error("A nested struct only adds fields"));
+                return Err(self.peek().error(text!("A nested struct only adds fields")));
             }
         }
         let mut type_params: Vec<String> = vec![];
@@ -2408,7 +2418,7 @@ impl<'a> Parser<'a> {
                 let at = self.peek();
                 let var = self.type_name()?;
                 if type_params.contains(&var) || type_params.len() >= 8 {
-                    return Err(at.error("Duplicate or too many type parameters"));
+                    return Err(at.error(text!("Duplicate or too many type parameters")));
                 }
                 type_params.push(var);
                 if !self.take(",") {
@@ -2438,7 +2448,7 @@ impl<'a> Parser<'a> {
         };
         let mut nested = vec![];
         if !type_params.is_empty() && !with.is_empty() {
-            return Err(keyword.error("A generic struct cannot compose other records yet"));
+            return Err(keyword.error(text!("A generic struct cannot compose other records yet")));
         }
         self.tokens[self.at].block = true;
         self.need("{")?;
@@ -2464,11 +2474,13 @@ impl<'a> Parser<'a> {
             let token = self.peek();
             if derive::nested_ahead(self) {
                 if keyword.text != "struct" || parent.is_some() || !type_params.is_empty() {
-                    return Err(token.error("A nested struct sits directly in a plain struct"));
+                    return Err(
+                        token.error(text!("A nested struct sits directly in a plain struct"))
+                    );
                 }
                 let short = self.ahead(1).to_owned();
                 if seen.contains(&short) {
-                    return Err(token.error("Duplicate declaration member"));
+                    return Err(token.error(text!("Duplicate declaration member")));
                 }
                 seen.push(short);
                 self.enter()?;
@@ -2478,7 +2490,7 @@ impl<'a> Parser<'a> {
                 && matches!(self.text(), "fn" | "requires")
                 && self.ahead(1) != ":"
             {
-                return Err(token.error("A nested struct only adds fields"));
+                return Err(token.error(text!("A nested struct only adds fields")));
             } else if self.text() == "requires"
                 && self
                     .tokens
@@ -2490,7 +2502,7 @@ impl<'a> Parser<'a> {
                 let field = self.peek();
                 let key = self.name()?;
                 if seen.contains(&key) {
-                    return Err(field.error("Duplicate declaration member"));
+                    return Err(field.error(text!("Duplicate declaration member")));
                 }
                 seen.push(key.clone());
                 self.need(":")?;
@@ -2498,21 +2510,25 @@ impl<'a> Parser<'a> {
                 requires.push((key, ty, token.start, self.end()));
             } else if self.text() == "rule" && !matches!(self.ahead(1), ":" | "?") {
                 if keyword.text != "struct" || !type_params.is_empty() {
-                    return Err(token.error("Only a struct without type parameters takes a rule"));
+                    return Err(
+                        token.error(text!("Only a struct without type parameters takes a rule"))
+                    );
                 }
                 self.bump();
                 if self.peek().newline || matches!(self.text(), "}" | "") {
                     return Err(self
                         .peek()
-                        .error("Expected a rule expression on the same line"));
+                        .error(text!("Expected a rule expression on the same line")));
                 }
                 if rules.len() >= 32 {
-                    return Err(token.error("A struct declares at most 32 rules"));
+                    return Err(token.error(text!("A struct declares at most 32 rules")));
                 }
                 rules.push(rules::rule(self)?);
             } else if rules::ask_ahead(self) {
                 if keyword.text != "struct" || !type_params.is_empty() {
-                    return Err(token.error("Only a struct without type parameters takes an ask"));
+                    return Err(
+                        token.error(text!("Only a struct without type parameters takes an ask"))
+                    );
                 }
                 asks.push(rules::ask(self)?);
             } else if self.text() == "fn" {
@@ -2523,7 +2539,7 @@ impl<'a> Parser<'a> {
                 self.bodyless_ok = false;
                 let mut method = method?;
                 if seen.contains(&method.name) {
-                    return Err(token.error("Duplicate declaration member"));
+                    return Err(token.error(text!("Duplicate declaration member")));
                 }
                 seen.push(method.name.clone());
                 if std::mem::take(&mut self.bodyless) {
@@ -2534,7 +2550,7 @@ impl<'a> Parser<'a> {
                             .any(|p| p.optional || p.default.is_some() || p.group.is_some())
                     {
                         return Err(token.error(
-                            "A contract method takes required typed parameters and no type parameters",
+                            text!("A contract method takes required typed parameters and no type parameters"),
                         ));
                     }
                     let optional = std::mem::take(&mut self.maybe);
@@ -2563,7 +2579,7 @@ impl<'a> Parser<'a> {
                         && !self.peek().newline
                         && self.text() != "}"
                     {
-                        return Err(self.peek().error("Expected member separator"));
+                        return Err(self.peek().error(text!("Expected member separator")));
                     }
                     continue;
                 }
@@ -2589,7 +2605,9 @@ impl<'a> Parser<'a> {
                     let mut bounds = vec![None; vars.len()];
                     if let Some(g) = &own {
                         if vars.iter().any(|v| g.vars.contains(v)) {
-                            return Err(token.error("A method type parameter repeats the struct's"));
+                            return Err(
+                                token.error(text!("A method type parameter repeats the struct's"))
+                            );
                         }
                         vars.extend(g.vars.clone());
                         bounds.extend(g.bounds.clone());
@@ -2627,7 +2645,7 @@ impl<'a> Parser<'a> {
             } else {
                 let field = self.name()?;
                 if seen.contains(&field) {
-                    return Err(token.error("Duplicate declaration member"));
+                    return Err(token.error(text!("Duplicate declaration member")));
                 }
                 seen.push(field.clone());
                 let marked = self.take("?");
@@ -2637,7 +2655,9 @@ impl<'a> Parser<'a> {
                 }
                 if keyword.text == "struct" && derive::from_ahead(self) {
                     if !type_params.is_empty() {
-                        return Err(self.peek().error("A generic struct cannot derive fields"));
+                        return Err(self
+                            .peek()
+                            .error(text!("A generic struct cannot derive fields")));
                     }
                     let ty = derive::source(self, &field)?;
                     // Never the source's own default, only one written here.
@@ -2707,13 +2727,13 @@ impl<'a> Parser<'a> {
                     if !matches!(base, "int" | "handle" | "string") {
                         return Err(diagnostic_at(
                             "KS_TYPE",
-                            "Field rules need an int, handle or string field",
+                            text!("Field rules need an int, handle or string field"),
                             with.start,
                             with.end,
                         ));
                     }
                     if self.ahead(1) == "}" {
-                        return Err(self.peek().error("Expected a type rule"));
+                        return Err(self.peek().error(text!("Expected a type rule")));
                     }
                     let rules =
                         self.type_rules(format!("{name}#{field}"), base.to_owned(), true)?;
@@ -2760,19 +2780,19 @@ impl<'a> Parser<'a> {
             && requires.is_empty()
             && contract.is_empty()
         {
-            return Err(self.peek().error("Expected at least one member"));
+            return Err(self.peek().error(text!("Expected at least one member")));
         }
         if !contract.is_empty() && !type_params.is_empty() {
-            return Err(keyword.error("A contract takes no type parameters yet"));
+            return Err(keyword.error(text!("A contract takes no type parameters yet")));
         }
         if !contract.is_empty() {
             // A behaviour contract is only method signatures: it stores
             // nothing and cannot be built, composed or given behaviour.
             if !(fields.is_empty() && methods.is_empty() && with.is_empty() && requires.is_empty())
             {
-                return Err(keyword.error(
-                    "A contract holds only method signatures. Declare data and bodies on a struct",
-                ));
+                return Err(keyword.error(text!(
+                    "A contract holds only method signatures. Declare data and bodies on a struct"
+                )));
             }
             for sig in &contract {
                 let types: Vec<&str> = sig.params.iter().map(|(_, t)| t.as_str()).collect();
@@ -2856,7 +2876,7 @@ impl<'a> Parser<'a> {
                 unreachable!()
             };
             if (self.end() - end).saturating_mul(methods.len()) > 65536 {
-                return Err(self.peek().error("Shared catches exceed limit"));
+                return Err(self.peek().error(text!("Shared catches exceed limit")));
             }
             Some((catches, cleanup))
         } else {
@@ -2926,7 +2946,7 @@ impl<'a> Parser<'a> {
     /// What ends one member of a record.
     fn member_end(&mut self) -> Result<()> {
         if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
-            return Err(self.peek().error("Expected member separator"));
+            return Err(self.peek().error(text!("Expected member separator")));
         }
         Ok(())
     }
@@ -2943,11 +2963,13 @@ impl<'a> Parser<'a> {
             return Ok(false);
         }
         if self.peek().newline {
-            return Err(self.peek().error("Expected => on the same line"));
+            return Err(self.peek().error(text!("Expected => on the same line")));
         }
         self.bump();
         if self.peek().newline {
-            return Err(self.peek().error("Expected a body on the same line as =>"));
+            return Err(self
+                .peek()
+                .error(text!("Expected a body on the same line as =>")));
         }
         Ok(true)
     }
@@ -3060,7 +3082,7 @@ impl<'a> Parser<'a> {
             self.bump();
             self.control_body()?
         } else if catches.is_empty() {
-            return Err(self.peek().error("Expected catch or finally"));
+            return Err(self.peek().error(text!("Expected catch or finally")));
         } else {
             vec![]
         };
@@ -3151,7 +3173,7 @@ impl<'a> Parser<'a> {
                     keys.push((arg.value.start, arg.value.end));
                     fields.push((
                         arg.label
-                            .ok_or_else(|| t.error("Expected named error fields"))?,
+                            .ok_or_else(|| t.error(text!("Expected named error fields")))?,
                         arg.value,
                     ));
                 }
@@ -3180,7 +3202,7 @@ impl<'a> Parser<'a> {
         for key in ["type", "message"] {
             let named = key == "message" && fields.iter().any(|(name, _)| name == "type");
             if !named && !fields.iter().any(|(name, _)| name == key) {
-                return Err(self.peek().error("Expected type and message"));
+                return Err(self.peek().error(text!("Expected type and message")));
             }
         }
         Ok(E::Throw(Some(Box::new(Expr {
@@ -3223,7 +3245,7 @@ impl<'a> Parser<'a> {
                 self.fields_follow = outer;
                 let cond = cond?;
                 if self.text() != "{" {
-                    return Err(self.peek().error("Expected error fields"));
+                    return Err(self.peek().error(text!("Expected error fields")));
                 }
                 let kind = self.error_value(start)?;
                 let end = self.end();
@@ -3248,7 +3270,7 @@ impl<'a> Parser<'a> {
                         .starts_with(|c: char| c.is_alphabetic() || c == '_')
                     && !self.aliased(word) =>
             {
-                return Err(self.foreign("Write fn to declare a function", "fn"));
+                return Err(self.foreign(text!("Write fn to declare a function"), "fn"));
             }
             "if" => {
                 self.bump();
@@ -3364,7 +3386,7 @@ impl<'a> Parser<'a> {
                     }) =>
             {
                 if !top {
-                    return Err(self.peek().error("Only allowed at top level"));
+                    return Err(self.peek().error(text!("Only allowed at top level")));
                 }
                 S::Type(self.refinement(false)?)
             }
@@ -3378,14 +3400,14 @@ impl<'a> Parser<'a> {
                     }) =>
             {
                 if !top {
-                    return Err(self.peek().error("Only allowed at top level"));
+                    return Err(self.peek().error(text!("Only allowed at top level")));
                 }
                 S::Type(mapping::declaration(self, false)?)
             }
             // `modifier` stays an ordinary name unless a declaration follows.
             "modifier" if self.add_on_declared(1) => {
                 if !top {
-                    return Err(self.peek().error("Only allowed at top level"));
+                    return Err(self.peek().error(text!("Only allowed at top level")));
                 }
                 S::AddOn(Box::new(self.add_on(false)?))
             }
@@ -3403,7 +3425,7 @@ impl<'a> Parser<'a> {
                     }) =>
             {
                 if !top {
-                    return Err(self.peek().error("Only allowed at top level"));
+                    return Err(self.peek().error(text!("Only allowed at top level")));
                 }
                 S::Type(self.refinement(false)?)
             }
@@ -3416,7 +3438,7 @@ impl<'a> Parser<'a> {
                 }) =>
             {
                 if !top {
-                    return Err(self.peek().error("Only allowed at top level"));
+                    return Err(self.peek().error(text!("Only allowed at top level")));
                 }
                 S::Type(self.refinement(false)?)
             }
@@ -3427,7 +3449,7 @@ impl<'a> Parser<'a> {
                 if let Some(s) = f.body.iter().find(|s| matches!(s.kind, S::Apply(..))) {
                     return Err(diagnostic_at(
                         "KS_ADDON_TARGET",
-                        "Add-ons go on declared functions",
+                        text!("Add-ons go on declared functions"),
                         s.start,
                         s.end,
                     ));
@@ -3435,7 +3457,7 @@ impl<'a> Parser<'a> {
                 S::Lambda(f.name.clone(), Box::new(f))
             }
             "fn" | "export" | "import" if !top => {
-                return Err(self.peek().error("Only allowed at top level"));
+                return Err(self.peek().error(text!("Only allowed at top level")));
             }
             "import" => {
                 self.bump();
@@ -3445,7 +3467,7 @@ impl<'a> Parser<'a> {
                 {
                     path
                 } else {
-                    return Err(t.error("Expected a literal import path"));
+                    return Err(t.error(text!("Expected a literal import path")));
                 };
                 let alias = if self.take("as") {
                     Some(self.name()?)
@@ -3464,7 +3486,7 @@ impl<'a> Parser<'a> {
                     }
                     self.need("}")?;
                 } else if alias.is_none() {
-                    return Err(self.peek().error("Expected as or names in braces"));
+                    return Err(self.peek().error(text!("Expected as or names in braces")));
                 }
                 let alias = alias.unwrap_or_else(|| hidden_alias(&path));
                 S::Import { path, alias, names }
@@ -3530,7 +3552,7 @@ impl<'a> Parser<'a> {
         self.at += 2;
         let t = self.bump();
         let refuse = |start, end| {
-            let message = "Write export import \"owner/name\" as member";
+            let message = text!("Write export import \"owner/name\" as member");
             diagnostic_at("KS_REEXPORT", message, start, end)
         };
         let path = match t.text.starts_with(['\'', '"']).then(|| self.string(t)) {
@@ -3573,7 +3595,7 @@ impl<'a> Parser<'a> {
                     path.reverse();
                     return Ok((name, path));
                 }
-                _ => return Err(self.peek().error("Cannot assign to this expression")),
+                _ => return Err(self.peek().error(text!("Cannot assign to this expression"))),
             };
         }
     }
@@ -3587,7 +3609,7 @@ impl<'a> Parser<'a> {
         if matches!(name.as_str(), "Type" | "Validation") {
             return Err(diagnostic_at(
                 "KS_DUPLICATE",
-                "A failure the runtime throws cannot be declared",
+                text!("A failure the runtime throws cannot be declared"),
                 word.start,
                 word.end,
             ));
@@ -3606,7 +3628,7 @@ impl<'a> Parser<'a> {
             };
             // An add-on passes on a refusal by its name alone.
             if parent.rsplit('.').next() == Some("Forbidden") {
-                let text = "An error cannot extend Forbidden";
+                let text = text!("An error cannot extend Forbidden");
                 return Err(diagnostic_at("KS_TYPE", text, word.start, self.end()));
             }
             with.push(parent);
@@ -3631,13 +3653,13 @@ impl<'a> Parser<'a> {
             if members.iter().any(|(key, _)| *key == label) {
                 return Err(diagnostic_at(
                     "KS_DUPLICATE",
-                    "Duplicate or reserved error field",
+                    text!("Duplicate or reserved error field"),
                     field.start,
                     field.end,
                 ));
             }
             if members.len() >= 19 {
-                return Err(field.error("Too many error fields"));
+                return Err(field.error(text!("Too many error fields")));
             }
             self.need(":")?;
             let kind = self.peek();
@@ -3647,7 +3669,9 @@ impl<'a> Parser<'a> {
                 defaults.push((label, errors::default(self)?));
             }
             if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
-                return Err(self.peek().error("Expected a separator between fields"));
+                return Err(self
+                    .peek()
+                    .error(text!("Expected a separator between fields")));
             }
         }
         if fields {
@@ -3671,7 +3695,9 @@ impl<'a> Parser<'a> {
     }
     fn key_separator(&mut self) -> Result<()> {
         if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
-            return Err(self.peek().error("Expected a separator between keys"));
+            return Err(self
+                .peek()
+                .error(text!("Expected a separator between keys")));
         }
         Ok(())
     }
@@ -3700,17 +3726,17 @@ impl<'a> Parser<'a> {
                 let member = self.peek();
                 let key = self.member_name()?;
                 if key == "values" {
-                    let message = "`values` lists the members, so no member has this name";
+                    let message = text!("`values` lists the members, so no member has this name");
                     return Err(member.error(message));
                 }
                 if !seen.insert(key.clone()) {
-                    return Err(member.error("Duplicate declaration member"));
+                    return Err(member.error(text!("Duplicate declaration member")));
                 }
                 if key == "decode" {
                     decoded = Some((member.start, member.end));
                 }
                 if members.len() >= MOST_MEMBERS {
-                    let mut error = member.error("An enum has at most 4096 members");
+                    let mut error = member.error(text!("An enum has at most 4096 members"));
                     error["limit"] = json!(MOST_MEMBERS);
                     return Err(error);
                 }
@@ -3723,10 +3749,10 @@ impl<'a> Parser<'a> {
                         let field = self.peek();
                         let label = self.name()?;
                         if label.starts_with('#') || fields.iter().any(|(n, _)| *n == label) {
-                            return Err(field.error("Duplicate or reserved payload field"));
+                            return Err(field.error(text!("Duplicate or reserved payload field")));
                         }
                         if fields.len() >= 16 {
-                            return Err(field.error("Too many payload fields"));
+                            return Err(field.error(text!("Too many payload fields")));
                         }
                         self.need(":")?;
                         fields.push((label, self.ty()?));
@@ -3735,7 +3761,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                     if fields.is_empty() {
-                        return Err(self.peek().error("Expected a payload field"));
+                        return Err(self.peek().error(text!("Expected a payload field")));
                     }
                     self.tokens[self.at].left = true;
                     self.need(")")?;
@@ -3745,17 +3771,19 @@ impl<'a> Parser<'a> {
                 members.push((key, payload.unwrap_or_default()));
                 if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}"
                 {
-                    return Err(self.peek().error("Expected a separator between members"));
+                    return Err(self
+                        .peek()
+                        .error(text!("Expected a separator between members")));
                 }
             }
             if members.is_empty() {
-                return Err(self.peek().error("Expected at least one member"));
+                return Err(self.peek().error(text!("Expected at least one member")));
             }
             // `Enum.decode(x)` reads wire data as a tagged enum.
             if let (true, Some((start, end))) = (tagged, decoded) {
                 return Err(diagnostic_at(
                     "KS_DUPLICATE",
-                    "decode is reserved on a tagged enum",
+                    text!("decode is reserved on a tagged enum"),
                     start,
                     end,
                 ));
@@ -3864,7 +3892,7 @@ impl<'a> Parser<'a> {
         if base == "interface" {
             return Err(diagnostic_at(
                 "KS_TYPE",
-                "Rules need int, handle or string. Write struct for a record",
+                text!("Rules need int, handle or string. Write struct for a record"),
                 written.start,
                 written.end,
             ));
@@ -3890,7 +3918,9 @@ impl<'a> Parser<'a> {
         {
             return Ok(Some(text));
         }
-        Err(t.error("Write a message in quotes, of at most 256 characters"))
+        Err(t.error(text!(
+            "Write a message in quotes, of at most 256 characters"
+        )))
     }
     // The `{ min: 1 }` block of a `type` or of a struct field (`inline`).
     fn type_rules(&mut self, name: String, base: String, inline: bool) -> Result<Refinement> {
@@ -3911,7 +3941,7 @@ impl<'a> Parser<'a> {
             match rule.text {
                 // Saying it twice is allowed. `false` cannot uncover a type.
                 "hidden" if inline => {
-                    return Err(rule.error("Write hidden before the field type"));
+                    return Err(rule.error(text!("Write hidden before the field type")));
                 }
                 "hidden" => {
                     self.need(":")?;
@@ -3921,10 +3951,10 @@ impl<'a> Parser<'a> {
                     }
                     hidden = true;
                 }
-                "min" if min.is_some() => return Err(rule.error("Duplicate min rule")),
-                "max" if max.is_some() => return Err(rule.error("Duplicate max rule")),
+                "min" if min.is_some() => return Err(rule.error(text!("Duplicate min rule"))),
+                "max" if max.is_some() => return Err(rule.error(text!("Duplicate max rule"))),
                 "pattern" if pattern.is_some() => {
-                    return Err(rule.error("Duplicate pattern rule"));
+                    return Err(rule.error(text!("Duplicate pattern rule")));
                 }
                 "pattern" => {
                     self.need(":")?;
@@ -3938,7 +3968,7 @@ impl<'a> Parser<'a> {
                     {
                         (text, String::new())
                     } else {
-                        return Err(t.error("Write a pattern: /[a-z]+/"));
+                        return Err(t.error(text!("Write a pattern: /[a-z]+/")));
                     };
                     pattern = Some(Box::new((text, flags, t.start, t.end)));
                 }
@@ -3949,15 +3979,15 @@ impl<'a> Parser<'a> {
                         _ => 4,
                     };
                     if fold & bit != 0 {
-                        return Err(rule.error("Duplicate mapping flag"));
+                        return Err(rule.error(text!("Duplicate mapping flag")));
                     }
                     fold |= bit;
                     if fold & 6 == 6 {
-                        return Err(rule.error("Use lower or upper, not both"));
+                        return Err(rule.error(text!("Use lower or upper, not both")));
                     }
                 }
                 "not" | "oneOf" if choices.is_some() => {
-                    return Err(rule.error("Use a single not or oneOf rule"));
+                    return Err(rule.error(text!("Use a single not or oneOf rule")));
                 }
                 "min" | "max" => {
                     self.need(":")?;
@@ -3979,18 +4009,20 @@ impl<'a> Parser<'a> {
                     one_of = rule.text == "oneOf";
                     let items = self.list_items()?;
                     if one_of && items.is_empty() {
-                        return Err(rule.error("oneOf requires at least one value"));
+                        return Err(rule.error(text!("oneOf requires at least one value")));
                     }
                     choices = Some(items);
                 }
-                "tidy" if tidy.is_some() => return Err(rule.error("Duplicate tidy rule")),
-                "check" if check.is_some() => return Err(rule.error("Duplicate check rule")),
+                "tidy" if tidy.is_some() => return Err(rule.error(text!("Duplicate tidy rule"))),
+                "check" if check.is_some() => return Err(rule.error(text!("Duplicate check rule"))),
                 "tidy" | "check" => {
                     self.need(":")?;
                     let at = self.peek();
                     let named = self.expr(0)?;
                     if !path(&named) {
-                        return Err(at.error("Write the name of a function, such as money.isIban"));
+                        return Err(
+                            at.error(text!("Write the name of a function, such as money.isIban"))
+                        );
                     }
                     let slot = if rule.text == "tidy" {
                         &mut tidy
@@ -3999,7 +4031,7 @@ impl<'a> Parser<'a> {
                     };
                     *slot = Some(Box::new(named));
                 }
-                _ => return Err(rule.error("Expected a type rule")),
+                _ => return Err(rule.error(text!("Expected a type rule"))),
             }
             if matches!(
                 rule.text,
@@ -4013,7 +4045,9 @@ impl<'a> Parser<'a> {
                 && !self.peek().newline
                 && !matches!(self.text(), "}" | "")
             {
-                return Err(self.peek().error("Expected a separator between type rules"));
+                return Err(self
+                    .peek()
+                    .error(text!("Expected a separator between type rules")));
             }
         }
         self.tokens[self.at].block = !inline;
@@ -4117,7 +4151,9 @@ impl<'a> Parser<'a> {
         {
             let name = self.bump();
             return self.constant_bound(name.text).ok_or_else(|| {
-                name.error("A named bound is a const above the type, written as one whole number")
+                name.error(text!(
+                    "A named bound is a const above the type, written as one whole number"
+                ))
             });
         }
         let negative = self.take("-");
@@ -4131,7 +4167,7 @@ impl<'a> Parser<'a> {
         } else {
             number.text.parse()
         };
-        parsed.map_err(|_| number.error("Expected a signed 64-bit integer bound"))
+        parsed.map_err(|_| number.error(text!("Expected a signed 64-bit integer bound")))
     }
     // `private T` or `private set T` before a field's type. `true` is
     // `private set`. `private` already covers the value, so it never takes
@@ -4141,7 +4177,7 @@ impl<'a> Parser<'a> {
         let both = |end| {
             diagnostic_at(
                 "KS_SYNTAX",
-                "A private field is already hidden. Write private alone",
+                text!("A private field is already hidden. Write private alone"),
                 at.start,
                 end,
             )
@@ -4187,9 +4223,9 @@ impl<'a> Parser<'a> {
             })
             || self.bodyless_ok && !matches!(self.text(), "{" | "=>")
         {
-            return Err(
-                token.error("Write fn value<T>(fallback: T): T catch fallback, then the body")
-            );
+            return Err(token.error(text!(
+                "Write fn value<T>(fallback: T): T catch fallback, then the body"
+            )));
         }
         Ok(Some(name))
     }
@@ -4213,7 +4249,7 @@ impl<'a> Parser<'a> {
         };
         let named = self.bump();
         if named.text != wanted {
-            return Err(named.error("email takes domains, and uuid takes version"));
+            return Err(named.error(text!("email takes domains, and uuid takes version")));
         }
         self.need(":")?;
         let pattern = if base == "email" {
@@ -4222,14 +4258,14 @@ impl<'a> Parser<'a> {
             loop {
                 let t = self.bump();
                 let E::Str(domain) = self.string(t)? else {
-                    return Err(t.error("Expected a domain in quotes"));
+                    return Err(t.error(text!("Expected a domain in quotes")));
                 };
                 if domain.is_empty()
                     || !domain
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
                 {
-                    return Err(t.error("Expected a domain such as \"example.com\""));
+                    return Err(t.error(text!("Expected a domain such as \"example.com\"")));
                 }
                 if !domains.is_empty() {
                     domains.push('|');
@@ -4245,7 +4281,7 @@ impl<'a> Parser<'a> {
             let t = self.bump();
             match t.text.parse::<u8>() {
                 Ok(version @ 1..=8) => format!(".{{14}}{version}.{{21}}"),
-                _ => return Err(t.error("A uuid has version 1 to 8")),
+                _ => return Err(t.error(text!("A uuid has version 1 to 8"))),
             }
         };
         self.tokens[self.at].left = true;
@@ -4309,7 +4345,7 @@ impl<'a> Parser<'a> {
                 self.depth -= 1;
                 let item = item?;
                 if item.contains(['|', '?', '[', '(', ' ']) {
-                    return Err(at.error("Expected one plain element type"));
+                    return Err(at.error(text!("Expected one plain element type")));
                 }
                 self.tokens[self.at].left = true;
                 let end = self.peek().end;
@@ -4344,10 +4380,10 @@ impl<'a> Parser<'a> {
                     || item.starts_with("hidden ")
                     || item.starts_with("fn(")
                 {
-                    return Err(at.error("Expected one plain element type"));
+                    return Err(at.error(text!("Expected one plain element type")));
                 }
                 if map && self.text() == "," {
-                    let mut error = self.peek().error("Keys are text. Write map<V>");
+                    let mut error = self.peek().error(text!("Keys are text. Write map<V>"));
                     error["code"] = json!("KS_TYPE");
                     return Err(error);
                 }
@@ -4390,7 +4426,7 @@ impl<'a> Parser<'a> {
                         self.depth -= 1;
                         return Err(diagnostic_at(
                             "KS_TYPE",
-                            "A type argument is one plain type, at most 8 of them",
+                            text!("A type argument is one plain type, at most 8 of them"),
                             at.start,
                             last,
                         ));
@@ -4416,7 +4452,7 @@ impl<'a> Parser<'a> {
             if depth > 0 && !self.legacy {
                 // `list<T>` is the only spelling. Offer the replacement text
                 // for the whole type so an editor can apply it.
-                let mut error = brackets.error("Use list<T> instead of T[]");
+                let mut error = brackets.error(text!("Use list<T> instead of T[]"));
                 error["code"] = json!("KS_RENAMED");
                 error["replacement"] = json!("list<T>");
                 error["start"] = json!(first.start);
@@ -4458,7 +4494,9 @@ impl<'a> Parser<'a> {
         let mut params = vec![];
         while self.text() != ")" {
             if params.len() == SIGNATURE_PARAMS {
-                return Err(self.peek().error("Too many parameters in a function type"));
+                return Err(self
+                    .peek()
+                    .error(text!("Too many parameters in a function type")));
             }
             params.push(self.ty()?);
             if !self.take(",") {
@@ -4544,7 +4582,7 @@ impl<'a> Parser<'a> {
                 }
                 with.push(path);
                 if with.len() > 8 {
-                    return Err(self.peek().error("Too many composed interfaces"));
+                    return Err(self.peek().error(text!("Too many composed interfaces")));
                 }
                 if !self.take(",") {
                     break;
@@ -4739,7 +4777,9 @@ impl<'a> Parser<'a> {
                     self.need(":")?;
                     parent = Some(self.name()?);
                 } else {
-                    return Err(self.peek().error("Expected default or extends: name once"));
+                    return Err(self
+                        .peek()
+                        .error(text!("Expected default or extends: name once")));
                 }
                 if !self.take(",") {
                     break;
@@ -4756,11 +4796,11 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].statement = true;
         let mut f = self.function()?;
         if f.export || f.name != "build" || f.params.len() != 1 {
-            return Err(start.error("Expected fn build(value: Type)"));
+            return Err(start.error(text!("Expected fn build(value: Type)")));
         }
         let param = &mut f.params[0];
         if param.optional || param.default.is_some() || param.group.is_some() {
-            return Err(start.error("A builder requires one typed parameter"));
+            return Err(start.error(text!("A builder requires one typed parameter")));
         }
         fn qualify(alias: &str, ty: &str) -> String {
             if ty.contains('.') {
@@ -4816,7 +4856,9 @@ impl<'a> Parser<'a> {
                     None
                 };
                 if vars.iter().any(|(v, _)| *v == var) || vars.len() >= 8 {
-                    return Err(self.peek().error("Duplicate or too many type parameters"));
+                    return Err(self
+                        .peek()
+                        .error(text!("Duplicate or too many type parameters")));
                 }
                 vars.push((var, bound));
                 if !self.take(",") {
@@ -4863,7 +4905,7 @@ impl<'a> Parser<'a> {
                     if written && !matches!(ty.trim_end_matches('?'), "string" | "string[]") {
                         return Err(diagnostic_at(
                             "KS_TYPE",
-                            "written stands before string or list<string>",
+                            text!("written stands before string or list<string>"),
                             mark.start,
                             mark.end,
                         ));
@@ -4871,7 +4913,9 @@ impl<'a> Parser<'a> {
                     ty
                 };
                 if names.len().saturating_mul(ty.len()) > 1024 * 1024 {
-                    return Err(self.peek().error("Expanded choice type exceeds 1 MiB"));
+                    return Err(self
+                        .peek()
+                        .error(text!("Expanded choice type exceeds 1 MiB")));
                 }
                 for (t, name) in names {
                     params.push(Param {
@@ -4891,7 +4935,7 @@ impl<'a> Parser<'a> {
                 mixed = true;
             }
             if mixed && (optional || (!wrapped && (first > 0 || self.text() == ","))) {
-                return Err(self.peek().error("Parenthesise the choice group"));
+                return Err(self.peek().error(text!("Parenthesise the choice group")));
             }
             if wrapped {
                 self.need(")")?;
@@ -4902,7 +4946,7 @@ impl<'a> Parser<'a> {
             }
             if params.len() - first > 1 {
                 if self.text() == "=" {
-                    return Err(self.peek().error("Choices cannot have defaults"));
+                    return Err(self.peek().error(text!("Choices cannot have defaults")));
                 }
                 for param in &mut params[first..] {
                     param.group = Some(group);
@@ -4911,7 +4955,7 @@ impl<'a> Parser<'a> {
                 group += 1;
             } else {
                 if wrapped {
-                    return Err(self.peek().error("Expected two or more choices"));
+                    return Err(self.peek().error(text!("Expected two or more choices")));
                 }
                 params[first].optional = optional;
                 if self.take("=") {
@@ -4940,18 +4984,20 @@ impl<'a> Parser<'a> {
         // Guards are the authorisation boundary, so no add-on ever reads as
         // wrapping one.
         if !applied.is_empty() && self.guard_ahead() {
-            return Err(self.peek().error("Write ->can before add-ons"));
+            return Err(self.peek().error(text!("Write ->can before add-ons")));
         }
         if !applied.is_empty() && lambda {
-            return Err(self.peek().error("Add-ons go on declared functions"));
+            return Err(self.peek().error(text!("Add-ons go on declared functions")));
         }
         if !applied.is_empty() && self.bodyless_ok && !matches!(self.text(), "{" | "=>") {
-            return Err(self.peek().error("A contract method cannot take an add-on"));
+            return Err(self
+                .peek()
+                .error(text!("A contract method cannot take an add-on")));
         }
         if !guards.is_empty() && self.bodyless_ok && !lambda && !matches!(self.text(), "{" | "=>") {
             return Err(self
                 .peek()
-                .error("A contract method cannot declare a guard"));
+                .error(text!("A contract method cannot declare a guard")));
         }
         let generic = (!vars.is_empty()).then(|| {
             // The body and the callee's casts see each variable as its bound,
@@ -5057,7 +5103,7 @@ impl<'a> Parser<'a> {
         let token = self.peek();
         let name = self.name()?;
         if name == "can" {
-            return Err(token.error("->can is the built-in guard"));
+            return Err(token.error(text!("->can is the built-in guard")));
         }
         let mut vars = vec![];
         if self.text() == "<" {
@@ -5066,7 +5112,7 @@ impl<'a> Parser<'a> {
                 let at = self.peek();
                 let var = self.type_name()?;
                 if vars.contains(&var) || vars.len() >= 8 {
-                    return Err(at.error("Duplicate or too many type parameters"));
+                    return Err(at.error(text!("Duplicate or too many type parameters")));
                 }
                 vars.push(var);
                 if !self.take(",") {
@@ -5198,7 +5244,7 @@ impl<'a> Parser<'a> {
         if self.text() != ")" {
             return Err(self
                 .peek()
-                .error("->can takes one declared policy function"));
+                .error(text!("->can takes one declared policy function")));
         }
         let close = self.bump().end;
         Ok((policy, start, close))
@@ -5219,7 +5265,7 @@ impl<'a> Parser<'a> {
             return Ok(E::Str(value));
         }
         let decode = |a: usize, b: usize| {
-            unescape(&self.source[a..b]).ok_or_else(|| t.error("Invalid string escape"))
+            unescape(&self.source[a..b]).ok_or_else(|| t.error(text!("Invalid string escape")))
         };
         let mut parts = vec![];
         let mut cursor = Lexer::new(self.source, start);
@@ -5273,7 +5319,12 @@ impl<'a> Parser<'a> {
         p.need("")?;
         // `set<T>` declares a type, which JSON cannot hold.
         if !p.variants.is_empty() {
-            return Err(diagnostic_at("KS_TYPE", "JSON holds no set", start, end));
+            return Err(diagnostic_at(
+                "KS_TYPE",
+                text!("JSON holds no set"),
+                start,
+                end,
+            ));
         }
         Ok(Box::new((ty, start, end)))
     }
@@ -5330,7 +5381,9 @@ impl<'a> Parser<'a> {
         let test = self.condition()?;
         let yes = self.branch_value()?;
         if self.text() != "else" {
-            let mut error = self.peek().error("An if expression needs an else branch");
+            let mut error = self
+                .peek()
+                .error(text!("An if expression needs an else branch"));
             error["expected"] = json!("else");
             return Err(error);
         }
@@ -5373,7 +5426,7 @@ impl<'a> Parser<'a> {
         let mut cases = vec![];
         while self.text() != "}" && !self.catch_all() {
             if self.text().is_empty() {
-                let mut error = self.peek().error("Add an `any` arm");
+                let mut error = self.peek().error(text!("Add an `any` arm"));
                 error["expected"] = json!("any");
                 return Err(error);
             }
@@ -5391,7 +5444,7 @@ impl<'a> Parser<'a> {
             fallback = Some(((word.start, word.end), Box::new(self.arm_body(alone)?)));
             self.take(",");
         } else if cases.is_empty() {
-            let mut error = self.peek().error("Add an `any` arm");
+            let mut error = self.peek().error(text!("Add an `any` arm"));
             error["expected"] = json!("any");
             return Err(error);
         }
@@ -5410,7 +5463,7 @@ impl<'a> Parser<'a> {
             if self.catch_all() {
                 return Err(self
                     .peek()
-                    .error("`any` takes what is left, so it stands alone"));
+                    .error(text!("`any` takes what is left, so it stands alone")));
             }
             patterns.push(self.expr(0)?);
         }
@@ -5633,7 +5686,7 @@ impl<'a> Parser<'a> {
                     {
                         s
                     } else {
-                        return Err(key.error("Expected a literal map key"));
+                        return Err(key.error(text!("Expected a literal map key")));
                     };
                     self.need(":")?;
                     items.push((name, self.expr(0)?));
@@ -5653,7 +5706,7 @@ impl<'a> Parser<'a> {
                 let marks = s.bytes().take_while(|&byte| byte == b'`').count();
                 let (label, raw) = s[marks..s.len() - marks]
                     .split_once('\n')
-                    .ok_or_else(|| t.error("Expected text block"))?;
+                    .ok_or_else(|| t.error(text!("Expected text block")))?;
                 let body = raw.trim_end_matches([' ', '\t']);
                 let body = body
                     .strip_suffix("\r\n")
@@ -5706,7 +5759,7 @@ impl<'a> Parser<'a> {
                 } else {
                     s.parse()
                         .map(E::Int)
-                        .map_err(|_| t.error("Integer overflow"))
+                        .map_err(|_| t.error(text!("Integer overflow")))
                 }
             }
             s if money_literal(s) => {
@@ -5763,7 +5816,7 @@ impl<'a> Parser<'a> {
         loop {
             self.tokens[self.at].statement = true;
             if !self.peek().word() {
-                return Err(self.peek().error("Expected a field name"));
+                return Err(self.peek().error(text!("Expected a field name")));
             }
             let key = self.bump();
             keys.push((key.start, key.end));
@@ -5898,7 +5951,9 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].statement = true;
             let start = self.peek().start;
             if self.text().starts_with('@') {
-                return Err(self.attribute_error("Block fields take /// docs, not attributes"));
+                return Err(
+                    self.attribute_error(text!("Block fields take /// docs, not attributes"))
+                );
             }
             // The styles of a view. `kscript css --components` collects them
             // into one file, and the program holds nothing of them.
@@ -5942,10 +5997,10 @@ impl<'a> Parser<'a> {
                             ..
                         } = value.kind
                         else {
-                            return Err(token.error("Expected an html view"));
+                            return Err(token.error(text!("Expected an html view")));
                         };
                         if label != "html" {
-                            return Err(token.error("Expected an html view"));
+                            return Err(token.error(text!("Expected an html view")));
                         }
                         (from, body, indent)
                     };
@@ -6000,7 +6055,7 @@ impl<'a> Parser<'a> {
                     if children.iter().filter(|c| c.rule.is_some()).count() >= 32 {
                         return Err(diagnostic_at(
                             "KS_SYNTAX",
-                            "A block declares at most 32 rules",
+                            text!("A block declares at most 32 rules"),
                             start,
                             self.end(),
                         ));
@@ -6022,7 +6077,9 @@ impl<'a> Parser<'a> {
                     if typed && self.take(":") {
                         properties += 1;
                         if properties > 256 {
-                            let mut error = self.peek().error("A block has at most 256 properties");
+                            let mut error = self
+                                .peek()
+                                .error(text!("A block has at most 256 properties"));
                             error["limit"] = json!(256);
                             return Err(error);
                         }
@@ -6037,7 +6094,7 @@ impl<'a> Parser<'a> {
                                 let start = self.peek().start;
                                 let name = self.name()?;
                                 if child.modifiers.len() >= 8 {
-                                    return Err(self.peek().error("Too many field flags"));
+                                    return Err(self.peek().error(text!("Too many field flags")));
                                 }
                                 let mut args = vec![];
                                 if self.take(":") {
@@ -6103,7 +6160,7 @@ impl<'a> Parser<'a> {
             if !separated && !self.peek().newline && self.text() != "}" {
                 return Err(self
                     .peek()
-                    .error("Expected a newline or ; after a block member"));
+                    .error(text!("Expected a newline or ; after a block member")));
             }
         }
         self.tokens[self.at].block = true;
@@ -6139,7 +6196,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Some(name)
             } else if block {
-                return Err(self.peek().error("Expected a named block field"));
+                return Err(self.peek().error(text!("Expected a named block field")));
             } else {
                 None
             };
@@ -6200,7 +6257,9 @@ impl<'a> Parser<'a> {
                 break;
             }
             if self.height >= LIMIT {
-                return Err(self.peek().error("Expression chain exceeds nesting limit"));
+                return Err(self
+                    .peek()
+                    .error(text!("Expression chain exceeds nesting limit")));
             }
             self.counting(op)?;
             match op {
@@ -6222,9 +6281,11 @@ impl<'a> Parser<'a> {
                 }
                 let message = if matches!(&head.kind, E::Name(n) if n.starts_with(char::is_uppercase))
                 {
-                    "Type arguments are written in type positions, as in let page: Page<Issue> = Page(items: issues)"
+                    text!(
+                        "Type arguments are written in type positions, as in let page: Page<Issue> = Page(items: issues)"
+                    )
                 } else {
-                    "Comparisons do not chain. Parenthesise one of them"
+                    text!("Comparisons do not chain. Parenthesise one of them")
                 };
                 return Err(self.peek().error(message));
             }
@@ -6340,7 +6401,7 @@ impl<'a> Parser<'a> {
             };
         }
         if self.height > LIMIT {
-            return Err(self.peek().error("Expression exceeds nesting limit"));
+            return Err(self.peek().error(text!("Expression exceeds nesting limit")));
         }
         self.height = self.height.max(sibling_height);
         self.depth -= 1;
@@ -6418,7 +6479,7 @@ pub fn read(file: &Path) -> Result<String> {
     let mut text = String::new();
     File::open(file)
         .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_string(&mut text))
-        .map_err(|_| json!({"code":"KS_INPUT","message":"Cannot read UTF-8 source"}))?;
+        .map_err(|_| json!({"code":"KS_INPUT","message":text!("Cannot read UTF-8 source")}))?;
     if text.len() > MAX_BYTES {
         return Err(json!({"code":"KS_LIMIT"}));
     }
@@ -6636,7 +6697,9 @@ pub fn parse(source: &str) -> Result<Vec<Stmt>> {
 pub(crate) fn assertion_error(start: usize, end: usize) -> Value {
     diagnostic_at(
         "KS_TEST_ONLY",
-        "assert() is only available in .test.kscript files. Use a refined type or throw a descriptive error.",
+        text!(
+            "assert() is only available in .test.kscript files. Use a refined type or throw a descriptive error."
+        ),
         start,
         end,
     )

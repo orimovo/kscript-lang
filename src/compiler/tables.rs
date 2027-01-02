@@ -98,9 +98,9 @@ impl Compiler<'_, '_> {
             let (name, other_name) = (&user.name, &other.name);
             let link = user.named == Named::Link || other.named == Named::Link;
             let fix = if link {
-                "One is a hidden link table, so give the model another table:"
+                text!("One is a hidden link table, so give the model another table:")
             } else {
-                "Write table: on both"
+                text!("Write table: on both")
             };
             let text = format!("{other_name} and {name} would share the table {table}. {fix}");
             return Err(err("KS_DUPLICATE", at, &text));
@@ -197,7 +197,7 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_CONST",
                             span(value),
-                            "table: is written as text or a constant",
+                            text!("table: is written as text or a constant"),
                         ));
                     }
                     None => return Ok(None),

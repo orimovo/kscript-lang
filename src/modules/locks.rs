@@ -243,7 +243,7 @@ impl Lock {
     fn write(&self, path: &Path) -> Result<()> {
         let text = self.text();
         if text.len() > LIMIT {
-            return Err(error("KS_LOCK", "Lockfile too large"));
+            return Err(error("KS_LOCK", text!("Lockfile too large")));
         }
         commit_lock(path, &text)
     }
@@ -633,14 +633,14 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     if package != MCP && !identity(package) {
         return Err(error(
             "KS_PACKAGE_ID",
-            "Use a qualified name such as acme/math",
+            text!("Use a qualified name such as acme/math"),
         ));
     }
     let files = Reached::of(modules)?.files;
     let missing = || {
         error(
             "KS_PACKAGE_NOT_FOUND",
-            "No reachable dependency with that name",
+            text!("No reachable dependency with that name"),
         )
     };
     let name = |m: &Module| {

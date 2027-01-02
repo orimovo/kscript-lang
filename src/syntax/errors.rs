@@ -31,7 +31,12 @@ pub(super) fn answer(p: &mut Parser<'_>) -> Result<Answer> {
                 defaults.push((label, default(p)?));
             }
             "status" | "exposed" | "message" => return fail("KS_DUPLICATE", "Written twice"),
-            _ => return fail("KS_LABEL", "An error takes status:, message: and exposed"),
+            _ => {
+                return fail(
+                    "KS_LABEL",
+                    text!("An error takes status:, message: and exposed"),
+                );
+            }
         }
         if !p.take(",") && p.text() != ")" {
             return Err(p.peek().error("Expected , or )"));
@@ -39,7 +44,7 @@ pub(super) fn answer(p: &mut Parser<'_>) -> Result<Answer> {
     }
     p.need(")")?;
     if status.is_empty() && (exposed || defaults.is_empty()) {
-        let text = "Name the HTTP status, as in status: 409";
+        let text = text!("Name the HTTP status, as in status: 409");
         return Err(diagnostic_at("KS_MISSING", text, open.start, p.end()));
     }
     Ok((status, exposed, defaults))
@@ -55,7 +60,7 @@ pub(super) fn default(p: &mut Parser<'_>) -> Result<Expr> {
         _ => false,
     };
     if !written {
-        let text = "A default of an error is a value written out, such as 0 or \"none\"";
+        let text = text!("A default of an error is a value written out, such as 0 or \"none\"");
         return Err(diagnostic_at("KS_CONST", text, value.start, value.end));
     }
     Ok(value)

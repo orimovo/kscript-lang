@@ -27,6 +27,71 @@ fn pack(out: &std::path::Path, name: &str, files: &[&str]) {
     std::fs::write(out.join(name), pack_codec::encode(&text)).unwrap();
 }
 
+// Every `text!("…")` of the sources, packed (src/texts.rs). The list keeps
+// each literal as written, so that the compiler reads the same words.
+fn texts(out: &std::path::Path) {
+    let mut pending = vec![std::path::PathBuf::from("src")];
+    let mut found = std::collections::BTreeMap::new();
+    while let Some(path) = pending.pop() {
+        println!("cargo:rerun-if-changed={}", path.display());
+        if path.is_dir() {
+            pending.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("texts.rs") {
+            let source = std::fs::read_to_string(&path).unwrap().replace('\r', "");
+            for (at, _) in source.match_indices("text!(") {
+                if let Some((words, literal)) = literal(source[at + 6..].trim_start()) {
+                    found.insert(words, literal.to_owned());
+                }
+            }
+        }
+    }
+    let list: String = found
+        .values()
+        .map(|literal| format!("{literal},\n"))
+        .collect();
+    let list = format!("const LIST: &[&str] = &[\n{list}];\n");
+    std::fs::write(out.join("texts.rs"), list).unwrap();
+    let words: Vec<&str> = found.keys().map(String::as_str).collect();
+    let packed = pack_codec::encode(words.join("\0").as_bytes());
+    std::fs::write(out.join("texts.pack"), packed).unwrap();
+}
+
+/// The words of the string literal that `source` starts with, and the literal.
+fn literal(source: &str) -> Option<(String, &str)> {
+    if let Some(raw) = source.strip_prefix('r') {
+        let hashes = raw.len() - raw.trim_start_matches('#').len();
+        let body = raw[hashes..].strip_prefix('"')?;
+        let close = format!("\"{}", "#".repeat(hashes));
+        let end = body.find(&close)?;
+        let length = 1 + hashes + 1 + end + close.len();
+        return Some((body[..end].to_owned(), &source[..length]));
+    }
+    let mut rest = source.strip_prefix('"')?.chars();
+    let mut words = String::new();
+    loop {
+        match rest.next()? {
+            '"' => {
+                let length = source.len() - rest.as_str().len();
+                return Some((words, &source[..length]));
+            }
+            '\\' => match rest.next()? {
+                'n' => words.push('\n'),
+                't' => words.push('\t'),
+                'r' => words.push('\r'),
+                '\n' => rest = rest.as_str().trim_start().chars(),
+                'u' => {
+                    let (code, after) = rest.as_str().strip_prefix('{')?.split_once('}')?;
+                    words.push(char::from_u32(u32::from_str_radix(code, 16).ok()?)?);
+                    rest = after.chars();
+                }
+                other @ ('\\' | '"' | '\'') => words.push(other),
+                _ => return None,
+            },
+            other => words.push(other),
+        }
+    }
+}
+
 // The error-code table for `kscript docs` comes from the code itself: every
 // "KS_*" literal in the sources, with the first message written beside it.
 fn error_table(out: &std::path::Path) {
@@ -61,6 +126,13 @@ fn error_table(out: &std::path::Path) {
                     let mut j = i;
                     while j < bytes.len() && (bytes[j] == b',' || bytes[j].is_ascii_whitespace()) {
                         j += 1;
+                    }
+                    // A packed message is written the same, inside `text!(`.
+                    if bytes[j..].starts_with(b"text!(") {
+                        j += 6;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
                     }
                     if message.is_empty() && j > i && bytes.get(j) == Some(&b'"') {
                         let mut k = j + 1;
@@ -229,6 +301,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/host.rs");
     let copy = pack_codec::encode(include_str!("src/host.rs").as_bytes());
     std::fs::write(out.join("copy-host.pack"), copy).unwrap();
+    texts(&out);
     println!("cargo:rerun-if-changed=src/codes.tsv");
     println!("cargo:rerun-if-changed=src/regex.tsv");
     let mut codes = std::fs::read("src/codes.tsv").unwrap();
