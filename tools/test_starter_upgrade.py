@@ -199,6 +199,23 @@ class StarterUpgradeTest(unittest.TestCase):
             other = {"diagnostics": [conflict, *causes]}
             self.assertFalse(starter_upgrade.only_the_fence("issues", "0.24.1", other))
 
+    def test_a_checkout_with_the_number_of_the_last_release_gets_the_next(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            other = '[[package]]\nname = "kscript-meter"\nversion = "0.24.1"\n\n'
+            toml = '[package]\nname = "kscript"\ndefault-run = "kscript"\nversion = "{}"\nedition = "2024"\n'
+            lock = other + '[[package]]\nname = "kscript"\nversion = "{}"\ndependencies = []\n'
+            (folder / "Cargo.toml").write_text(toml.format("0.24.1"))
+            (folder / "Cargo.lock").write_text(lock.format("0.24.1"))
+            # The next release has its own number, and so has a candidate.
+            self.assertIsNone(starter_upgrade.number(folder, "0.24.0"))
+            self.assertEqual(starter_upgrade.number(folder, "0.24.1"), "0.24.2")
+            self.assertEqual((folder / "Cargo.toml").read_text(), toml.format("0.24.2"))
+            self.assertEqual((folder / "Cargo.lock").read_text(), lock.format("0.24.2"))
+            (folder / "Cargo.toml").write_text(toml.format("0.24.1"))
+            with self.assertRaises(ValueError):
+                starter_upgrade.number(folder, "0.24.1")
+
     def test_the_documented_step_moves_only_the_fences_that_are_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)

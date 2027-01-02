@@ -621,7 +621,7 @@
   {
    "id": "C-47",
    "kind": "worked around",
-   "what": "A password is hashed with kscript/crypto and its service. The original needs neither. `kscript run --service local` does not offer it; a test run does",
+   "what": "A password is hashed with kscript/crypto and its service. The original needs neither",
    "decision": "sent to the design owner",
    "files": [
     "samples/types/accounts.kscript"
