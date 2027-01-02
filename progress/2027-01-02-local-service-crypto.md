@@ -6,4 +6,6 @@ Regression: `local_service::a_project_that_hashes_gets_the_crypto_of_the_service
 
 Checked on Linux x64 with catalog/1408.1: `run` and `serve` hash and verify. `kscript/auth` register and login worked before and does not use this key. A built program takes no `--service local`, and with a configuration file it hashed before.
 
-Not checked: Windows, macOS, and a hidden column of `kscript/orm` against a run.
+A hidden column of `kscript/orm` threw `Unavailable` before and is written and verified after.
+
+Not checked: Windows and macOS.
