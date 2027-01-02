@@ -1419,7 +1419,7 @@ impl Val {
     /// The type a map carries, as a number: 0 for none.
     pub(crate) fn mark(&self) -> i64 {
         match self {
-            Val::Map(items) => items.shape().into(),
+            Val::Map(items) => (items.shape() & !CLOSED).into(),
             _ => 0,
         }
     }
@@ -1812,6 +1812,14 @@ impl Val {
     pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
         match (self, name, args) {
             (v, "#own", []) => Ok(v.unseal()),
+            // The compiler puts this before a write that data names.
+            (Map(mut xs), "#data", []) => {
+                if closed_shape(xs.shape()) {
+                    xs.unshape();
+                }
+                Ok(Map(xs))
+            }
+            (v, "#data", []) => Ok(v),
             (Hidden(_), _, _) => Err(SECRET.into()),
             (_, "#sortBy" | "#best", [keys, _]) if keys.holds_hidden() => Err(covered().into()),
             (v @ List(_), "#items", []) => Ok(v),
@@ -1994,6 +2002,19 @@ impl Val {
             _ => Err("KS_ARGUMENT".into()),
         }
     }
+}
+
+/// Set in the shape of a model with a hidden field. A write whose field name
+/// comes from data takes such a shape off its value (`#data`, and any write by
+/// index). The shape itself says so, so two programs in one process never share
+/// it.
+pub(crate) const CLOSED: u32 = 1 << 31;
+
+/// Set in the key count of `SetPath` when the last key stands in the source.
+pub(crate) const WRITTEN: u32 = 1 << 31;
+
+pub(crate) fn closed_shape(shape: u32) -> bool {
+    shape & CLOSED != 0
 }
 
 /// Methods that give a changed list or map.
@@ -2458,6 +2479,8 @@ fn wrap(text: &str, width: i64) -> ValueResult {
 fn rows(s: &str, name: &str) -> ValueResult {
     let text = s.replace("\r\n", "\n");
     if name == "lines" {
+        // A line break at the very end makes no extra line.
+        let text = text.strip_suffix('\n').unwrap_or(&text);
         return text_items(text.split('\n'));
     }
     let text = if name == "grid" {

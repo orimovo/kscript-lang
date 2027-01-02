@@ -103,6 +103,7 @@ impl Val {
         keys: &[Val],
         value: Val,
         cost: &mut usize,
+        written: bool,
     ) -> Result<(), String> {
         // Check the whole path before measuring or writing any of it.
         let (mut at, mut removed, mut extra) = (&*self, None, 0);
@@ -186,6 +187,9 @@ impl Val {
                     if xs.is_shared() {
                         *cost += xs.len();
                         crate::values::may_copy_map(xs)?;
+                    }
+                    if last && !written && crate::values::closed_shape(xs.shape()) {
+                        xs.unshape();
                     }
                     let map = xs.make_mut();
                     if last && extra != 0 {
