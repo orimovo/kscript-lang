@@ -927,13 +927,41 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 | `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
 | Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
 
+### Writing a field
+
+**Decided 2 January 2027:** a method writes a field of `this`, and any code a field of a `var` of a struct or record. `this.count += 1` means that `this` is rebuilt with that field set.
+
+```kscript
+struct Tally {
+    count: int = 0
+    names: list<string> = []
+    fn add(name: string) {
+        this.names[this.names.length] = name
+        this.count += 1
+    }
+}
+var tally = Tally()
+tally->add("ann")
+tally.count += 10
+echo "{tally.count} {tally.names}" // 11 [ann]
+```
+
+| Rule | Detail |
+| --- | --- |
+| Checks | The new value is checked as a written one: every field's type and rule, and the rules between fields, of each struct on the way |
+| All or nothing | A refused write changes nothing. To change two fields that only fit together, build them in one step with `->merge({..})` or the constructor |
+| Path | Any depth, and items of lists and maps as in any `var`. An unknown field is `KS_FIELD` at check. A step through a value that may be null is refused |
+| Where | `this` in a method, which then changes `this` with every rule of the table above, or a `var`. Under a `let` it is `KS_IMMUTABLE` |
+| Values | Another binding that holds the same value does not change |
+| Not | A model's row is not written this way (`KS_TYPE`): write the row |
+
 `kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries).
 
 A known [currency code](../src/syntax.rs) followed by a digit is a money literal, such as `GBP5`. A binding, function, constant, type or import alias with that spelling fails with `KS_DUPLICATE`. Other words of three capitals and a digit, such as `MAX1`, `UTF8`, `ISO8601` and `SHA1`, are ordinary names.
 
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
-Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`; models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`. A struct takes [a write of its field](#writing-a-field); models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
 
 ### Methods on their own line
 
@@ -1006,7 +1034,7 @@ This prints `3 [1, 2]`.
 
 | Rule | Detail |
 | --- | --- |
-| What changes it | `this = ..`, and an update in place of `this`, as in `this->bump()`. A field of a record is never patched, so build the new value, or use `this->set("count", 1)` |
+| What changes it | `this = ..`, a [write of a field](#writing-a-field) such as `this.count += 1`, and an update in place of `this`, as in `this->bump()` |
 | Where it may be called | Written as a method call on a `var` of the struct, or on `this` in another method that changes it |
 | Anywhere else | `KS_IMMUTABLE`: a `let`, parameter, field, item, result of a call, `?->`, an operator such as `a + b`, or a loop over `part()` |
 | A value of no written type | `KS_UNTYPED_CALL` when the program runs. Give the variable its type |
