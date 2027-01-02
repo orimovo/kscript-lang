@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 4:10: Unknown number suffix
-// expect run: KS_SYNTAX at 4:10: Unknown number suffix
+// expect check: error KS_SYNTAX at 4:9: Unknown number suffix
+// expect run: KS_SYNTAX at 4:9: Unknown number suffix
 
 let d = 5q
 echo d

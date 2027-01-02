@@ -1676,6 +1676,20 @@ fn at_span(mut diagnostic: Value, path: &Path, span: Option<(usize, usize)>) -> 
     diagnostic
 }
 
+/// A cycle is reported in the file that closes it. Its importer adds where it
+/// imports that file.
+fn cycle(mut diagnostic: Value, importer: &Path, line: usize) -> Value {
+    let text = diagnostic["message"].as_str().unwrap_or_default();
+    if diagnostic["code"] == "KS_IMPORT_CYCLE"
+        && text == "Cyclic module import"
+        && diagnostic["file"] != importer.to_string_lossy().as_ref()
+    {
+        let file = importer.file_name().unwrap_or_default().to_string_lossy();
+        diagnostic["message"] = json!(format!("{text}: {file} imports this file at line {line}"));
+    }
+    diagnostic
+}
+
 /// Only test modules may import test modules.
 fn test_only(from: &Path, to: &Path) -> Result<()> {
     if !is_test_source(from)
@@ -3817,11 +3831,13 @@ impl<'a> Graph<'a> {
         let mut imports = BTreeMap::new();
         let mut targets = BTreeSet::new();
         for stmt in &stmts {
-            let here = |e| at(e, &path, Some(stmt));
             if let S::Import {
                 path: spec, alias, ..
             } = &stmt.kind
             {
+                let source = &self.modules[id].source;
+                let written = syntax::written_path(source, stmt.start, stmt.end);
+                let here = |e| at_span(e, &path, Some(written));
                 let duplicate = || {
                     here(error(
                         "KS_DUPLICATE_IMPORT",
@@ -3835,7 +3851,11 @@ impl<'a> Graph<'a> {
                     // An expression would read the literal, never this alias.
                     return Err(here(error("KS_DUPLICATE", "Reserved for a money literal")));
                 }
-                let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
+                // A cycle is found in the other file: say where it starts.
+                let line = syntax::line_of(&self.modules[id].source, stmt.start);
+                let target = self
+                    .import(package, &path, spec, depth + 1)
+                    .map_err(|e| cycle(here(e), &path, line))?;
                 // The file system may fold more than ASCII case, so also
                 // check the name the imported file has on disk.
                 test_only(&path, &self.modules[target].path).map_err(here)?;

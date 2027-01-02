@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 6:1: Expected catch or finally
-// expect run: KS_SYNTAX at 6:1: Expected catch or finally
+// expect check: error KS_SYNTAX at 4:1: Expected catch or finally
+// expect run: KS_SYNTAX at 4:1: Expected catch or finally
 
 try {
   echo 1

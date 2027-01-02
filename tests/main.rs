@@ -138,6 +138,7 @@ mod mathlib;
 mod mcp;
 mod mcp_http;
 mod memory;
+mod message_places;
 mod method_docs;
 mod method_wins;
 mod methods;

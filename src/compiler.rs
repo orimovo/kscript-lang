@@ -139,6 +139,17 @@ fn known(t: &str) -> bool {
             base == "any" || TYPES.contains(&base)
         })
 }
+/// `unknown_type` at the name of that type.
+fn no_type(at: Span, t: &str) -> Value {
+    let part = t
+        .split('|')
+        .map(innermost)
+        .find(|&base| base != "any" && !TYPES.contains(&base))
+        .unwrap_or(t);
+    let mut error = err("KS_TYPE", at, &unknown_type(t));
+    error["named"] = json!(part.trim_end_matches(['?', '[', ']']));
+    error
+}
 // Name the core type that replaces a removed alias.
 fn unknown_type(t: &str) -> String {
     if t.split('.')
@@ -1639,8 +1650,11 @@ impl<'a> Context<'a> {
                     let text = "An error extends a declared error or a known name";
                     return Err(err("KS_TYPE", at, text));
                 }
-                let trait_id = trait_id
-                    .ok_or_else(|| err("KS_TYPE", at, "Expected a visible interface to compose"))?;
+                let trait_id = trait_id.ok_or_else(|| {
+                    let mut error = err("KS_TYPE", at, "Expected a visible interface to compose");
+                    error["named"] = json!(name);
+                    error
+                })?;
                 if trait_id == id {
                     let text = if error {
                         "An error cannot extend itself"
@@ -1955,7 +1969,7 @@ impl<'a> Context<'a> {
             && item_rule(plain).is_none()
             && self.held_rule(plain).is_none()
         {
-            return Err(err("KS_TYPE", at, &unknown_type(t)));
+            return Err(no_type(at, t));
         }
         Ok(resolved)
     }
@@ -2232,7 +2246,18 @@ impl<'a> Context<'a> {
                 || name == "assert"
                 || crate::syntax::money_literal(name)
             {
-                return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
+                let mut text = "Duplicate or reserved function".to_owned();
+                let first = module
+                    .stmts
+                    .iter()
+                    .find(|s| matches!(&s.kind, S::Fn(f) if f.name == function.name));
+                if let Some(first) = first.filter(|first| first.start < stmt.start) {
+                    let line = crate::syntax::line_of(&module.source, first.start);
+                    text = format!("{text}: {name} is first declared at line {line}");
+                }
+                let mut error = err("KS_DUPLICATE", at, &text);
+                error["named"] = json!(name);
+                return Err(in_module(module, error));
             }
             let checked = self.check_header(owner, name, function, at);
             self.keep(checked.map_err(|e| in_module(module, e)))?;
@@ -2310,7 +2335,12 @@ impl<'a> Context<'a> {
 }
 
 fn in_declaration(module: &Module, index: usize, mut diagnostic: Value) -> Value {
-    diagnostic["file"] = json!(module.statement_file(index).to_string_lossy());
+    let file = module.statement_file(index);
+    // The offsets of a statement of another part are into that file.
+    if *file == *module.path {
+        narrow(&module.source, &mut diagnostic);
+    }
+    diagnostic["file"] = json!(file.to_string_lossy());
     diagnostic
 }
 
@@ -2322,8 +2352,24 @@ fn in_own_module(module: &Module, mistake: Value) -> Value {
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
+    narrow(&module.source, &mut diagnostic);
     diagnostic["file"] = json!(module.path.to_string_lossy());
     diagnostic
+}
+
+/// A message about one name of a statement points at that name.
+fn narrow(source: &str, diagnostic: &mut Value) {
+    let named = diagnostic
+        .as_object_mut()
+        .and_then(|fields| fields.remove("named"));
+    if let Some(name) = named.as_ref().and_then(Value::as_str) {
+        let at = |key: &str| diagnostic[key].as_u64().unwrap_or_default() as usize;
+        let found = crate::syntax::word_in(source, at("start"), at("end"), name);
+        if let Some((start, end)) = found {
+            diagnostic["start"] = json!(start);
+            diagnostic["end"] = json!(end);
+        }
+    }
 }
 
 // Collect the same expression types used for code generation. Keep the
@@ -3478,15 +3524,32 @@ impl Compiler<'_, '_> {
             && !t.ends_with('?')
             && !returns(&f.body)
         {
-            return Err(err(
-                "KS_RETURN",
-                self.at,
-                "Function must return a value on every path",
-            ));
+            let end = f.body.last().map_or(self.at.1, |last| last.end);
+            return Err(self.no_value(&f.name, end));
         }
         self.emit(Op::Null);
         self.emit_return()?;
         Ok(())
+    }
+    /// A path ends without a value: at the name of the function, with the
+    /// line where that path ends.
+    fn no_value(&self, name: &str, end: usize) -> Value {
+        let source = &self.cx.modules[self.module].source;
+        let text = "Function must return a value on every path";
+        let head = format!("fn {name}");
+        let found = source
+            .get(..self.at.0)
+            .and_then(|before| before.rfind(&head))
+            .filter(|_| !name.is_empty());
+        let Some(found) = found else {
+            return err("KS_RETURN", self.at, text);
+        };
+        let path = source
+            .get(..end)
+            .map_or(end, |before| before.trim_end().len());
+        let line = crate::syntax::line_of(source, path);
+        let text = format!("{text}: one ends without it at line {line}");
+        err("KS_RETURN", (found + 3, found + head.len()), &text)
     }
     fn layout(&mut self, slots: Vec<usize>) -> usize {
         let i = self.cx.program.slots.len();
@@ -3940,7 +4003,7 @@ impl Compiler<'_, '_> {
         let actual = actual_base.as_ref();
         let base_of_expected = expected.trim_end_matches('?');
         if !known(expected) {
-            return Err(err("KS_TYPE", where_, &unknown_type(expected)));
+            return Err(no_type(where_, expected));
         }
         // A struct is no map of values.
         if entry(base_of_expected).is_some() && rule_id(given).is_some() && actual == "map" {

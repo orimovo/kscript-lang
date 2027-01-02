@@ -224,7 +224,7 @@ impl Compiler<'_, '_> {
         // `alias.Name` must name an exported error, as a type would.
         for part in kind.unwrap_or_default().split('|') {
             if part.contains('.') && self.declared_error(part).is_none() {
-                return Err(err("KS_TYPE", at, &super::unknown_type(part)));
+                return Err(super::no_type(at, part));
             }
         }
         let Some(ty) = kind.and_then(|k| self.declared_error(k)) else {
@@ -309,7 +309,7 @@ impl Compiler<'_, '_> {
             }
             // `alias.Name` must name an exported error, as a type would.
             if name.contains('.') {
-                return Err(err("KS_TYPE", (*start, *end), &super::unknown_type(name)));
+                return Err(super::no_type((*start, *end), name));
             }
             self.error_names(name, (*start, *end));
             return Ok(false);
