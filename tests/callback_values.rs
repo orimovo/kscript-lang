@@ -43,6 +43,11 @@ fn a_block_that_gives_nothing_is_refused_for_each_built_in_that_uses_it() {
 fn the_path_that_ends_without_a_value_is_pointed_at() {
     for (body, at) in [
         ("\n    echo w\n", "echo w"),
+        // `break` can leave the loop, also from inside an `if`.
+        (
+            "\n    while true {\n        if w == \"x\" {\n            break\n        }\n    }\n",
+            "while true",
+        ),
         ("\n    let u = w->upper()\n", "let u"),
         ("\n    echo w\n    return\n", "echo w"),
         ("\n    if w == \"x\" {\n        return 1\n    }\n", "if w"),

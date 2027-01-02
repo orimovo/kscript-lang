@@ -7944,7 +7944,7 @@ fn ends_without(stmts: &[Stmt]) -> Option<Span> {
         return bare.filter(|_| valued).or_else(|| whole(stmts));
     }
     let endless = matches!(stmts.last().map(|s| &s.kind), Some(S::While(test, body))
-        if matches!(test.kind, E::Bool(true)) && !body.iter().any(|s| matches!(s.kind, S::Break)));
+        if matches!(test.kind, E::Bool(true)) && !breaks(body));
     if returns(stmts) || endless {
         return None;
     }
@@ -7952,6 +7952,19 @@ fn ends_without(stmts: &[Stmt]) -> Option<Span> {
         Some(last) if valued => Some((last.start, last.end)),
         _ => whole(stmts),
     }
+}
+
+/// Whether `break` can leave the loop that has these statements. One in a loop
+/// inside it leaves that loop.
+fn breaks(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        S::Break => true,
+        S::If(branches, no) => branches.iter().any(|(_, yes)| breaks(yes)) || breaks(no),
+        S::Try(body, catches, cleanup) => {
+            breaks(body) || breaks(cleanup) || catches.iter().any(|c| breaks(&c.body))
+        }
+        _ => crate::naming::arm_blocks(s).into_iter().any(breaks),
+    })
 }
 
 /// All of a block, and nothing where it is empty.
