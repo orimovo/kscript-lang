@@ -287,7 +287,10 @@ def added_problems(kscript, work, added, env, wrong=()):
         if path.endswith(".test.kscript"):
             # It can ask the app, which `rights_of` does not see from its imports.
             service = ["--service", "local"] if needs_service(project_in(work, path)) else []
-            command = [kscript, "test", path, *service, "--json"]
+            # What the project keeps in data/ it may read, in the scratch copy.
+            data = project_in(work, path) / "data"
+            read = ["--read", str(data)] if data.is_dir() else []
+            command = [kscript, "test", path, *service, *read, "--json"]
             done = run(command, work.parent, env)
         else:
             done = run([kscript, "check", file.name, "--json"], file.parent, env)
