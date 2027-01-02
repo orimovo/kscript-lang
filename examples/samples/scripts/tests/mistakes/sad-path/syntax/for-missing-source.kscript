@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 5:8: Expected :
-// expect run: KS_SYNTAX at 5:8: Expected :
+// expect check: error KS_SYNTAX at 4:10: Expected :
+// expect run: KS_SYNTAX at 4:10: Expected :
 
 for i in {
   echo i

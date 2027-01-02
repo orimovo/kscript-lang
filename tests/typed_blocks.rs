@@ -1355,7 +1355,7 @@ fn lowercase_or_nested_typed_blocks_declare_no_type() {
     p.reject(
         "import './orm.kscript' as model\nmodel book { id: int }\nlet b: book = {id: 1}",
         "KS_TYPE",
-        "let b: book = {id: 1}",
+        "book",
     );
 }
 
@@ -1431,7 +1431,7 @@ fn a_model_composes_interfaces_whose_fields_become_columns() {
     p.reject(
         "import './orm.kscript' as model\nimport './auth.kscript' as auth\nmodel User with [Missing] { id: int }",
         "KS_TYPE",
-        "model User with [Missing] { id: int }",
+        "Missing",
     );
 }
 

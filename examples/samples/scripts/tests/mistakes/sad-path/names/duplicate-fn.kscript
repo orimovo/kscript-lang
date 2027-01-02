@@ -1,5 +1,5 @@
-// expect check: error KS_DUPLICATE at 5:1: Duplicate or reserved function
-// expect run: KS_DUPLICATE at 5:1: Duplicate or reserved function
+// expect check: error KS_DUPLICATE at 5:4: Duplicate or reserved function: greet is first declared at line 4
+// expect run: KS_DUPLICATE at 5:4: Duplicate or reserved function: greet is first declared at line 4
 
 fn greet() => 'a'
 fn greet() => 'b'

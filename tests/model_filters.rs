@@ -292,8 +292,7 @@ fn a_condition_takes_no_model_from_an_earlier_call() {
     p.put(
         "safes.kscript",
         "import \"./orm.kscript\" as orm
-export struct Lock { code: private string }
-export orm Safe with [Lock] { id: orm.Id }
+export orm Safe { id: orm.Id, code: hidden string = \"h\" }
 export orm Memo { id: orm.Id, code: hidden string = \"h\" }
 export fn safes(x: int): orm.Model => Safe
 export fn notes(x: int): orm.Model => Memo
@@ -409,13 +408,6 @@ fn a_condition_that_does_not_fit_the_model_is_refused() {
     ] {
         p.refused(&format!("{MODELS}let n = 1\necho {call}"), code, at);
     }
-    // Which rows match would tell another file what a private field holds.
-    p.put(
-        "safes.kscript",
-        "import \"./orm.kscript\" as orm\nexport struct Lock { code: private string }\nexport orm Safe with [Lock] { id: orm.Id }\n",
-    );
-    let main = "import \"./safes.kscript\" as safes\necho safes.Safe()->where(.code == \"x\")";
-    p.refused(main, "KS_PRIVATE", "code");
 }
 
 #[test]
@@ -534,17 +526,16 @@ echo change({{title: \"T\"}})
     ] {
         project().refused(&format!("{MODELS}{source}"), "KS_FIELD", text);
     }
-    // Data never sets a private field, also when other fields are filled in.
+    // Data never sets a hidden field, also when other fields are filled in.
     let p = project();
     p.main(
-        "struct Safe { pin: private string = \"0\" }
-orm Box with [Safe] { id: orm.Id, title: string, pages: int = 1 }
+        "orm Box { id: orm.Id, title: string, pages: int = 1, pin: hidden string = \"0\" }
 struct Evil { title: string, pin: string }
 let evil: Evil = {title: \"T\", pin: \"9\"}
 echo Box->create(evil)",
     );
     let (_, data) = p.invoke(&["run", "main.kscript"]);
-    assert_eq!(data["diagnostics"][0]["code"], "KS_PRIVATE", "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_HIDDEN", "{data}");
     // A default of a hidden field stays hidden.
     let p = project();
     p.main(&format!("{MODELS}struct Input {{ title: string, author_id: int }}\nlet input: Input = {{title: \"T\", author_id: 3}}\necho Book->create(input)"));

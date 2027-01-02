@@ -1,6 +1,6 @@
-// expect check: error KS_SYNTAX at 5:13: Expected a name
+// expect check: error KS_SYNTAX at 5:9: A number has one decimal point
 // expect fix: Quote as '1.2.3'
-// expect run: KS_SYNTAX at 5:13: Expected a name
+// expect run: KS_SYNTAX at 5:9: A number has one decimal point
 
 let x = 1.2.3
 echo x
