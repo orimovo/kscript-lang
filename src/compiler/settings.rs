@@ -421,7 +421,9 @@ impl<'a> Context<'a> {
             let plain = bare.strip_prefix("hidden ").unwrap_or(bare);
             let refused = |text: &str| Err(problem(at, "type", &path, text));
             let mut text = true;
-            if let Some(id) = rule_id(plain).filter(|_| !plain.ends_with(']')) {
+            // A set is filled from a list, not from one text.
+            let set = rule_id(plain).is_some_and(|id| self.program.rules[id].base == "set");
+            if let Some(id) = rule_id(plain).filter(|_| !set && !plain.ends_with(']')) {
                 let nested = &self.program.rules[id];
                 match nested.base {
                     "map" if self.declarations[id].base == "interface" => {
@@ -435,7 +437,8 @@ impl<'a> Context<'a> {
                     base if super::known(base) && !matches!(base, "any" | "map" | "list") => {}
                     _ => return refused("A setting is a single value, an enum or a group of them"),
                 }
-            } else if plain.ends_with("[]")
+            } else if set
+                || plain.ends_with("[]")
                 || crate::refinement::entry(plain).is_some()
                 || matches!(plain, "list" | "map")
             {

@@ -176,15 +176,22 @@ fn a_default_that_is_a_list_or_a_map_is_used_when_nothing_supplies_one() {
         r#"settings App {
     rates: map = {}
     tags: list<string> = []
+    seen: set<string> = []
+    kept: set<int>?
 }
 echo App.rates
-echo App.tags"#,
+echo App.tags
+echo App.seen
+echo App.kept"#,
     );
-    let values = ["{}", "[]"];
+    let values = ["{}", "[]", "[]", "null"];
     assert_eq!(project.runs(&[]), values);
     for built in project.built(&[]) {
         assert_eq!(printed(&project.command(built).output().unwrap()), values);
     }
+    // A list that the project supplies is a set to the program.
+    project.manifest(json!({"settings":{"seen":["b","a","b"],"kept":[2, 2]}}));
+    assert_eq!(project.runs(&[]), ["{}", "[]", "[a, b]", "[2]"]);
 }
 
 #[test]
