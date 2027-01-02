@@ -110,3 +110,7 @@ Without the table, 100,000 reads of one item of a 1,000-item list took a median 
 The application evidence came from the original KScript repository's local `benchmarks/application/runtime-results/phase37` experiments on Linux x86-64. The C# parser emitted handlers for Go 1.25.14 with pgx 5.7.6. Short runs used 16 clients, four reversed and rotated rounds, one second of warm-up and two timed seconds per sample, or three for driver controls. VM contention varied. The local reports are outside this repository. Repeat the tests on the Rust implementation before making performance claims.
 
 Use the same fixtures, data, query counts, authentication checks, external delay and resource budgets for Rust VM, Rust native output, existing KScript, handwritten Go, Fastify, ASP.NET, FrankenPHP and FastAPI. Cover single read, ten reads, JWT, CRUD, external API, escaped HTML and the ordered set query. Publish median and tail latency, CPU per successful request, memory, errors, row deltas, raw samples and revisions. Compare cold builds, process startup and warm execution separately. Repeat close outcomes under low contention. Report losses and reject faster runs that change observable work.
+
+## Appends to a text are done in place
+
+`s += x` and a view's `<k:for>` no longer copy the whole text each time: 1 MB built by 100-byte appends took 999 ms and takes 4 ms, and a view of 10,000 rows took 263 ms and takes 17 ms. Not done: `s = s + a + b`, a field or an item of text. [Measurements](progress/2027-01-02-append-in-place.md).

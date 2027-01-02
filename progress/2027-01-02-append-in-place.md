@@ -15,3 +15,19 @@ A built program: 875 ms before and 5 ms after at 1 MB. A loop of appends of 100 
 Not changed: `s = s + a + b` (only the last `+` of a line is looked at, and it does not hold `s`), a field or an item (`this.text += x`), and a `var` of type `string?` or `any`.
 
 Checks: `cargo test --features ide,testing,host --test it append::`.
+
+## Views
+
+`<k:for>` builds its markup with `#out +=`, so a view grows its text in place too, in every form: a test per form is in `tests/view_html.rs`, and the markup is byte for byte what it was. A loop of one `<li>` per row, Linux x64, release build, best of five, with the process start in the time:
+
+| Rows | VM before → after | Built before → after | Steps on main | Steps with step weights (#1054) |
+| --- | ---: | ---: | ---: | ---: |
+| 100 | 2.6 → 2.8 ms | 2.4 → 2.3 ms | 3,929 → 3,827 | 4,052 → 3,832 |
+| 1,000 | 5.1 → 4.5 ms | 4.9 → 3.6 ms | 39,029 → 38,027 | 66,527 → 38,123 |
+| 10,000 | 263 → 17 ms | 163 → 18 ms | 390,029 → 380,027 | 3,286,781 → 380,813 |
+
+`kscript/markdown`, `testAPageThatExtrasChangeWithoutAddingStaysInAReply`, the fewest steps it passes under: 36.5 million on main and with this change; 42.0 million with #1054, 37.5 million with both. With the charge for copied text switched off it is 37.5 million still, so no text copy is left in that count. What remains is the parsing itself, which this change does not reach.
+
+## The charge, once steps count copied text
+
+Whoever merges second, this or #1054, charges an append in place for the bytes added, and for the whole text where its room grew or another holder made it copy (ruled 2 January 2027). An append that cannot be done in place is charged in full by `+`. In `src/values.rs`, `Text::push` answers whether it copied the whole text, and `grow` then calls `room::copied(if whole { text.len() } else { more.len() })` in place of `room::work`. The figures above with #1054 are of that code.
