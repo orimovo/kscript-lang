@@ -68,7 +68,9 @@ impl Context<'_> {
         Err(err(
             "KS_TYPE",
             at,
-            "A type is made on int, float, string, handle, email, uuid, money, duration, list<T> or another such type",
+            text!(
+                "A type is made on int, float, string, handle, email, uuid, money, duration, list<T> or another such type"
+            ),
         ))
     }
 }
@@ -95,15 +97,15 @@ pub(super) fn bounds(
             ("duration", Val::Duration(ms)) => ms,
             ("money", Val::Money(code, units)) => {
                 if currency.as_deref().is_some_and(|other| other != &*code) {
-                    return Err(refused("min and max name two currencies"));
+                    return Err(refused(text!("min and max name two currencies")));
                 }
                 currency = Some(code.to_string());
                 units
             }
             // Nothing needs a unit or a currency.
             ("duration" | "money", Val::Int(0)) => 0,
-            ("duration", _) => return mistyped("Write this bound as a time, such as 1s"),
-            ("money", _) => return mistyped("Write this bound as money, such as GBP1.00"),
+            ("duration", _) => return mistyped(text!("Write this bound as a time, such as 1s")),
+            ("money", _) => return mistyped(text!("Write this bound as money, such as GBP1.00")),
             (_, Val::Int(n)) if base == "int" || n >= 0 => n,
             _ => return Err(refused("Invalid bounds")),
         });

@@ -1,0 +1,169 @@
+// Talks to the chat room's socket routes as browsers would. Run with:
+// kscript test samples/chat
+import "kscript/test" as test
+import "kscript/rooms" as rooms
+
+fn site() { let _at = test.server('../routes.kscript') }
+
+fn connect(path: string): test.Socket {
+  site()
+  return test.socket(path)
+}
+
+fn next(client: test.Socket): string => test.receive(client)?.text ?? ''
+
+/// chat room › open: welcomes the visitor with the room and who is online
+fn testWelcome() {
+  let ada = connect('/chat/lobby')
+  test.equal(ada.status, 101)
+  assert(ada.id != null)
+  let welcome: map = next(ada)->parseJson()
+  test.equal(welcome['room'], 'lobby')
+  test.equal(welcome['online'], 1)
+  test.close(ada)
+}
+
+/// chat room › message: goes to everyone in the room, the sender too
+fn testMessage() {
+  let ada = connect('/chat/lobby')
+  let _a = next(ada)
+  let bob = test.socket('/chat/lobby')
+  let _b = next(bob)
+  let _joined = next(ada)
+  test.send(ada, 'hello')
+  test.contains(next(bob), '"text":"hello"')
+  test.contains(next(ada), '"text":"hello"')
+  test.close(ada)
+  test.close(bob)
+}
+
+/// chat room › a room hears only its own messages
+fn testRooms() {
+  let ada = connect('/chat/lobby')
+  let _a = next(ada)
+  let cy = test.socket('/chat/garden')
+  let _c = next(cy)
+  test.send(ada, 'just the lobby')
+  let _own = next(ada)
+  assert(test.receive(cy, within: 1s) == null)
+  test.close(ada)
+  test.close(cy)
+}
+
+/// chat room › an empty message gets an answer back instead of a broadcast
+fn testEmpty() {
+  let ada = connect('/chat/lobby')
+  let _a = next(ada)
+  test.send(ada, '   ')
+  test.equal(next(ada), '{"error":"Say something first."}')
+  test.close(ada)
+}
+
+/// chat room › close: tells the room the visitor left
+fn testLeft() {
+  let ada = connect('/chat/lobby')
+  let _a = next(ada)
+  let bob = test.socket('/chat/lobby')
+  let _b = next(bob)
+  let _joined = next(ada)
+  test.close(bob)
+  test.equal(test.receive(bob)?.close, 1000)
+  test.contains(next(ada), '"left"')
+  test.close(ada)
+}
+
+/// chat room › where: keeps addresses that are not a slug out
+fn testSlug() {
+  test.equal(connect('/chat/Not_A_Room').status, 404)
+}
+
+/// socket answers › what message: returns goes back to the sender
+fn testEcho() {
+  let client = connect('/echo')
+  test.send(client, 'ping')
+  test.send(client, 'pong')
+  test.equal([next(client), next(client)], ['ping', 'pong'])
+  test.close(client)
+}
+
+/// socket answers › a map is sent as JSON
+fn testMap() {
+  let client = connect('/echo')
+  test.send(client, {ok: true}->toJson())
+  test.equal(next(client), '{"ok":true}')
+  test.close(client)
+}
+
+/// socket answers › a typed message is read from JSON into its type
+fn testTyped() {
+  let client = connect('/react')
+  test.send(client, {emoji: '👍', to: 3}->toJson())
+  let answer: map = next(client)->parseJson()
+  test.equal(answer, {reacted: '👍', to: 3})
+  test.close(client)
+}
+
+/// socket answers › a message that does not fit its type gets a 422 answer
+fn testUnfit() {
+  let client = connect('/react')
+  test.send(client, {emoji: ''}->toJson())
+  let answer: map = next(client)->parseJson()
+  test.equal(answer['status'], 422)
+  test.send(client, {emoji: '👍', to: 1}->toJson())
+  test.contains(next(client), 'reacted')
+  test.close(client)
+}
+
+/// socket answers › middleware can keep a socket from opening
+fn testUninvited() {
+  let client = connect('/invited')
+  test.equal(client.status, 401)
+  assert(client.id == null)
+  test.contains(next(client), 'Invite only.')
+}
+
+/// socket answers › middleware let it open with the invite code
+fn testInvited() {
+  let client = connect('/invited?code=kscript-demo-invite')
+  test.equal(next(client), 'Welcome in')
+  test.close(client)
+}
+
+/// socket answers › ->close() on the server closes the socket with its code and reason
+fn testBye() {
+  let client = connect('/invited?code=kscript-demo-invite')
+  let _welcome = next(client)
+  test.send(client, 'bye')
+  let closed = test.receive(client)
+  assert(closed?.close != null)
+  test.equal(closed?.close, 4000)
+  test.equal(closed?.reason, 'See you soon')
+}
+
+/// socket answers › a closed socket refuses to send
+fn testClosed() {
+  let client = connect('/echo')
+  test.close(client)
+  var refused = false
+  try { test.send(client, 'late') } catch {
+    refused = true
+  }
+  assert(refused)
+}
+
+/// socket answers › @broadcast() reaches every open socket but those in except:
+fn testBroadcast() {
+  let one = connect('/echo')
+  let two = test.socket('/echo')
+  test.send(one, 'ready')
+  test.send(two, 'ready')
+  let _a = next(one)
+  let _b = next(two)
+  let reached = rooms.send('all', 'news')
+  test.equal(reached, rooms.members('all').length)
+  test.equal([next(one), next(two)], ['news', 'news'])
+  // Every socket but the first: rooms.send leaves nobody out.
+  test.equal(rooms.send('all', 'not you'), rooms.members('all').length - 1)
+  test.close(one)
+  test.close(two)
+}

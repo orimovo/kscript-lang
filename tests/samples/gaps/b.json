@@ -1517,9 +1517,9 @@
   {
    "id": "B-36",
    "kind": "gap",
-   "what": "`pattern:` takes a written regex only, never a const, so a wrong const cannot be told from a right one",
+   "what": "A wrong const that `pattern:` names is refused where C# refuses it, but the sample writes the name as `nameLines` and C# as `name_lines`, so the two places compare unequal",
    "decision": "",
-   "example": "const p = /a+/\ntype T with [string] { pattern: p }",
+   "example": "type T with [string] { pattern: nameLines }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript"
    ]

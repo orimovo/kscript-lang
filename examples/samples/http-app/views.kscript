@@ -1,0 +1,51 @@
+// The pages: the C# sample keeps them as .html files beside a layout.
+import "kscript/view" as view
+import "./types/person.kscript" { Person }
+
+view Layout(title: string, content: view.Html) {
+  ```html
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <title>{title} · People</title>
+    </head>
+    <body>
+      <nav><a href="/">Home</a> <a href="/people">People</a> <a href="/api/people">API</a></nav>
+      <main>
+        {content}
+      </main>
+    </body>
+  </html>
+  ```
+}
+
+export view Home() {
+  ```html
+  <k:layout Layout(title: "Home") />
+  <h1>People</h1>
+  <p>This site is answered by routes.kscript (pages) and api.kscript (JSON under /api).</p>
+  ```
+}
+
+export view PeopleIndex(people: list<Person>, min: string) {
+  ```html
+  <k:layout Layout(title: "People") />
+  <h1>People aged {min} and over</h1>
+  <ul>
+    <k:for p in people>
+    <li><a href="/people/{p.id}">{p.name}</a> ({p.age}, {p.role})</li>
+    </k:for>
+    <k:if (people.length == 0)><li>Nobody matches.</li></k:if>
+  </ul>
+  ```
+}
+
+export view PeopleShow(person: Person) {
+  ```html
+  <k:layout Layout(title: person.name) />
+  <h1>{person.name}</h1>
+  <p>{person.name} is {person.age} and works as a {person.role}.</p>
+  <p><a href="/people">Everyone</a></p>
+  ```
+}

@@ -1,0 +1,149 @@
+// Who may see and change what, with two made-up accounts. The C# sample has no
+// such tests.
+import "kscript/auth" as auth
+import "kscript/database" as database
+import "kscript/orm" as orm
+import "kscript/test" as test
+import "kscript/test-app" as app
+import "../models/note.kscript" { Note }
+
+const site = {Host: 'auth.example', Origin: 'https://auth.example'}
+const password = 'correct-horse-battery-9'
+
+fn beforeEach() {
+  database.migrate()
+}
+
+// An account, made once, and the browser that signs in to it.
+fn signedIn(email: string, name: string): app.Reply {
+  let address: email = email
+  let _made = auth.register(address, password, name: name)
+  let done = app.get('/login', headers: site)->press('Sign in', fields: {email: email, password: password}, headers: site)
+  return done->visit('/account', headers: site)
+}
+
+fn subject(email: string): string {
+  let address: email = email
+  let token = auth.token(address, password, 'look')?.token ?? ''
+  return auth.authenticate("Bearer {token}").user?.subject ?? ''
+}
+
+fn bearer(token: string): map {
+  return {Host: 'auth.example', Authorization: "Bearer {token}"}
+}
+
+fn proof(page: app.Reply): string {
+  return page->element('input[name=csrf]')->attribute('value') ?? ''
+}
+
+/// Safety › another person's note reads, changes and deletes as an unknown one
+fn testNotes() {
+  let _ada = signedIn('ada@example.test', 'Ada')
+  let _bo = signedIn('bo@example.test', 'Bo')
+  let mine = Note->ownedBy(subject('ada@example.test'))->create(text: 'milk')
+  for other in [subject('bo@example.test'), 'a-guest-of-another-browser'] {
+    let theirs = Note->ownedBy(other)
+    assert(theirs->find(mine.id) == null)
+    assert(theirs->find(mine.id + 1000) == null)
+    test.fails(fn() { let x = theirs->update(mine.id, text: 'mine now') }, 'NotFound')
+    let gone = theirs->delete(mine.id)
+    assert(not gone)
+  }
+  assert(Note->ownedBy(subject('ada@example.test'))->find(mine.id)?.text == 'milk')
+}
+
+/// Safety › a form without the proof of this session changes nothing
+fn testProof() {
+  let ada = signedIn('cleo@example.test', 'Cleo')->visit('/profile', headers: site)
+  let other = signedIn('dee@example.test', 'Dee')->visit('/profile', headers: site)
+  for sent in ['', proof(other)] {
+    assert(ada->post('/profile', form: {csrf: sent, bio: 'changed'}, headers: site).status >= 400)
+    assert(ada->post('/logout', form: {csrf: sent}, headers: site).status >= 400)
+    assert(ada->post('/account/tokens', form: {csrf: sent, name: 'x', password: password}, headers: site).status >= 400)
+  }
+  let page = ada->visit('/profile', headers: site)
+  test.equal(page.status, 200)
+  assert(not page->text()->contains('changed'))
+  assert(not ada->visit('/account', headers: site)->text()->contains('x, made'))
+  // The same forms go through with this session's own proof.
+  test.equal(page->post('/profile', form: {csrf: proof(page), bio: 'changed'}, headers: site).status, 303)
+}
+
+/// Safety › the forms of a visitor need the proof too
+fn testVisitorProof() {
+  let _made = signedIn('kim@example.test', 'Kim')
+  let browser = app.get('/login', headers: site)
+  let other = proof(app.get('/login', headers: site))
+  for sent in ['', other] {
+    assert(browser->post('/login', form: {csrf: sent, email: 'kim@example.test', password: password}, headers: site).status >= 400)
+    assert(browser->post('/register', form: {csrf: sent, name: 'No', email: 'no@example.test', password: password}, headers: site).status >= 400)
+    assert(browser->post('/forgot-password', form: {csrf: sent, email: 'kim@example.test'}, headers: site).status >= 400)
+    assert(browser->post('/reset-password', form: {csrf: sent, code: 'x', password: password}, headers: site).status >= 400)
+  }
+  let address: email = 'no@example.test'
+  assert(auth.token(address, password, 'look') == null)
+}
+
+/// Safety › after signing out the old cookie opens nothing
+fn testSignOut() {
+  let page = signedIn('eve@example.test', 'Eve')
+  let out = page->post('/logout', form: {csrf: proof(page)}, headers: site)
+  test.equal(out.status, 303)
+  assert(page->visit('/account', headers: site).status != 200)
+}
+
+/// Safety › another person's token id revokes nothing
+fn testRevoke() {
+  let address: email = 'fay@example.test'
+  let _made = auth.register(address, password, name: 'Fay')
+  let token = auth.token(address, password, 'laptop')
+  let other = signedIn('gil@example.test', 'Gil')
+  let done = other->post('/account/revoke-token', form: {csrf: proof(other), id: "{token?.id ?? 0}"}, headers: site)
+  let unknown = other->post('/account/revoke-token', form: {csrf: proof(other), id: '999999'}, headers: site)
+  test.equal(done.status, unknown.status)
+  test.equal(app.get('/api/me', headers: bearer(token?.token ?? '')).status, 200)
+}
+
+/// Safety › sign-up and reset answer the same for a known and an unknown address
+fn testSameAnswer() {
+  let address: email = 'hal@example.test'
+  let _made = auth.register(address, password, name: 'Hal')
+  var signUps: list<string> = []
+  var resets: list<string> = []
+  for email in ['hal@example.test', 'new-one@example.test'] {
+    let up = app.get('/register', headers: site)->press('Create account', fields: {name: 'N', email: email, password: password}, headers: site)
+    signUps->push("{up.status} {up->text()}")
+    let reset = app.get('/forgot-password', headers: site)->press('Send me a link', fields: {email: email}, headers: site)
+    resets->push("{reset.status} {reset->text()}")
+  }
+  test.equal(signUps[0], signUps[1])
+  test.equal(resets[0], resets[1])
+}
+
+/// Safety › a profile form with more fields changes only the bio
+fn testExtraFields() {
+  let page = signedIn('ida@example.test', 'Ida')->visit('/profile', headers: site)
+  let sent = page->post('/profile', form: {csrf: proof(page), bio: 'only this', subject: 'x', id: '999', name: 'Eve'}, headers: site)
+  test.equal(sent.status, 303)
+  test.contains(page->visit('/profile', headers: site)->text(), 'Saved bio: only this')
+  test.contains(page->visit('/account', headers: site)->text(), 'Signed in as Ida (ida@example.test)')
+}
+
+/// Safety › too many tries from one visitor are answered 429
+fn testLimit() {
+  var status = 0
+  for _ in 0..31 {
+    status = app.post('/api/tokens', json: {email: 'jo@example.test', password: password}, headers: site).status
+  }
+  test.equal(status, 429)
+}
+
+/// Safety › keeping me signed in signs in too
+fn testRemember() {
+  let address: email = 'lea@example.test'
+  let _made = auth.register(address, password, name: 'Lea')
+  let done = app.get('/login', headers: site)->press('Sign in', fields: {email: 'lea@example.test', password: password, remember: true}, headers: site)
+  test.equal(done.status, 200)
+  test.equal(done.path, '/account')
+
+}

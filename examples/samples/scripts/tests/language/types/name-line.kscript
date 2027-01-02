@@ -1,7 +1,9 @@
 // A line such as 'ADA is here'. The type still knows its named groups.
 /// A name in capitals, then 'is', then the rest of the line.
+const linePattern = /(?<name>[A-Z]+) is (?<rest>.+)/
+
 export type NameLine with [string] {
-    pattern: /(?<name>[A-Z]+) is (?<rest>.+)/
+    pattern: linePattern
 }
 
 export fn name(self: NameLine): string => self.groups.name

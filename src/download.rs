@@ -233,7 +233,7 @@ fn fetched(
 ) -> std::result::Result<Vec<u8>, (&'static str, Option<i32>)> {
     // A program that a test started downloads only when the run allows it.
     if env::var_os(NO_DOWNLOADS).is_some() {
-        return Err(("KSCRIPT_NO_DOWNLOADS is set", None));
+        return Err((text!("KSCRIPT_NO_DOWNLOADS is set"), None));
     }
     download(&crate::curl::system, url, limit, allowance, hosts)
 }

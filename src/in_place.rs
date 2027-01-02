@@ -33,7 +33,7 @@ pub(crate) fn is_link(meta: &fs::Metadata) -> bool {
 /// The text of one file. Its name must not be a link, so nothing outside the
 /// folder that was given is read or replaced.
 pub(crate) fn read(path: &Path) -> Result<(String, fs::Metadata)> {
-    let unreadable = || failure("KS_INPUT", "Cannot read UTF-8 source");
+    let unreadable = || failure("KS_INPUT", text!("Cannot read UTF-8 source"));
     let meta = path.symlink_metadata().map_err(|_| unreadable())?;
     if is_link(&meta) || named_link(path) {
         return Err(failure(

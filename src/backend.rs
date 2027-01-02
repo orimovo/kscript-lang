@@ -151,7 +151,7 @@ fn link(mut cmd: Command, code: &str, output: &Path) -> Result<(), String> {
     let sent = child.stdin.take().unwrap().write_all(code.as_bytes());
     let status = child.wait().map_err(|e| e.to_string())?;
     if !status.success() || sent.is_err() {
-        return Err("Native build failed".into());
+        return Err(text!("Native build failed").into());
     }
     Ok(())
 }
@@ -159,9 +159,9 @@ fn link(mut cmd: Command, code: &str, output: &Path) -> Result<(), String> {
 fn output(dest: &Path, build: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let target = std::path::absolute(dest).map_err(|e| e.to_string())?;
     if target.try_exists().map_err(|e| e.to_string())? {
-        return Err("Output already exists".into());
+        return Err(text!("Output already exists").into());
     }
-    let dir = Workspace::new(target.parent().ok_or("Missing output directory")?)?;
+    let dir = Workspace::new(target.parent().ok_or(text!("Missing output directory"))?)?;
     let binary = dir.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
     build(&binary)?;
     fs::hard_link(binary, target).map_err(|e| e.to_string())

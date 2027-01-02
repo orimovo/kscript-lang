@@ -1,0 +1,37 @@
+import "kscript/view" as view
+import "kscript/auth" as auth
+
+/// The signed-in user's API tokens. A new token is shown once, because only its
+/// hash is kept: it is never logged and never kept in the session.
+// A token keeps when it was made in milliseconds since 1970.
+fn made(at: int): string {
+  let start: datetime = "1970-01-01T00:00:00Z"
+  return "{start + at->divFloor(1000) * 1s}"
+}
+
+export view ApiTokens(tokens: list<auth.Token>, csrf: string, shown: string = "", error: string = "") {
+  ```html
+  <h2>API tokens</h2>
+  <p>Programs send a token as <code>Authorization: Bearer &lt;token&gt;</code> to act as you.</p>
+  <k:if (shown != "")><p class="status">Your new token is <code>{shown}</code>. Copy it now: it won't be shown again.</p></k:if>
+  <ul>
+    <k:for t in tokens>
+    <li>
+      {t.name}, made {made(t.createdAt)}
+      <form method="post" action="/account/revoke-token">
+        <input type="hidden" name="csrf" value="{csrf}">
+        <input type="hidden" name="id" value="{t.id}">
+        <button>Revoke</button>
+      </form>
+    </li>
+    </k:for>
+  </ul>
+  <k:if (error != "")><p class="error">{error}</p></k:if>
+  <form method="post" action="/account/tokens">
+    <input type="hidden" name="csrf" value="{csrf}">
+    <p><label>Name<br><input name="name" placeholder="laptop" required></label></p>
+    <p><label>Password<br><input type="password" name="password" required autocomplete="current-password"></label></p>
+    <p><button>Make a token</button></p>
+  </form>
+  ```
+}

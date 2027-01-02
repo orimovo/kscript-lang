@@ -281,10 +281,10 @@ impl Context<'_> {
     pub(super) fn no_group(&self, id: usize, name: &str) -> Option<String> {
         let shape = self.shapes.iter().find(|shape| shape.groups == id)?;
         if shape.names.is_empty() {
-            let text = "This pattern names no groups. Write (?<~> ), or use captures";
+            let text = text!("This pattern names no groups. Write (?<~> ), or use captures");
             return Some(text.replace('~', name));
         }
-        let mut text = ["This pattern has no group ", name, ". It has "].concat();
+        let mut text = [text!("This pattern has no group "), name, ". It has "].concat();
         for (i, (name, _)) in shape.names.iter().enumerate() {
             text.push_str(match i {
                 0 => "",
@@ -359,14 +359,14 @@ impl Compiler<'_, '_> {
                 "matches" => Ok(Some("bool".into())),
                 "find" => Ok(Some(format!("#{found}?"))),
                 "findAll" => Ok(Some(format!("#{found}[]"))),
-                "contains" | "startsWith" | "endsWith" | "containsOnly" if text => {
-                    fail("This looks for exact text. Use ->matches() for a pattern")
-                }
-                "indexOf" if text => fail("Use ->find() for a pattern. It has a start"),
-                "before" | "after" if text => {
-                    fail("Use ->find() for a pattern, and ->slice() with its start or end")
-                }
-                "countOf" if text => fail("Use ->findAll() for a pattern, and its length"),
+                "contains" | "startsWith" | "endsWith" | "containsOnly" if text => fail(text!(
+                    "This looks for exact text. Use ->matches() for a pattern"
+                )),
+                "indexOf" if text => fail(text!("Use ->find() for a pattern. It has a start")),
+                "before" | "after" if text => fail(text!(
+                    "Use ->find() for a pattern, and ->slice() with its start or end"
+                )),
+                "countOf" if text => fail(text!("Use ->findAll() for a pattern, and its length")),
                 _ => Ok(None),
             };
         }
@@ -384,7 +384,7 @@ impl Compiler<'_, '_> {
                         Some(name) if given == "string" => {
                             format!("Make a pattern of the text first: {name}->toRegex()")
                         }
-                        _ => "Write a pattern between slashes: /[a-z]+/".into(),
+                        _ => text!("Write a pattern between slashes: /[a-z]+/").into(),
                     }),
                 };
             }
@@ -404,12 +404,12 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ARGUMENT",
                 (more.start, more.end),
-                "Write the flags after the pattern: /[a-z]+/i",
+                text!("Write the flags after the pattern: /[a-z]+/i"),
             ));
         }
         if with.label.is_some() {
             let at = (with.start, with.end);
-            return Err(err("KS_LABEL", at, "Expected a positional value"));
+            return Err(err("KS_LABEL", at, text!("Expected a positional value")));
         }
         let element = self.first_argument("string", "find", kind, &pattern.value)?;
         let element = element.unwrap_or_else(|| format!("#{}", self.cx.match_rule("map")));

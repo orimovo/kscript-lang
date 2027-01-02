@@ -377,7 +377,7 @@ impl Build<'_> {
         if self.plan.new.insert(path.clone(), text).is_some() {
             return Err(refused(
                 "Two parts need the same file",
-                "Choose another name",
+                text!("Choose another name"),
             ));
         }
         Ok(path)
@@ -911,10 +911,43 @@ impl Build<'_> {
                 source: format!("{name}.{value}"),
             }));
         }
-        if let Some(value) = ty.choices.first() {
-            return both(&source[value.start..value.end]);
+        // A rule may name a const. One of this file is read here. No sample
+        // is made from one of another file.
+        use crate::syntax::{E, Expr, S};
+        let constant = |name: &str| {
+            stmts.iter().find_map(|s| match &s.kind {
+                S::Bind {
+                    mode,
+                    name: n,
+                    value,
+                    ..
+                } if mode == "const" && n == name => Some(value),
+                S::Constant { name: n, value, .. } if n == name => Some(value),
+                _ => None,
+            })
+        };
+        let text_of = |value: &Expr| both(&source[value.start..value.end]);
+        match ty.choices.first().map(|value| (value, &value.kind)) {
+            Some((_, E::Name(name))) => {
+                return match constant(name).map(|value| &value.kind) {
+                    Some(E::List(items)) => items.first().map_or(Ok(None), text_of),
+                    _ => Ok(None),
+                };
+            }
+            Some((_, E::Property(..))) if !text.starts_with("enum ") => return Ok(None),
+            Some((value, _)) => return text_of(value),
+            None => {}
         }
-        let (min, max) = (ty.min.unwrap_or(1), ty.max.unwrap_or(i64::MAX));
+        let mut bounds = [ty.min, ty.max];
+        for (bound, written) in bounds.iter_mut().zip(&ty.written) {
+            if let Some(name) = written.as_deref().and_then(|t| t.strip_prefix('@')) {
+                let Some(E::Int(n)) = constant(name).map(|value| &value.kind) else {
+                    return Ok(None);
+                };
+                *bound = Some(*n);
+            }
+        }
+        let (min, max) = (bounds[0].unwrap_or(1), bounds[1].unwrap_or(i64::MAX));
         match ty.base.as_str() {
             "int" => both(&1.max(min).min(max).to_string()),
             "string" if ty.pattern.is_none() && min <= 1000 => {
