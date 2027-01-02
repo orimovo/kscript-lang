@@ -231,9 +231,9 @@
   },
   {
    "id": "A-17",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Errors of a library have their own type and message: GraphError and MaskError where C# has Argument, Type or Format, and other words",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:9",
    "files": [
     "samples/scripts/tests/language/graphs.test.kscript::Drawings › link is only for graphs",
     "samples/scripts/tests/language/graphs.test.kscript::Making a graph › a pair that is not a list is an error",
@@ -307,9 +307,9 @@
   },
   {
    "id": "A-19",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "There is no csv value type: a block and typed text are text, so ->type() is not csv",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:10",
    "files": [
     "samples/scripts/tests/language/convert.test.kscript::->convert(to:) writes a value › csv writes a csv value, with only the headers asked for",
     "samples/scripts/tests/language/csv-values.test.kscript::A ```csv block is a csv value › it has the csv type, and prints as its text",
@@ -333,9 +333,9 @@
   },
   {
    "id": "A-20",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Reading a column no row reaches is not an error: there is no csv column read",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:11",
    "files": [
     "samples/scripts/tests/language/csv-values.test.kscript::Numbers split by spaces › a column skips the rows too short to reach it"
    ],
@@ -349,9 +349,9 @@
   },
   {
    "id": "A-21",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A test has no temporary file or folder and writes nothing without --write: KS_GRANT",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:12",
    "files": [
     "samples/scripts/tests/language/builtin-api.test.kscript::Scoped files, HTTP and settings › binary bytes and CSV round-trip with cleanup",
     "samples/scripts/tests/language/csv-values.test.kscript::Saving a csv › save adds .csv and writes the text"
@@ -370,9 +370,9 @@
   },
   {
    "id": "A-22",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A test cannot fake HTTP without a \"service\" delegation for kscript/client in kscript.json: the whole file is KS_GRANT",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:13",
    "files": [
     "samples/scripts/tests/language/builtin-api.test.kscript::Scoped files, HTTP and settings › an HTTP client retries a stub and supports response assertions"
    ],
@@ -386,9 +386,9 @@
   },
   {
    "id": "A-23",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A test gives a setting another value for a case, not a variable of the system: a settings field and `settings.override`",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:14",
    "files": [
     "samples/scripts/tests/language/builtin-api.test.kscript::Scoped files, HTTP and settings › clock and environment changes are scoped to the callback"
    ],
@@ -396,9 +396,9 @@
   },
   {
    "id": "A-24",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "i18n.longDuration writes \"1 hour, 30 minutes\"; C# format_duration writes \"1 hour 30 minutes\"",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:15",
    "files": [
     "samples/scripts/tests/language/calendar-helpers.test.kscript::Calendar helpers › durations have days and minus"
    ],
@@ -412,9 +412,9 @@
   },
   {
    "id": "A-25",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Text given for an enum must match the member exactly; C# ignores case",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:16",
    "files": [
     "samples/scripts/tests/language/enums-and-flags.test.kscript::Delivery choices › quoted input is converted to the spelling declared by the enum"
    ],
@@ -428,9 +428,9 @@
   },
   {
    "id": "A-26",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A missing exchange rate is kscript/money's NoRate; C# adding the money fails as Type",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:17",
    "files": [
     "samples/scripts/tests/language/checkout-workflow.test.kscript::Shop checkout › a missing quote identifies the line and a fresh quote permits a retry"
    ],
@@ -444,9 +444,9 @@
   },
   {
    "id": "A-27",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A caught error has no status to read: KS_FIELD when typed, KS_KEY when not",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:18",
    "files": [
     "samples/scripts/tests/language/error-fields.test.kscript::every caught error has the common fields",
     "samples/scripts/tests/language/errors-and-imports.test.kscript::an imported error retains its fields and parent type",
@@ -470,9 +470,9 @@
   },
   {
    "id": "A-28",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "err->where().calls has no frame for the callback and gives maps; C# err.calls lists each call as text",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:19",
    "files": [
     "samples/scripts/tests/language/error-fields.test.kscript::calls lists the calls an error came up through, innermost first"
    ],
@@ -486,9 +486,9 @@
   },
   {
    "id": "A-29",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A built-in error type is no value: its fields cannot be listed",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:20",
    "files": [
     "samples/scripts/tests/language/error-fields.test.kscript::a built-in error type lists the fields it comes with"
    ],
@@ -502,9 +502,9 @@
   },
   {
    "id": "A-30",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "No kscript.json setting names another entry function; the C# app.main_function is not read",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:21",
    "files": [
     "samples/scripts/tests/language/entry-function.test.kscript::The entry function › app.main_function in kscript.json names another function",
     "samples/scripts/tests/language/entry/renamed/start.kscript"
@@ -724,9 +724,9 @@
   },
   {
    "id": "A-41",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Money is a 64-bit count of minor units: an amount of 1e28 is KS_OVERFLOW",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:22",
    "files": [
     "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a quote too precise for money arithmetic is rejected"
    ],
@@ -756,9 +756,9 @@
   },
   {
    "id": "A-43",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A checked text keeps no text as it was given: nothing like .group(.., raw)",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:23",
    "files": [
     "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › groups read the value after normalize, and raw reads the text as it was given",
     "samples/scripts/tests/language/pattern-groups.test.kscript::Pattern groups inside a type › raw reads null when the text as given does not match the pattern"
@@ -777,9 +777,9 @@
   },
   {
    "id": "A-44",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "kscript/markdown leaves a javascript: link as its source text. C# writes a link to #",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:24",
    "files": [
     "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a javascript: link goes nowhere",
     "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a link written in mixed case still goes nowhere"
@@ -798,9 +798,9 @@
   },
   {
    "id": "A-45",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Text such as PT1H30M is not a duration",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:25",
    "files": [
     "samples/scripts/tests/language/retention-periods.test.kscript::Native durations as retention periods › equivalent accepted spellings have equal billing lengths"
    ],
@@ -840,9 +840,9 @@
   },
   {
    "id": "A-48",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "parseJson refuses a whole number past int (KS_TYPE), so JSON cannot carry a big number in",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:26",
    "files": [
     "samples/scripts/tests/language/whole-numbers.test.kscript::Whole numbers › lists, text and JSON keep every digit"
    ],
@@ -856,9 +856,9 @@
   },
   {
    "id": "A-49",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A number too big to keep is MathError (or KS_OVERFLOW for an int), not Limit",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:27",
    "files": [
     "samples/scripts/tests/language/whole-numbers.test.kscript::Whole numbers › a number too big to keep stops with Limit"
    ],
@@ -888,9 +888,9 @@
   },
   {
    "id": "A-51",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "No type factory and no `try each`, so no error that names every type or function tried",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:28",
    "files": [
     "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › a label no type fits is one Shape error naming the type, the label and every type tried",
     "samples/scripts/tests/language/type-factories.test.kscript::try each › without a _ => line, nothing accepting the value is one Shape error naming each item tried"
@@ -909,9 +909,9 @@
   },
   {
    "id": "A-52",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Hashes and constant-time comparison are kscript/crypto with other names, and `sameSecret` takes the longer text as the hidden one",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:29",
    "files": [
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Text helpers › hashes, signatures and constant-time comparison"
    ],
@@ -919,9 +919,9 @@
   },
   {
    "id": "A-53",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "kscript/crypto has no JSON web signature: the tests put one together in a struct of their own, which refuses nothing. The header and payload checks test that struct",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:30",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::naming the key with both jwk and kid is refused"
    ],
@@ -935,9 +935,9 @@
   },
   {
    "id": "A-54",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A fake model of kscript/ai that has no answer left throws `ai.AiError` without the prompt in its message; C# threw `AI` with it",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:31",
    "files": [
     "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::A fake language model › answers in order and keeps the prompts"
    ],
@@ -1025,9 +1025,9 @@
   },
   {
    "id": "A-60",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A trailing comma before a closing bracket on the same line is accepted",
-   "decision": "on purpose, ruled by the design owner",
+   "decision": "on purpose, ruled by the design owner; plans/sample-decisions.md:32",
    "files": [
     "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › one before the closing bracket on the same line is an error everywhere",
     "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › the run stops on the same error before it starts"
@@ -1046,9 +1046,9 @@
   },
   {
    "id": "A-62",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Text is never converted to a number: toInt(), or fromForm for a record",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:33",
    "files": [
     "samples/scripts/tests/language/declaration-blocks.test.kscript",
     "samples/scripts/tests/language/dispatch-workflow.test.kscript",
@@ -1064,9 +1064,9 @@
   },
   {
    "id": "A-63",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A float never becomes an int by itself: ->divFloor",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:34",
    "files": [
     "samples/scripts/tests/language/fast-calls.test.kscript",
     "samples/scripts/tests/language/fast-numbers.test.kscript",
@@ -1094,9 +1094,9 @@
   },
   {
    "id": "A-65",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "An exported struct without methods or defaults has no constructor in another file (KS_PRIVATE): a map checked by the result type",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:35",
    "files": [
     "samples/scripts/tests/language/one-line-fields.test.kscript",
     "samples/scripts/tests/language/types/dispatch-policy.kscript",
@@ -1106,9 +1106,9 @@
   },
   {
    "id": "A-67",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`throw if condition` alone does not rethrow: `if condition => throw`",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:36",
    "files": [
     "samples/scripts/tests/language/inventory-catch-filters.test.kscript",
     "samples/scripts/tests/language/types/directory.kscript",
@@ -1118,9 +1118,9 @@
   },
   {
    "id": "A-68",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No capture(into:): test.output of kscript/test",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:37",
    "files": [
     "samples/scripts/tests/language/boolean-negation.test.kscript",
     "samples/scripts/tests/language/guarded-errors.test.kscript",
@@ -1158,9 +1158,9 @@
   },
   {
    "id": "A-71",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A date and time needs an offset: Z is written; C# reads local time",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:38",
    "files": [
     "samples/scripts/tests/language/calendar-helpers.test.kscript",
     "samples/scripts/tests/language/dates-and-durations.test.kscript",
@@ -1170,9 +1170,9 @@
   },
   {
    "id": "A-72",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A list literal argument gives its bare words no enum",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:39",
    "files": [
     "samples/scripts/tests/language/enums-and-flags.test.kscript",
     "samples/scripts/tests/language/keyword-enum-values.test.kscript"
@@ -1181,9 +1181,9 @@
   },
   {
    "id": "A-73",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A range value takes no step, and a loop step is a whole number: map or a loop",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:40",
    "files": [
     "samples/scripts/tests/language/expression-operators.test.kscript",
     "samples/scripts/tests/language/iteration-boundaries.test.kscript",
@@ -1208,9 +1208,9 @@
   },
   {
    "id": "A-75",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No ->each, and a callback cannot write a captured var: a loop",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:41",
    "files": [
     "samples/scripts/tests/language/block-functions.test.kscript",
     "samples/scripts/tests/language/functions.test.kscript"
@@ -1219,7 +1219,7 @@
   },
   {
    "id": "A-76",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A test function reads no top-level variable: each top-level loop is a function",
    "decision": "on purpose: parity 01-019",
    "files": [
@@ -1241,7 +1241,7 @@
   },
   {
    "id": "A-78",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "int is 64 bits: larger numbers are math.Big, with no %%, ~/ or bits (floor remainder and division are written out, bits as remainder and bitAnd)",
    "decision": "on purpose: parity 02-009",
    "files": [
@@ -1253,9 +1253,9 @@
   },
   {
    "id": "A-79",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "The path of a failed field is owner.id, without $.",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:42",
    "files": [
     "samples/scripts/tests/language/records.test.kscript",
     "samples/scripts/tests/language/typed-key-records.test.kscript"
@@ -1264,9 +1264,9 @@
   },
   {
    "id": "A-80",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A checked type has no value: its values read as: a function works it out",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:43",
    "files": [
     "samples/scripts/tests/language/computed-values.test.kscript",
     "samples/scripts/tests/language/types/big-multiplier.kscript",
@@ -1289,9 +1289,9 @@
   },
   {
    "id": "A-82",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A map literal takes no computed or interpolated key: ->set",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:44",
    "files": [
     "samples/scripts/tests/language/computed-keys.test.kscript"
    ],
@@ -1319,9 +1319,9 @@
   },
   {
    "id": "A-85",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No positional argument after a named one",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:45",
    "files": [
     "samples/scripts/tests/language/call-binding.test.kscript"
    ],
@@ -1329,9 +1329,9 @@
   },
   {
    "id": "A-86",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A function value takes positional arguments only: KS_LABEL",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:46",
    "files": [
     "samples/scripts/tests/language/call-binding.test.kscript"
    ],
@@ -1339,9 +1339,9 @@
   },
   {
    "id": "A-87",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No only(type), only(releases) or latest() on a list: loops and ->compare",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:47",
    "files": [
     "samples/scripts/tests/language/collections.test.kscript"
    ],
@@ -1369,9 +1369,9 @@
   },
   {
    "id": "A-90",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No cache groups, set_if_absent or clear_group: kscript/cache with tags",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:48",
    "files": [
     "samples/scripts/tests/language/builtin-api.test.kscript"
    ],
@@ -1379,9 +1379,9 @@
   },
   {
    "id": "A-91",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "== between types that are never equal does not compile (1 and \"1\"); C# !== answers true",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:49",
    "files": [
     "samples/scripts/tests/language/boolean-negation.test.kscript"
    ],
@@ -1389,9 +1389,9 @@
   },
   {
    "id": "A-92",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No ->from(type:) or ->to(type:): convert and toJson",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:50",
    "files": [
     "samples/scripts/tests/language/convert.test.kscript"
    ],
@@ -1399,9 +1399,9 @@
   },
   {
    "id": "A-93",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No cells(row:, column:, columns, not header, as:): convert(from: csv) with named number columns, kscript/csv decode and code; numbers stay text unless named",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:51",
    "files": [
     "samples/scripts/tests/language/convert.test.kscript",
     "samples/scripts/tests/language/csv-values.test.kscript"
@@ -1420,9 +1420,9 @@
   },
   {
    "id": "A-95",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No date_format type whose parse throws Format: calendar.parseDateAs answers null",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:52",
    "files": [
     "samples/scripts/tests/language/dates-and-durations.test.kscript"
    ],
@@ -1471,9 +1471,9 @@
   },
   {
    "id": "A-100",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A flag cannot stand before the positional argument it follows in the signature",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:53",
    "files": [
     "samples/scripts/tests/language/enums-and-flags.test.kscript"
    ],
@@ -1481,9 +1481,9 @@
   },
   {
    "id": "A-101",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "An error is no value before it is thrown",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:54",
    "files": [
     "samples/scripts/tests/language/declaration-blocks.test.kscript",
     "samples/scripts/tests/language/error-fields.test.kscript"
@@ -1492,9 +1492,9 @@
   },
   {
    "id": "A-102",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No err.line or err.calls: err->where()",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:55",
    "files": [
     "samples/scripts/tests/language/error-fields.test.kscript"
    ],
@@ -1502,9 +1502,9 @@
   },
   {
    "id": "A-103",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "err.cause on a failure without one is KS_KEY; C# gives null: err->get(\"cause\", null)",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:56",
    "files": [
     "samples/scripts/tests/language/error-fields.test.kscript"
    ],
@@ -1512,9 +1512,9 @@
   },
   {
    "id": "A-104",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A declared error's message cannot name its fields (KS_CONST): the one who throws writes it",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:57",
    "files": [
     "samples/scripts/errors/order-not-found.kscript",
     "samples/scripts/errors/out-of-stock.kscript",
@@ -1535,9 +1535,9 @@
   },
   {
    "id": "A-106",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Comparisons do not chain: and",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:58",
    "files": [
     "samples/scripts/tests/language/expression-operators.test.kscript"
    ],
@@ -1555,9 +1555,9 @@
   },
   {
    "id": "A-108",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No **=",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:59",
    "files": [
     "samples/scripts/tests/language/expression-operators.test.kscript"
    ],
@@ -1585,9 +1585,9 @@
   },
   {
    "id": "A-111",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No is_even: ->modFloor(2)",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:60",
    "files": [
     "samples/scripts/tests/language/file-paths.test.kscript"
    ],
@@ -1615,9 +1615,9 @@
   },
   {
    "id": "A-114",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`catch T as name => value` does not parse: `err`",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:61",
    "files": [
     "samples/scripts/tests/language/guards-and-inline-catch.test.kscript"
    ],
@@ -1625,9 +1625,9 @@
   },
   {
    "id": "A-115",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No loop.index or loop.last: a loop over 0..length",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:62",
    "files": [
     "samples/scripts/tests/language/iteration-boundaries.test.kscript"
    ],
@@ -1635,9 +1635,9 @@
   },
   {
    "id": "A-116",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A for loop has no else: ask for the length first",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:63",
    "files": [
     "samples/scripts/tests/language/iteration-boundaries.test.kscript"
    ],
@@ -1655,9 +1655,9 @@
   },
   {
    "id": "A-119",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A member named `for`, `catch` or `not` cannot be a bare word: `K.for`",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:64",
    "files": [
     "samples/scripts/tests/language/keyword-enum-values.test.kscript"
    ],
@@ -1675,9 +1675,9 @@
   },
   {
    "id": "A-121",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A type cannot be made on email(domains: ..): a pattern",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:65",
    "files": [
     "samples/scripts/tests/language/types/team-address.kscript"
    ],
@@ -1685,9 +1685,9 @@
   },
   {
    "id": "A-122",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A graph block writes named values as `: distance 57, lit`, not in brackets",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:66",
    "files": [
     "samples/scripts/tests/language/graphs.test.kscript"
    ],
@@ -1695,9 +1695,9 @@
   },
   {
    "id": "A-123",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No `+`, `-`, `+=`, `-=` on a graph, no chain on its own line, no positions on add: extend, without, layout with pins",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:67",
    "files": [
     "samples/scripts/tests/language/graphs.test.kscript"
    ],
@@ -1705,9 +1705,9 @@
   },
   {
    "id": "A-124",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "middle gives a list of the nodes that tie",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:68",
    "files": [
     "samples/scripts/tests/language/graphs.test.kscript"
    ],
@@ -1715,9 +1715,9 @@
   },
   {
    "id": "A-125",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A drawing is not a type (`extends Mask`, a top-level graph block): a function gives the text or mask",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:69",
    "files": [
     "samples/scripts/tests/language/graphs.test.kscript",
     "samples/scripts/tests/language/grid-shapes.test.kscript",
@@ -1762,9 +1762,9 @@
   },
   {
    "id": "A-129",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A set has no + - += -=: ->union, ->add and ->difference",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:70",
    "files": [
     "samples/scripts/tests/language/sets.test.kscript"
    ],
@@ -1783,9 +1783,9 @@
   },
   {
    "id": "A-131",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A mask is no type: a function returns mask.define or mask.run. The built-in shape square is mask.square(2) under its own name, and of: fn is a changed grid",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:71",
    "files": [
     "samples/scripts/tests/language/masks.test.kscript",
     "samples/scripts/tests/language/types/block.kscript",
@@ -1801,18 +1801,18 @@
   },
   {
    "id": "A-132",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A struct cannot be read from text by a pattern with named groups: a function finds and converts them",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:72",
    "files": [
     "samples/scripts/tests/language/parsed-records.test.kscript"
    ]
   },
   {
    "id": "A-133",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A record has no computed field: a method",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:73",
    "files": [
     "samples/scripts/tests/language/record-methods.test.kscript"
    ],
@@ -1853,9 +1853,9 @@
   },
   {
    "id": "A-137",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A bare word is no literal of a checked text type: it is quoted",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:74",
    "files": [
     "samples/scripts/tests/language/pattern-literals.test.kscript",
     "samples/scripts/tests/language/refined-string-values.test.kscript"
@@ -1864,9 +1864,9 @@
   },
   {
    "id": "A-138",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A function cannot be named break: breakCount",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:75",
    "files": [
     "samples/scripts/tests/language/normalizers.test.kscript"
    ],
@@ -1874,9 +1874,9 @@
   },
   {
    "id": "A-139",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No ->pad on text: padEnd of kscript/collections",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:76",
    "files": [
     "samples/scripts/tests/language/nested-strings.test.kscript"
    ],
@@ -1907,7 +1907,7 @@
   },
   {
    "id": "A-142",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No `??=`: x = x ?? y",
    "decision": "on purpose: parity 01-017",
    "files": [
@@ -1917,9 +1917,9 @@
   },
   {
    "id": "A-143",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No `\\` line continuation in a string: join with +",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:77",
    "files": [
     "samples/scripts/tests/language/string-blocks.test.kscript"
    ],
@@ -1937,9 +1937,9 @@
   },
   {
    "id": "A-145",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A parameter, loop variable or callback parameter cannot be changed (KS_IMMUTABLE): copy it to a var",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:78",
    "files": [
     "samples/scripts/tests/language/value-copies.test.kscript"
    ],
@@ -1947,9 +1947,9 @@
   },
   {
    "id": "A-146",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A method that changes `this` cannot be called on a new value such as `B()->bump()`",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:79",
    "files": [
     "samples/scripts/tests/language/value-copies.test.kscript"
    ],
@@ -1957,9 +1957,9 @@
   },
   {
    "id": "A-147",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A struct has no unary minus: a method `negated`",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:80",
    "files": [
     "samples/scripts/tests/language/type-operators.test.kscript"
    ],
@@ -1977,7 +1977,7 @@
   },
   {
    "id": "A-149",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A graph is kscript/graph: fromEdges([]) for `graph = []`, `.nodes`, `without`",
    "decision": "on purpose: parity 02-005",
    "files": [
@@ -1987,7 +1987,7 @@
   },
   {
    "id": "A-150",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No global type, type made from a type, type factory, `is_a` or `try each`: structs of a union and functions that try in turn",
    "decision": "try each: parity 01-120",
    "files": [
@@ -1998,7 +1998,7 @@
   },
   {
    "id": "A-151",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A value does not know the ones beside it: the list and the place are passed",
    "decision": "on purpose: parity 02-100",
    "files": [
@@ -2071,9 +2071,9 @@
   },
   {
    "id": "A-157",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "So a refused result is tested with a typed `let` and its own catch",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:81",
    "files": [
     "samples/scripts/tests/language/joined-types.test.kscript",
     "samples/scripts/tests/language/mail-routing.test.kscript"
@@ -2128,9 +2128,9 @@
   },
   {
    "id": "A-159",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "`==` on a struct with a hidden field stops with KS_HIDDEN",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:82",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key"
    ],
@@ -2144,9 +2144,9 @@
   },
   {
    "id": "A-160",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "`crypto.jwk` gives its keys as crv, kty, x, y; C# as kty, crv, x, y",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:83",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret"
    ],
@@ -2160,9 +2160,9 @@
   },
   {
    "id": "A-161",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "kscript/crypto throws CryptoService where C# threw Type or Argument",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:84",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused",
     "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains"

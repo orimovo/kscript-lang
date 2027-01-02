@@ -201,9 +201,9 @@
   },
   {
    "id": "C-17",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A callback takes one value and a `for` over a list gives no index: `row at y` and `map(fn(r, i))` are loops over indexes",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:129",
    "files": [
     "samples/life-lab/lib/life.kscript",
     "samples/life-lab/desktop.kscript"
@@ -212,9 +212,9 @@
   },
   {
    "id": "C-18",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:130",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -222,9 +222,9 @@
   },
   {
    "id": "C-19",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:131",
    "files": [
     "samples/storage/notes.kscript"
    ],
@@ -232,9 +232,9 @@
   },
   {
    "id": "C-20",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A number with a default of 30.0 shows as 30.0 in the question, and in the board's title as `random 30.0%`, where C# shows 30",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:132",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -300,18 +300,18 @@
   },
   {
    "id": "C-26",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:133",
    "files": [
     "samples/components/tests/recipe-card.test.kscript::recipe card › on a page it draws its html render, and Method shows the steps"
    ]
   },
   {
    "id": "C-27",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui`",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:134",
    "files": [
     "samples/components/print.kscript",
     "samples/components/book.kscript",
@@ -322,9 +322,9 @@
   },
   {
    "id": "C-28",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A file page, index.html, is a route of an entry script",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:135",
    "files": [
     "samples/components/main.kscript"
    ]

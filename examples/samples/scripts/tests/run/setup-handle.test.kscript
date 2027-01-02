@@ -6,7 +6,8 @@ import "kscript/test" as test
 struct Cache {
   fn provide(setup: Setup): Setup {
     var filled = setup
-    filled->service(name: 'cache', image: 'redis:7')
+    // C# writes 'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000'. A service image is pinned by its SHA-256 here.
+    filled->service(name: 'cache', image: 'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000')
     filled->config({ cache: { driver: 'redis' } })
     return filled
   }
@@ -17,7 +18,7 @@ fn testAProviderAddsToTheSetupTheTestHolds() {
   var setup = environment.setup(name: 'local')
   setup = Cache()->provide(setup)
   assert(setup.services->keys().length == 1)
-  assert(setup.services->values()[0]->get('image') == 'redis:7')
+  assert(setup.services->values()[0]->get('image') == 'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000')
   assert(setup.settings->get('cache')->get('driver') == 'redis')
 }
 

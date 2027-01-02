@@ -105,7 +105,7 @@
   },
   {
    "id": "B-5",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "`check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses",
    "decision": "on purpose, ruled by the design owner: .name is a function value (language.md:129) and the parameters of main are the arguments of the command",
    "example": "let x = .name\necho x",
@@ -155,7 +155,7 @@
   },
   {
    "id": "B-7",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own",
    "decision": "on purpose, ruled by the design owner: native spellings (language.md:935, :1493, :2621); `total + 1` alone is still open",
    "example": "echo [1, 2,]",
@@ -417,7 +417,7 @@
   },
   {
    "id": "B-10",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing",
    "decision": "on purpose, ruled by the design owner: language.md:2517; methods inside a type are R-6",
    "example": "type Coin with [string] { factory: value->upper() }",
@@ -451,7 +451,7 @@
   },
   {
    "id": "B-11",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A value has no neighbours (`.ahead`, `.behind`): the files read a field the struct does not have",
    "decision": "on purpose, ruled by the design owner: language.md:2517",
    "example": "echo button.ahead",
@@ -469,7 +469,7 @@
   },
   {
    "id": "B-12",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "There are no `extend` blocks and no planned statements such as `render`",
    "decision": "on purpose, ruled by the design owner: language.md:2517; render is a library matter",
    "example": "extend string { fn shout() => this->upper() }",
@@ -498,7 +498,7 @@
   },
   {
    "id": "B-13",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Native refuses, at check and at run, what C# only warned about or ran",
    "example": "let name = 'Joan'\necho name - 1",
    "fails": {
@@ -1344,7 +1344,7 @@
   },
   {
    "id": "B-21",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`common` has no `by:` and no `least`: the file declares a function with the same parameters",
    "example": "echo [1, 2]->common(1, least)",
    "files": [
@@ -1359,77 +1359,85 @@
     "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript",
     "samples/scripts/tests/mistakes/trailing-commas.kscript",
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:92"
   },
   {
    "id": "B-22",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `.field` shorthand for the loop item or `this`: `row.idd`, `this.txt`",
    "example": "for row in rows { echo .idd }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript",
     "samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:93"
   },
   {
    "id": "B-23",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Padding is `padStart` of kscript/collections",
    "example": "echo 'a'->padStart(3)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript",
     "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:94"
   },
   {
    "id": "B-24",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There are no known folders (Downloads): `io.app` names the app's own folders",
    "example": "echo io.app(downlods)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:95"
   },
   {
    "id": "B-25",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A type does not extend another: it meets a contract where it is used",
    "example": "let s: Summary = Note(title: 'a')",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:96"
   },
   {
    "id": "B-26",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A union of words or `Type.fields` is a declared `enum`",
    "example": "enum State { draft, live }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:97"
   },
   {
    "id": "B-27",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "An imported file may not run statements at its top level: the files of an import cycle declare `main`",
    "example": "// in an imported file\necho 1",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript",
     "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:98"
   },
   {
    "id": "B-28",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `->each`: a `for` loop",
    "example": "[1]->each(fn(x) { echo x })",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:99"
   },
   {
    "id": "B-29",
@@ -1483,9 +1491,9 @@
   },
   {
    "id": "B-18",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "There is no `extra:` on a struct: every value of it is refused, so the file proves nothing about a wrong one",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:90",
    "example": "struct Repo(extra: drop) { name: string }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript"
@@ -1493,9 +1501,9 @@
   },
   {
    "id": "B-19",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A function value has no `->call`, with any number of arguments, so the file proves nothing about their number",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:91",
    "example": "let f = fn(a) => a\necho f->call(1)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript"
@@ -1513,7 +1521,7 @@
   },
   {
    "id": "B-37",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Refused at the same place, but for the spelling of something native does not have (`variants:`, `.ahead`, a const as a `pattern:`): the file proves nothing about its mistake (as B-10, B-11, B-36)",
    "example": "type Coin with [string] { variants: [Heads] }",
    "files": [
@@ -1521,7 +1529,8 @@
     "samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript",
     "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:104"
   },
   {
    "id": "B-30",
@@ -1536,37 +1545,38 @@
   },
   {
    "id": "B-31",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `|>` pipe: the function is called",
    "example": "echo title |> str.slugify()",
    "files": [
     "samples/scripts/imports.kscript",
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, no `|>` (AGENTS.md)"
+   "decision": "ruled by the design owner: on purpose, no `|>` (AGENTS.md); plans/sample-decisions.md:100"
   },
   {
    "id": "B-32",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A file is imported once, not also a second time for one of its names: `KS_DUPLICATE_IMPORT`",
    "example": "import \"./a.kscript\" as a\nimport \"./a.kscript\" { f }",
    "files": [
     "samples/scripts/imports.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, if the message names the first import"
+   "decision": "ruled by the design owner: on purpose, if the message names the first import; plans/sample-decisions.md:101"
   },
   {
    "id": "B-33",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `expect_error(contains:)`: `try`, `catch` and asserts on the error",
    "example": "expect_error(contains: 'empty') { }",
    "files": [
     "samples/scripts/tests/scripts.test.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:102"
   },
   {
    "id": "B-34",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A `date` does not read a timestamp such as `2026-11-20T10:00:00Z` from data: `KS_DATE`",
    "example": "let d: date = '2026-11-20T10:00:00Z'->toDate()",
    "fails": {
@@ -1582,9 +1592,9 @@
   },
   {
    "id": "B-35",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A field with a default is required in data from outside, so one problem more is reported than on C#",
-   "decision": "documented: types.md, data from outside may not leave it out",
+   "decision": "documented: types.md, data from outside may not leave it out; plans/sample-decisions.md:103",
    "example": "struct R { topics: list<string> = [] }",
    "fails": {
     "samples/scripts/tests/types.test.kscript::Repo › reports every problem": {
@@ -1614,103 +1624,104 @@
   },
   {
    "id": "B-41",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No `**=` and no `??=`",
    "example": "count **= 1",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-108 and A-142"
+   "decision": "ruled by the design owner: on purpose, as A-108 and A-142; plans/sample-decisions.md:105"
   },
   {
    "id": "B-42",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Comparisons do not chain",
    "example": "0 <= score < 100",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-106; the message should name `and`"
+   "decision": "ruled by the design owner: on purpose, as A-106; the message should name `and`; plans/sample-decisions.md:106"
   },
   {
    "id": "B-43",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A range with a step is written only in a `for` loop, not as a value",
    "example": "let steps = 0..10 by 5",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-73"
+   "decision": "ruled by the design owner: on purpose, as A-73; plans/sample-decisions.md:107"
   },
   {
    "id": "B-44",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Values of two types cannot be compared, also by `===`: one is typed `any`",
    "example": "42 === '42'",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, two types that can never be equal"
+   "decision": "ruled by the design owner: on purpose, two types that can never be equal; plans/sample-decisions.md:108"
   },
   {
    "id": "B-45",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`/=` of a whole number gives a float that it cannot hold: `divFloor`",
    "example": "var n = 6\nn /= 2",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-63; the message should name divFloor"
+   "decision": "ruled by the design owner: on purpose, as A-63; the message should name divFloor; plans/sample-decisions.md:109"
   },
   {
    "id": "B-46",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`?.` of a key that a map does not have stops with KS_KEY: `->get`",
    "example": "map?.missing ?? 0",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, `?.` is about a null receiver, a missing key is read with ->get, as A-103"
+   "decision": "ruled by the design owner: on purpose, `?.` is about a null receiver, a missing key is read with ->get, as A-103; plans/sample-decisions.md:110"
   },
   {
    "id": "B-47",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `try each`: a function and `catch`",
    "example": "try each 'abc' |> f, _ => -1",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-51 and A-150"
+   "decision": "ruled by the design owner: on purpose, as A-51 and A-150; plans/sample-decisions.md:111"
   },
   {
    "id": "B-48",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A number is `int` or `float`, not `number`",
    "example": "total->type()",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:112"
   },
   {
    "id": "B-49",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `->!` negation and no `guard`: `not` and `if not`",
    "example": "[1]->!isEmpty()",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose (AGENTS.md)"
+   "decision": "ruled by the design owner: on purpose (AGENTS.md); plans/sample-decisions.md:113"
   },
   {
    "id": "B-50",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`test.within` has no limit on the bytes allocated a run (`budget(allocates:)`); its `memory:` bounds what is held, so no limit on allocation is checked",
    "example": "budget(runs: 2000, allocates: 700) { }",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript",
     "samples/scripts/tests/performance/graphs.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter"
+   "decision": "ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter; plans/sample-decisions.md:114"
   },
   {
    "id": "P-1",
@@ -1738,21 +1749,23 @@
   },
   {
    "id": "B-52",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`echo` of a list prints it in brackets, where C# prints its items with commas: `->join(', ')`",
    "example": "echo [12, 18]",
    "files": [
     "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:115"
   },
   {
    "id": "B-53",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `as` cast: `->toInt()`",
    "example": "let size = '12' as int",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:116"
   },
   {
    "id": "R-11",
@@ -1769,12 +1782,13 @@
   },
   {
    "id": "B-54",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`->highlight()` is `md.highlight(code, language)` of kscript/markdown, which gives a whole `<pre><code>` block",
    "example": "md.highlight('fn a()', 'kscript')",
    "files": [
     "samples/scripts/tests/highlight.test.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:117"
   },
   {
    "id": "B-55",
@@ -1828,24 +1842,19 @@
   },
   {
    "id": "B-57",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A service image must be pinned by SHA-256: `redis:7` is refused",
    "example": "setup->service(name: 'cache', image: 'redis:7')",
-   "instead": [
-    [
-     "'redis:7'",
-     "'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000'"
-    ]
-   ],
    "files": [
     "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › a provider called from a test adds to the setup the test holds"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:118"
   },
   {
    "id": "B-58",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A setup is a value: another variable that holds it does not see a change",
-   "decision": "on purpose: values stay values (language.md, Methods on their own line)",
+   "decision": "on purpose: values stay values (language.md, Methods on their own line); plans/sample-decisions.md:119",
    "example": "var same = setup\nsame->run(kind: 'site', port: 8080)",
    "fails": {
     "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › every variable holding the setup sees the change": {
@@ -1859,16 +1868,17 @@
   },
   {
    "id": "B-59",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A provider takes the setup and gives it back; `Setup` has no `root:`",
    "example": "setup = Cache()->provide(setup)",
    "files": [
     "samples/scripts/tests/run/setup-handle.test.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:120"
   },
   {
    "id": "B-62",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Text that reads as true or false, or as a number, is not converted where a parameter asks for a bool or a number",
    "example": "[3, 1, 3]->common('1')",
    "fails": {
@@ -1884,7 +1894,8 @@
    "files": [
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false › text that reads as true or false is converted",
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number › text that reads as a number is converted"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:122"
   },
   {
    "id": "B-63",
@@ -1943,7 +1954,7 @@
   },
   {
    "id": "B-66",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "There is no `csv` type and no `->cells()`, `->rows()` or `->column()`: the scripts keep that spelling and are refused for it, which proves nothing",
    "example": "prices->cells(column: 'cost')",
    "fails": {
@@ -2004,7 +2015,8 @@
     "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and column are now cells",
     "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false › header: false runs, and kscript check asks for not header",
     "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes › the path and the quoted text"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:123"
   },
   {
    "id": "B-67",
@@ -2069,7 +2081,7 @@
   },
   {
    "id": "B-60",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A mistake that native refuses when it checks cannot stand in a test file: each is a script of its own, which the test asks about with `test.cli` or `test.run`; there is no `expect_error`",
    "example": "let found = report(\"check\", \"count-word\")",
    "files": [
@@ -2078,7 +2090,8 @@
     "samples/scripts/tests/mistakes/csv-values.test.kscript",
     "samples/scripts/tests/mistakes/grid-shapes.test.kscript",
     "samples/scripts/tests/mistakes/text-arguments.test.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:121"
   }
  ],
  "added": [
