@@ -1,6 +1,7 @@
 """The starters of the last KScript release, moved to this build with `lib update`.
 
   starter_upgrade.py --new KSCRIPT [--old KSCRIPT] [--signed]
+  starter_upgrade.py --number
 
 The libraries of this build are those of KSCRIPT_CATALOG. Without --old the
 development archive of the last release is downloaded from GitHub and checked
@@ -11,6 +12,12 @@ released kscript read the signed list of rights, as two installations would,
 and a project has to keep its rights. The release also gets its libraries in the
 store, as its installer puts them there. A build without the key reads no list,
 so then neither gets one.
+
+The newest libraries may already need what this build has and the last release
+lacks, and then say that they need a KScript after it. main has the number of
+the last release until the next one is cut, so `--number` gives the checkout the
+number after it, before KSCRIPT is built. A checkout with a number of its own,
+as the next release has, keeps it.
 
 Each starter is checked and tested with the released kscript first. After
 `lib update`, what passed there must pass, and a test that failed there, such
@@ -70,6 +77,27 @@ def last_release(refs):
     if not found:
         raise ValueError("No release tag")
     return ".".join(map(str, max(found)))
+
+
+def tags():
+    return subprocess.check_output(["git", "ls-remote", "--tags", REPOSITORY], text=True, timeout=60)
+
+
+def number(root, last):
+    """Give a checkout that still has the number of the last release the next one."""
+    major, minor, patch = last.split(".")
+    after = f"{major}.{minor}.{int(patch) + 1}"
+    package = re.compile(rf'^(\[(?:\[package\]|package)\]\nname = "kscript"\n(?:[a-z-]+ = .*\n)*?version = ")'
+                         rf'{re.escape(last)}"$', re.M)
+    files = {path: (root / path).read_text(encoding="utf-8") for path in ("Cargo.toml", "Cargo.lock")}
+    found = [len(package.findall(text)) for text in files.values()]
+    if found == [0, 0]:
+        return None
+    if found != [1, 1]:
+        raise ValueError(f"Cargo.toml and Cargo.lock must both name kscript {last} once")
+    for path, text in files.items():
+        (root / path).write_text(package.sub(rf'\g<1>{after}"', text), encoding="utf-8")
+    return after
 
 
 def archive_name(system, machine):
@@ -177,8 +205,7 @@ def fetch(url, limit):
 
 def released(folder, signed=False):
     """The `kscript` of the last release and its version."""
-    refs = subprocess.check_output(["git", "ls-remote", "--tags", REPOSITORY], text=True, timeout=60)
-    version = last_release(refs)
+    version = last_release(tags())
     base = f"{REPOSITORY}/releases/download/v{version}"
     name = archive_name(platform.system(), platform.machine())
     sums = checksums(fetch(f"{base}/SHA256SUMS", 65536))
@@ -354,10 +381,16 @@ def upgrade(new, before, by_hand, name="", version=""):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--new", type=Path, required=True)
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--new", type=Path)
+    what.add_argument("--number", action="store_true", help="number this checkout after the last release")
     parser.add_argument("--old", type=Path)
     parser.add_argument("--signed", action="store_true", help="compare the listed rights too")
     args = parser.parse_args(argv)
+    if args.number:
+        after = number(ROOT, last_release(tags()))
+        print(f"This checkout is {after} now" if after else "This checkout has a number of its own")
+        return 0
     catalogue = os.environ.get("KSCRIPT_CATALOG")
     if not catalogue:
         parser.error("set KSCRIPT_CATALOG to the catalogue of this build")
