@@ -98,9 +98,10 @@ Permissions for host programs
 
 pub(crate) fn topic(name: &str) -> Result<&'static str> {
     Ok(match name {
-        "help" => "kscript help [COMMAND]\n  kscript COMMAND --help",
+        "help" => text!("kscript help [COMMAND]\n  kscript COMMAND --help"),
         "update" => {
-            r#"kscript update            The newest release above the one in use
+            text!(
+                r#"kscript update            The newest release above the one in use
   kscript update --rc       Join the newest release candidate
   kscript update --stable   The newest final release, up or down
   kscript update X          Exactly this release, such as 0.18.0
@@ -113,6 +114,7 @@ store, when they were tested with this release.
 
 A release is checked and installed in the same directory and profile. An older
 one is kept beside the installed one. A candidate ends with its final release."#
+            )
         }
         #[cfg(all(feature = "host", feature = "ide"))]
         "version" => {
@@ -230,10 +232,13 @@ Examples
   kscript build --app --target macos-arm64,windows-x64"#
         }
         "build" => {
-            "kscript build FILE (--out PATH [--native --release] | --session) [--locked]\n\nThis minimal CLI uses rustc. Install the developer CLI for bundled builds."
+            text!(
+                "kscript build FILE (--out PATH [--native --release] | --session) [--locked]\n\nThis minimal CLI uses rustc. Install the developer CLI for bundled builds."
+            )
         }
         "lib" => {
-            r#"kscript lib list [--global]
+            text!(
+                r#"kscript lib list [--global]
   kscript lib add PACKAGE[@VERSION] [--allow RIGHT,...] [--global]
   kscript lib update [PACKAGE...] [--dry-run] [--anyway] [--offline]
   kscript lib update [PACKAGE...] --global [--dry-run]
@@ -284,13 +289,15 @@ Examples
   kscript lib update --global
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
+            )
         }
         #[cfg(feature = "ide")]
         "chrome" => {
             "kscript chrome extension\n\nDownload and verify the KScript Chrome extension. Open chrome://extensions, enable Developer mode and choose Load unpacked with the printed directory."
         }
         "ide" => {
-            r#"kscript ide install [--editor NAME] [--vsix FILE]
+            text!(
+                r#"kscript ide install [--editor NAME] [--vsix FILE]
 kscript ide list
 kscript ide uninstall [--editor NAME]
 kscript ide config nvim|helix|sublime|emacs
@@ -306,6 +313,7 @@ Setup
   kscript ide install
 
 Set KSCRIPT_CODE to the absolute launcher path of another editor if needed."#
+            )
         }
         #[cfg(feature = "host")]
         "agents" => {
@@ -438,7 +446,9 @@ makes accounts without a password. Generators install a library and allow
 what it needs only after a yes, or with --add."#
         }
         #[cfg(not(feature = "host"))]
-        "make" => "kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.",
+        "make" => {
+            text!("kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.")
+        }
         #[cfg(feature = "testing")]
         "test" => {
             r#"kscript test [FILE|DIR...] [CHOICE...] [RIGHT...] [--locked] [--env dev|local|ci]
@@ -473,8 +483,8 @@ Rights, for every test of this run
   --connect IP:PORT Allow one local or private connection
   --downloads       Let programs that a test starts download
   --jobs now        Run each job where it is dispatched, without a service
-  --temp-data       With fresh data for each test file, deleted afterwards
-  --app-data        The program's own folders, fresh for each test file
+  --temp-data       With fresh data for each test, deleted afterwards
+  --app-data        The program's own folders, fresh for each test
   --read-computer   Allow os.temp, os.user and os.machine
   --permit          Take the rights that tests.json beside kscript.json asks
                     for
@@ -486,7 +496,9 @@ kscript lock --tests, or by a run without --locked."#
         }
         #[cfg(not(feature = "testing"))]
         "test" => {
-            "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
+            text!(
+                "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
+            )
         }
         "check" => {
             macro_rules! check {
@@ -514,7 +526,8 @@ or several files, checks each script, also one that nothing imports.
             }
         }
         "lock" => {
-            r#"kscript lock [FILE] [--env dev|local|ci|prod]
+            text!(
+                r#"kscript lock [FILE] [--env dev|local|ci|prod]
   kscript lock --tests
 
 Write the lock beside kscript.json: the versions and digests of the packages
@@ -523,10 +536,13 @@ that are loaded. A run without --locked writes it too.
 Without FILE     The main program
 FILE             This program
 --tests          The tests, in the development lock only"#
+            )
         }
-        "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
+        "tree" => text!("kscript tree FILE [--why PACKAGE] [--locked]"),
         "routes" => {
-            "kscript routes [FILE] [--locked]\n\nList every route with its method, handler, name, guards and types."
+            text!(
+                "kscript routes [FILE] [--locked]\n\nList every route with its method, handler, name, guards and types."
+            )
         }
         #[cfg(feature = "host")]
         "env" => {
@@ -539,17 +555,21 @@ FILE             This program
             "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop."
         }
         "fmt" => {
-            r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]
+            text!(
+                r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]
 
 Format files in place, or the whole project without a path.
 
 --check    Write nothing, list the untidy files and exit with 1
 --stdout   Print one file and leave it as it is"#
+            )
         }
         "debug" => {
             #[cfg(not(feature = "debug"))]
             {
-                "kscript debug FILE [WORDS]\n\nRun a file and stop, step and look in the terminal. Needs the developer CLI."
+                text!(
+                    "kscript debug FILE [WORDS]\n\nRun a file and stop, step and look in the terminal. Needs the developer CLI."
+                )
             }
             #[cfg(feature = "debug")]
             r#"kscript debug FILE [WORDS] [--break LINE]... [RIGHTS]
@@ -578,7 +598,9 @@ request cannot give a right. Name each one here, as for kscript run:
 --listen 127.0.0.1:PORT        Web requests from this computer"#
         }
         "lsp" => {
-            "kscript lsp [--workspace DIR]... --env dev\n\nServe editor requests over stdio. Each of up to 8 --workspace folders lets it read the scripts under DIR."
+            text!(
+                "kscript lsp [--workspace DIR]... --env dev\n\nServe editor requests over stdio. Each of up to 8 --workspace folders lets it read the scripts under DIR."
+            )
         }
         #[cfg(feature = "mcp")]
         "mcp" => {
@@ -594,17 +616,19 @@ Options
         }
         #[cfg(not(feature = "mcp"))]
         "mcp" => {
-            "kscript mcp --env local\n\nServe the language catalogue over standard input and output."
+            text!(
+                "kscript mcp --env local\n\nServe the language catalogue over standard input and output."
+            )
         }
         "context" => {
-            "kscript context [--env NAME]\n\nInspect available commands and tool libraries."
+            text!("kscript context [--env NAME]\n\nInspect available commands and tool libraries.")
         }
         #[cfg(feature = "docs")]
         "describe" => {
             "kscript describe [FILE | kscript/NAME]\n\nOmit FILE for the language catalogue. Name an installed library for its exports."
         }
         #[cfg(not(feature = "docs"))]
-        "describe" => "kscript describe [FILE]\n\nOmit FILE for the language catalogue.",
+        "describe" => text!("kscript describe [FILE]\n\nOmit FILE for the language catalogue."),
         #[cfg(feature = "docs")]
         "docs" => {
             r#"kscript docs [--port N]
@@ -624,18 +648,24 @@ options come from --config or their own flags. Each LIST entry names a page,
 a folder of pages, playground or edit-links."#
         }
         "explain" => {
-            "kscript explain FILE [--locked]\nkscript explain CODE\n\nWith a KS_ code, print its title, why and help from the offline registry."
+            text!(
+                "kscript explain FILE [--locked]\nkscript explain CODE\n\nWith a KS_ code, print its title, why and help from the offline registry."
+            )
         }
-        "complete" => "kscript complete FILE BYTE_OFFSET\n\nUse a zero-based UTF-8 byte offset.",
+        "complete" => {
+            text!("kscript complete FILE BYTE_OFFSET\n\nUse a zero-based UTF-8 byte offset.")
+        }
         "bench" => {
-            "kscript bench FILE [--locked]\n\nTime nine runs and verify that their outputs agree."
+            text!(
+                "kscript bench FILE [--locked]\n\nTime nine runs and verify that their outputs agree."
+            )
         }
-        "emit-rust" => "kscript emit-rust FILE [--locked]",
-        "bytecode" => "kscript bytecode FILE [--locked]",
+        "emit-rust" => text!("kscript emit-rust FILE [--locked]"),
+        "bytecode" => text!("kscript bytecode FILE [--locked]"),
         _ => {
             return Err(crate::diagnostic(
                 "KS_USAGE",
-                "Unknown help topic. Run kscript --help to list commands.",
+                text!("Unknown help topic. Run kscript --help to list commands."),
             ));
         }
     })
@@ -739,7 +769,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "ide")]
     if name.is_none() {
         text = text.replace("  fmt         Format files in place\n", "");
-        let update = "  update      Update this managed CLI in place\n";
+        let update = text!("  update      Update this managed CLI in place\n");
         let version = "  version     Keep several versions and switch between them\n";
         text = text.replace(update, &[update, version].concat());
         #[cfg(feature = "host")]
@@ -800,7 +830,9 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         }
     }
     if name.is_none() && !cfg!(feature = "ide") {
-        text.push_str("\nDeveloper tools require the developer installation.\n");
+        text.push_str(text!(
+            "\nDeveloper tools require the developer installation.\n"
+        ));
     }
     if name.is_none() {
         text.push_str(FOOTER);

@@ -1,0 +1,19 @@
+// Searching a small bookshop with kscript/orm. Run it with:
+// kscript catalogue.kscript --service local
+import "kscript/database" as database
+import "kscript/orm" as orm
+import "./models/book.kscript" { Book, Genre, found }
+
+database.migrate()
+
+Book->create(title: 'The Left Hand of Darkness', author: 'Ursula K. Le Guin', genre: Genre.fiction, year: 1969)
+Book->create(title: 'A Brief History of Time', author: 'Stephen Hawking', genre: Genre.science, year: 1988)
+Book->create(title: 'The Dispossessed', author: 'Ursula K. Le Guin', genre: Genre.fiction, year: 1974)
+Book->create(title: 'Guns, Germs, and Steel', author: 'Jared Diamond', genre: Genre.history, year: 1997)
+
+echo 'Books by Le Guin, newest first:'
+for book in found('le guin')->orderBy(.year, desc)->rows(100) {
+  echo "  {book.title} ({book.year})"
+}
+
+echo "Science books: {Book->where(genre: Genre.science)->count()}"

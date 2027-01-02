@@ -31,7 +31,11 @@ impl Compiler<'_, '_> {
             return Err(err("KS_CALL", span(target), &message));
         }
         if !args.is_empty() {
-            return Err(err("KS_ARGUMENT", self.at, "Wrong number of arguments"));
+            return Err(err(
+                "KS_ARGUMENT",
+                self.at,
+                text!("Wrong number of arguments"),
+            ));
         }
         self.clock()?;
         let made = self.key(&format!("#{kind}"));
@@ -56,7 +60,7 @@ impl Compiler<'_, '_> {
 
     fn clock(&mut self) -> Result<()> {
         if cfg!(not(feature = "host")) {
-            return Err(err("KS_HOST", self.at, "This program has no clock"));
+            return Err(err("KS_HOST", self.at, text!("This program has no clock")));
         }
         let key = self.key("hostClock");
         #[cfg(feature = "host")]

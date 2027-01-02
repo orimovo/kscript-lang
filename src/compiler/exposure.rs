@@ -35,7 +35,9 @@ fn unseen(at: Span) -> Value {
     err(
         "KS_EXPOSE",
         at,
-        "This result could hold an unexposed model. Declare the handler's result as a struct, a list<T> of one or a scalar",
+        text!(
+            "This result could hold an unexposed model. Declare the handler's result as a struct, a list<T> of one or a scalar"
+        ),
     )
 }
 
@@ -157,7 +159,11 @@ impl Compiler<'_, '_> {
             let at = (arg.start, arg.end);
             match (&arg.label, &arg.value.kind) {
                 (Some(label), value) if label == FLAG && !matches!(value, E::Bool(_)) => {
-                    return Err(err("KS_CONST", at, "exposed is written as true or false"));
+                    return Err(err(
+                        "KS_CONST",
+                        at,
+                        text!("exposed is written as true or false"),
+                    ));
                 }
                 (None, E::Name(name))
                     if name == FLAG
@@ -167,7 +173,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_ARGUMENT",
                         at,
-                        "A local shadows this flag. Write exposed: true or exposed: false",
+                        text!("A local shadows this flag. Write exposed: true or exposed: false"),
                     ));
                 }
                 _ => {}
@@ -199,7 +205,9 @@ impl Compiler<'_, '_> {
                 let mut diag = err(
                     "KS_EXPOSE",
                     at,
-                    "An exposed model cannot take its fields from an unexposed one. Mark that model exposed, or write the public fields here",
+                    text!(
+                        "An exposed model cannot take its fields from an unexposed one. Mark that model exposed, or write the public fields here"
+                    ),
                 );
                 diag["model"] = name.into();
                 return Err(diag);
@@ -346,7 +354,9 @@ impl Context<'_> {
             false => Err(err(
                 "KS_EXPOSE",
                 at,
-                "An exposed error sends this field. Give it a type that says all it can hold, or leave out exposed",
+                text!(
+                    "An exposed error sends this field. Give it a type that says all it can hold, or leave out exposed"
+                ),
             )),
         }
     }
@@ -375,7 +385,9 @@ impl Context<'_> {
             let mut diag = err(
                 "KS_EXPOSE",
                 at,
-                "An unexposed model cannot be returned. Mark the model exposed, or return a struct with only its public fields",
+                text!(
+                    "An unexposed model cannot be returned. Mark the model exposed, or return a struct with only its public fields"
+                ),
             );
             diag["model"] = name.into();
             return Err(diag);

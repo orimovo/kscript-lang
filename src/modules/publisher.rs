@@ -91,7 +91,9 @@ pub(super) fn sha256(manifest: &str, code: &str) -> String {
 pub(super) fn refused() -> Value {
     error(
         "KS_MANIFEST",
-        "A package from git adds no commands or folders, finds no blocks of the project, brings no copy of a package, and shares only kscript packages and packages from git",
+        text!(
+            "A package from git adds no commands or folders, finds no blocks of the project, brings no copy of a package, and shares only kscript packages and packages from git"
+        ),
     )
 }
 
@@ -102,7 +104,7 @@ pub(super) fn check(library: &Package, line: &Value) -> Result<()> {
     if manifest.is_none_or(|m| m["version"] != line["version"]) {
         return Err(error(
             "KS_LOCK_DRIFT",
-            "Installed package manifest differs from the selected version",
+            text!("Installed package manifest differs from the selected version"),
         ));
     }
     let brings = library.dependencies.values().any(|dep| !dep.shared());

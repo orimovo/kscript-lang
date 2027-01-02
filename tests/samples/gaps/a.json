@@ -51,23 +51,13 @@
   {
    "id": "A-6",
    "kind": "gap",
-   "what": "SILENT: `for x in graph` gives the names of the struct's fields, `x in graph` and `graph->contains(x)` look at field names",
+   "what": "SILENT: `x in graph` and `graph->contains(x)` look at the names of the struct's fields; `for x in graph` walks the nodes now",
    "decision": "missing in kscript/graph, which is to define part(): language.md:1472",
    "files": [
-    "samples/scripts/tests/language/graphs.test.kscript::Changing a graph › a copy made with = changes on its own, as with a map",
-    "samples/scripts/tests/language/graphs.test.kscript::Operators › a for loop walks the nodes",
     "samples/scripts/tests/language/graphs.test.kscript::Operators › in asks whether a node is in the graph"
    ],
-   "example": "import \"kscript/graph\" as graph\nfn main() {\n let g = graph.fromEdges([[\"a\", \"b\"]])\n for x in g { echo x }\n echo \"a\" in g\n}\n",
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n let g = graph.fromEdges([[\"a\", \"b\"]])\n echo \"a\" in g\n}\n",
    "fails": {
-    "samples/scripts/tests/language/graphs.test.kscript::Changing a graph › a copy made with = changes on its own, as with a map": {
-     "code": "KS_ASSERT",
-     "value": "false"
-    },
-    "samples/scripts/tests/language/graphs.test.kscript::Operators › a for loop walks the nodes": {
-     "code": "KS_ASSERT",
-     "value": "[\"directed\", \"nodes\", \"index\"]"
-    },
     "samples/scripts/tests/language/graphs.test.kscript::Operators › in asks whether a node is in the graph": {
      "code": "KS_ASSERT",
      "value": "false"
@@ -123,23 +113,6 @@
    "silent": true
   },
   {
-   "id": "A-10",
-   "kind": "gap",
-   "what": "Silent: a set equals a list with the same items in sorted order. In C# a set is never a list",
-   "decision": "gap, ruled by the design owner: a set beside a list is to compare as a set",
-   "files": [
-    "samples/scripts/tests/language/sets.test.kscript::Operators › two sets are equal when they hold the same items in any order"
-   ],
-   "example": "fn main() {\n let s: set<string> = [\"a\", \"b\"]\n echo s == [\"a\", \"b\"]\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/sets.test.kscript::Operators › two sets are equal when they hold the same items in any order": {
-     "code": "KS_ASSERT",
-     "value": "true"
-    }
-   },
-   "silent": true
-  },
-  {
    "id": "A-11",
    "kind": "on purpose",
    "what": "captures[0] of a match is the whole match. In C# captures hold the groups only",
@@ -149,23 +122,6 @@
     "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › line anchors and case folding find only status lines"
    ],
    "example": "fn main() {\n echo \"ready 7\"->find(/^ready (\\d+)$/)?.captures\n}\n",
-   "silent": true
-  },
-  {
-   "id": "A-12",
-   "kind": "gap",
-   "what": "Silent: allocate of kscript/money gives the left-over unit to the first part, not to the largest fraction",
-   "decision": "gap in kscript/money, ruled by the design owner: largest remainder",
-   "files": [
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › allocation gives the remaining unit to the largest fractional share"
-   ],
-   "example": "import \"kscript/money\" as money\nfn main() {\n let b = JPY5\n echo b->allocate([1, 3, 0])\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › allocation gives the remaining unit to the largest fractional share": {
-     "code": "KS_ASSERT",
-     "value": "[2.0, 3.0, 0.0]"
-    }
-   },
    "silent": true
   },
   {
@@ -228,14 +184,12 @@
   {
    "id": "A-16",
    "kind": "on purpose",
-   "what": "A wrong argument, type, key, method or currency is fatal, so no `catch` or test can take it; C# throws an error that can be caught",
-   "decision": "language.md:1813",
+   "what": "A wrong argument, key or method is fatal, so no `catch` or test can take it; C# throws an error that can be caught",
+   "decision": "language.md:1822",
    "files": [
     "samples/scripts/tests/language/computed-keys.test.kscript::Computed map keys › a null key stops the script",
     "samples/scripts/tests/language/dynamic-dispatch.test.kscript::string methods on any do not convert numbers implicitly",
-    "samples/scripts/tests/language/fast-calls.test.kscript::Calls straight into a function body › a value the parameter refuses is refused on a later call too",
     "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › invalid shares and a total with no currency have distinct outcomes",
-    "samples/scripts/tests/language/record-methods.test.kscript::a bare field write keeps the declared field type",
     "samples/scripts/tests/language/sets.test.kscript::Operators › plus with one item says to use add",
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript::Collection helpers › count_by, common, take_while, skip_while, window and replace_at"
    ],
@@ -286,7 +240,7 @@
      "value": "\"MaskError\""
     },
     "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › a Mask parameter refuses a type that does not extend Mask": {
-     "code": "KS_FIELD",
+     "code": "KS_ASSERT",
      "value": "Execution failed"
     },
     "samples/scripts/tests/language/masks.test.kscript::Mistakes with masks › a list of masks names at least one": {
@@ -532,19 +486,13 @@
   },
   {
    "id": "A-31",
-   "kind": "gap",
-   "what": "A range step of 0, or one from a variable, is refused while compiling; C# throws Argument",
-   "decision": "",
+   "kind": "on purpose",
+   "what": "A written range step of 0 fails `check`, so a test of the failure gives the step through a binding",
+   "decision": "docs/language.md:1444",
    "files": [
-    "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › equal endpoints and steps facing away yield no values"
+    "samples/scripts/tests/language/iteration-boundaries.test.kscript"
    ],
-   "example": "fn main() {\n for i in 2..8 by 0 { echo i }\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › equal endpoints and steps facing away yield no values": {
-     "code": "KS_THROW",
-     "value": "null"
-    }
-   }
+   "example": "fn main() {\n for i in 2..8 by 0 { echo i }\n}\n"
   },
   {
    "id": "A-32",
@@ -700,22 +648,6 @@
     "samples/scripts/tests/language/grid-cells.test.kscript::Mistakes reading a grid › rows and columns together make no sense": {
      "code": "KS_ASSERT",
      "value": "\"\""
-    }
-   }
-  },
-  {
-   "id": "A-39",
-   "kind": "gap",
-   "what": "mask.circle(1) takes the diagonal cells too; C# circle of radius 1 has four",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › circles by distance"
-   ],
-   "example": "import \"kscript/mask\" as mask\nfn main() {\n echo mask.find(\".#.\\n#.#\\n.#.\", mask.circle(1))\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › circles by distance": {
-     "code": "KS_ASSERT",
-     "value": "0"
     }
    }
   },
@@ -974,22 +906,6 @@
    "example": "import \"kscript/test\" as test\nimport \"kscript/collections\" { permutations }\nfn testMany() {\n test.fails(fn() { let _ = (1..20)->permutations() }, \"Limit\")\n}\n"
   },
   {
-   "id": "A-56",
-   "kind": "gap",
-   "what": "test.near does not say `within X of Y`",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › close_to allows for floating point error"
-   ],
-   "example": "import \"kscript/test\" as test\nfn testNear() {\n var m = \"\"\n try { test.near(4.1, 4.0, 0.001) } catch TestFailure as e { m = e.message }\n assert(m->contains(\"within 0.001 of 4\"))\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › close_to allows for floating point error": {
-     "code": "KS_ASSERT",
-     "value": "Execution failed"
-    }
-   }
-  },
-  {
    "id": "A-57",
    "kind": "gap",
    "what": "No matcher for part of a map or of each list item, and no message that names the path",
@@ -1000,22 +916,6 @@
    "example": "import \"kscript/test\" as test\nfn testHas() {\n test.has([{a: 1, b: 2}], {a: 1})\n}\n",
    "fails": {
     "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › has matches a subset of a map, nested maps and each list item": {
-     "code": "KS_ASSERT",
-     "value": "Execution failed"
-    }
-   }
-  },
-  {
-   "id": "A-58",
-   "kind": "gap",
-   "what": "terminal.progress draws a bar; no one-line `label (n)` and `DONE` when piped",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Terminal progress and multiple choice › a progress bar finishes with one line when output is piped"
-   ],
-   "example": "import \"kscript/terminal\" as terminal\nfn main() { terminal.progress(done: 3, total: 3, label: \"Importing\") }\n",
-   "fails": {
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Terminal progress and multiple choice › a progress bar finishes with one line when output is piped": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
@@ -1145,30 +1045,14 @@
   {
    "id": "A-69",
    "kind": "worked around",
-   "what": "Money carries no exchange rates: kscript/money converts each amount before it is added; GBP0 + EUR1 is fatal KS_CURRENCY; a project has no setting of quotes, so they are a settings block of the program",
+   "what": "Money carries no exchange rates: kscript/money converts each amount before it is added; a project has no setting of quotes, so they are a settings block of the program",
    "decision": "",
    "files": [
     "samples/scripts/tests/language/checkout-workflow.test.kscript",
     "samples/scripts/tests/language/money-conversion.test.kscript",
     "samples/scripts/tests/language/money-settings.test.kscript"
    ],
-   "example": "let t = GBP0\necho t + EUR1\n"
-  },
-  {
-   "id": "A-70",
-   "kind": "worked around",
-   "what": "A value a rule refuses at a constructor, parameter or binding is fatal; only a typed binding of data with its own catch can test it",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/checkout-workflow.test.kscript",
-    "samples/scripts/tests/language/computed-values.test.kscript",
-    "samples/scripts/tests/language/declaration-blocks.test.kscript",
-    "samples/scripts/tests/language/dispatch-workflow.test.kscript",
-    "samples/scripts/tests/language/enums-and-flags.test.kscript",
-    "samples/scripts/tests/language/joined-types.test.kscript",
-    "samples/scripts/tests/language/mail-routing.test.kscript"
-   ],
-   "example": "struct A { n: int with { min: 1 } }\ntry { echo A(n: 0) } catch Type { echo \"caught\" }\n"
+   "example": "let t = GBP0\nlet e = EUR1\necho t + e\n"
   },
   {
    "id": "A-71",
@@ -1846,15 +1730,12 @@
   {
    "id": "A-135",
    "kind": "worked around",
-   "what": "A type rule cannot name a pattern, list or imported const, and a parameter type takes no rules: the values are written in a named type",
+   "what": "A parameter type takes no rules: they are written in a named type",
    "decision": "",
    "files": [
-    "samples/scripts/tests/language/rule-constants.test.kscript",
-    "samples/scripts/tests/language/types/name-line.kscript",
-    "samples/scripts/tests/language/types/person-name.kscript",
-    "samples/scripts/tests/language/types/shirt-size.kscript"
+    "samples/scripts/tests/language/rule-constants.test.kscript"
    ],
-   "example": "const sizes = [\"s\", \"m\"]\ntype Size with [string] { oneOf: sizes }\nfn main() { let s: Size = \"s\"\n echo s }\n"
+   "example": "fn slugged(text: string with { pattern: /[a-z]+/ }): string => text\nfn main() { echo slugged(\"a\") }\n"
   },
   {
    "id": "A-136",
@@ -1910,7 +1791,7 @@
   {
    "id": "A-141",
    "kind": "worked around",
-   "what": "No `list + list`, `list += list` or `text * n`: flatten, push, repeat",
+   "what": "No `text * n`: repeat. These tests were written before `list + list` and use flatten and push",
    "decision": "on purpose: parity 03-040",
    "files": [
     "samples/scripts/tests/language/size-limits.test.kscript",
@@ -2043,22 +1924,6 @@
    "example": "fn main() { echo [1, 2]->variance() }\n"
   },
   {
-   "id": "A-154",
-   "kind": "gap",
-   "what": "The rates of kscript/money imply a third pair through their base; C# converts only a quoted pair",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair"
-   ],
-   "example": "import \"kscript/money\" as money\nfn main() {\n let r = money.rates(\"NZD\", { AUD: 0.9, JPY: 100.0 })\n let a: money = \"AUD 1\"\n echo a->convert(\"JPY\", r)\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair": {
-     "code": "KS_THROW",
-     "value": "null"
-    }
-   }
-  },
-  {
    "id": "A-155",
    "kind": "on purpose",
    "what": "`!x` and `x->!method()` are not written: `not` and `!=`",
@@ -2071,12 +1936,12 @@
   {
    "id": "A-156",
    "kind": "gap",
-   "what": "A rule broken by a value that is not a constant, at a constructor or `->set`, is fatal inside try/catch Type",
+   "what": "`->set` on a struct does not check its rules across fields, so a test of a refused update sees no failure",
    "decision": "to be catchable, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/joined-types.test.kscript::Team account composition › a rejected field update preserves the last valid allocation"
    ],
-   "example": "type L with [string] { min: 3 }\nstruct S { n: L }\nfn main() {\n var s = S(n: \"abc\")\n let bad: any = \"a\"\n try { s = s->set(\"n\", bad) } catch Type { echo \"caught\" }\n}\n",
+   "example": "struct S { a: int, b: int\n rule a <= b else \"over\" }\nlet s = S(a: 1, b: 2)\nlet n: any = 3\necho s->set(\"a\", n)\n",
    "fails": {
     "samples/scripts/tests/language/joined-types.test.kscript::Team account composition › a rejected field update preserves the last valid allocation": {
      "code": "KS_THROW",
@@ -2094,52 +1959,6 @@
     "samples/scripts/tests/language/mail-routing.test.kscript"
    ],
    "example": "type T with [string] { min: 3 }\nfn as_(v: string): T => v\nfn main() {\n try { let _ = as_(\"a\") } catch Type { echo \"caught\" }\n}\n"
-  },
-  {
-   "id": "A-158",
-   "kind": "gap",
-   "what": "KS_CURRENCY between amounts that are known only at run time is fatal, so no test can expect it",
-   "decision": "to be catchable, ruled by the design owner",
-   "files": [
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › combining prices requires a common currency",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a list total uses the first amount as the receiving balance",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing it",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › registered rates apply to existing values and can be updated",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › same-currency additions work and missing rates are reported",
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › the incoming amount is converted into the balance's currency",
-    "samples/scripts/tests/language/money-settings.test.kscript::Money settings across a script › a function and a list can use the same project quote"
-   ],
-   "example": "fn main() {\n let a: money = \"GBP1\"\n let b: money = \"EUR1\"\n try { echo a + b } catch Type { echo \"caught\" }\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › combining prices requires a common currency": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › a list total uses the first amount as the receiving balance": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › an ordinary balance accepts an explicit quote without sharing it": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › registered rates apply to existing values and can be updated": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › same-currency additions work and missing rates are reported": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › the incoming amount is converted into the balance's currency": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    },
-    "samples/scripts/tests/language/money-settings.test.kscript::Money settings across a script › a function and a list can use the same project quote": {
-     "code": "KS_CURRENCY",
-     "value": "Execution failed"
-    }
-   }
   },
   {
    "id": "A-159",
@@ -2291,6 +2110,31 @@
    "files": [
     "samples/scripts/tests/language/collections.test.kscript"
    ]
+  },
+  {
+   "id": "A-166",
+   "kind": "on purpose",
+   "what": "Two written amounts in two currencies fail `check`, so a test of the failure gives them through bindings",
+   "decision": "docs/language.md:1812",
+   "files": [
+    "samples/scripts/tests/language/money-settings.test.kscript"
+   ]
+  },
+  {
+   "id": "A-167",
+   "kind": "on purpose",
+   "what": "A set beside a list in `==` is compared as a set, so the two can be equal. In C# a set is never a list",
+   "decision": "docs/native-types.md:27",
+   "files": [
+    "samples/scripts/tests/language/sets.test.kscript::Operators › two sets are equal when they hold the same items in any order"
+   ],
+   "fails": {
+    "samples/scripts/tests/language/sets.test.kscript::Operators › two sets are equal when they hold the same items in any order": {
+     "code": "KS_ASSERT",
+     "value": "true"
+    }
+   },
+   "silent": true
   }
  ],
  "added": [

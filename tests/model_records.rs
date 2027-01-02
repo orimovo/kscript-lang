@@ -253,13 +253,59 @@ fn only_a_record_is_a_record() {
 }
 
 #[test]
-fn private_fields_stay_with_their_file() {
+fn a_model_takes_no_private_field_from_a_struct() {
     let p = Project::new();
-    let account = "struct Account { balance: private set int = 0, secret?: private string }\n";
-    p.put("account.kscript", &format!("export {account}"));
+    for (mark, field) in [
+        ("private set int = 0", "balance"),
+        ("private string = \"s\"", "secret"),
+        ("private string?", "optional"),
+    ] {
+        let holder = format!("struct Account {{ {field}: {mark} }}\n");
+        p.put("account.kscript", &format!("export {holder}"));
+        let model = "orm Note with [Account] { id: orm.Id }";
+        let found = p.refused(&format!("{holder}{model}\necho 1"), "KS_PRIVATE", model);
+        assert!(
+            found["message"].as_str().unwrap().contains(field),
+            "{found}"
+        );
+        // Also of a struct of another file, also through one more struct.
+        let model = "orm Note with [account.Account] { id: orm.Id }";
+        let import = "import './account.kscript' as account\n";
+        p.refused(&format!("{import}{model}\necho 1"), "KS_PRIVATE", model);
+        let model = "orm Note with [Wrapped] { id: orm.Id }";
+        let wrapped = "struct Wrapped with [account.Account] { other: int = 1 }\n";
+        p.refused(
+            &format!("{import}{wrapped}{model}\necho 1"),
+            "KS_PRIVATE",
+            model,
+        );
+    }
+    // A struct that is no model keeps its marks.
+    p.parity(
+        "struct Account { balance: private set int = 0 }
+struct Card with [Account] { id: int = 1 }
+echo Card().balance",
+        &["0"],
+    );
+}
+
+/// A library that takes only whole records keeps none by this rule, so its
+/// models may still compose a private field.
+fn whole_records() -> Project {
+    let p = Project::new();
+    let lines = ORM.lines().filter(|line| !line.contains("Self.Partial"));
+    p.put("orm.kscript", &lines.collect::<Vec<_>>().join("\n"));
+    p
+}
+
+#[test]
+fn private_fields_stay_with_their_file() {
+    let p = whole_records();
+    let holder = "struct Account { balance: private set int = 0, secret?: private string }\n";
+    p.put("account.kscript", &format!("export {holder}"));
     p.parity(
         &format!(
-            "{account}orm Note with [Account] {{ id: orm.Id }}
+            "{holder}orm Note with [Account] {{ id: orm.Id }}
 fn raw(v: any): any => v
 let note: Note = {{id: 1, secret: \"s\"}}
 echo Note->add({{id: 1, balance: 3, secret: \"x\"}})
@@ -286,48 +332,29 @@ echo Note->add(raw({{id: 1, balance: 3, secret: \"x\"}})) catch Type => \"{{err.
 /// nothing about who may set the model's private field.
 #[test]
 fn another_structs_value_never_sets_a_private_field() {
-    let p = Project::new();
-    let account = "struct Account { balance: private set int = 0, secret?: private string }\n";
+    let p = whole_records();
+    let holder = "struct Account { balance: private set int = 0, secret?: private string }\n";
     p.put(
         "account.kscript",
-        &format!("export {account}export fn made(): Account => Account(balance: 7)\n"),
+        &format!("export {holder}export fn made(): Account => Account(balance: 7)\n"),
     );
     let elsewhere = "import './account.kscript' as account\norm Note with [account.Account] { id: orm.Id }\nfn raw(v: any): any => v\n";
     let own =
-        format!("{account}orm Note with [Account] {{ id: orm.Id }}\nfn raw(v: any): any => v\n");
+        format!("{holder}orm Note with [Account] {{ id: orm.Id }}\nfn raw(v: any): any => v\n");
     let lookalikes = [
-        "struct Some { balance?: int }\nlet some: Some = raw({balance: 3})",
-        "struct Some { secret?: string }\nlet some: Some = raw({secret: \"x\"})",
-        "struct Some { id?: int, balance: int }\nlet some = Some(balance: 3)",
-        "struct Some<T> { balance: T }\nlet some: Some<int> = raw({balance: 3})",
+        "struct Some { id: int = 1, balance?: int }\nlet some: Some = raw({balance: 3})",
+        "struct Some { id: int = 1, secret?: string }\nlet some: Some = raw({secret: \"x\"})",
+        "struct Some { id: int, balance: int }\nlet some = Some(id: 1, balance: 3)",
+        "struct Some<T> { id: int = 1, balance: T }\nlet some: Some<int> = raw({balance: 3})",
     ];
     for declared in [elsewhere, &own] {
         for some in lookalikes {
-            let update = format!("{declared}{some}\necho Note->update(1, some)");
-            p.refused(&update, "KS_PRIVATE", "some");
-            let caught = format!("{update} catch Type => \"\"");
-            p.refused(&caught, "KS_PRIVATE", "some");
+            let add = format!("{declared}{some}\necho Note->add(some)");
+            p.refused(&add, "KS_PRIVATE", "some");
         }
-        let search = format!(
-            "{declared}{}\necho Note->search(values: some)",
-            lookalikes[0]
-        );
-        p.refused(&search, "KS_PRIVATE", "some");
     }
-    let composed = format!("{elsewhere}let some = account.made()\necho Note->update(1, some)");
+    let composed = format!("{elsewhere}let some = account.made()\necho Note->add(some)");
     p.refused(&composed, "KS_PRIVATE", "some");
-    // The model's own value was checked as one, and other fields are free.
-    p.parity(
-        "struct Kept { balance: private set int = 0 }
-orm Note with [Kept] { id: orm.Id }
-struct Some { id?: int }
-fn raw(v: any): any => v
-let some: Some = raw({id: 2})
-let note: Note = {id: 1, balance: 3}
-echo Note->update(1, some)
-echo Note->update(1, note)",
-        &["id:2", "id:1 balance:3"],
-    );
 }
 
 #[test]
@@ -564,22 +591,6 @@ fn only_a_catch_on_the_expression_takes_a_failed_record() {
             "KS_TYPE",
             "Note->say(id: 1, age: value)",
         ),
-        // The function's own call answers for itself.
-        (
-            "fn save(v: any): string => Note()->say(id: 1, age: v)\necho save(value) catch Type => \"no\"",
-            "KS_TYPE",
-            "Note()->say(id: 1, age: v)",
-        ),
-        (
-            "fn save(v: any): string {\n  try { return Note()->say(id: 1, age: v) } catch err { return \"no\" }\n}\necho save(value)",
-            "KS_TYPE",
-            "Note()->say(id: 1, age: v)",
-        ),
-        (
-            "echo [value]->map(fn(v) => Note->say(id: 1, age: v)) catch Type => \"no\"",
-            "KS_TYPE",
-            "Note->say(id: 1, age: v)",
-        ),
     ] {
         let source = format!("{NOTE}let value = raw(\"x\")\n{body}");
         let whole = p.main(&source);
@@ -590,6 +601,18 @@ fn only_a_catch_on_the_expression_takes_a_failed_record() {
         let (start, end) = (found["start"].as_u64(), found["end"].as_u64());
         let text = &whole[start.unwrap() as usize..end.unwrap() as usize];
         assert_eq!(text, at, "{body}\n{found}");
+    }
+    // A handler around the call takes a value that does not fit, as it takes
+    // any failure of the run's data.
+    for body in [
+        "fn save(v: any): string => Note()->say(id: 1, age: v)\necho save(value) catch Type => \"no\"",
+        "fn save(v: any): string {\n  try { return Note()->say(id: 1, age: v) } catch err { return \"no\" }\n}\necho save(value)",
+        "echo [value]->map(fn(v) => Note->say(id: 1, age: v)) catch Type => \"no\"",
+    ] {
+        p.main(&format!("{NOTE}let value = raw(\"x\")\n{body}"));
+        let (status, data) = p.invoke(&["run", "main.kscript"]);
+        assert_eq!(status, Some(0), "{body}\n{data}");
+        assert_eq!(data["result"]["output"], "no", "{body}");
     }
     // What the compiler can tell is never left for the catch.
     for (call, code, at) in [

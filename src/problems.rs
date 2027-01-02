@@ -29,7 +29,10 @@ thread_local! {
 /// Keeps the problems of a failure that no handler takes.
 #[cold]
 pub fn note(failure: &Val, code: &str) {
-    LAST.set(listed(failure).map(|found| (code.to_owned(), found)));
+    // A failure that the runtime made ends a run as the check it stands for
+    // did, with its code and no list.
+    let listed = listed(failure).filter(|_| crate::faults::code_of(failure).is_none());
+    LAST.set(listed.map(|found| (code.to_owned(), found)));
 }
 
 /// The failure of a call where no type is written, of a method that needs a

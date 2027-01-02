@@ -104,7 +104,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ARGUMENT",
                 (value.start, value.end),
-                "An imported name hides this word. Use an explicit label or value",
+                text!("An imported name hides this word. Use an explicit label or value"),
             ));
         }
         Ok(())
@@ -140,7 +140,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_LABEL",
                         (a.start, a.end),
-                        "Expected a positional value",
+                        text!("Expected a positional value"),
                     ));
                 }
                 if i == position {
@@ -167,7 +167,7 @@ impl Compiler<'_, '_> {
                     return Ok((None, Some(cx.replace_pattern(&kind, args)?)));
                 }
                 if function.is_some() && !is_hidden(&kind) {
-                    let text = "A function needs a pattern to call it for: /[a-z]+/";
+                    let text = text!("A function needs a pattern to call it for: /[a-z]+/");
                     return Err(err("KS_TYPE", span(value), text));
                 }
             }
@@ -176,10 +176,13 @@ impl Compiler<'_, '_> {
         let mut result = None;
         let Some((offset, flags)) = method_flags(base, name) else {
             if args.iter().any(|a| a.label.is_some()) {
+                if let Some(error) = self.unwritten_list(base, name, self.at) {
+                    return Err(error);
+                }
                 return Err(err(
                     "KS_LABEL",
                     self.at,
-                    "This method takes positional values",
+                    text!("This method takes positional values"),
                 ));
             }
             for (i, a) in args.iter().enumerate() {
@@ -207,7 +210,7 @@ impl Compiler<'_, '_> {
             let at = (a.start, a.end);
             if i < offset {
                 if a.label.is_some() {
-                    return Err(err("KS_LABEL", at, "Expected a positional value"));
+                    return Err(err("KS_LABEL", at, text!("Expected a positional value")));
                 }
                 if i > 0 {
                     self.operand(&a.value, required(i))?;
@@ -232,7 +235,8 @@ impl Compiler<'_, '_> {
             let (slot, bit) = if let Some(label) = &a.label {
                 named = true;
                 (
-                    index(label).ok_or_else(|| err("KS_LABEL", at, "Unknown method option"))?,
+                    index(label)
+                        .ok_or_else(|| err("KS_LABEL", at, text!("Unknown method option")))?,
                     None,
                 )
             } else if let Some((n, b)) = word
@@ -243,7 +247,7 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_ARGUMENT",
                             at,
-                            "A binding shadows this option. Use an explicit label",
+                            text!("A binding shadows this option. Use an explicit label"),
                         ));
                     }
                     (j, None)
@@ -252,15 +256,15 @@ impl Compiler<'_, '_> {
                     (j, Some(b))
                 }
             } else if named {
-                return Err(err("KS_ARGUMENT", at, "Expected a named option"));
+                return Err(err("KS_ARGUMENT", at, text!("Expected a named option")));
             } else {
                 (pos, None)
             };
             if slot >= flags.len() {
-                return Err(err("KS_METHOD", at, "Too many method arguments"));
+                return Err(err("KS_METHOD", at, text!("Too many method arguments")));
             }
             if slot < positional || used[slot].is_some() {
-                return Err(err("KS_DUPLICATE", at, "Duplicate method option"));
+                return Err(err("KS_DUPLICATE", at, text!("Duplicate method option")));
             }
             if let Some(b) = bit {
                 used[slot] = Some(Op::Bool(b));

@@ -1,0 +1,112 @@
+import "kscript/http" as http
+import "kscript/io" as io
+import "kscript/routes" as routes
+import "kscript/web" as web
+import "../requests/new-person.kscript" { NewPerson }
+import "../requests/people-query.kscript" { PeopleQuery }
+import "../types/person.kscript" { Person }
+import "../views.kscript" { PeopleIndex, PeopleShow }
+
+// A path is below the folder of --read and of --write.
+const file = 'people.json'
+
+export error Nobody(status: http.notFound, exposed) {}
+
+fn all(): list<Person> {
+  let people: list<Person> = io.readText(file)->parseJson()
+  return people
+}
+
+fn find(id: int): Person? => all()->filter(fn(p) => p.id == id)->first()
+
+// Two writes at the same moment can lose one: the file is read, changed and
+// replaced without a lock.
+fn save(people: list<Person>) {
+  io.replaceText(file, people->toJson())
+}
+
+fn nobody(id: int): Person {
+  let person = find(id)
+  if person == null => throw Nobody 'Nobody has that id.'
+  return person
+}
+
+// Pages
+export fn list(min_age: string = '0'): web.Response {
+  let min = min_age->toNumber() catch Type => 0
+  let people = all()
+    ->filter(fn(p) => p.age >= min)
+    ->sortBy(fn(p) => p.name)
+  return routes.html(PeopleIndex(people: people, min: "{min}"))
+    ->withHeader('Cache-Control', 'public, max-age=60')
+}
+
+export fn page(id: int): web.Response {
+  return routes.html(PeopleShow(person: nobody(id)))
+    ->withHeader('Cache-Control', 'private, no-cache')
+}
+
+// JSON API: a struct or list is sent as JSON
+// The C# sample's api group has `etag`: a client that already has the answer
+// gets 304 Not Modified.
+fn cached(text: string): web.Response {
+  return routes.json(text)->withHeader('Cache-Control', 'private, no-cache')
+}
+
+/// Says the API is up.
+export fn health(): web.Response => cached({ok: true}->toJson())
+
+/// Lists everyone, or only the people with a role.
+export fn index(query: PeopleQuery): web.Response {
+  let found = all()->filter(fn(p) => query.role == null or p.role == query.role)
+  return cached(found->toJson())
+}
+
+/// One person. A client that already has this version gets 304 Not Modified.
+export fn show(id: int): web.Response {
+  return cached(nobody(id)->toJson())
+}
+
+/// Adds a person.
+export fn store(input: NewPerson): web.Response {
+  if input.name->trim() == '' {
+    return routes.json({error: 'A person needs a name.'}->toJson(), 422)
+  }
+  var people = all()
+  var highest = 0
+  for p in people { if p.id > highest { highest = p.id } }
+  let person: Person = {
+    id: highest + 1,
+    name: input.name,
+    age: input.age ?? 0,
+    role: input.role ?? 'Member'
+  }
+  save(people->push(person))
+  // The C# sample also sends Location with the new person's address, which
+  // kscript/http takes on a redirect only.
+  return routes.json(person->toJson(), 201)
+}
+
+/// Changes some of a person's fields.
+export fn update(id: int, request: http.Request): Person {
+  let person = nobody(id)
+  var changed: map = person->toJson()->parseJson()
+  var sent: map = {}
+  if request.body != '' {
+    let data: any = request.body->parseJson() catch Type => throw BadRequest 'The body is not JSON.'
+    if data->type() != 'map' => throw Validation 'Send the fields to change.'
+    sent = data
+  }
+  for key, value in sent { changed[key] = value }
+  changed['id'] = person.id
+  let updated: Person = changed catch Type => throw Validation 'A field has the wrong type.'
+  save(all()->map(fn(p) => p.id == person.id ? updated : p))
+  return updated
+}
+
+/// Removes a person.
+export fn destroy(id: int): web.Response {
+  let person = nobody(id)
+  save(all()->filter(fn(p) => p.id != person.id))
+  return routes.text('', 204)
+}

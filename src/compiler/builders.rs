@@ -8,10 +8,16 @@ impl Compiler<'_, '_> {
         let owner = *self.cx.modules[self.module]
             .imports
             .get(alias)
-            .ok_or_else(|| err("KS_IMPORT", at, "Import the builder library directly"))?;
+            .ok_or_else(|| {
+                err(
+                    "KS_IMPORT",
+                    at,
+                    text!("Import the builder library directly"),
+                )
+            })?;
         let id = *self.cx.names[owner]
             .get("block")
-            .ok_or_else(|| err("KS_CALL", at, "Missing builder export block"))?;
+            .ok_or_else(|| err("KS_CALL", at, text!("Missing builder export block")))?;
         self.check_access(owner, id, at)?;
         let block = self.cx.functions[id - 1].1;
         if !block.export
@@ -32,7 +38,9 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 at,
-                "Expected export fn block(name: string, parent: map) returning a public interface",
+                text!(
+                    "Expected export fn block(name: string, parent: map) returning a public interface"
+                ),
             ));
         }
         let state = self.cx.resolve(owner, block.result.as_deref().unwrap());
@@ -46,7 +54,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 at,
-                "A builder must take and return its library's block interface",
+                text!("A builder must take and return its library's block interface"),
             ));
         }
         Ok((owner, id))
@@ -86,6 +94,7 @@ pub(crate) fn compile_builder(
                     "Builder belongs to a different library",
                 ));
             }
+            c.cx.plans = true;
             let selector = c.slot()?;
             let parent = c.slot()?;
             let guard = c.emit(Op::Guard(0, false));

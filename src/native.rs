@@ -79,7 +79,7 @@ pub fn start(numbers: Numbers, strings: Strings) {{
         if entry.len() + image.len() > 16 * 1024 * 1024 {
             return Err(crate::diagnostic(
                 "KS_NATIVE_LIMIT",
-                "Generated program too large",
+                text!("Generated program too large"),
             ));
         }
     }
@@ -815,8 +815,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         reached().any(|(_, b)| b.ops.iter().any(held))
     };
     let (catches, mistakes) = (guards(false), guards(true));
+    // A handler can take what a method would add to a typed list.
+    let handled = program
+        .bodies
+        .iter()
+        .any(|body| body.ops.iter().any(|op| matches!(op, Op::Guard(..))));
     // Only these fail with a list of what is wrong.
-    let lists = throws
+    let lists = handled
+        || throws
         || reached().any(|(_, b)| {
             let listed =
                 |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..) | Op::CastOwn(..));
@@ -1153,6 +1159,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 if matches!(op, Op::LocalField(..)) {
                     writeln!(source, "s.tick({id},{pc})?;").unwrap();
                 }
+                if handled
+                    && let Op::Method(k, n) = op
+                    && let Some(ty) = crate::vm::checked_next(&body.ops[pc + 1..], &program.strings)
+                    && crate::values::updates(&program.strings[k as usize], n as usize)
+                {
+                    writeln!(
+                        source,
+                        "if let Some(e)=runtime::refused_addition(&s.stack,{n},{:?},{:?},&s.rules)?{{let code=runtime::failure_code(&e);s.threw(e);return Err(code)}}",
+                        program.strings[k as usize],
+                        &*ty
+                    )
+                    .unwrap();
+                }
                 if let Op::Method(k, n) = op
                     && let Some((slot, keys)) = crate::vm::destination(&body.ops[pc + 1..])
                     && crate::values::updates(&program.strings[k as usize], n as usize)
@@ -1180,7 +1199,15 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     true => format!(".map_err(|e|runtime::called(e,({id},{pc}),s.depth))"),
                     false => String::new(),
                 };
+                let last = matches!(op, Op::Refine(..) | Op::Cast(_))
+                    && crate::vm::follows_update(&body.ops, pc, &program.strings);
+                if last {
+                    source.push_str("s.updated=true;\n");
+                }
                 instruction(&mut source, program, op, operands, &passed, catches);
+                if last {
+                    source.push_str("s.updated=false;\n");
+                }
                 if patterns
                     && matches!(
                         op,
@@ -1201,7 +1228,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             if source.len() > 16 * 1024 * 1024 || source.len() - begin > 8 * 1024 * 1024 {
                 return Err(crate::diagnostic(
                     "KS_NATIVE_LIMIT",
-                    "Generated program too large",
+                    text!("Generated program too large"),
                 ));
             }
         }
@@ -1228,11 +1255,16 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 ""
             };
-            // A mistake in a value becomes one only for a handler that names it.
-            let made = if body.ops.iter().any(|op| matches!(op, Op::Guard(_, true))) {
-                "if let Err(code)=&result && s.thrown.is_none() && guards.iter().any(|(_,all)|*all) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
-            } else {
-                ""
+            // A mistake in a value becomes one only for a handler that names
+            // it. Two currencies are caught by any handler.
+            let named = body.ops.iter().any(|op| matches!(op, Op::Guard(_, true)));
+            let made = match named {
+                true => {
+                    "if let Err(code)=&result && s.thrown.is_none() && (guards.iter().any(|(_,all)|*all) || !guards.is_empty() && faults::any_catch(code)) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
+                }
+                false => {
+                    "if let Err(code)=&result && s.thrown.is_none() && !guards.is_empty() && faults::any_catch(code) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
+                }
             };
             write!(source, "}})(); {made} if let Some(value)=s.thrown.take(){{if let Some((height,dest))=faults::landing(&mut guards,&value){{{reset}{caught}{spent}runtime::handled();s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
         }
@@ -1729,6 +1761,10 @@ fn instruction(
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
+        Reproof(k, n) => format!(
+            "{{let mut keys=Vec::new();for _ in 0..{n}{{keys.push(s.pop()?)}}keys.reverse();\
+             let after=s.pop()?;let before=s.pop()?;refinement::reproof(&s.rules,{k},&before,after,&keys)}}"
+        ),
         Refine(k, nullable, choice) => {
             format!(
                 "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"
@@ -1773,6 +1809,9 @@ fn instruction(
         _ => {
             let stmt = match op {
                 Store(i) => format!("*local_mut(&mut s.locals,base,{i})=s.pop()?;"),
+                Append(i) => format!(
+                    "{{let more=s.pop()?;let held=s.pop()?;let null=matches!(held,Val::Null)||matches!(more,Val::Null);if let Err(code)=values::grow(local_mut(&mut s.locals,base,{i}),held,more){{s.null(null);Err(code)?;}}}}"
+                ),
                 SetPath(i, n) => {
                     let written = n & crate::values::WRITTEN != 0;
                     let n = n & !crate::values::WRITTEN;

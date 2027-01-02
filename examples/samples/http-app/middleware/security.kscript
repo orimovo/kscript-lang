@@ -1,0 +1,15 @@
+import "kscript/http" as http
+
+// The C# sample adds X-Frame-Options: DENY and X-Content-Type-Options: nosniff
+// here. kscript/http sends both on every answer and takes neither from a handler.
+
+export error SendJson(status: http.unsupportedMediaType, exposed) {}
+
+/// Turns away writes that don't send JSON, before the handler runs.
+export fn jsonOnly(request: http.Request): bool {
+  let writes = request.method != http.Method.GET and request.method != http.Method.DELETE
+  if writes and not (request->header('Content-Type') ?? '')->contains('json') {
+    throw SendJson 'Send JSON (Content-Type: application/json).'
+  }
+  return true
+}

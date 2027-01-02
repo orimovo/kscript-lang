@@ -325,6 +325,8 @@ Each of these uses the `--listen` address of the run, so the run needs that flag
 | `test.server(file)` | Starts `kscript serve FILE` with the rights of the run and gives its address. Lock the file first: `kscript lock FILE --env dev` |
 | `test.socket(path)` | A socket to a route of that site, with `test.send`, `test.receive` and `test.close`. A path, never an address |
 
+A case's `test.server` is stopped without warning when the case ends. A lock of `kscript/shared` or `kscript/rooms` that it then held stays taken until its lease ends, and the next case of the file can find that key or room busy. [`"test": {"data": "case"}`](#a-database-for-each-test-file) gives each case data of its own.
+
 With port 0 each gets a free port. To send requests from the test itself, the run also needs `--connect` to the same port, so name a port. ⚠️ Any program of this computer can connect while the case runs.
 
 ## Wait
@@ -534,9 +536,9 @@ kscript test --service /absolute/kscript-services --temp-data
 | `--edit DIR` | Creating and [changing files](security.md#changing-files) in one folder |
 | `--read-env NAME` | One variable. Repeat it for more |
 | `--service FILE` | The [service program](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md), with the configuration beside it. What a test stores stays there |
-| `--temp-data` | Fresh data for each test file instead, with `--service` |
-| `--app-data` | The [folders of the program](storage.md#folders-of-your-own-program), empty for each test file and deleted afterwards. Never your own |
-| `--service local` | The [service of the installed release](queues.md#the-local-queue), with fresh data for each test file |
+| `--temp-data` | Fresh data for each case instead, with `--service` |
+| `--app-data` | The [folders of the program](storage.md#folders-of-your-own-program), empty for each case and deleted afterwards. Never your own |
+| `--service local` | The [service of the installed release](queues.md#the-local-queue), with fresh data for each case |
 | `--exec NAME=FILE` | One [program](security.md#rights-for-a-test-run). Repeat it for more |
 | `--listen 127.0.0.1:PORT` | A loopback listener |
 | `--connect IP:PORT` | One loopback or private endpoint |
@@ -550,15 +552,16 @@ kscript test --service /absolute/kscript-services --temp-data
 | A program, listener or connection for a test of a library | `KS_GRANT` |
 | Rights for an `@example` | `KS_GRANT`. It is text in a comment |
 
-### A database for each test file
+### A database for each case
 
-With `--temp-data` each test file starts with an empty database, and the next one never sees what it stored.
+With `--temp-data`, and so with `--service local`, each case and each row of a table starts with an empty database, and no other case sees what it stored.
 
 | Rule | Detail |
 | --- | --- |
-| Fresh for each file | `database`, `identity`, `jobs` and `shared`, all SQLite. `crypto` is on |
+| Fresh for each case | `database`, `identity`, `jobs` and `shared`, all SQLite. `crypto` is on |
 | Never there | Your own configuration and data, PostgreSQL, outside addresses (`origins`), `oidc`, `desktop` and `recoveryOutbox` |
-| Cases of one file | Share the data, and nothing is rolled back between them. With `"test": {"data": "case"}` in `kscript.json` each case and each row of a table starts with empty data of its own, and pays for its own migration |
+| Its price | Each case pays for its own migration |
+| Share one file's data | With `"test": {"data": "file"}` in `kscript.json` the cases of a file share the data, and nothing is rolled back between them. ⚠️ A lock that a case's `test.server` held when it was stopped stays taken until its lease ends |
 | Where | A folder in the temporary folder of the system that only you can open, with a copy of the program |
 | Afterwards | The program is stopped and the data deleted after each file. A folder that cannot be deleted is named in a `KS_TEST_CLEANUP` notice. Ctrl-C and an ordinary `kill` delete it too. ⚠️ Nothing can after `kill -9` |
 | Without `--service` | `KS_USAGE`. The [releases](https://github.com/orimovo/kscript-libraries/releases) have the program. Nothing is downloaded or searched for |

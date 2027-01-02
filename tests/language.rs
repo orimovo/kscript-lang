@@ -135,9 +135,9 @@ fn native_and_vm_agree() {
 #[test]
 fn checked_failures() {
     for (source, code) in [
-        ("echo 9223372036854775807 + 1", "KS_OVERFLOW"),
-        ("echo 1 / 0", "KS_DIV_ZERO"),
-        ("echo [1][1]", "KS_INDEX"),
+        ("echo 9223372036854775807 + (2 - 1)", "KS_OVERFLOW"),
+        ("echo 1 / (1 - 1)", "KS_DIV_ZERO"),
+        ("echo [1][1 + 0]", "KS_INDEX"),
         ("echo GBP1.50 + USD1.50", "KS_CURRENCY"),
         ("assert(false)", "KS_ASSERT"),
         ("fn loop() => loop()\nloop()", "KS_RESOURCE_LIMIT"),
@@ -272,18 +272,14 @@ fn imported_signature_diagnostics_use_the_declaration_file() {
             "KS_EMAIL",
             "\"invalid\"",
         ),
-        ("export fn value(x: bogus) => 1", "KS_TYPE", "x"),
+        ("export fn value(x: bogus) => 1", "KS_TYPE", "bogus"),
         ("export fn value(x: int, x: int) => 1", "KS_DUPLICATE", "x"),
         ("export fn value(x: int = x) => 1", "KS_DEFAULT", "x"),
-        (
-            "export fn value(): bogus => 1",
-            "KS_TYPE",
-            "export fn value(): bogus => 1",
-        ),
+        ("export fn value(): bogus => 1", "KS_TYPE", "bogus"),
         (
             "export fn value() => 1\nfn value() => 2",
             "KS_DUPLICATE",
-            "fn value() => 2",
+            "value",
         ),
     ] {
         let source = format!("{}{}", "\n".repeat(80), declaration);
@@ -418,7 +414,7 @@ echo total([1, "wrong"])"#,
 #[test]
 fn limits_and_type_errors() {
     for (program, code) in [
-        ("echo [1] + [2]", "KS_OPERATOR"),
+        ("echo [1] + 2", "KS_OPERATOR"),
         ("echo 1 and true", "KS_TYPE"),
         ("echo not 1", "KS_TYPE"),
         ("fn f(a: int) => a\necho f(false)", "KS_TYPE"),
@@ -822,7 +818,8 @@ echo (3..0).length
         ("for k, v in [1] { echo k }", "KS_TYPE"),
         ("for k, v in 0..2 { echo k }", "KS_TYPE"),
         ("for i in 0..3 by 0 { echo i }", "KS_ARGUMENT"),
-        ("var s = 1\nfor i in 0..3 by s { echo i }", "KS_ARGUMENT"),
+        // A step from a variable was refused here until 1 January 2027 (ruling
+        // on A-31): see `set_values::a_range_step_of_the_run_..`.
         ("for i in [1] by 1 { echo i }", "KS_ARGUMENT"),
     ] {
         Script::new(source).fails("check", code);
@@ -848,7 +845,7 @@ fn diagnostics_name_the_missing_arm_and_the_condition_type() {
 fn function_arrows_stay_on_the_header_line() {
     for (source, token) in [
         ("fn f(x: int): int\n=> x", "=>"),
-        ("fn f(x: int): int =>\nx", "x"),
+        ("fn f(x: int): int =>\nx", "=>"),
     ] {
         let err = Script::new(source).fails("check", "KS_SYNTAX");
         assert_eq!(err["start"], source.rfind(token).unwrap(), "{source}");
@@ -1084,15 +1081,23 @@ echo "done""#;
 #[test]
 fn only_throw_and_method_type_failures_are_catchable() {
     for (source, code) in [
-        ("echo (1 / 0) catch => 5", "KS_DIV_ZERO"),
-        ("echo [1][5] catch => 5", "KS_INDEX"),
-        ("echo (9223372036854775807 + 1) catch => 5", "KS_OVERFLOW"),
+        ("echo (1 / (1 - 1)) catch => 5", "KS_DIV_ZERO"),
+        ("echo [1][5 + 0] catch => 5", "KS_INDEX"),
+        (
+            "echo (9223372036854775807 + (2 - 1)) catch => 5",
+            "KS_OVERFLOW",
+        ),
         ("echo (GBP1 + USD1) catch => 5", "KS_CURRENCY"),
         ("echo {a: 1}.b catch => 5", "KS_KEY"),
         ("echo (throw 5) catch => 5", "KS_THROW"),
     ] {
         Script::new(source).fails("run", code);
     }
+    // Data causes it, so every `catch` takes it. Written amounts fail `check`.
+    let two = "let a: money = \"GBP1\"\necho (a + USD1) catch => 5";
+    assert_eq!(Script::new(two).run(), "5");
+    Script::new("echo GBP1 - USD1").fails("check", "KS_CURRENCY");
+    Script::new("echo GBP1 + \"EUR1\"").fails("check", "KS_CURRENCY");
     assert_eq!(Script::new("echo \"x\"->toInt() catch => 5").run(), "5");
     assert_eq!(
         Script::new("echo \"x\"->toInt() catch Type => err.type").run(),

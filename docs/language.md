@@ -72,7 +72,7 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | A float always prints a decimal point. `floor`, `ceil` and `round` return `int` | `6 / 2` prints `3.0`. `7.5->floor()` is the `int` 7 |
 | `.length` is the size of text, a list or a map, even when the map stores a key named `length`. Read that key with `m["length"]`. A declared record or class field named `length` is still read as the field. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `{length: "x"}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
 | `in`, `not in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
-| `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
+| `+` joins text with text, and a list with a list. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"`. `[1] + [2]` is `[1, 2]`; `[1] + 2` is `KS_OPERATOR`, so write `->push(2)` |
 | [Text added to a typed value](native-types.md#text-beside-a-typed-value) is read as that type, or joins a path | `GBP9.50 + "GBP 0.50"` is `GBP10.00` |
 | `**` binds tighter than a minus before it, as in maths | `-2 ** 2` is `-4`, `(-2) ** 2` is `4` |
 | A minus written directly before a number belongs to it before `->` or `.`. ⚠️ With a space it is the operator | `-5->abs()` is `5`, `- 5->abs()` is `-5`, `-x->abs()` is `-(x->abs())` |
@@ -164,7 +164,7 @@ This prints `no: ten`, `no: 12` and `21`.
 | A direct call, a method call, a declared function that is passed on, a `let f = fn…` that is called, a callback of a list method | The same: whoever called, or called the list method, catches it (decided 1 January 2027) |
 | A `fn` without a written result type and without one from the place it is written in | There is nothing to check |
 | A record written in the `return` with a mistake that can be seen | An error while compiling |
-| A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one, and a wrong one stays fatal |
+| A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one. A refused one is caught the same way, and `errors` holds the first, with the field as `path` (1 January 2027) |
 
 Tests: [typed_readers.rs](../tests/typed_readers.rs), on the VM and as a program.
 
@@ -527,6 +527,7 @@ This prints `5`.
 | Storage | JSON drops `private` values, so stored or queued data cannot be decoded back with them |
 | Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields. A checked `A` can become a composed struct, in a typed binding, a parameter or a field, when `A`'s private fields are all `private set`: the value was made by `A`'s file, and the new rules are checked. That is how `struct Photo with [http.Upload] { rule size <= 5000000 }` takes an upload |
 | Equality | A checked struct with private fields does not equal a plain map with the same entries |
+| Models | ⚠️ A [model](blocks.md#typed-blocks-from-libraries) of a library that keeps records takes no struct with a `private` or `private set` field: `KS_PRIVATE` |
 | `describe` | Omits `private` fields, constructor parameters included, and lists `private set` under `access` |
 
 `private hidden` is `KS_SYNTAX`: `private` already covers the value. A literal inside a list or a `match`, ternary or `??` branch is not yet treated as the declaring file's own, and fails with `KS_PRIVATE` when it runs; call the constructor there.
@@ -927,13 +928,46 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 | `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
 | Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
 
+### Writing a field
+
+**Decided 2 January 2027:** a method writes a field of `this`, and any code a field of a `var` of a struct or record. `this.count += 1` means that `this` is rebuilt with that field set.
+
+```kscript
+struct Tally {
+    count: int = 0
+    names: list<string> = []
+    fn add(name: string) {
+        this.names[this.names.length] = name
+        this.count += 1
+    }
+}
+var tally = Tally()
+tally->add("ann")
+tally.count += 10
+echo "{tally.count} {tally.names}" // 11 [ann]
+```
+
+| Rule | Detail |
+| --- | --- |
+| Checks | The new value is checked as a written one: every field's type and rule, and the rules between fields, of each struct on the way |
+| All or nothing | A refused write changes nothing. To change two fields that only fit together, build them in one step with `->merge({..})` or the constructor |
+| Path | Any depth, and items of lists and maps as in any `var`. An unknown field is `KS_FIELD` at check. A step through a value that may be null is refused, and so is a step through a value of type `any`, or an untyped map, whose rules no check knows (`KS_TYPE`) |
+| Private fields | A struct's own file writes its `private` and `private set` fields as it builds them. A value written through a struct of another type does not get its private fields back |
+| Tidying | The checks run on the whole struct, so a `tidy:` of any field runs again at each write, as for `->set`. One that does not give the same answer twice, such as one that adds a character or hashes, changes its field each time |
+| Cost | A write into a list or a map inside a struct copies that container, as `->set` does. Many writes into a large one are slow: collect into a `var` first |
+| Where | `this` in a method, which then changes `this` with every rule of the table above, or a `var`. Under a `let` it is `KS_IMMUTABLE` |
+| Values | Another binding that holds the same value does not change |
+| Updates | [A method on its own line](#methods-on-their-own-line) writes a field too: `u.tags->push(2)` is `u.tags = u.tags->push(2)`, with the same rules |
+| A model's row | `m.name = v` on a `var` writes the field with its name written in code, and checks the name and the value: the row stays a row, and a hidden field may be named. Nothing reaches the table until it is saved (decided 2 January 2027) |
+| Not checked | These rules hold for a `var` of a struct, and for what it holds. An item of a list written in place, `var xs = [B()]`, and a struct held in a `var` typed `any` are written as plain maps: no rule of `B` runs. A `var` typed `list<B>` refuses `xs[0].used = 5` (`KS_TYPE`) |
+
 `kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries).
 
 A known [currency code](../src/syntax.rs) followed by a digit is a money literal, such as `GBP5`. A binding, function, constant, type or import alias with that spelling fails with `KS_DUPLICATE`. Other words of three capitals and a digit, such as `MAX1`, `UTF8`, `ISO8601` and `SHA1`, are ordinary names.
 
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
-Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`; models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`. A struct and a model's row take [a write of their field](#writing-a-field); other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
 
 ### Methods on their own line
 
@@ -1006,7 +1040,7 @@ This prints `3 [1, 2]`.
 
 | Rule | Detail |
 | --- | --- |
-| What changes it | `this = ..`, and an update in place of `this`, as in `this->bump()`. A field of a record is never patched, so build the new value, or use `this->set("count", 1)` |
+| What changes it | `this = ..`, a [write of a field](#writing-a-field) such as `this.count += 1`, and an update in place of `this`, as in `this->bump()` |
 | Where it may be called | Written as a method call on a `var` of the struct, or on `this` in another method that changes it |
 | Anywhere else | `KS_IMMUTABLE`: a `let`, parameter, field, item, result of a call, `?->`, an operator such as `a + b`, or a loop over `part()` |
 | A value of no written type | `KS_UNTYPED_CALL` when the program runs. Give the variable its type |
@@ -1441,7 +1475,7 @@ for i in 3..0 by -1 { echo i }
 for i in 0..=6 by 3 { echo i }
 ```
 
-A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is a nonzero integer literal, and the sign chooses the direction.
+A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is any whole number, and its sign chooses the direction. A written 0 is refused by `check`; a step of 0 that comes with the run is an `Argument` failure that can be caught.
 
 #### A loop over something that comes in parts
 
@@ -1647,6 +1681,8 @@ The output is `ab after 3: Issue missing`, then `cd`.
 
 `list<T>` is the list type: `list<int>`, `list<Book>`, `list<list<int>>`. The item is one type (no `|`, `?` or generics inside). `T[]` is `KS_RENAMED`; the editor offers the `list<T>` fix. A list of a declared type checks every element at each boundary.
 
+A list written in the program whose items are all of one of `int`, `float`, `string`, `bool` or `duration`, or are such lists themselves, is found by a method of your own that takes that list as `self`, as in `[1]->average(by: 2)` with `fn average(self: list<int>, by: int)`. A function that takes a plain `list` or a `list<T>` comes first, so adding one for `list<int>` changes no call that worked. That holds where the literal is used directly and where a `let` or a `const` holds it. A `var` says its type, as in `var l: list<int> = [1]`. Nothing else changes: the list goes wherever it did (decided 2 January 2027).
+
 A function declares type variables after its name. A bound after `:` limits the type and lets the body use its fields.
 
 ```kscript
@@ -1808,16 +1844,18 @@ The output is `1`. The function-level handler returns its value.
 | A `throw` of text, or of a value with text `type` and `message` | Any |
 | `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch) | Any, as `Type` |
 | [A file that is missing, taken or refused, and a program that ran too long](errors.md#catch-what-goes-wrong-outside): `KS_FILE_MISSING`, `KS_EXISTS`, `KS_NOT_EMPTY`, `KS_IO`, `KS_FILE_CHANGED`, `KS_PROCESS_TIMEOUT` | Any, as `FileNotFound`, `FileExists`, `IO`, `Conflict` or `Timeout` |
+| What the data of a run can cause is catchable (1 January 2027). A value that does not fit its type at a binding, a parameter, a result, a constructor, a list or `->set`: `KS_TYPE`, `KS_REFINEMENT`, `KS_ENUM`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_HANDLE`, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_DATE`, `KS_DAYS`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_NUMBER`, `KS_DECIMAL` | Any that takes `Type`, a [`fail` hook](blocks.md#handlers-by-kind) included. `errors` is as at a [typed boundary](#catchable-typed-boundary). A constructor call checks its arguments one by one: it reports the first refused one, with the field as `path`. No value is in it. A method that changes a value in place checks what it adds first. A rule of the whole value, such as a longest or shortest length or a rule across fields, that such a method breaks stays fatal: the method may hold the only copy of the value. A written value that does not fit fails `check` |
+| Amounts of two currencies, or a code in the data that is no currency: `KS_CURRENCY`. The message says which, and names no code | As above. Two written amounts of different currencies fail `check` |
 | [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
 | Calls nested more than 1,000 deep, a value nested too deeply to check, a pattern with too much work: `KS_RESOURCE_LIMIT` | Only one that names `Limit`. The same code from any other limit is fatal |
 
-Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. [Ctrl+C](#ctrlc) is no failure: it runs `finally` and no `catch`. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. [Ctrl+C](#ctrlc) is no failure: it runs `finally` and no `catch`. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / (1 - 1)) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / (1 - 1)) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
-| Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
+| Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_DATE`, `KS_DAYS`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
+| Values | `KS_TYPE` for a value of the wrong kind that no typed place checks, such as a wrong argument of a method, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_USAGE` for a flag that a service cannot have, `KS_PROGRAM`, `KS_START`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
@@ -1904,6 +1942,37 @@ fn describe(n: int): string {
 }
 echo describe(9)
 ```
+
+`kscript check` refuses an operation on constants that fails every time it runs, with the code that running it gives: a division or remainder by zero, a number out of range, two currencies, and a missing index or key. It refuses only what surely runs when its function or file does (decided 2 January 2027): nothing is said of the body of an `if`, a `match` or a loop, the right side of `and`, `or` or `??`, a ternary arm, a callback, what follows a statement that can return or throw, the inside of a `try`, or what a `catch` that takes the failure guards, as in `echo 10 / 0 catch Math => 0.5`. A `let` is no constant.
+
+It warns (`KS_KEY`) where a `let` holds a map written in the program and `.name` reads a key that is not there, and names the nearest key (decided 2 January 2027). Nothing is said under `catch Key`, of a key that the file asks about with `in` or `has`, or of a name that the file declares twice.
+
+### What `check` tells
+
+The rule: `check` reports every failure that follows from what is written, without running the program or following values. The editor shows the same at the same places, and an error has the code that running it would give. A constant here is a literal of a native type, the name of a constant, or a list, map or struct of constants. Decided 1 January 2027. Refusing a program that compiled before is noted in the release.
+
+| Rule | What `check` tells | Kind | State |
+| --- | --- | --- | --- |
+| A1 | An unknown field, method or operator, or indexing, on a known type | Error | Planned |
+| A2 | A wrong type of argument to a built-in method | Error | Planned |
+| A3 | `==`, `!=`, `in`, `contains`, `indexOf` or `countOf` between known types that are never equal | Error | Planned |
+| A4 | A field read on a caught error whose type the `catch` names | Error | Planned |
+| A5 | `->set("name", v)` or `x.name = v` of a field that the declared shape does not have | Error | Planned |
+| A6 | A call without a required parameter | Error | Planned |
+| B1 | An operation on constants that always fails | Error | Done |
+| B2 | A range with a step of 0 | Error | Done |
+| C1 | A missing `.key` of a `let` map | Warning | Done |
+| C2 | A range of constants that is empty, naming `by` | Warning | Planned |
+| C4 | `\n`, `\t` or `\r` in single quotes | Warning | Planned |
+| C5 | `total + 1` alone on a line, with `+=` as the fix | Warning | Planned |
+| C6 | `catch` of an error name that no file has | Warning | Planned |
+| C7 | `@param` that names no parameter | Warning | Planned |
+| T | A list literal of one type of item is a `list<T>`, in `var` as in `let` | Type | Planned |
+| F1 | No fix is offered that `check` would refuse | Message | Planned |
+| F2 | A name given to a call that takes none says how to write the call | Message | Planned |
+| F3 | An unknown name of an argument gives the nearest parameter and the list | Message | Planned |
+| F4 | A call of a variable that hides a function says so | Message | Planned |
+| F6 | A syntax error at the end of an unfinished line | Message | Planned |
 
 A declared function can read a top-level `const` whose value is a constant: a boolean, number or text, a fenced block with no interpolation, a duration, money or handle literal, or an enum member, as `limit` shows. Other top-level bindings stay private to the script body, and a function that reads one is `KS_NAME`, which says why and points at it.
 
@@ -2461,7 +2530,7 @@ let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 | Data (`map`, `any`, parsed JSON) | Checked when the call runs. Extra fields are dropped and defaults never fill it, so a missing field is `KS_FIELD`. ⚠️ A person who writes the JSON sets every field, `role` included. Name the fields, or check the data as a struct of the public ones first |
 | `null`, a number, a list, text | `KS_TYPE`. A `Note?` is `KS_NULLABLE`: unwrap it first |
 | `hidden` field | Set it by name at the call or in a `{...}` written there. Another struct's value cannot (`KS_HIDDEN` while compiling), and neither can a `map` or `any` given whole (`KS_HIDDEN` when it runs). The model's own value keeps it. The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
-| `private` or `private set` field | A literal sets it only in the file that declares it. In data it is `KS_PRIVATE`. So is another struct's value, in every file: only the model's own value carries it. ⚠️ Arguments given by name do not check this yet |
+| `private` or `private set` field | ⚠️ A model of a library that keeps records takes none from a struct: `KS_PRIVATE` while compiling. In a model of another library, a literal sets it only in the file that declares it. In data it is `KS_PRIVATE`. So is another struct's value, in every file: only the model's own value carries it. ⚠️ Arguments given by name do not check this yet |
 | Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. Only a relation given by name to `Self.Partial` reaches the library, which decides. A value's loaded relations are removed. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
 
 | `Self.Partial` | Rule |

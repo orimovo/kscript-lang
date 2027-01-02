@@ -258,13 +258,17 @@ impl<'a> Context<'a> {
     ) -> Result<usize> {
         let plain = innermost(spelled);
         let Some((head, args)) = split_instance(plain) else {
-            return Err(err("KS_TYPE", at, &unknown_type(spelled)));
+            return Err(super::no_type(at, spelled));
         };
         let gid = self
             .lookup(owner, head)
-            .ok_or_else(|| err("KS_TYPE", at, &unknown_type(head)))?;
+            .ok_or_else(|| super::no_type(at, head))?;
         if !self.generic_declaration(gid) {
-            return Err(err("KS_TYPE", at, "This type takes no type arguments"));
+            return Err(err(
+                "KS_TYPE",
+                at,
+                text!("This type takes no type arguments"),
+            ));
         }
         let wanted = self.declarations[gid].params.len();
         if args.len() != wanted {
@@ -307,7 +311,7 @@ impl<'a> Context<'a> {
             return Err(err(
                 "KS_LIMIT",
                 at,
-                "Too many instances of one generic type",
+                text!("Too many instances of one generic type"),
             ));
         }
         *made += 1;
@@ -402,7 +406,9 @@ impl<'a> Context<'a> {
                     return Err(err(
                         "KS_TYPE",
                         at,
-                        "A generic field cannot have a function type that names a type parameter yet",
+                        text!(
+                            "A generic field cannot have a function type that names a type parameter yet"
+                        ),
                     ));
                 }
             }
@@ -427,7 +433,7 @@ impl<'a> Context<'a> {
                     return Err(err(
                         "KS_TYPE",
                         at,
-                        "A generic type cannot name itself with other arguments",
+                        text!("A generic type cannot name itself with other arguments"),
                     ));
                 }
             }

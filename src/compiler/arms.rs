@@ -149,10 +149,10 @@ impl Compiler<'_, '_> {
             let Some(found) = found else { continue };
             let refused = |message| Err(err("KS_UNREACHABLE", span(pattern), message));
             if !found.overlaps(&found) {
-                return refused("This range holds no value");
+                return refused(text!("This range holds no value"));
             }
             if seen.iter().any(|earlier| earlier.overlaps(&found)) {
-                return refused("An earlier arm already takes this");
+                return refused(text!("An earlier arm already takes this"));
             }
             seen.push(found);
         }
@@ -175,6 +175,7 @@ impl Compiler<'_, '_> {
         self.scopes.last_mut().unwrap().insert(
             crate::syntax::IMPLICIT.into(),
             Binding {
+                listed: None,
                 task: false,
                 written: false,
                 slot,
@@ -211,7 +212,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     span(pattern),
-                    "An arm compares values. Use if with ->matches() for a pattern",
+                    text!("An arm compares values. Use if with ->matches() for a pattern"),
                 ));
             }
             match range(pattern) {
@@ -263,7 +264,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_TYPE",
                 span(pattern),
-                "A range arm needs a number. Give the matched value a number type",
+                text!("A range arm needs a number. Give the matched value a number type"),
             ));
         }
         // `null` is in no range.
@@ -376,7 +377,9 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_TYPE",
                         self.at,
-                        "This arm gives no value. End it with one, or write the match as a statement",
+                        text!(
+                            "This arm gives no value. End it with one, or write the match as a statement"
+                        ),
                     ));
                 }
                 self.emit(Op::Null);

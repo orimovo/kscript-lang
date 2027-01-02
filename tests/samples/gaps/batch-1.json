@@ -123,7 +123,7 @@
   {
    "id": "R-6",
    "kind": "worked around",
-   "what": "A checked text type has no methods of its own: they are functions with `self`",
+   "what": "These samples write the methods of a checked text type as functions with `self`. A `type` block holds methods now; the files are not yet rewritten",
    "decision": "gap to close, ruled by the design owner",
    "files": [
     "samples/programs/planner/types/step.kscript",

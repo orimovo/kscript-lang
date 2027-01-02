@@ -24,11 +24,11 @@ pub(crate) fn certificates(
     let names = [
         (
             "CURL_CA_BUNDLE",
-            "CURL_CA_BUNDLE names a file that is missing or cannot be read",
+            text!("CURL_CA_BUNDLE names a file that is missing or cannot be read"),
         ),
         (
             "SSL_CERT_FILE",
-            "SSL_CERT_FILE names a file that is missing or cannot be read",
+            text!("SSL_CERT_FILE names a file that is missing or cannot be read"),
         ),
     ];
     for (name, unreadable) in names {

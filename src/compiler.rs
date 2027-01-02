@@ -37,6 +37,7 @@ mod contracts;
 mod crossfield;
 mod entry;
 mod every;
+mod sure;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 pub use entry::hide_places;
@@ -139,6 +140,22 @@ fn known(t: &str) -> bool {
             base == "any" || TYPES.contains(&base)
         })
 }
+/// `unknown_type` at the name of that type.
+#[cold]
+#[inline(never)]
+fn no_type(at: Span, t: &str) -> Value {
+    let part = t
+        .split('|')
+        .map(innermost)
+        .find(|&base| base != "any" && !TYPES.contains(&base))
+        .unwrap_or(t);
+    let mut error = err("KS_TYPE", at, &unknown_type(t));
+    // A misused `Self` is about the whole signature, and it is not unknown.
+    if !part.starts_with("Self") {
+        error["named"] = json!(part.trim_end_matches('?'));
+    }
+    error
+}
 // Name the core type that replaces a removed alias.
 fn unknown_type(t: &str) -> String {
     if t.split('.')
@@ -147,16 +164,16 @@ fn unknown_type(t: &str) -> String {
         .trim_end_matches(['?', '[', ']'])
         == "Self"
     {
-        return "Self stands for the model of a self function. Only its parameters and its result, as in Paged<Self>, take it".into();
+        return text!("Self stands for the model of a self function. Only its parameters and its result, as in Paged<Self>, take it").into();
     }
     let alias = t.split('|').find_map(|part| match innermost(part) {
-        "text" => Some("text with string"),
-        "number" => Some("number with float or int"),
+        "text" => Some(text!("text with string")),
+        "number" => Some(text!("number with float or int")),
         _ => None,
     });
     match alias {
         Some(fix) => format!("Unknown type. Replace {fix}"),
-        None => "Unknown or private type".into(),
+        None => text!("Unknown or private type").into(),
     }
 }
 // Native values with checked text input and a canonical string representation.
@@ -211,7 +228,7 @@ fn bytes_error(at: Span) -> Value {
     err(
         "KS_TYPE",
         at,
-        "bytes is not text. Use ->utf8Text() or ->toBase64()",
+        text!("bytes is not text. Use ->utf8Text() or ->toBase64()"),
     )
 }
 /// Whether a type spelling is `hidden T`.
@@ -238,7 +255,7 @@ fn hidden_error(at: Span) -> Value {
     err(
         "KS_HIDDEN",
         at,
-        "A hidden value is read only through ->reveal()",
+        text!("A hidden value is read only through ->reveal()"),
     )
 }
 // Typed lists also expose the generic list operations.
@@ -370,6 +387,64 @@ pub(crate) fn docblock_result<'a>(
     }
 }
 
+/// In a program with a handler, a value of the run that does not fit its type
+/// or rule raises a failure that the handler can take, as a typed boundary
+/// does. A value that is written in the program was already refused by `check`.
+/// Without a handler the instructions stay as they were.
+fn catch_refusals(program: &mut Program) {
+    let handles = |b: &Body| b.ops.iter().any(|op| matches!(op, Op::Guard(..)));
+    if !program.bodies.iter().any(handles) {
+        return;
+    }
+    let Program {
+        bodies, strings, ..
+    } = program;
+    for body in bodies {
+        // The check of a list or a record that a method has just changed in
+        // place stays as it is: it may be the only holder of the value. What
+        // the method adds is checked before it (`runtime::refused_addition`).
+        for at in 0..body.ops.len() {
+            let after = crate::vm::follows_update(&body.ops, at, strings);
+            let op = &mut body.ops[at];
+            let Some(ty) = checked(*op, strings).filter(|_| !after) else {
+                continue;
+            };
+            let found = strings.iter().position(|held| **held == *ty);
+            *op = Op::Boundary(found.unwrap_or_else(|| {
+                strings.push(ty.into());
+                strings.len() - 1
+            }));
+        }
+    }
+}
+
+/// The key of the boundary that checks as `op` does, if it is a check.
+fn checked(op: Op, strings: &[std::rc::Rc<str>]) -> Option<String> {
+    match op {
+        Op::Refine(id, nullable, false) => {
+            Some(format!("*#{id}{}", if nullable { "?" } else { "" }))
+        }
+        Op::Cast(k) => Some(format!("${}", strings[k])),
+        _ => None,
+    }
+}
+
+/// The currencies of two written amounts that differ. One side may be written
+/// as text, which is read as money beside an amount.
+fn two_currencies(a: &Expr, b: &Expr) -> Option<(String, String)> {
+    if !matches!(a.kind, E::Money(_)) && !matches!(b.kind, E::Money(_)) {
+        return None;
+    }
+    let currency = |e: &Expr| match &e.kind {
+        E::Money(s) | E::Str(s) => match Val::literal(s) {
+            Ok(Val::Money(currency, _)) => Some((*currency).to_owned()),
+            _ => None,
+        },
+        _ => None,
+    };
+    currency(a).zip(currency(b)).filter(|(a, b)| a != b)
+}
+
 fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
     Some(match &e.kind {
         E::Int(i) => Ok(Val::Int(*i)),
@@ -440,7 +515,7 @@ impl Compiled {
     }
     pub fn diagnostic(&self, f: Fault) -> Value {
         let (path, spans) = &self.sources[f.body];
-        let mut diag = err(&f.code, spans[f.pc], "Execution failed");
+        let mut diag = err(&f.code, spans[f.pc], text!("Execution failed"));
         diag["file"] = json!(path);
         #[cfg(feature = "host")]
         if f.code == "KS_SETTING" || f.code == "KS_THROW" && self.reads_settings(&f) {
@@ -454,6 +529,7 @@ impl Compiled {
             diag["operator"] = json!(sides.operator);
         }
         // The receiver was untyped, so only running found the missing method.
+        // Where the warning of that call says more, so does the failure.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
                 .program
@@ -462,6 +538,13 @@ impl Compiled {
                 .and_then(|b| b.ops.get(f.pc))
         {
             diag["method"] = json!(updates::short(&self.program.strings[name as usize]));
+            if let Some(note) = self.notes.iter().find(|note| {
+                note["code"] == TYPE_LOST
+                    && note["start"] == diag["start"]
+                    && note["file"] == diag["file"]
+            }) {
+                diag["message"] = note["message"].clone();
+            }
         }
         // Faults inside a package name the application's own call into it.
         if !self.own[f.body]
@@ -473,6 +556,9 @@ impl Compiled {
         diag
     }
 }
+
+/// The warning of a method that only a value with a written type finds.
+const TYPE_LOST: &str = "KS_TYPE_LOST";
 
 const REBUILD: &str = "Assign into a plain list or map, or rebuild the value";
 
@@ -488,6 +574,8 @@ struct Binding {
     model: Option<queries::Model>,
     // A `let` or `const` of texts that are written in the program.
     written: bool,
+    // The type of a `let` of a written list, for finding a method.
+    listed: Option<String>,
     // `spawn` gave it, so only `await` reads it.
     task: bool,
     #[cfg(feature = "debug")]
@@ -570,6 +658,8 @@ struct Filling {
 }
 
 struct Context<'a> {
+    /// The program is the plan of one builder (`compile_builder`).
+    plans: bool,
     modules: &'a [Module],
     entry: Option<usize>,
     blocks: Vec<Blocks<'a>>,
@@ -614,6 +704,12 @@ struct Context<'a> {
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
     /// The constants that a hidden function makes: its number and type.
     hoisted: HashMap<(usize, &'a str), (usize, String)>,
+    /// The list type of each constant that is a written list, by function.
+    listed_constants: Vec<(usize, String)>,
+    /// The value of each of those that is written with no type, by function.
+    written_values: Vec<(usize, Val)>,
+    /// The operations that surely run, by module and span.
+    sure: sure::Sure,
     /// Those of them that an importing file may read.
     exported_values: std::collections::HashSet<(usize, &'a str)>,
     /// The constants of imported files that they do not export.
@@ -711,6 +807,12 @@ fn written_decimal(e: &Expr) -> Option<(Expr, usize)> {
     Some((written, built))
 }
 
+/// Whether a list of values of this type has it as its item type.
+fn item_type(kind: &str) -> bool {
+    matches!(kind, "int" | "float" | "string" | "bool" | "duration")
+        || kind.strip_suffix("[]").is_some_and(item_type)
+}
+
 // The declared type a `#id[]` list holds.
 pub(crate) fn item_rule(t: &str) -> Option<usize> {
     rule_id(t.trim_end_matches('?').strip_suffix("[]")?)
@@ -745,7 +847,7 @@ fn compose(
                 return Err(err(
                     "KS_DUPLICATE",
                     at,
-                    "Composed interfaces share a method",
+                    text!("Composed interfaces share a method"),
                 ));
             }
         }
@@ -762,7 +864,11 @@ fn compose(
             }
             match rule.fields.get(key) {
                 Some(existing) if *existing != field => {
-                    return Err(err("KS_DUPLICATE", at, "Composed field types differ"));
+                    return Err(err(
+                        "KS_DUPLICATE",
+                        at,
+                        text!("Composed field types differ"),
+                    ));
                 }
                 Some(_) => {}
                 None => {
@@ -817,17 +923,19 @@ fn sealed_error(at: Span) -> Value {
     err(
         "KS_SEALED",
         at,
-        "Only the declaring module can create this sealed type",
+        text!("Only the declaring module can create this sealed type"),
     )
 }
 fn private_error(at: Span) -> Value {
     err(
         "KS_PRIVATE",
         at,
-        "This field is private to the file that declares it",
+        text!("This field is private to the file that declares it"),
     )
 }
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
+    let decl = &*crate::modules::named_rules::named_values(cx.modules, owner, decl, at)
+        .map_err(|refused| err(refused.code, refused.at, refused.message))?;
     let blocks = &cx.blocks[owner];
     // A tagged enum's members name the record holding each variant's payload.
     let tagged = decl.base == "enum" && decl.members.iter().any(|(_, kind)| kind.contains('#'));
@@ -853,7 +961,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     };
     let ([min, max], currency) = bounds::bounds(decl, base, at)?;
     if decl.fold != 0 && base != "string" {
-        return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
+        return Err(err(
+            "KS_REFINEMENT",
+            at,
+            text!("Mapping flags need a string base"),
+        ));
     }
     let pattern = match decl.pattern.as_deref() {
         Some((text, flags, start, end)) if base == "string" || SET_BASES.contains(&base) => {
@@ -870,7 +982,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             return Err(err(
                 "KS_REFINEMENT",
                 (*start, *end),
-                "Patterns need a string base",
+                text!("Patterns need a string base"),
             ));
         }
         None => None,
@@ -890,7 +1002,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         return Err(err(
             "KS_REFINEMENT",
             at,
-            "A sealed type wraps a string and takes no rules",
+            text!("A sealed type wraps a string and takes no rules"),
         ));
     }
     let mut rule = Rule {
@@ -936,7 +1048,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         if tagged {
             let id = cx.type_ids[owner]
                 .get(kind.as_str())
-                .ok_or_else(|| err("KS_TYPE", at, "Unknown payload record"))?;
+                .ok_or_else(|| err("KS_TYPE", at, text!("Unknown payload record")))?;
             rule.fields.insert(key.clone(), format!("#{id}"));
         } else if decl.base == "enum" {
             rule.variants.push(key.clone());
@@ -964,9 +1076,15 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     // An error has its status there, see `answers`.
     for item in decl.choices.iter().filter(|_| !decl.error) {
         let value = rule_literal(item, blocks)
-            .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
+            .ok_or_else(|| {
+                err(
+                    "KS_REFINEMENT",
+                    span(item),
+                    text!("Expected a literal rule value"),
+                )
+            })?
             .and_then(|v| v.coerce(base))
-            .map_err(|code| err(&code, span(item), "Invalid rule value"))?;
+            .map_err(|code| err(&code, span(item), text!("Invalid rule value")))?;
         match value {
             Val::Int(n) => rule.numbers.push(n),
             Val::Handle(s) => rule.text.push(s.to_string()),
@@ -976,12 +1094,12 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
                     return Err(err(
                         "KS_REFINEMENT",
                         span(item),
-                        "Rule value is not normalised",
+                        text!("Rule value is not normalised"),
                     ));
                 }
                 rule.text.push(s.to_string())
             }
-            _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
+            _ => return Err(err("KS_TYPE", span(item), text!("Invalid rule value"))),
         }
     }
     maps::sort(&mut rule.text);
@@ -1037,6 +1155,7 @@ impl<'a> Context<'a> {
 
     fn new(modules: &'a [Module], first: usize, every: bool) -> Result<Self> {
         let mut cx = Self {
+            plans: false,
             modules,
             entry: None,
             functions: vec![],
@@ -1063,6 +1182,9 @@ impl<'a> Context<'a> {
             local_constants: vec![HashMap::new(); modules.len()],
             private_constants: Default::default(),
             hoisted: Default::default(),
+            listed_constants: vec![],
+            written_values: Default::default(),
+            sure: Default::default(),
             exported_values: Default::default(),
             written: Default::default(),
             databases: modules
@@ -1102,6 +1224,9 @@ impl<'a> Context<'a> {
             #[cfg(feature = "host")]
             settings: Default::default(),
         };
+        for (owner, module) in modules.iter().enumerate() {
+            sure::operations(owner, &module.stmts, &mut cx.sure);
+        }
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
         let mut rules = Vec::new();
@@ -1125,7 +1250,7 @@ impl<'a> Context<'a> {
                     return Err(in_declaration(
                         module,
                         index,
-                        err("KS_DUPLICATE", at, "Reserved for a money literal"),
+                        err("KS_DUPLICATE", at, text!("Reserved for a money literal")),
                     ));
                 }
                 if known(name)
@@ -1136,7 +1261,7 @@ impl<'a> Context<'a> {
                     return Err(in_declaration(
                         module,
                         index,
-                        err("KS_DUPLICATE", at, "Duplicate or reserved type"),
+                        err("KS_DUPLICATE", at, text!("Duplicate or reserved type")),
                     ));
                 }
             }
@@ -1164,6 +1289,11 @@ impl<'a> Context<'a> {
                     cx.mark_private(id, at, &mut rule)?;
                     let library = exposure::library(&modules[owner], &decl.name);
                     if library.is_some_and(|library| modules[library].keeps_records()) {
+                        // Refused here, before a program can keep one.
+                        let marked = rule.fields.iter().find(|f| rule.private(f.0).is_some());
+                        if let Some((name, _)) = marked {
+                            return Err(private_column(at, name));
+                        }
                         // A private field has a lock of its own.
                         let hidden = rule
                             .fields
@@ -1235,7 +1365,7 @@ impl<'a> Context<'a> {
                         err(
                             "KS_DUPLICATE",
                             (stmt.start, stmt.end),
-                            "Duplicate or reserved constant",
+                            text!("Duplicate or reserved constant"),
                         ),
                     ));
                 }
@@ -1312,7 +1442,7 @@ impl<'a> Context<'a> {
             | E::Money(_)
             | E::Fence { .. } => rule_literal(e, &self.blocks[owner])
                 .transpose()
-                .map_err(|code| err(&code, at, "Invalid constant literal"))?,
+                .map_err(|code| err(&code, at, text!("Invalid constant literal")))?,
             E::Property(_, member, false, _) if self.enum_member(owner, e)?.is_some() => {
                 Some(Val::Str(member.as_str().into()))
             }
@@ -1328,7 +1458,7 @@ impl<'a> Context<'a> {
             err(
                 "KS_CONST",
                 at,
-                "A constant of a module is written out: a value, or a list, map or struct of constants",
+                text!("A constant of a module is written out: a value, or a list, map or struct of constants"),
             )
         })?;
         let kind = match declared {
@@ -1341,12 +1471,12 @@ impl<'a> Context<'a> {
             value
                 .clone()
                 .coerce(&kind)
-                .map_err(|code| err(&code, at, "Invalid native constant"))?;
+                .map_err(|code| err(&code, at, text!("Invalid native constant")))?;
         } else if self.underlying(&kind) != value.ty() {
             return Err(err(
                 "KS_TYPE",
                 at,
-                "Constant literal does not match its declared type",
+                text!("Constant literal does not match its declared type"),
             ));
         }
         if let Some(id) = rule_id(&kind) {
@@ -1356,7 +1486,7 @@ impl<'a> Context<'a> {
             let rule = &self.program.rules[id];
             rule.check(value.clone(), false, false, &self.program.rules)
                 .map_err(|code| {
-                    let text = "Invalid constant for the declared type";
+                    let text = text!("Invalid constant for the declared type");
                     refused(rule, &value, &code, at, text)
                 })?;
         }
@@ -1427,7 +1557,7 @@ impl<'a> Context<'a> {
                 }
                 let text = match &root.kind {
                     E::Name(name) => crate::modules::defaults::reads(name),
-                    _ => "Expected a value that is known here".into(),
+                    _ => text!("Expected a value that is known here").into(),
                 };
                 err("KS_DEFAULT", span(default), &text)
             })?
@@ -1566,7 +1696,7 @@ impl<'a> Context<'a> {
                     continue;
                 }
                 let how = if have.is_some() {
-                    "has another type"
+                    text!("has another type")
                 } else {
                     "is missing"
                 };
@@ -1636,16 +1766,23 @@ impl<'a> Context<'a> {
                     if known && !name.contains('.') {
                         continue;
                     }
-                    let text = "An error extends a declared error or a known name";
+                    let text = text!("An error extends a declared error or a known name");
                     return Err(err("KS_TYPE", at, text));
                 }
-                let trait_id = trait_id
-                    .ok_or_else(|| err("KS_TYPE", at, "Expected a visible interface to compose"))?;
+                let trait_id = trait_id.ok_or_else(|| {
+                    let mut error = err(
+                        "KS_TYPE",
+                        at,
+                        text!("Expected a visible interface to compose"),
+                    );
+                    error["named"] = json!(name);
+                    error
+                })?;
                 if trait_id == id {
                     let text = if error {
-                        "An error cannot extend itself"
+                        text!("An error cannot extend itself")
                     } else {
-                        "An interface cannot compose itself"
+                        text!("An interface cannot compose itself")
                     };
                     return Err(err("KS_TYPE", at, text));
                 }
@@ -1654,7 +1791,7 @@ impl<'a> Context<'a> {
                     queue.push(trait_id);
                 }
                 if found.len() > 32 {
-                    return Err(err("KS_LIMIT", at, "Too many composed interfaces"));
+                    return Err(err("KS_LIMIT", at, text!("Too many composed interfaces")));
                 }
             }
         }
@@ -1689,7 +1826,11 @@ impl<'a> Context<'a> {
         match self.names[module].get(key.as_str()) {
             Some(method) if self.self_only.contains(method) => None,
             Some(&method) => Some((module, method)),
-            None => stamp,
+            // A type made on a type has its methods, wherever it goes itself.
+            None => stamp.or_else(|| {
+                let made_on = rule_id(self.program.rules[id].fields.get("#of")?)?;
+                self.method_of(module, made_on, name)
+            }),
         }
     }
     /// A `Book.Field` value is any visible field. A hidden one is only named
@@ -1847,7 +1988,7 @@ impl<'a> Context<'a> {
                 return Err(err(
                     "KS_TYPE",
                     at,
-                    "A private field cannot have a type parameter type yet",
+                    text!("A private field cannot have a type parameter type yet"),
                 ));
             }
         }
@@ -1932,7 +2073,7 @@ impl<'a> Context<'a> {
         }
         let resolved = self.resolve(owner, t);
         if self.names_mapping(&resolved) {
-            return Err(err("KS_TYPE", at, "A JSON mapping is not a type"));
+            return Err(err("KS_TYPE", at, text!("A JSON mapping is not a type")));
         }
         // A generic type inside a map needs its arguments too.
         let (written, named) = match resolved.contains("map<") {
@@ -1946,7 +2087,7 @@ impl<'a> Context<'a> {
             return Err(err(
                 "KS_TYPE",
                 at,
-                "A generic type needs its type arguments, as in Page<Issue>",
+                text!("A generic type needs its type arguments, as in Page<Issue>"),
             ));
         }
         let plain = resolved.strip_prefix("hidden ").unwrap_or(&resolved);
@@ -1955,7 +2096,7 @@ impl<'a> Context<'a> {
             && item_rule(plain).is_none()
             && self.held_rule(plain).is_none()
         {
-            return Err(err("KS_TYPE", at, &unknown_type(t)));
+            return Err(no_type(at, t));
         }
         Ok(resolved)
     }
@@ -1977,7 +2118,11 @@ impl<'a> Context<'a> {
                         _ => false,
                     }
             }) {
-                return Err(err("KS_DUPLICATE", at, "The name is already declared"));
+                return Err(err(
+                    "KS_DUPLICATE",
+                    at,
+                    text!("The name is already declared"),
+                ));
             }
             for ty in add_on.params.iter().flatten().chain(&add_on.result) {
                 if !add_on.vars.contains(ty) {
@@ -2015,7 +2160,7 @@ impl<'a> Context<'a> {
             return Err(err(
                 "KS_PRIVATE",
                 span(target),
-                "Type is private to its module",
+                text!("Type is private to its module"),
             ));
         }
         Ok(Some(id))
@@ -2036,7 +2181,7 @@ impl<'a> Context<'a> {
                     return Err(err(
                         "KS_PRIVATE",
                         span(target),
-                        "Type is private to its module",
+                        text!("Type is private to its module"),
                     ));
                 }
                 id
@@ -2051,7 +2196,7 @@ impl<'a> Context<'a> {
             .fields
             .get(member)
             .and_then(|kind| rule_id(kind))
-            .ok_or_else(|| err("KS_ENUM", at, "Unknown enum member"))
+            .ok_or_else(|| err("KS_ENUM", at, text!("Unknown enum member")))
     }
     /// A variant's payload fields in declaration order, with written types.
     fn payload(&self, record: usize) -> &[(String, String)] {
@@ -2089,7 +2234,7 @@ impl<'a> Context<'a> {
                     return Err(err(
                         "KS_PRIVATE",
                         span(target),
-                        "Type is private to its module",
+                        text!("Type is private to its module"),
                     ));
                 }
                 id
@@ -2135,7 +2280,7 @@ impl<'a> Context<'a> {
             return Err(err(
                 "KS_ENUM",
                 (at, at + member.len()),
-                "Unknown enum member",
+                text!("Unknown enum member"),
             ));
         }
         Ok(Some(id))
@@ -2232,7 +2377,8 @@ impl<'a> Context<'a> {
                 || name == "assert"
                 || crate::syntax::money_literal(name)
             {
-                return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
+                let error = taken_name(module, function, stmt);
+                return Err(in_module(module, error));
             }
             let checked = self.check_header(owner, name, function, at);
             self.keep(checked.map_err(|e| in_module(module, e)))?;
@@ -2271,7 +2417,7 @@ impl<'a> Context<'a> {
         for p in &function.params {
             let at = (p.start, p.end);
             if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
-                return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
+                return Err(err("KS_DUPLICATE", at, text!("Duplicate binding")));
             }
             // Every field cannot be left out as a whole, and a choice
             // is one argument.
@@ -2283,7 +2429,7 @@ impl<'a> Context<'a> {
                 && (whole && (p.optional || p.ty.ends_with('?'))
                     || p.group.is_some() && (whole || p.ty == queries::PARTIAL))
             {
-                let text = "A Self parameter is required. Use Self.Partial for some fields";
+                let text = text!("A Self parameter is required. Use Self.Partial for some fields");
                 return Err(err("KS_TYPE", at, text));
             }
             let expected = self_type(&p.ty, at)?;
@@ -2293,11 +2439,15 @@ impl<'a> Context<'a> {
                     return Err(err(
                         "KS_DEFAULT",
                         at,
-                        "A Self parameter cannot have a default",
+                        text!("A Self parameter cannot have a default"),
                     ));
                 }
                 if p.group.is_some() {
-                    return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
+                    return Err(err(
+                        "KS_DEFAULT",
+                        at,
+                        text!("A choice cannot have a default"),
+                    ));
                 }
                 // The literal is checked as the value under the cover.
                 let expected = expected.strip_prefix("hidden ").unwrap_or(&expected);
@@ -2309,8 +2459,43 @@ impl<'a> Context<'a> {
     }
 }
 
+/// A function's name that is taken, with the line of the function that has it.
+#[cold]
+#[inline(never)]
+fn taken_name(module: &Module, function: &Function, stmt: &Stmt) -> Value {
+    let name = function.name.as_str();
+    let mut text = text!("Duplicate or reserved function").to_owned();
+    let first = module
+        .stmts
+        .iter()
+        .find(|s| matches!(&s.kind, S::Fn(f) if f.name == name));
+    if let Some(first) = first.filter(|first| first.start < stmt.start) {
+        let line = crate::syntax::line_of(&module.source, first.start).to_string();
+        text = [&text, ": ", name, " is first declared at line ", &line].concat();
+    }
+    let mut error = err("KS_DUPLICATE", (stmt.start, stmt.end), &text);
+    error["named"] = json!(name);
+    error
+}
+
+#[cold]
+#[inline(never)]
+fn private_column(at: Span, name: &str) -> Value {
+    let text = [
+        "A model cannot take the private or private set field ",
+        name,
+        " from a struct. Write the field on the model without a mark",
+    ];
+    err("KS_PRIVATE", at, &text.concat())
+}
+
 fn in_declaration(module: &Module, index: usize, mut diagnostic: Value) -> Value {
-    diagnostic["file"] = json!(module.statement_file(index).to_string_lossy());
+    let file = module.statement_file(index);
+    // The offsets of a statement of another part are into that file.
+    let own = *file == *module.path;
+    let source: &str = if own { &module.source } else { "" };
+    narrow(source, &mut diagnostic);
+    diagnostic["file"] = json!(file.to_string_lossy());
     diagnostic
 }
 
@@ -2322,8 +2507,26 @@ fn in_own_module(module: &Module, mistake: Value) -> Value {
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
+    narrow(&module.source, &mut diagnostic);
     diagnostic["file"] = json!(module.path.to_string_lossy());
     diagnostic
+}
+
+/// A message about one name of a statement points at that name.
+#[cold]
+#[inline(never)]
+fn narrow(source: &str, diagnostic: &mut Value) {
+    let named = diagnostic
+        .as_object_mut()
+        .and_then(|fields| fields.remove("named"));
+    if let Some(name) = named.as_ref().and_then(Value::as_str) {
+        let at = |key: &str| diagnostic[key].as_u64().unwrap_or_default() as usize;
+        let found = crate::syntax::word_in(source, at("start"), at("end"), name);
+        if let Some((start, end)) = found {
+            diagnostic["start"] = json!(start);
+            diagnostic["end"] = json!(end);
+        }
+    }
 }
 
 // Collect the same expression types used for code generation. Keep the
@@ -2416,10 +2619,14 @@ pub(crate) fn compile_export(modules: &[Module], name: &str) -> Result<Program> 
     let entry = |c: &mut Compiler<'_, '_>| {
         let id = *c.cx.names[0]
             .get(name)
-            .ok_or_else(|| err("KS_CALL", c.at, "Unknown function"))?;
+            .ok_or_else(|| err("KS_CALL", c.at, text!("Unknown function")))?;
         let f = c.cx.functions[id - 1].1;
         if !f.export {
-            return Err(err("KS_PRIVATE", c.at, "Function is private to its module"));
+            return Err(err(
+                "KS_PRIVATE",
+                c.at,
+                text!("Function is private to its module"),
+            ));
         }
         if f.result.is_none()
             || f.params
@@ -2617,7 +2824,7 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
                 }
                 shared.push(method);
                 if stamps.len() >= 2048 {
-                    return Err(err("KS_LIMIT", (0, 0), "Too many composed methods"));
+                    return Err(err("KS_LIMIT", (0, 0), text!("Too many composed methods")));
                 }
                 let mut copy = f.clone();
                 copy.name = format!("#{}.{method}", decl.name);
@@ -3139,6 +3346,10 @@ fn compile_with_root(
         own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
+    // The guard of a deployment plan is no handler of the program's own.
+    if !cx.plans {
+        catch_refusals(&mut cx.program);
+    }
     cx.program.link_checks();
     let compiled = Compiled {
         entry: cx.entry,
@@ -3215,6 +3426,10 @@ struct Compiler<'a, 'b> {
     late_result: Option<(Op, Span)>,
     /// The next call is written as a method call, so it may take `this` back.
     direct: bool,
+    /// The type of the list literal that was compiled last.
+    listed: Option<String>,
+    /// The `var` that the method being compiled is called on.
+    on_var: Option<String>,
     assigned: Vec<usize>,
     // Record literals already held to their type: module, span and rule, in
     // order. A literal compiled for a second type keeps the last one.
@@ -3304,6 +3519,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             takes_this: false,
             late_result: None,
             direct: false,
+            listed: None,
+            on_var: None,
             assigned: vec![],
             expanding: 0,
             next: None,
@@ -3478,20 +3695,53 @@ impl Compiler<'_, '_> {
             && !t.ends_with('?')
             && !returns(&f.body)
         {
-            return Err(err(
-                "KS_RETURN",
-                self.at,
-                "Function must return a value on every path",
-            ));
+            let end = f.body.last().map_or(self.at.1, |last| last.end);
+            return Err(self.no_value(&f.name, end));
         }
         self.emit(Op::Null);
         self.emit_return()?;
         Ok(())
     }
+    /// A path ends without a value: at the name of the function, with the
+    /// line where that path ends.
+    #[cold]
+    #[inline(never)]
+    fn no_value(&self, name: &str, end: usize) -> Value {
+        let source = &self.cx.modules[self.module].source;
+        let text = text!("Function must return a value on every path");
+        // A method is named `#Struct.name`, and written `fn name`.
+        let bytes = name.as_bytes();
+        let own = bytes.iter().rposition(|&b| b == b'.');
+        let name = &name[own.map_or(0, |at| at + 1)..];
+        let head = ["fn ", name].concat();
+        let before = source.as_bytes().get(..self.at.0).unwrap_or_default();
+        let found = (0..before.len())
+            .rev()
+            .find(|&at| before[at..].starts_with(head.as_bytes()))
+            .filter(|_| !name.is_empty());
+        let Some(found) = found else {
+            return err("KS_RETURN", self.at, text);
+        };
+        let path = source
+            .get(..end)
+            .map_or(end, |before| before.trim_end().len());
+        let line = crate::syntax::line_of(source, path).to_string();
+        let text = [text, ": one ends without it at line ", &line].concat();
+        err("KS_RETURN", (found + 3, found + head.len()), &text)
+    }
     fn layout(&mut self, slots: Vec<usize>) -> usize {
         let i = self.cx.program.slots.len();
         self.cx.program.slots.push(slots);
         i
+    }
+    /// Make the checks from `from` on say which field they refuse.
+    fn name_field(&mut self, from: usize, field: &str) {
+        for at in from..self.body.ops.len() {
+            if let Some(ty) = checked(self.body.ops[at], &self.cx.program.strings) {
+                let key = self.key(&format!("{ty}@{field}"));
+                self.body.ops[at] = Op::Boundary(key);
+            }
+        }
     }
     fn key(&mut self, text: &str) -> usize {
         if let Some(i) = self.cx.strings.get(text) {
@@ -3524,7 +3774,7 @@ impl Compiler<'_, '_> {
     fn slot(&mut self) -> Result<usize> {
         // Count simultaneously live slots. A block's slots are reused after it ends.
         if self.live >= 4096 {
-            return Err(err("KS_LIMIT", self.at, "Too many live locals"));
+            return Err(err("KS_LIMIT", self.at, text!("Too many live locals")));
         }
         let i = self.live;
         self.live += 1;
@@ -3534,7 +3784,11 @@ impl Compiler<'_, '_> {
     fn declare(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
         if crate::syntax::money_literal(name) {
             // An expression would read the literal, never this binding.
-            return Err(err("KS_DUPLICATE", self.at, "Reserved for a money literal"));
+            return Err(err(
+                "KS_DUPLICATE",
+                self.at,
+                text!("Reserved for a money literal"),
+            ));
         }
         self.bind(name, kind, mutable)
     }
@@ -3555,6 +3809,7 @@ impl Compiler<'_, '_> {
                 .insert(
                     name.into(),
                     Binding {
+                        listed: None,
                         written: false,
                         task: false,
                         slot,
@@ -3567,7 +3822,7 @@ impl Compiler<'_, '_> {
                 )
                 .is_some()
         {
-            return Err(err("KS_DUPLICATE", self.at, "Duplicate binding"));
+            return Err(err("KS_DUPLICATE", self.at, text!("Duplicate binding")));
         }
         Ok(slot)
     }
@@ -3629,6 +3884,7 @@ impl Compiler<'_, '_> {
         self.scopes.last_mut().unwrap().insert(
             "any".into(),
             Binding {
+                listed: None,
                 written: false,
                 task: false,
                 slot,
@@ -3650,14 +3906,14 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_NAME",
                 self.at,
-                "This arm skips a field with any. Name the field to read it",
+                text!("This arm skips a field with any. Name the field to read it"),
             ));
         }
         match self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
             Some(binding) if binding.task => Err(err(
                 "KS_PARALLEL",
                 self.at,
-                "spawn gave this: read it with await",
+                text!("spawn gave this: read it with await"),
             )),
             Some(binding) => Ok(binding.clone()),
             None => Err(self.unknown_name(name)),
@@ -3805,7 +4061,9 @@ impl Compiler<'_, '_> {
                     "A map of a contract is written as a map: {a: b}. Another map cannot turn into one"
                 }
                 _ => {
-                    "A list of a contract is written as a list: [a, b]. Another list cannot turn into one"
+                    text!(
+                        "A list of a contract is written as a list: [a, b]. Another list cannot turn into one"
+                    )
                 }
             };
             return Err(err("KS_CONTRACT", where_, message));
@@ -3838,8 +4096,8 @@ impl Compiler<'_, '_> {
                     || base.contains('|'))
             {
                 let message = match shape {
-                    "map" => "Incompatible map type",
-                    _ => "Incompatible list type",
+                    "map" => text!("Incompatible map type"),
+                    _ => text!("Incompatible list type"),
                 };
                 return Err(err("KS_TYPE", where_, message));
             }
@@ -3870,7 +4128,7 @@ impl Compiler<'_, '_> {
             if let Some(item) = &set
                 && !self.cx.ordered_items(item, 0)
             {
-                let message = "A set holds text, numbers, or structs made of them";
+                let message = text!("A set holds text, numbers, or structs made of them");
                 return Err(err("KS_TYPE", where_, message));
             }
             if let Some(item) = &set
@@ -3882,7 +4140,7 @@ impl Compiler<'_, '_> {
                 for e in items {
                     if let Some(lit) = literal(e, self.blocks()) {
                         lit.and_then(|v| v.coerce(item))
-                            .map_err(|code| err(&code, span(e), "Invalid set item"))?;
+                            .map_err(|code| err(&code, span(e), text!("Invalid set item")))?;
                     }
                 }
             }
@@ -3942,8 +4200,8 @@ impl Compiler<'_, '_> {
             if !compatible {
                 // An exported block of another file is a function that builds it.
                 let message = match base {
-                    "function" => "This is a function, not what it gives: call it with ()",
-                    _ => "Incompatible refinement base",
+                    "function" => text!("This is a function, not what it gives: call it with ()"),
+                    _ => text!("Incompatible refinement base"),
                 };
                 return Err(err("KS_TYPE", where_, message));
             }
@@ -3959,11 +4217,11 @@ impl Compiler<'_, '_> {
         let actual = actual_base.as_ref();
         let base_of_expected = expected.trim_end_matches('?');
         if !known(expected) {
-            return Err(err("KS_TYPE", where_, &unknown_type(expected)));
+            return Err(no_type(where_, expected));
         }
         // A struct is no map of values.
         if entry(base_of_expected).is_some() && rule_id(given).is_some() && actual == "map" {
-            return Err(err("KS_TYPE", where_, "Incompatible map type"));
+            return Err(err("KS_TYPE", where_, text!("Incompatible map type")));
         }
         if matches!(expected, "any" | "any?")
             || actual == expected
@@ -3982,7 +4240,7 @@ impl Compiler<'_, '_> {
             for item in items {
                 if let Some(lit) = literal(item, self.blocks()) {
                     lit.and_then(|v| v.coerce(inner))
-                        .map_err(|code| err(&code, span(item), "Invalid list element"))?;
+                        .map_err(|code| err(&code, span(item), text!("Invalid list element")))?;
                 }
             }
         }
@@ -4028,9 +4286,9 @@ impl Compiler<'_, '_> {
             [] => None,
             [arg] if arg.label.is_none() => match &arg.value.kind {
                 E::List(items) if !items.is_empty() => Some(items),
-                _ => return Err(err("KS_ARGUMENT", self.at, "Expected [.field, ...]")),
+                _ => return Err(err("KS_ARGUMENT", self.at, text!("Expected [.field, ...]"))),
             },
-            _ => return Err(err("KS_ARGUMENT", self.at, "Expected [.field, ...]")),
+            _ => return Err(err("KS_ARGUMENT", self.at, text!("Expected [.field, ...]"))),
         };
         if let Some(items) = fields {
             let base = t.trim_end_matches('?');
@@ -4043,14 +4301,14 @@ impl Compiler<'_, '_> {
                     err(
                         "KS_TYPE",
                         span(target),
-                        "Naming fields needs a value of a declared interface",
+                        text!("Naming fields needs a value of a declared interface"),
                     )
                 })?;
             let mut names: Vec<&str> = vec![];
             for item in items {
                 let name = field_reference(item)
                     .filter(|name| rule.fields.contains_key(*name))
-                    .ok_or_else(|| err("KS_FIELD", span(item), "Unknown interface field"))?;
+                    .ok_or_else(|| err("KS_FIELD", span(item), text!("Unknown interface field")))?;
                 // A private field is never written, even by its own file.
                 if rule.private(name) == Some(true) {
                     return Err(private_error(span(item)));
@@ -4077,7 +4335,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_HIDDEN",
                 self.at,
-                "Use ->withHidden() only before ->toJson()",
+                text!("Use ->withHidden() only before ->toJson()"),
             ));
         }
         let core = matches!(name, "reveal" | "hide" | "isHidden");
@@ -4088,7 +4346,7 @@ impl Compiler<'_, '_> {
             return Err(hidden_error(self.at));
         }
         if !args.is_empty() {
-            return Err(err("KS_ARGUMENT", self.at, "Expected no arguments"));
+            return Err(err("KS_ARGUMENT", self.at, text!("Expected no arguments")));
         }
         let optional = base.ends_with('?');
         let plain = base.strip_prefix("hidden ").unwrap_or(base);
@@ -4202,26 +4460,83 @@ impl Compiler<'_, '_> {
             _ => kind.to_owned(),
         }
     }
-    /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`.
+    /// The struct that a write under a binding of this type rebuilds: one with
+    /// fields, and no model, as a row is not changed in memory.
+    fn rebuilt(&self, kind: &str) -> Option<usize> {
+        let id = rule_id(kind)?;
+        let rule = &self.cx.program.rules[id];
+        (rule.base == "map" && !rule.fields.is_empty() && self.cx.model_id(id).is_none())
+            .then_some(id)
+    }
+    /// The type of the field or item that `path` leads to from a struct. Every
+    /// step is a declared field, or an item of a list or a map.
+    fn field_path_kind(&self, root: &str, path: &[Expr]) -> Result<String> {
+        let mut kind = root.to_owned();
+        for key in path {
+            present(&kind, self.at)?;
+            // What `any` holds has rules that no check here knows.
+            if kind.trim_end_matches('?') == "any" {
+                return Err(err(
+                    "KS_TYPE",
+                    self.at,
+                    "This write goes through a value of type any. Take it out, change it and write it back",
+                ));
+            }
+            if let Some(id) = rule_id(&kind)
+                && self.cx.program.rules[id].base == "map"
+            {
+                let E::Str(name) = &key.kind else {
+                    return Err(err(
+                        "KS_TYPE",
+                        span(key),
+                        "A struct's field is written by its name",
+                    ));
+                };
+                self.private_key(&kind, name, true, span(key))?;
+                let rule = &self.cx.program.rules[id];
+                let Some(field) = rule.fields.get(name.as_str()) else {
+                    return Err(err("KS_FIELD", span(key), &format!("Unknown field {name}")));
+                };
+                kind = field.to_string();
+                if rule.optional.contains(name.as_str()) && !kind.ends_with('?') {
+                    kind.push('?');
+                }
+            } else {
+                kind = match within(&kind) {
+                    Some(item) => item.to_owned(),
+                    None if matches!(kind.as_str(), "any" | "list" | "map") => "any".to_owned(),
+                    None => return Err(err("KS_TYPE", self.at, REBUILD)),
+                };
+            }
+        }
+        Ok(self.item_kind(&kind))
+    }
+    /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`. Into
+    /// a struct it is `SetPath` on a copy, which is checked as a new value of
+    /// the struct and only then stored, so that a refused write changes nothing.
     fn assign_path(&mut self, b: &Binding, path: &[Expr], op: &str, value: &Expr) -> Result<()> {
         // Declared shapes keep their invariants by being rebuilt, never patched.
         let kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
         present(&kind, self.at)?;
         // A union names no single item type: `int | list<string>` is not a list
         // of `int | list`, so no index write can be checked against it.
+        let rebuilt = b.model.is_none().then(|| self.rebuilt(&kind)).flatten();
         if let Some(first) = path.first()
             && let E::Str(name) = &first.kind
         {
             self.private_key(&kind, name, true, span(first))?;
         }
-        let kind = self
-            .path_kind(b, path.len())
-            .ok_or_else(|| err("KS_TYPE", self.at, REBUILD))?;
+        let kind = match rebuilt {
+            Some(_) => self.field_path_kind(&kind, path)?,
+            None => self
+                .path_kind(b, path.len())
+                .ok_or_else(|| err("KS_TYPE", self.at, REBUILD))?,
+        };
         let mut temps = vec![];
         for key in path {
             self.operand(key, true)?;
-            if op != "=" {
-                // Evaluate each key once, for both the read and the write.
+            if op != "=" || rebuilt.is_some() {
+                // Evaluate each key once, for the read, the write and the marks.
                 let slot = self.slot()?;
                 self.emit(Op::Store(slot));
                 temps.push(slot);
@@ -4265,7 +4580,29 @@ impl Compiler<'_, '_> {
             matches!(key.kind, E::Str(_)) || self.inline_constant(key).is_some()
         });
         let mark = if written { crate::values::WRITTEN } else { 0 };
-        self.emit(Op::SetPath(b.slot as u32, path.len() as u32 | mark));
+        let Some(id) = rebuilt else {
+            self.emit(Op::SetPath(b.slot as u32, path.len() as u32 | mark));
+            return Ok(());
+        };
+        // Copied after the right side, which may itself have changed the value.
+        let copy = self.slot()?;
+        self.emit(Op::Load(b.slot));
+        self.emit(Op::Store(copy));
+        self.emit(Op::SetPath(copy as u32, path.len() as u32 | mark));
+        // The checks of the struct know its own value by its mark, which the
+        // write took away.
+        self.emit(Op::Load(b.slot));
+        self.emit(Op::Load(copy));
+        for &slot in &temps {
+            self.emit(Op::Load(slot));
+        }
+        self.emit(Op::Reproof(id as u32, temps.len() as u32));
+        self.emit(Op::Refine(id, false, false));
+        self.emit(Op::Store(b.slot));
+        self.emit(Op::Clear(copy as u32, copy as u32 + 1));
+        // What was known of its fields is not.
+        self.facts
+            .retain(|(slot, path)| *slot != b.slot || path.is_empty());
         Ok(())
     }
     /// Whether a test in the reviewed kscript/http can only be false in the
@@ -4328,7 +4665,7 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_SCOPE",
                             self.at,
-                            "Imports and functions belong at top level",
+                            text!("Imports and functions belong at top level"),
                         ));
                     }
                 }
@@ -4376,7 +4713,7 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_CONST",
                             span(value),
-                            "Constant requires a pure constant expression",
+                            text!("Constant requires a pure constant expression"),
                         ));
                     }
                     self.place = Some((updates::node(value), false));
@@ -4421,6 +4758,12 @@ impl Compiler<'_, '_> {
                         _ => kind,
                     };
                     let model = self.declared_model(name, value).or(self.model.take());
+                    // A `var` can be given another list, so it says its type.
+                    let listed = self.listed.take().filter(|_| {
+                        mode != "var"
+                            && declared.is_none()
+                            && matches!(value.kind, E::List(_) | E::Name(_))
+                    });
                     // Read before the name is declared, which may hide one.
                     let written = mode != "var" && self.holds_sql() && self.is_written(value);
                     self.note_kept_old(name, value, &kind);
@@ -4428,6 +4771,7 @@ impl Compiler<'_, '_> {
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
                         b.model = model;
                         b.written = written;
+                        b.listed = listed;
                     }
                     self.emit(Op::Store(slot));
                     #[cfg(feature = "host")]
@@ -4449,7 +4793,7 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_IMMUTABLE",
                             self.at,
-                            "Use var for a mutable binding",
+                            text!("Use var for a mutable binding"),
                         ));
                     }
                     self.note_write(name);
@@ -4480,9 +4824,16 @@ impl Compiler<'_, '_> {
                             }
                         }
                     };
+                    // Where the whole value is a `+`, nothing jumps to the
+                    // `Store` after it. A `?:`, `??` or `catch` does.
+                    let sum =
+                        op == "+=" || matches!(&value.kind, E::Binary(_, plus, _) if plus == "+");
                     let value = (op == "=").then_some(value);
                     let model = if op == "=" { self.model.take() } else { None };
                     self.assign_binding(name, &b, &actual, value, model)?;
+                    if sum {
+                        self.append_in_place(&b);
+                    }
                 }
                 S::Return(v) => {
                     self.place = v.as_ref().map(|v| (updates::node(v), false));
@@ -4498,7 +4849,7 @@ impl Compiler<'_, '_> {
                 }
                 S::Expr(e) => {
                     if updates::idle(e) {
-                        let message = "This line is only a value and does nothing";
+                        let message = text!("This line is only a value and does nothing");
                         return Err(err("KS_NO_EFFECT", span(e), message));
                     }
                     let mark = self.assigned.len();
@@ -4571,6 +4922,21 @@ impl Compiler<'_, '_> {
             }
         }
         Ok(())
+    }
+    /// A `var` of text that is given what it holds and more, as by `s += x`,
+    /// grows where it stands. Only for a value that is a `+` as a whole. `Append` does the same as the two ops it takes
+    /// the place of, whatever the left side of the `+` was.
+    fn append_in_place(&mut self, b: &Binding) {
+        let ops = &self.body.ops;
+        let [.., Op::Binary(key), Op::Store(slot)] = ops[..] else {
+            return;
+        };
+        if b.kind == "string" && slot == b.slot && &*self.cx.program.strings[key] == "+" {
+            let at = ops.len() - 2;
+            self.body.ops.truncate(at + 1);
+            self.spans.truncate(at + 1);
+            self.body.ops[at] = Op::Append(slot);
+        }
     }
     fn loop_end(
         &mut self,
@@ -4667,7 +5033,57 @@ impl Compiler<'_, '_> {
         }
     }
 
+    /// A set and a list are compared as two sets: the list, which is on the
+    /// stack under or over the set, is made one. Two lists stay in order.
+    fn as_sets(&mut self, left: String, right: String, at: Span) -> Result<(String, String)> {
+        let set = |cx: &Context, kind: &str| {
+            let id = rule_id(kind.trim_end_matches('?'))?;
+            cx.set_item(id).map(|item| (id, item.to_owned()))
+        };
+        let (on_left, on_right) = (set(self.cx, &left), set(self.cx, &right));
+        let ((id, item), list, under) = match (on_left, on_right) {
+            (Some(found), None) => (found, right.clone(), false),
+            (None, Some(found)) => (found, left.clone(), true),
+            _ => return Ok((left, right)),
+        };
+        let listed = self.cx.underlying(&list);
+        let listed = listed.trim_end_matches('?');
+        if receiver(listed) != "list" {
+            return Ok((left, right));
+        }
+        if let Some(given) = listed.strip_suffix("[]")
+            && arms::never_equal(given, &item)
+        {
+            let message = format!("A set of {item} is never equal to a list of {given}");
+            return Err(err("KS_TYPE", at, &message));
+        }
+        let held = match under {
+            true => {
+                let slot = self.declare("#set", right.clone(), false)?;
+                self.emit(Op::Store(slot));
+                Some(slot)
+            }
+            false => None,
+        };
+        // `>` leaves a list whose items the set does not take as it is.
+        let key = self.key(&format!(">#{id}"));
+        let pc = self.emit(Op::Boundary(key));
+        self.spans[pc] = at;
+        if let Some(slot) = held {
+            self.emit(Op::Load(slot));
+        }
+        Ok((left, right))
+    }
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
+        // A set joins by `->union`, so that nothing says which repeats go.
+        let set = |kind: &str| {
+            let id = rule_id(kind.trim_end_matches('?'));
+            id.is_some_and(|id| self.cx.set_item(id).is_some())
+        };
+        let other = |kind: &str| matches!(kind, "string" | "any");
+        if op == "+" && (set(left) || set(right)) && !other(left) && !other(right) {
+            return Err(err("KS_OPERATOR", self.at, "A set takes ->union(items)"));
+        }
         let l = self.cx.underlying(left);
         let r = self.cx.underlying(right);
         let (left, right) = (l.as_ref(), r.as_ref());
@@ -4689,7 +5105,7 @@ impl Compiler<'_, '_> {
             return Err(err("KS_TYPE", self.at, &message));
         }
         if matches!(op, "<" | ">" | "<=" | ">=") && (left == "regex" || right == "regex") {
-            return Err(err("KS_COMPARE", self.at, "A pattern has no order"));
+            return Err(err("KS_COMPARE", self.at, text!("A pattern has no order")));
         }
         let instruction = match (left, op, right) {
             ("int", "+", "int") => Op::AddInt,
@@ -4724,6 +5140,15 @@ impl Compiler<'_, '_> {
             ("money", "+", "string") => "money",
             ("duration", "+", "string") => "duration",
             ("string", "+", _) | (_, "+", "string") => "string",
+            (a, "+", b) if receiver(a) == "list" && receiver(b) == "list" => {
+                return self.joined(a, b);
+            }
+            (a, "+", b) if receiver(a) == "list" || receiver(b) == "list" => {
+                let item = if receiver(a) == "list" { b } else { a };
+                let message =
+                    format!("Unsupported list + {item}. Use ->push(item) or ->prepend(item)");
+                return Err(err("KS_OPERATOR", self.at, &message));
+            }
             ("int", "+" | "-" | "*" | "%", "int") => "int",
             ("int", "**", "int") => "any",
             ("float" | "int", "+" | "-" | "*" | "/" | "%" | "**", "float" | "int") => "float",
@@ -4749,6 +5174,24 @@ impl Compiler<'_, '_> {
             }
         };
         Ok(t.into())
+    }
+    /// What `left + right` of two lists holds. It keeps an item type only when
+    /// both have the very same one, whose checks both have passed. Otherwise
+    /// it is any list, which a typed place checks again.
+    fn joined(&self, left: &str, right: &str) -> Result<String> {
+        let (left, right) = (left.trim_end_matches('?'), right.trim_end_matches('?'));
+        let family = |kind: &str| {
+            let item = self.cx.underlying(kind.strip_suffix("[]")?).into_owned();
+            (item != "any").then_some(item)
+        };
+        match (family(left), family(right)) {
+            (Some(a), Some(b)) if a != b => {
+                let message = format!("A list of {a} does not take a list of {b}");
+                Err(err("KS_TYPE", self.at, &message))
+            }
+            _ if left == right && left.ends_with("[]") => Ok(left.to_owned()),
+            _ => Ok("list".into()),
+        }
     }
     // Check map literals in source order, while their field expressions
     // still have types and spans. Only nonliteral maps need a whole-map check.
@@ -4915,7 +5358,7 @@ impl Compiler<'_, '_> {
             .zip(spans)
             .find_map(|((key, _), at)| (key == "#tag").then_some(*at))
         {
-            return Err(err("KS_SYNTAX", at, "Map key #tag is reserved"));
+            return Err(err("KS_SYNTAX", at, text!("Map key #tag is reserved")));
         }
         // Found by its own place: a default is lowered while `self.at` is still
         // the literal that left the field out, whose record it is not.
@@ -4939,7 +5382,7 @@ impl Compiler<'_, '_> {
         let mut kept = 0;
         for (key, item) in items {
             if !keys.insert(key) {
-                return Err(err("KS_DUPLICATE", span(item), "Duplicate map key"));
+                return Err(err("KS_DUPLICATE", span(item), text!("Duplicate map key")));
             }
             let kind = interface.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned());
             // An extra key is evaluated as written, then left off the typed value.
@@ -4953,7 +5396,9 @@ impl Compiler<'_, '_> {
             self.emit(Op::String(k));
             if let Some(kind) = kind {
                 let actual = self.expr_for(item, &kind)?;
+                let from = self.body.ops.len();
                 self.cast(&actual, &kind, Some(item))?;
+                self.name_field(from, key);
             } else {
                 let kind = ids.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned());
                 self.with_ids(item, kind.as_deref().unwrap_or("any"))?;
@@ -5044,7 +5489,7 @@ impl Compiler<'_, '_> {
                     err(
                         "KS_ARGUMENT",
                         (arg.start, arg.end),
-                        "Too many payload values",
+                        text!("Too many payload values"),
                     )
                 })?,
             };
@@ -5052,14 +5497,14 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_ARGUMENT",
                     (arg.start, arg.end),
-                    "Unknown payload field",
+                    text!("Unknown payload field"),
                 ));
             }
             if fields.iter().any(|(n, _)| *n == name) {
                 return Err(err(
                     "KS_DUPLICATE",
                     (arg.start, arg.end),
-                    "Duplicate argument",
+                    text!("Duplicate argument"),
                 ));
             }
             fields.push((name, arg.value.clone()));
@@ -5071,7 +5516,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ARGUMENT",
                 span(at),
-                "Give every payload field of this variant",
+                text!("Give every payload field of this variant"),
             ));
         }
         let map = Expr {
@@ -5092,14 +5537,14 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ARGUMENT",
                 span(call),
-                "decode takes the one value to read",
+                text!("decode takes the one value to read"),
             ));
         };
         if arg.label.is_some() {
             return Err(err(
                 "KS_ARGUMENT",
                 (arg.start, arg.end),
-                "decode takes the value without a name",
+                text!("decode takes the value without a name"),
             ));
         }
         self.expr(&arg.value)?;
@@ -5116,14 +5561,14 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ARGUMENT",
                 span(call),
-                "fromForm takes the fields of a form",
+                text!("fromForm takes the fields of a form"),
             ));
         };
         if arg.label.is_some() {
             return Err(err(
                 "KS_ARGUMENT",
                 (arg.start, arg.end),
-                "fromForm takes the fields without a name",
+                text!("fromForm takes the fields without a name"),
             ));
         }
         let kind = self.expr(&arg.value)?;
@@ -5131,14 +5576,14 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_HIDDEN",
                 span(&arg.value),
-                "A form's fields are not a hidden value",
+                text!("A form's fields are not a hidden value"),
             ));
         }
         if !matches!(kind.trim_end_matches('?'), "map" | "any") {
             return Err(err(
                 "KS_TYPE",
                 span(&arg.value),
-                "fromForm reads a map of the sent fields",
+                text!("fromForm reads a map of the sent fields"),
             ));
         }
         let ty = format!("#{id}");
@@ -5158,25 +5603,29 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ENUM",
                 span(pattern),
-                "Expected a variant of the matched enum",
+                text!("Expected a variant of the matched enum"),
             ));
         };
         let Some((id, record)) = self.tagged_variant(target, member, span(callee))? else {
             return Err(err(
                 "KS_ENUM",
                 span(pattern),
-                "Expected a variant of the matched enum",
+                text!("Expected a variant of the matched enum"),
             ));
         };
         if id != enum_id {
-            return Err(err("KS_TYPE", span(pattern), "Variant of another enum"));
+            return Err(err(
+                "KS_TYPE",
+                span(pattern),
+                text!("Variant of another enum"),
+            ));
         }
         let payload = self.cx.payload(record);
         if args.len() != payload.len() {
             return Err(err(
                 "KS_ARGUMENT",
                 span(pattern),
-                "Name each payload field of this variant",
+                text!("Name each payload field of this variant"),
             ));
         }
         let mut names = vec![];
@@ -5185,14 +5634,14 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_ARGUMENT",
                     (arg.start, arg.end),
-                    "Expected a name to bind",
+                    text!("Expected a name to bind"),
                 ));
             };
             if arg.label.is_some() {
                 return Err(err(
                     "KS_ARGUMENT",
                     (arg.start, arg.end),
-                    "Bind payload fields by position",
+                    text!("Bind payload fields by position"),
                 ));
             }
             names.push((name.clone(), field.clone()));
@@ -5224,7 +5673,7 @@ impl Compiler<'_, '_> {
         let mut error = err(
             "KS_SYNTAX",
             (e.end.saturating_sub(1), e.end),
-            "Add an `any` arm",
+            text!("Add an `any` arm"),
         );
         error["expected"] = json!("any");
         error
@@ -5246,7 +5695,11 @@ impl Compiler<'_, '_> {
             if let Some(member) = member
                 && !seen.insert(member.as_str())
             {
-                return Err(err("KS_UNREACHABLE", *at, "Arm repeats an earlier one"));
+                return Err(err(
+                    "KS_UNREACHABLE",
+                    *at,
+                    text!("Arm repeats an earlier one"),
+                ));
             }
         }
         let names: Vec<&String> = if matches!(rule.base, "tagged" | UNION) {
@@ -5262,7 +5715,7 @@ impl Compiler<'_, '_> {
             Some((at, _)) if missing.is_empty() && !nullable => Err(err(
                 "KS_UNREACHABLE",
                 *at,
-                "Every variant is already named, so this arm never runs",
+                text!("Every variant is already named, so this arm never runs"),
             )),
             // A bare word names a variant, so `any` could mean either one.
             Some((at, _)) if at.1 - at.0 == 3 && missing.iter().any(|name| *name == "any") => {
@@ -5327,7 +5780,7 @@ impl Compiler<'_, '_> {
                 let mut error = err(
                     "KS_MATCH",
                     (e.end.saturating_sub(1), e.end),
-                    "Name every variant or add an `any` arm",
+                    text!("Name every variant or add an `any` arm"),
                 );
                 let shown = missing.iter().map(|name| name.trim_start_matches('#'));
                 error["missing"] = json!(shown.collect::<Vec<_>>());
@@ -5376,6 +5829,41 @@ impl Compiler<'_, '_> {
             return None;
         }
         Some(entry)
+    }
+    /// Whether a function `name` asks for a `self` of the list type `kind`,
+    /// and none takes a plain list. One that does keeps the call, as it did
+    /// before the literal had a type: a library that adds a method for
+    /// `list<int>` must not take over a call of the program's own.
+    fn asks_for(&self, name: &str, kind: &str) -> bool {
+        let imports = self.cx.modules[self.module].imports.values().copied();
+        let mut asked = false;
+        for owner in std::iter::once(self.module).chain(imports) {
+            let id = self.cx.names[owner].get(name);
+            let Some(function) = id.map(|&id| self.cx.functions[id - 1].1) else {
+                continue;
+            };
+            let reached = owner == self.module || function.export;
+            let Some(first) = function.params.first() else {
+                continue;
+            };
+            if !reached || first.name != "self" {
+                continue;
+            }
+            if first.ty == "any[]" || accepts_receiver(&first.ty, "list") {
+                return false;
+            }
+            asked |= first.ty == kind;
+        }
+        asked
+    }
+
+    /// The type of `value`, where it is a written list of one type of item or
+    /// a `let` or `const` that holds one.
+    fn typed_literal(&mut self, value: &Expr, kind: String) -> String {
+        match self.listed.take() {
+            Some(listed) if matches!(value.kind, E::List(_) | E::Name(_)) => listed,
+            _ => kind,
+        }
     }
     fn emit_constant(&mut self, index: usize) -> String {
         if let Val::Native(crate::domain::Domain::Regex(re)) = &self.cx.constant_values[index].value
@@ -5509,7 +5997,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_PRIVATE",
                 span(e),
-                "Constant is private to its module",
+                text!("Constant is private to its module"),
             ));
         }
         #[cfg(feature = "host")]
@@ -5522,8 +6010,10 @@ impl Compiler<'_, '_> {
         if let E::Route(path, _) = &e.kind {
             // `(t, /,/)` reads as the route `/` and more.
             let message = match path.as_str() {
-                "/" => "Write \\, for the comma in this pattern, or name the pattern with let",
-                _ => "A /path literal is only the path of a route",
+                "/" => {
+                    text!("Write \\, for the comma in this pattern, or name the pattern with let")
+                }
+                _ => text!("A /path literal is only the path of a route"),
             };
             return Err(err("KS_SYNTAX", span(e), message));
         }
@@ -5551,7 +6041,9 @@ impl Compiler<'_, '_> {
                 err(
                     "KS_SIGNATURE",
                     at,
-                    "Expected export fn docblock(source: string) with an explicit result type",
+                    text!(
+                        "Expected export fn docblock(source: string) with an explicit result type"
+                    ),
                 )
             })?;
             let layout = self.layout(vec![0]);
@@ -5620,7 +6112,7 @@ impl Compiler<'_, '_> {
                                 return Err(err(
                                     "KS_ARGUMENT",
                                     span(one),
-                                    "An arm with several patterns binds no payload. Write _",
+                                    text!("An arm with several patterns binds no payload. Write _"),
                                 ));
                             }
                             members.push((Some(member), span(one)));
@@ -5758,10 +6250,9 @@ impl Compiler<'_, '_> {
                         self.expr(value)?;
                     }
                 } else {
-                    let slot = *self
-                        .caught
-                        .last()
-                        .ok_or_else(|| err("KS_THROW", self.at, "Bare throw requires a catch"))?;
+                    let slot = *self.caught.last().ok_or_else(|| {
+                        err("KS_THROW", self.at, text!("Bare throw requires a catch"))
+                    })?;
                     self.emit(Op::Load(slot));
                 }
                 self.emit(Op::Raise);
@@ -5793,6 +6284,7 @@ impl Compiler<'_, '_> {
                     return self.closure(&lambda);
                 }
                 self.emit(Op::Load(b.slot));
+                self.listed = b.listed;
                 self.model = b.model;
                 if b.model.is_some() {
                     self.leaned.push(b.slot);
@@ -5805,6 +6297,9 @@ impl Compiler<'_, '_> {
                 }
                 // A nonempty list of money is money[], so ->total() applies.
                 let mut money = !items.is_empty();
+                // The type of every item, when a list has one.
+                let mut one: Option<String> = None;
+                let mut mixed = false;
                 for item in items {
                     let t = self.expr(item)?;
                     if matches!(e.kind, E::Interpolate(_)) && is_hidden(&t) {
@@ -5814,10 +6309,22 @@ impl Compiler<'_, '_> {
                         return Err(bytes_error(span(item)));
                     }
                     money &= self.cx.underlying(&t) == "money";
+                    let t = self.typed_literal(item, t);
+                    mixed |= one.as_ref().is_some_and(|one| *one != t);
+                    one = Some(t);
                 }
                 if matches!(e.kind, E::List(_)) {
                     self.emit(Op::List(items.len()));
-                    if money { "money[]" } else { "list" }
+                    if money {
+                        "money[]"
+                    } else {
+                        // Noted beside the type, which stays `list` so that the
+                        // value goes wherever it did. Only the search for a
+                        // method of your own reads it.
+                        let one = one.filter(|one| !mixed && item_type(one));
+                        self.listed = one.map(|one| format!("{one}[]"));
+                        "list"
+                    }
                 } else {
                     self.emit(Op::Join(items.len()));
                     "string"
@@ -5825,7 +6332,7 @@ impl Compiler<'_, '_> {
             }
             E::Parallel(entries) => return self.parallel(entries),
             E::Spawn(_) => {
-                let message = "spawn starts the value of a let, as in let t = spawn work()";
+                let message = text!("spawn starts the value of a let, as in let t = spawn work()");
                 return Err(err("KS_PARALLEL", span(e), message));
             }
             E::Await(name) => return self.awaited(name),
@@ -5837,7 +6344,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_RETURN",
                     span(e),
-                    "Return in a recovery must end a let or var binding",
+                    text!("Return in a recovery must end a let or var binding"),
                 ));
             }
             E::Unary(op, a) => {
@@ -5876,7 +6383,8 @@ impl Compiler<'_, '_> {
                 let r = self.assume(facts, |c| match record {
                     Some(record) => c.expr_for(b, &record),
                     None => c.expr(b),
-                })?;
+                });
+                let r = r?;
                 if op != "??" {
                     self.boolean(&r, b)?;
                     self.emit(Op::AssertBool);
@@ -5904,6 +6412,18 @@ impl Compiler<'_, '_> {
                 "bool"
             }
             E::Binary(a, op, b) => {
+                if matches!(op.as_str(), "+" | "-" | "/")
+                    && let Some((first, second)) = two_currencies(a, b)
+                {
+                    let done = match op.as_str() {
+                        "-" => "subtracted",
+                        "/" => "divided",
+                        _ => "added",
+                    };
+                    let message =
+                        format!("`{first}` and `{second}` cannot be {done}; convert one first");
+                    return Err(err("KS_CURRENCY", span(e), &message));
+                }
                 let l = self.expr(a)?;
                 if let Some(kind) = self.struct_operator(&l, op, a, b)? {
                     return Ok(kind);
@@ -5921,6 +6441,11 @@ impl Compiler<'_, '_> {
                     t
                 } else {
                     self.expr(b)?
+                };
+                self.always_fails(e)?;
+                let (l, r) = match matches!(op.as_str(), "==" | "!=" | "===" | "!==") {
+                    true => self.as_sets(l, r, span(e))?,
+                    false => (l, r),
                 };
                 return self.binary(&l, op, &r);
             }
@@ -5946,13 +6471,14 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_TYPE",
                         span(v),
-                        "Read a shared field with a dot, or match the union first",
+                        text!("Read a shared field with a dot, or match the union first"),
                     ));
                 }
                 if let E::Str(name) = &key.kind {
                     self.private_key(&t, name, false, span(key))?;
                 }
                 self.operand(key, true)?;
+                self.always_fails(e)?;
                 self.emit(Op::Index);
                 // `split` gives text, so an item is text too. An item of a list
                 // of a contract keeps it, so its methods can be called.
@@ -6070,7 +6596,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_NULLABLE",
                         self.at,
-                        "Use ?. when reading a nullable value",
+                        text!("Use ?. when reading a nullable value"),
                     ));
                 }
                 if let Some(id) = rule_id(&t)
@@ -6080,7 +6606,7 @@ impl Compiler<'_, '_> {
                         err(
                             "KS_FIELD",
                             (*at, at + name.len()),
-                            "Not every struct in this union has this field with one type. Match the union to read it",
+                            text!("Not every struct in this union has this field with one type. Match the union to read it"),
                         )
                     })?;
                     if *optional && t.ends_with('?') && !kind.ends_with('?') {
@@ -6132,7 +6658,11 @@ impl Compiler<'_, '_> {
                     let (_, _, kind) = fields()
                         .find(|(recv, n, _)| *recv == base && n == name)
                         .ok_or_else(|| {
-                            err("KS_FIELD", (*at, at + name.len()), "Unknown property")
+                            err(
+                                "KS_FIELD",
+                                (*at, at + name.len()),
+                                text!("Unknown property"),
+                            )
                         })?;
                     if *optional && t.ends_with('?') {
                         return Ok(format!("{kind}?"));
@@ -6193,7 +6723,19 @@ impl Compiler<'_, '_> {
                     return Ok(kind);
                 }
                 let mark = self.call_mark(e, name);
-                let t = self.expr(v)?;
+                let mut t = self.expr(v)?;
+                // A method of your own that asks for the type of the items is
+                // found by it. Every other method takes the list as before.
+                if t == "list" && !built_in("list", name) {
+                    let listed = self.typed_literal(v, t.clone());
+                    if self.asks_for(name, &listed) {
+                        t = listed;
+                    }
+                }
+                self.on_var = match &v.kind {
+                    E::Name(name) if self.find(name).is_ok_and(|b| b.mutable) => Some(name.clone()),
+                    _ => None,
+                };
                 // These three pass null through, and keep `?` in their result.
                 if !matches!(name.as_str(), "reveal" | "hide" | "isHidden") {
                     present(&t, span(v))?;
@@ -6262,6 +6804,26 @@ impl Compiler<'_, '_> {
                         #[cfg(feature = "host")]
                         if owner != self.module {
                             self.cx.check_grants(self.module, owner, self.at)?;
+                        }
+                        // The editor goes from the call to the method.
+                        #[cfg(feature = "lsp")]
+                        if let Some(types) = &mut self.expression_types
+                            && types.deferred.len() < 8192
+                        {
+                            let alias = self.cx.modules[self.module]
+                                .imports
+                                .iter()
+                                .find_map(|(alias, &id)| (id == owner).then_some(alias.as_str()));
+                            let export = &self.cx.functions[method - 1].1.name;
+                            let alias = match alias {
+                                _ if owner == self.module => Some(""),
+                                found => found,
+                            };
+                            if let Some(alias) = alias.filter(|a| a.len() + export.len() <= 512) {
+                                types
+                                    .deferred
+                                    .insert(span(e), (alias.into(), export.clone()));
+                            }
                         }
                         self.direct = true;
                         return self.bind_call(owner, method, args, Some((&t, v)));
@@ -6336,6 +6898,10 @@ impl Compiler<'_, '_> {
                         return Ok(result);
                     }
                     None => {}
+                }
+                // Before the built-ins, which answer for a name they have.
+                if receiver(&base) == "any" {
+                    self.note_type_lost(name);
                 }
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, &mark)?
@@ -6480,7 +7046,7 @@ impl Compiler<'_, '_> {
             return Ok(None);
         };
         if matches!(name, "push" | "prepend" | "insert" | "replaceAt") {
-            let message = "A set takes ->add(item)";
+            let message = text!("A set takes ->add(item)");
             return Err(err("KS_METHOD", self.at, message));
         }
         let (method, wanted) = match name {
@@ -6489,7 +7055,7 @@ impl Compiler<'_, '_> {
             _ => return Ok(None),
         };
         let [arg] = args else {
-            return Err(err("KS_ARGUMENT", self.at, "Expected one argument"));
+            return Err(err("KS_ARGUMENT", self.at, text!("Expected one argument")));
         };
         let given = self.expr(&arg.value)?;
         self.cast(&given, wanted, Some(&arg.value))?;
@@ -6526,14 +7092,18 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ENTRY_CALL",
                 at,
-                "Remove this call. main() runs automatically.",
+                text!("Remove this call. main() runs automatically."),
             ));
         }
         let f = self.cx.functions[id - 1].1;
         #[cfg(feature = "host")]
         self.cx.check_grants(self.module, owner, at)?;
         if owner != self.module && !f.export {
-            return Err(err("KS_PRIVATE", at, "Function is private to its module"));
+            return Err(err(
+                "KS_PRIVATE",
+                at,
+                text!("Function is private to its module"),
+            ));
         }
         #[cfg(feature = "host")]
         if owner != self.module
@@ -6555,7 +7125,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_GRANT",
                 at,
-                "Only application code may call unsafeRaw",
+                text!("Only application code may call unsafeRaw"),
             ));
         }
         Ok(())
@@ -6931,7 +7501,11 @@ impl Compiler<'_, '_> {
                     return Err(crate::syntax::assertion_error(self.at.0, self.at.1));
                 }
                 if args.len() != 1 || args[0].label.is_some() {
-                    return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
+                    return Err(err(
+                        "KS_ARGUMENT",
+                        self.at,
+                        text!("assert expects one condition"),
+                    ));
                 }
                 self.condition(&args[0].value)?;
                 if matches!(args[0].value.kind, E::Binary(..))
@@ -7114,7 +7688,10 @@ impl Compiler<'_, '_> {
         // Each level takes stack, and a few fields each can be very many.
         let deep = nesting.saturating_sub(*base) > 2 * crate::syntax::LIMIT;
         if within.len() == 64 || deep || *filled > 10000 {
-            return mistake("KS_LIMIT", "Defaults fill defaults too deeply or too often");
+            return mistake(
+                "KS_LIMIT",
+                text!("Defaults fill defaults too deeply or too often"),
+            );
         }
         within.push((at, false));
         let done = self.fill_default(owner, written, d);
@@ -7238,15 +7815,19 @@ impl Compiler<'_, '_> {
             E::Str(name) if !self.cx.databases.contains(name) => Err(err(
                 "KS_GRANT",
                 span(value),
-                "The application does not list this database. Add its name under \"databases\" of \"kscript/sql\" in kscript.json",
+                text!(
+                    "The application does not list this database. Add its name under \"databases\" of \"kscript/sql\" in kscript.json"
+                ),
             )),
             E::Str(_) => Ok(()),
             // Text that data built is refused as such, by the parameter. A
             // constant would hide the database from a model that refers to
             // this one.
-            _ if header && self.is_written(value) => {
-                Err(err("KS_CONST", span(value), "database: is written as text"))
-            }
+            _ if header && self.is_written(value) => Err(err(
+                "KS_CONST",
+                span(value),
+                text!("database: is written as text"),
+            )),
             _ => Ok(()),
         }
     }
@@ -7347,7 +7928,7 @@ impl Compiler<'_, '_> {
                     .first()
                     .is_none_or(|p| self.cx.unify(owner, p, actual, &g.vars, &mut inferred))
             {
-                return Err(err("KS_TYPE", self.at, "Conflicting type argument"));
+                return Err(err("KS_TYPE", self.at, text!("Conflicting type argument")));
             }
             layout.push(0);
             seen.insert(0);
@@ -7421,7 +8002,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_ARGUMENT",
                         range,
-                        "A local shadows this flag. Pass an explicit labelled value",
+                        text!("A local shadows this flag. Pass an explicit labelled value"),
                     ));
                 }
                 None
@@ -7441,13 +8022,17 @@ impl Compiler<'_, '_> {
                 f.params
                     .iter()
                     .position(|p| p.name == *label)
-                    .ok_or_else(|| err("KS_LABEL", range, "Unknown argument label"))?
+                    .ok_or_else(|| err("KS_LABEL", range, text!("Unknown argument label")))?
             } else if let Some((i, _)) = flag {
                 named = true;
                 i
             } else {
                 if named || f.params.get(position).is_none_or(|p| p.group.is_some()) {
-                    return Err(err("KS_ARGUMENT", range, "Expected a named argument"));
+                    return Err(err(
+                        "KS_ARGUMENT",
+                        range,
+                        text!("Expected a named argument"),
+                    ));
                 }
                 position
             };
@@ -7457,7 +8042,7 @@ impl Compiler<'_, '_> {
             if !seen.insert(i) {
                 return Err(match whole {
                     Some(_) => err("KS_ARGUMENT", range, "Give one record"),
-                    None => err("KS_DUPLICATE", range, "Duplicate argument"),
+                    None => err("KS_DUPLICATE", range, text!("Duplicate argument")),
                 });
             }
             if let Some((record, _)) = whole {
@@ -7486,7 +8071,7 @@ impl Compiler<'_, '_> {
                 let mut diag = err(
                     "KS_GROUP_CONFLICT",
                     range,
-                    "Choose only one named alternative",
+                    text!("Choose only one named alternative"),
                 );
                 diag["related"] = json!({"start":first.0,"end":first.1});
                 return Err(diag);
@@ -7607,7 +8192,7 @@ impl Compiler<'_, '_> {
                             || self.cx.unify(owner, p, &actual, &g.vars, &mut inferred)
                     })
                 {
-                    return Err(err("KS_TYPE", range, "Conflicting type argument"));
+                    return Err(err("KS_TYPE", range, text!("Conflicting type argument")));
                 }
                 // A computed false is absent even when the choice expects a
                 // non-boolean value. Keep literal type errors at compile time.
@@ -7630,6 +8215,10 @@ impl Compiler<'_, '_> {
                     self.guard_frame(&arg.value)?;
                 }
                 checks |= self.checks_since(from);
+                // A refused argument of a constructor names its field.
+                if self.cx.constructs(owner, id).is_some() {
+                    self.name_field(from, &p.name);
+                }
             }
             if read.contains(&p.name) {
                 self.keep(&p.name, &mut kept)?;
@@ -7647,7 +8236,11 @@ impl Compiler<'_, '_> {
         }
         for (i, p) in f.params.iter().enumerate() {
             if !p.optional && p.group.is_some_and(|g| !groups.contains(&g)) {
-                return Err(err("KS_MISSING", self.at, "Missing required alternative"));
+                return Err(err(
+                    "KS_MISSING",
+                    self.at,
+                    text!("Missing required alternative"),
+                ));
             }
             if seen.contains(&i) {
                 continue;
@@ -7734,7 +8327,9 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_TYPE",
                             self.at,
-                            "Nothing fixes this record's type arguments. Annotate the slot, as in let page: Page<Issue> = Page(items: [])",
+                            text!(
+                                "Nothing fixes this record's type arguments. Annotate the slot, as in let page: Page<Issue> = Page(items: [])"
+                            ),
                         ));
                     }
                     map.push((v.clone(), "any".to_owned()));
@@ -7782,7 +8377,9 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     span(value),
-                    "Null does not say what to read. Declare the result, as in let count: int? = read(text, null)",
+                    text!(
+                        "Null does not say what to read. Declare the result, as in let count: int? = read(text, null)"
+                    ),
                 ));
             }
             return Ok(None);

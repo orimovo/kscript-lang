@@ -182,7 +182,7 @@ impl Question<'_> {
                 .deferred
                 .get(later)
                 .and_then(|deferred| deferred.debug.as_ref())
-                .ok_or_else(|| err("KS_COMPILE", (0, 0), "Unknown function"))?,
+                .ok_or_else(|| err("KS_COMPILE", (0, 0), text!("Unknown function")))?,
         };
         let module = info.module;
         // Where the program stands in its source.
@@ -222,6 +222,7 @@ impl Question<'_> {
             scope.insert(
                 local.name.clone(),
                 Binding {
+                    listed: None,
                     task: false,
                     written: false,
                     slot: slots.len(),

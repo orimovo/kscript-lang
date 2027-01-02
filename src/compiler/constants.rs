@@ -14,25 +14,10 @@ pub(super) struct Hoisted {
     function: Function,
 }
 
-/// The scalar literal that the constant `name` of the file comes to, through
-/// any number of names.
-fn scalar_of<'a>(module: &'a Module, name: &str) -> Option<&'a Expr> {
-    let value = module.stmts.iter().find_map(|s| match &s.kind {
-        S::Constant { name: n, value, .. } if n == name => Some(value),
-        S::Bind {
-            mode,
-            name: n,
-            value,
-            ..
-        } if mode == "const" && n == name => Some(value),
-        _ => None,
-    })?;
-    match &value.kind {
-        // A constant names only what is above it, so this ends.
-        E::Name(next) if next != name => scalar_of(module, next),
-        E::List(_) | E::Map(..) | E::Call(..) | E::Name(_) | E::Property(..) => None,
-        _ => Some(value),
-    }
+/// The scalar literal that `name` comes to, of those above.
+fn scalar_of<'a>(scalars: &[(&str, &'a Expr)], name: &str) -> Option<&'a Expr> {
+    let found = scalars.iter().rev().find(|(of, _)| *of == name);
+    found.map(|&(_, value)| value)
 }
 
 impl<'a> Context<'a> {
@@ -62,6 +47,9 @@ impl<'a> Context<'a> {
         for &import in module.imports.values() {
             self.constants_of_file(import, done, made)?;
         }
+        // The scalar literal that each constant so far comes to, through any
+        // number of names. A constant names only what is above it.
+        let mut scalars: Vec<(&str, &Expr)> = vec![];
         for (index, stmt) in module.stmts.iter().enumerate() {
             let (name, ty, value, export, required) = match &stmt.kind {
                 S::Constant { name, ty, value } => (name, ty, value, true, true),
@@ -74,6 +62,14 @@ impl<'a> Context<'a> {
                 _ => continue,
             };
             let key = name.as_str();
+            let scalar = match &value.kind {
+                E::Name(named) => scalar_of(&scalars, named),
+                E::List(_) | E::Map(..) | E::Call(..) | E::Property(..) => None,
+                _ => Some(value),
+            };
+            if let Some(scalar) = scalar {
+                scalars.push((key, scalar));
+            }
             // A scalar literal is copied to where it is read.
             if self.constants[owner].contains_key(key)
                 || self.local_constants[owner].contains_key(key)
@@ -91,7 +87,7 @@ impl<'a> Context<'a> {
             }
             // A typed name of a scalar is held to its type now, used or not.
             if let (Some(ty), E::Name(named)) = (ty, &value.kind)
-                && let Some(written) = scalar_of(module, named)
+                && let Some(written) = scalar_of(&scalars, named)
             {
                 self.check_constant(owner, Some(ty), written)
                     .map_err(|mut e| {
@@ -198,6 +194,8 @@ impl<'a> Context<'a> {
                 self.exported_values.insert(key);
             }
             let declared = constant.function.result.as_deref();
+            let mut listed = None;
+            let mut written = None;
             let kind = match declared {
                 Some(declared) => Some(self.resolve(constant.module, declared)),
                 // Read as the top of the script reads it. What is wrong with
@@ -206,6 +204,8 @@ impl<'a> Context<'a> {
                     let (deferred, closures) = (self.deferred.len(), self.closures.len());
                     let mut compiler = Compiler::blank(self, constant.module, None);
                     let kind = compiler.expr(&constant.value).ok();
+                    listed = compiler.listed.take();
+                    written = compiler.written_value(&constant.value);
                     self.deferred.truncate(deferred);
                     self.closures.truncate(closures);
                     kind
@@ -213,6 +213,12 @@ impl<'a> Context<'a> {
             };
             self.hoisted
                 .insert(key, (id, kind.unwrap_or_else(|| "any".into())));
+            if let Some(listed) = listed {
+                self.listed_constants.push((id, listed));
+            }
+            if let Some(value) = written {
+                self.written_values.push((id, value));
+            }
         }
     }
 }
@@ -267,6 +273,99 @@ impl Compiler<'_, '_> {
         self.emit(Op::Call(id as u32, layout as u32));
         self.emit(Op::Keep(id as u32));
         self.patch(cached);
+        let listed = self.cx.listed_constants.iter().find(|(of, _)| *of == id);
+        self.listed = listed.map(|(_, listed)| listed.clone());
         kind
+    }
+}
+
+impl Compiler<'_, '_> {
+    /// An operation on constants that fails every time is told now, with the
+    /// code that running it would give.
+    pub(super) fn always_fails(&self, e: &Expr) -> Result<()> {
+        let Some(&held) = self.cx.sure.get(&super::sure::place(self.module, e)) else {
+            return Ok(());
+        };
+        let found = match &e.kind {
+            E::Binary(a, op, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
+                match (self.written_value(a), self.written_value(b)) {
+                    (Some(a), Some(b)) => a.binary(op, b).err(),
+                    _ => None,
+                }
+            }
+            E::Index(of, key) => match (self.written_value(of), self.written_value(key)) {
+                (Some(of), Some(key)) => of.index(&key).err(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let code = found.as_deref().unwrap_or_default();
+        // What it says, and the name that a `catch` takes it by.
+        let (said, taken) = match code {
+            "KS_DIV_ZERO" => ("This divides by zero every time it runs", "Math"),
+            "KS_OVERFLOW" => ("This number is out of range every time it runs", "Math"),
+            "KS_CURRENCY" if self.text_operand(e) => {
+                ("This text is not an amount of the same currency", "")
+            }
+            "KS_CURRENCY" => ("These amounts have different currencies", ""),
+            "KS_INDEX" => ("This index is outside the list every time it runs", "Index"),
+            "KS_KEY" => (
+                "The map has no such key, so this fails every time it runs",
+                "Key",
+            ),
+            _ => return Ok(()),
+        };
+        if held & usize::from(super::sure::flag(taken)) != 0 {
+            return Ok(());
+        }
+        Err(err(code, span(e), said))
+    }
+
+    fn text_operand(&self, e: &Expr) -> bool {
+        let text = |e: &Expr| matches!(self.written_value(e), Some(Val::Str(_)));
+        matches!(&e.kind, E::Binary(a, _, b) if text(a) || text(b))
+    }
+
+    /// The value of a constant as it is written, if `e` is one.
+    fn written_value(&self, e: &Expr) -> Option<Val> {
+        if let Some(entry) = self.inline_constant(e) {
+            let constant = &self.cx.constant_values[entry];
+            let value = constant.value.clone();
+            return (constant.kind == value.ty()).then_some(value);
+        }
+        match &e.kind {
+            E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Money(_) | E::Duration(_) => {
+                literal(e, self.blocks())?.ok()
+            }
+            E::Unary(..) => rule_literal(e, self.blocks())?.ok(),
+            E::List(items) => {
+                let mut made = Vec::with_capacity(items.len());
+                for item in items {
+                    made.push(self.written_value(item)?);
+                }
+                Some(Val::List(crate::gc::Shared::new(made)))
+            }
+            E::Map(items, _) => {
+                let mut made = crate::values::Entries::new();
+                for (key, item) in items {
+                    made.insert(key.clone(), self.written_value(item)?);
+                }
+                Some(Val::Map(crate::gc::Shared::new(made)))
+            }
+            E::Name(name) => {
+                // A list or map constant of this file, unless a local hides it.
+                // A function holds no constant in a scope. The script holds
+                // its own in the first one.
+                let outer = usize::from(self.function.is_none());
+                let local = self.scopes.iter().skip(outer).any(|s| s.contains_key(name));
+                let (id, _) = self.cx.hoisted.get(&(self.module, name.as_str()))?;
+                let found = self.cx.written_values.binary_search_by_key(id, |v| v.0);
+                found
+                    .ok()
+                    .filter(|_| !local)
+                    .map(|at| self.cx.written_values[at].1.clone())
+            }
+            _ => None,
+        }
     }
 }

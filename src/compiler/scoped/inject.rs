@@ -111,7 +111,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     self.at,
-                    "A result hook must return the type of handle",
+                    text!("A result hook must return the type of handle"),
                 ));
             }
             if name == "handleJson" {
@@ -219,7 +219,7 @@ impl Compiler<'_, '_> {
             || !scope_hook(c.block, self.cx.functions[take - 1].1)
             || f.params[1].ty != "int"
         {
-            return Err(err("KS_SIGNATURE", self.at, "Invalid block hook"));
+            return Err(err("KS_SIGNATURE", self.at, text!("Invalid block hook")));
         }
         Ok(Some((expect, take, most)))
     }
@@ -373,7 +373,7 @@ impl Compiler<'_, '_> {
         };
         let denied = self.fixed_hook(c, unauthorized, 2)?;
         if self.cx.functions[denied - 1].1.result != self.cx.functions[s.hit - 1].1.result {
-            return Err(err("KS_SIGNATURE", at, "Invalid block hook"));
+            return Err(err("KS_SIGNATURE", at, text!("Invalid block hook")));
         }
         let shared = c
             .shared
@@ -559,7 +559,7 @@ impl Compiler<'_, '_> {
             || &self.cx.functions[invalid - 1].1.result != result
             || self.cx.functions[invalid - 1].1.params[1].ty != "map"
         {
-            return Err(err("KS_SIGNATURE", at, "Invalid block hook"));
+            return Err(err("KS_SIGNATURE", at, text!("Invalid block hook")));
         }
         // A library with this hook tells a form from JSON. A form is read by
         // the declared types, and JSON as strictly as any other data.

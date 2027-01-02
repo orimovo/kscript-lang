@@ -54,7 +54,7 @@ impl Context<'_> {
                             return Err(in_declaration(
                                 module,
                                 index,
-                                err("KS_LIMIT", at, "Struct rules are too large"),
+                                err("KS_LIMIT", at, text!("Struct rules are too large")),
                             ));
                         }
                     }
@@ -133,7 +133,7 @@ impl Context<'_> {
     fn rule_test(&self, id: usize, rule: &Expr, out: &mut Vec<String>) -> Result<()> {
         match self.rule_term(id, rule, out)? {
             Kind::Bool => Ok(()),
-            _ => Err(err("KS_TYPE", span(rule), "A rule is true or false")),
+            _ => Err(err("KS_TYPE", span(rule), text!("A rule is true or false"))),
         }
     }
 
@@ -150,7 +150,11 @@ impl Context<'_> {
         for (name, at) in &rule.fields {
             let kind = self.rule_field(id, name, *at)?;
             if kind == Kind::Float {
-                return Err(err("KS_TYPE", *at, "A rule match cannot test a float"));
+                return Err(err(
+                    "KS_TYPE",
+                    *at,
+                    text!("A rule match cannot test a float"),
+                ));
             }
             domains.push(Domain::new(self, id, name, kind));
         }
@@ -186,7 +190,7 @@ impl Context<'_> {
             err(
                 "KS_SYNTAX",
                 span(e),
-                "A line joins ==, !=, in and not in tests on listed fields with and",
+                text!("A line joins ==, !=, in and not in tests on listed fields with and"),
             )
         };
         let (field, op, value, positive) = match &e.kind {
@@ -213,7 +217,7 @@ impl Context<'_> {
             return Err(err(
                 "KS_FIELD",
                 span(field),
-                "List this field after rule match to test it",
+                text!("List this field after rule match to test it"),
             ));
         };
         let mut values = vec![];
@@ -236,13 +240,13 @@ impl Context<'_> {
         Err(err(
             "KS_TYPE",
             at,
-            "This field is always given. Declare it optional to require it here",
+            text!("This field is always given. Declare it optional to require it here"),
         ))
     }
 
     fn rule_term(&self, id: usize, e: &Expr, out: &mut Vec<String>) -> Result<Kind> {
         let at = span(e);
-        let mismatch = || err("KS_TYPE", at, "A rule compares values of one type");
+        let mismatch = || err("KS_TYPE", at, text!("A rule compares values of one type"));
         let (term, kind) = match &e.kind {
             E::Name(name) => (format!(".{name}"), self.rule_field(id, name, at)?),
             E::Int(n) => (format!("#{n}"), Kind::Int),
@@ -255,7 +259,7 @@ impl Context<'_> {
             E::Unary(op, value) if op == "-" => match value.kind {
                 E::Int(n) => (format!("#-{n}"), Kind::Int),
                 E::Float(n) => (format!("%-{n}"), Kind::Float),
-                _ => return Err(err("KS_SYNTAX", at, "Only a number can be negated")),
+                _ => return Err(err("KS_SYNTAX", at, text!("Only a number can be negated"))),
             },
             E::Unary(op, value) if op == "not" => {
                 if self.rule_term(id, value, out)? != Kind::Bool {
@@ -268,15 +272,19 @@ impl Context<'_> {
                     return Err(err(
                         "KS_SYNTAX",
                         at,
-                        "A rule tests a field in a written list",
+                        text!("A rule tests a field in a written list"),
                     ));
                 };
                 if items.is_empty() {
-                    return Err(err("KS_SYNTAX", span(right), "List at least one value"));
+                    return Err(err(
+                        "KS_SYNTAX",
+                        span(right),
+                        text!("List at least one value"),
+                    ));
                 }
                 for (index, item) in items.iter().enumerate() {
                     if constant(item).is_none() {
-                        return Err(err("KS_SYNTAX", span(item), "A rule lists literals"));
+                        return Err(err("KS_SYNTAX", span(item), text!("A rule lists literals")));
                     }
                     self.equality(id, left, item)?;
                     let left = self.rule_term(id, left, out)?;
@@ -307,7 +315,7 @@ impl Context<'_> {
                         return Err(err(
                             "KS_SYNTAX",
                             at,
-                            "A rule takes comparisons, in, and, or and not",
+                            text!("A rule takes comparisons, in, and, or and not"),
                         ));
                     }
                 };
@@ -321,13 +329,13 @@ impl Context<'_> {
                 (term.into(), Kind::Bool)
             }
             E::Call(..) | E::Method(..) | E::Scope(..) => {
-                return Err(err("KS_SYNTAX", at, "A rule cannot call a function"));
+                return Err(err("KS_SYNTAX", at, text!("A rule cannot call a function")));
             }
             _ => {
                 return Err(err(
                     "KS_SYNTAX",
                     at,
-                    "A rule takes fields, literals, comparisons, and, or and not",
+                    text!("A rule takes fields, literals, comparisons, and, or and not"),
                 ));
             }
         };
@@ -356,7 +364,7 @@ impl Context<'_> {
                 return Err(err(
                     "KS_TYPE",
                     span(at),
-                    "An int field is compared with a whole number",
+                    text!("An int field is compared with a whole number"),
                 ));
             }
             (Kind::Int, Val::Int(_)) | (Kind::Text, Val::Str(_)) => {}
@@ -370,11 +378,13 @@ impl Context<'_> {
         match held.map(Val::reveal) {
             // A handle compares normalised, so keep it that way.
             Ok(held) if held.clone().binary("==", value) == Ok(Val::Bool(true)) => Ok(held),
-            Err(code) if code == "KS_ENUM" => Err(err("KS_ENUM", span(at), "Unknown enum member")),
+            Err(code) if code == "KS_ENUM" => {
+                Err(err("KS_ENUM", span(at), text!("Unknown enum member")))
+            }
             _ => Err(err(
                 "KS_REFINEMENT",
                 span(at),
-                "This field never holds this value, so the test cannot succeed",
+                text!("This field never holds this value, so the test cannot succeed"),
             )),
         }
     }
@@ -382,11 +392,19 @@ impl Context<'_> {
     fn public_field(&self, id: usize, name: &str, at: Span) -> Result<&str> {
         let rule = &self.program.rules[id];
         let Some(kind) = rule.fields.get(name) else {
-            return Err(err("KS_FIELD", at, "A rule names the struct's own fields"));
+            return Err(err(
+                "KS_FIELD",
+                at,
+                text!("A rule names the struct's own fields"),
+            ));
         };
         // Passing or failing would tell another file what a private value is.
         if rule.private(name) == Some(true) {
-            return Err(err("KS_PRIVATE", at, "A rule cannot read a private field"));
+            return Err(err(
+                "KS_PRIVATE",
+                at,
+                text!("A rule cannot read a private field"),
+            ));
         }
         Ok(kind)
     }
@@ -408,7 +426,7 @@ impl Context<'_> {
             _ => Err(err(
                 "KS_TYPE",
                 at,
-                "A rule reads int, float, string, handle, bool and string enum fields",
+                text!("A rule reads int, float, string, handle, bool and string enum fields"),
             )),
         }
     }
@@ -580,7 +598,7 @@ fn coverage(rule: &RuleMatch, domains: &[Domain]) -> Result<()> {
             err(
                 "KS_LIMIT",
                 (rule.start, rule.end),
-                "This rule match has too many combinations to check",
+                text!("This rule match has too many combinations to check"),
             )
         })
     };
@@ -590,7 +608,7 @@ fn coverage(rule: &RuleMatch, domains: &[Domain]) -> Result<()> {
             return Err(err(
                 "KS_UNREACHABLE",
                 (line.start, line.end),
-                "Earlier lines take every value of this one",
+                text!("Earlier lines take every value of this one"),
             ));
         }
     }
@@ -623,7 +641,7 @@ fn coverage(rule: &RuleMatch, domains: &[Domain]) -> Result<()> {
     let mut error = err(
         "KS_MATCH",
         (rule.end.saturating_sub(1), rule.end),
-        "Add a line for every combination, or an `any` line",
+        text!("Add a line for every combination, or an `any` line"),
     );
     error["missing"] = json!([case]);
     error["arms"] = json!([arm]);

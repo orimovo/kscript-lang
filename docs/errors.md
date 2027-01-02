@@ -62,10 +62,11 @@ A capital letter filters by type. A lowercase word only names the failure. `kscr
 let xs = ["a", "b"]
 let row = {name: "Ada"}
 let person: any = null
+let parts = 0
 
 echo xs[3] catch Index => "none" // none
 echo row["city"] catch Key => "unknown" // unknown
-echo 10 / 0 catch Math => 0.5 // 0.5
+echo 10 / parts catch Math => 0.5 // 0.5
 echo person.name->upper() catch Null => "-" // -
 
 for text in ["4", "0", "x"] {
@@ -270,11 +271,13 @@ echo parse({title: "Dune", pages: 0})
 
 | Can be caught | Stops the program |
 | --- | --- |
-| Your own `throw` | A type or refinement failure outside a typed boundary |
+| Your own `throw` | A method that was given the wrong kind of value |
 | A failed method conversion, such as `"x"->toInt()`, as `Type` | A limit: `KS_MEMORY`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT` |
 | A typed binding with a `catch` | A right that was not given, `KS_GRANT` |
 | [A mistake in a value](#catch-a-mistake-in-a-value), by its name | A stream or a request that ended, `KS_STREAM`, `KS_CANCELLED` |
 | [A file or a program that failed](#catch-what-goes-wrong-outside) | |
+| A value of the run that does not fit its type or its rule, as `Type` | |
+| Amounts of two currencies that the data of a run gave, `KS_CURRENCY`, as `Type` | |
 
 [Ctrl+C](language.md#ctrlc) runs `finally` and no `catch`. A fatal failure runs no `catch` and no `finally`. The full list is under [fatal failures](language.md#fatal-failures). Often a check says it better than a `catch`:
 
@@ -284,6 +287,25 @@ let count = 0
 echo count == 0 ? 0.0 : 30 / count
 echo totals->first() ?? 0
 ```
+
+## Where a message points
+
+A message of `check` points at the smallest piece of text that you have to change, and at its start. When nothing is there to change because something is missing, it points at the word that opened what is unfinished. The editor underlines the same text, and `--json` gives it in `span`.
+
+| Mistake | The message points at |
+| --- | --- |
+| A type that nothing declares | The name of the type |
+| An import that cannot be used | The quoted path. For a cycle, the message also names the other file and its line |
+| A name that is declared twice | The second name. The message gives the line of the first |
+| A member that an import does not have | The member |
+| `foreach`, `print` or `switch` | That word. The message says `for`, `echo` or `match` |
+| `if`, `while` or `for` with nothing before `{` | The `{` |
+| A `match` with no arms | `match` |
+| An arm without `=>` | The arm |
+| A number or a text that cannot be read | Its start. The mark of an unclosed text ends with its line |
+| `try` without `catch` or `finally` | `try` |
+| A body or an argument that does not follow `=>` or `=` | The `=>` or the `=` |
+| A function that can end without a value | Its name. The message gives the line where a path ends |
 
 ## Uncaught errors
 
