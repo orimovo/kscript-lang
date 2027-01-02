@@ -280,14 +280,16 @@ impl Compiler<'_, '_> {
             return Ok(());
         };
         let found = match &e.kind {
-            E::Binary(a, op, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => self
-                .written_value(a)
-                .zip(self.written_value(b))
-                .and_then(|(a, b)| a.binary(op, b).err()),
-            E::Index(of, key) => self
-                .written_value(of)
-                .zip(self.written_value(key))
-                .and_then(|(of, key)| of.index(&key).err()),
+            E::Binary(a, op, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
+                match (self.written_value(a), self.written_value(b)) {
+                    (Some(a), Some(b)) => a.binary(op, b).err(),
+                    _ => None,
+                }
+            }
+            E::Index(of, key) => match (self.written_value(of), self.written_value(key)) {
+                (Some(of), Some(key)) => of.index(&key).err(),
+                _ => None,
+            },
             _ => None,
         };
         let code = found.as_deref().unwrap_or_default();
@@ -324,25 +326,24 @@ impl Compiler<'_, '_> {
             let value = constant.value.clone();
             return (constant.kind == value.ty()).then_some(value);
         }
-        let all = |parts: &mut dyn Iterator<Item = &Expr>| {
-            parts
-                .map(|e| self.written_value(e))
-                .collect::<Option<Vec<_>>>()
-        };
         match &e.kind {
             E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Money(_) | E::Duration(_) => {
                 literal(e, self.blocks())?.ok()
             }
             E::Unary(..) => rule_literal(e, self.blocks())?.ok(),
             E::List(items) => {
-                let items = all(&mut items.iter())?;
-                Some(Val::List(crate::gc::Shared::new(items)))
+                let mut made = Vec::with_capacity(items.len());
+                for item in items {
+                    made.push(self.written_value(item)?);
+                }
+                Some(Val::List(crate::gc::Shared::new(made)))
             }
             E::Map(items, _) => {
-                let values = all(&mut items.iter().map(|(_, e)| e))?;
-                let keys = items.iter().map(|(key, _)| key.clone());
-                let map = crate::values::entries(keys.zip(values));
-                Some(Val::Map(crate::gc::Shared::new(map)))
+                let mut made = crate::values::Entries::new();
+                for (key, item) in items {
+                    made.insert(key.clone(), self.written_value(item)?);
+                }
+                Some(Val::Map(crate::gc::Shared::new(made)))
             }
             E::Name(name) => {
                 // A list or map constant of this file, unless a local hides it.
