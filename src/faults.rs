@@ -50,37 +50,15 @@ pub fn known(code: &str, null: bool) -> bool {
 
 /// A value that does not fit its type, or two amounts of different
 /// currencies. The data of a run causes it, so any `catch` that takes `Type`
-/// does, without a name.
-const VALUES: [&str; 24] = [
-    "KS_CIDR",
-    "KS_CURRENCY",
-    "KS_DATE",
-    "KS_DATETIME",
-    "KS_DAYS",
-    "KS_DECIMAL",
-    "KS_NUMBER",
-    "KS_DURATION",
-    "KS_DURATION_PRECISION",
-    "KS_EMAIL",
-    "KS_ENUM",
-    "KS_HANDLE",
-    "KS_HEX",
-    "KS_IP",
-    "KS_IP_VERSION",
-    "KS_MAC",
-    "KS_MONEY",
-    "KS_MONEY_PRECISION",
-    "KS_PORT",
-    "KS_REFINEMENT",
-    "KS_REGEX",
-    "KS_SEMVER",
-    "KS_SEMVER_RANGE",
-    "KS_UUID",
-];
+/// does, without a name. One text, so that the list takes no pointers.
+const VALUES: &str = " CIDR CURRENCY DATE DATETIME DAYS DECIMAL DURATION DURATION_PRECISION \
+    EMAIL ENUM HANDLE HEX IP IP_VERSION MAC MONEY MONEY_PRECISION NUMBER PORT REFINEMENT REGEX \
+    SEMVER SEMVER_RANGE SLUG UUID UUID_VARIANT UUID_VERSION ";
 
 /// Whether a handler that names no mistake takes this one too.
 pub fn any_catch(code: &str) -> bool {
-    VALUES.contains(&code) || matches!(code, "KS_UUID_VERSION" | "KS_UUID_VARIANT" | "KS_SLUG")
+    let name = code.strip_prefix("KS_");
+    name.is_some_and(|name| VALUES.split(' ').any(|value| value == name))
 }
 
 /// The code of a run that Ctrl+C stopped.
@@ -178,51 +156,6 @@ pub fn came(places: &[Place], table: &str) -> Val {
     });
     first.push(("calls", Val::List(Shared::new(calls.collect()))));
     made(first, 0)
-}
-
-/// A currency has two ways to fail, and the failure says which it was.
-#[cold]
-pub fn which_currency(failure: Val) -> Val {
-    let (Val::Map(fields), Some(said)) = (&failure, crate::values::currency_said()) else {
-        return failure;
-    };
-    let mut fields = (**fields).clone();
-    fields.insert("message".into(), text(said));
-    Val::Map(Shared::new(fields))
-}
-
-/// A refused value keeps its code when a handler passes it on. `at` names the
-/// field of a constructor that it was given to.
-pub fn refused(failure: Val, at: Option<&str>) -> Val {
-    let Val::Map(fields) = failure else {
-        return failure;
-    };
-    let mut fields = (*fields).clone();
-    if let Some(at) = at {
-        let below = |fields: &mut crate::values::Entries| {
-            let path = match fields.get("path") {
-                // The place in a list or a map follows the name as it is.
-                Some(Val::Str(path)) if path.starts_with('[') => format!("{at}{}", &**path),
-                Some(Val::Str(path)) if !path.is_empty() => format!("{at}.{}", &**path),
-                _ => at.to_owned(),
-            };
-            fields.insert("path".into(), text(&path));
-        };
-        below(&mut fields);
-        if let Some(Val::List(all)) = fields.get("errors") {
-            let all = all.iter().cloned().map(|entry| match entry {
-                Val::Map(entry) => {
-                    let mut entry = (*entry).clone();
-                    below(&mut entry);
-                    Val::Map(Shared::new(entry))
-                }
-                other => other,
-            });
-            let all = Val::List(Shared::new(all.collect()));
-            fields.insert("errors".into(), all);
-        }
-    }
-    Val::Map(Shared::new(fields).with_mark(OUTSIDE))
 }
 
 /// Whether `code` says that a value did not fit its type or rule.

@@ -396,26 +396,12 @@ impl Compiler<'_, '_> {
         let equal = self.key("==");
         self.emit(Op::Binary(equal));
         let moves = self.emit(Op::BranchFalse(0));
-        let text = |text: &str| Expr {
-            kind: E::Str(text.into()),
-            start: step.start,
-            end: step.end,
-        };
-        let fields = vec![
-            ("type".to_owned(), text("Argument")),
-            ("message".to_owned(), text("A range step cannot be 0")),
-        ];
-        let map = Expr {
-            kind: E::Map(fields, vec![(step.start, step.end); 2]),
-            start: step.start,
-            end: step.end,
-        };
-        self.expr(&Expr {
-            kind: E::Throw(Some(Box::new(map))),
-            start: step.start,
-            end: step.end,
-        })?;
-        self.emit(Op::Pop);
+        for text in ["type", "Argument", "message", "A range step cannot be 0"] {
+            let text = self.key(text);
+            self.emit(Op::String(text));
+        }
+        self.emit(Op::Map(2));
+        self.emit(Op::Raise);
         self.patch(moves);
         Ok(slot)
     }

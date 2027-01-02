@@ -65,54 +65,43 @@ pub fn refused_addition(
     let Some(last) = stack.last() else {
         return Ok(None);
     };
-    let check = |value: &Val, kind: &str| {
-        boundary(value.clone(), &format!("${kind}"), rules).map(Result::err)
+    let (rule, listed) = match crate::refinement::rule_id(ty.trim_end_matches('?')) {
+        Some(id) => (rules.get(id), None),
+        // A list of a built-in type has no rule of its own: `int[]`.
+        None => (None, ty.trim_end_matches('?').strip_suffix("[]")),
     };
-    // A list of a built-in type has no rule of its own: `int[]`.
-    let Some(id) = crate::refinement::rule_id(ty.trim_end_matches('?')) else {
-        return match (ty.trim_end_matches('?').strip_suffix("[]"), name, count) {
-            (Some(item), "push" | "prepend", 1) | (Some(item), "insert" | "replaceAt", 2) => {
-                check(last, item)
-            }
-            _ => Ok(None),
-        };
-    };
-    let Some(rule) = rules.get(id) else {
-        return Ok(None);
-    };
-    let item = rule.fields.get("#item");
-    match (rule.base, name, count) {
-        ("list" | "set", "push" | "prepend", 1) | ("list", "insert" | "replaceAt", 2) => match item
-        {
-            Some(item) => check(last, item),
-            None => Ok(None),
-        },
-        ("dict" | "map", "set", 2) => {
+    let listed = rule.map_or(listed, |rule| rule.fields.get("#item").map(|item| &**item));
+    let list = rule.is_none_or(|rule| matches!(rule.base, "list" | "set"));
+    // What the field or the item under `key` has to be.
+    let kind = |key: &str| listed.or_else(|| rule?.fields.get(key).map(|kind| &**kind));
+    let mut added: Vec<(Option<&str>, &Val)> = Vec::new();
+    match (list, name, count) {
+        (true, "push" | "prepend", 1) | (true, "insert" | "replaceAt", 2) => {
+            added.push((listed, last));
+        }
+        (false, "set", 2) => {
             let key = stack.len().checked_sub(2).map(|at| &stack[at]);
-            let kind = item.or_else(|| match key {
-                Some(Val::Str(key)) => rule.fields.get(&**key),
-                _ => None,
-            });
-            match kind {
-                Some(kind) => check(last, kind),
-                None => Ok(None),
-            }
-        }
-        ("dict" | "map", "merge", 1) => {
-            let Val::Map(added) = last else {
-                return Ok(None);
+            let key = match key {
+                Some(Val::Str(key)) => &**key,
+                _ => "",
             };
-            for (key, value) in added.iter() {
-                if let Some(kind) = item.or_else(|| rule.fields.get(&**key))
-                    && let Some(failure) = check(value, kind)?
-                {
-                    return Ok(Some(failure));
-                }
-            }
-            Ok(None)
+            added.push((kind(key), last));
         }
-        _ => Ok(None),
+        (false, "merge", 1) => {
+            if let Val::Map(map) = last {
+                added.extend(map.iter().map(|(key, value)| (kind(key), value)));
+            }
+        }
+        _ => {}
     }
+    for (kind, value) in added {
+        if let Some(kind) = kind
+            && let Err(failure) = boundary(value.clone(), &["$", kind].concat(), rules)?
+        {
+            return Ok(Some(failure));
+        }
+    }
+    Ok(None)
 }
 
 pub fn boolean(v: &Val) -> Result<bool, String> {
@@ -1384,8 +1373,22 @@ pub fn boundary(
             Err(code) if matches!(code.as_str(), "KS_HIDDEN" | "KS_PRIVATE" | "KS_CHECK") => {
                 Err(code)
             }
-            Err(_) => boundary(kept, ty, rules)
-                .map(|made| made.map_err(|failure| crate::faults::refused(failure, at))),
+            Err(code) => {
+                let mut failures = crate::refinement::locate(kept, ty, rules, false);
+                if let Some(at) = at {
+                    for failure in &mut failures {
+                        // The place in a list or a map follows the name as it is.
+                        let dot = match failure.path.chars().next() {
+                            Some('[') | None => "",
+                            Some(_) => ".",
+                        };
+                        failure.path = [at, dot, &failure.path].concat();
+                    }
+                }
+                Ok(Err(crate::faults::keeps_code(type_failure(
+                    &code, &failures,
+                ))))
+            }
         };
     }
     // `>` is a list that is compared with a set: made one where its items are
@@ -1423,11 +1426,7 @@ pub fn boundary(
         Err(code) if stops(&code) => Err(code),
         Err(code) => {
             let failures = crate::refinement::locate(value, ty, rules, decode);
-            let mut failure = type_failure(&code, &failures);
-            if code == "KS_CURRENCY" {
-                failure = crate::faults::which_currency(failure);
-            }
-            Ok(Err(failure))
+            Ok(Err(type_failure(&code, &failures)))
         }
     }
 }
@@ -1579,7 +1578,9 @@ pub fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val 
     let mut error = failure_record(&failures[0]);
     let text = |v: &str| Val::Str(v.into());
     error.insert("type".into(), text("Type"));
-    error.insert("message".into(), text("Invalid value type"));
+    // A currency has two ways to fail, and the failure says which it was.
+    let said = crate::values::currency_said().filter(|_| code == "KS_CURRENCY");
+    error.insert("message".into(), text(said.unwrap_or("Invalid value type")));
     error.insert("code".into(), text(code));
     error.insert("errors".into(), Val::List(Shared::new(all.collect())));
     Val::Map(Shared::new(error))

@@ -379,7 +379,6 @@ fn catch_refusals(program: &mut Program) {
     if !program.bodies.iter().any(handles) {
         return;
     }
-    let mut keys = BTreeMap::new();
     let Program {
         bodies, strings, ..
     } = program;
@@ -393,11 +392,11 @@ fn catch_refusals(program: &mut Program) {
             let Some(ty) = checked(*op, strings).filter(|_| !after) else {
                 continue;
             };
-            let key = *keys.entry(ty).or_insert_with_key(|ty| {
-                strings.push(ty.as_str().into());
+            let found = strings.iter().position(|held| **held == *ty);
+            *op = Op::Boundary(found.unwrap_or_else(|| {
+                strings.push(ty.into());
                 strings.len() - 1
-            });
-            *op = Op::Boundary(key);
+            }));
         }
     }
 }
@@ -629,6 +628,8 @@ struct Filling {
 }
 
 struct Context<'a> {
+    /// The program is the plan of one builder (`compile_builder`).
+    plans: bool,
     modules: &'a [Module],
     entry: Option<usize>,
     blocks: Vec<Blocks<'a>>,
@@ -1096,6 +1097,7 @@ impl<'a> Context<'a> {
 
     fn new(modules: &'a [Module], first: usize, every: bool) -> Result<Self> {
         let mut cx = Self {
+            plans: false,
             modules,
             entry: None,
             functions: vec![],
@@ -3198,7 +3200,10 @@ fn compile_with_root(
         own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
-    catch_refusals(&mut cx.program);
+    // The guard of a deployment plan is no handler of the program's own.
+    if !cx.plans {
+        catch_refusals(&mut cx.program);
+    }
     cx.program.link_checks();
     let compiled = Compiled {
         entry: cx.entry,
