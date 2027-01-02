@@ -1689,7 +1689,11 @@ impl<'a> Context<'a> {
         match self.names[module].get(key.as_str()) {
             Some(method) if self.self_only.contains(method) => None,
             Some(&method) => Some((module, method)),
-            None => stamp,
+            // A type made on a type has its methods, wherever it goes itself.
+            None => stamp.or_else(|| {
+                let made_on = rule_id(self.program.rules[id].fields.get("#of")?)?;
+                self.method_of(module, made_on, name)
+            }),
         }
     }
     /// A `Book.Field` value is any visible field. A hidden one is only named
@@ -6234,6 +6238,26 @@ impl Compiler<'_, '_> {
                         #[cfg(feature = "host")]
                         if owner != self.module {
                             self.cx.check_grants(self.module, owner, self.at)?;
+                        }
+                        // The editor goes from the call to the method.
+                        #[cfg(feature = "lsp")]
+                        if let Some(types) = &mut self.expression_types
+                            && types.deferred.len() < 8192
+                        {
+                            let alias = self.cx.modules[self.module]
+                                .imports
+                                .iter()
+                                .find_map(|(alias, &id)| (id == owner).then_some(alias.as_str()));
+                            let export = &self.cx.functions[method - 1].1.name;
+                            let alias = match alias {
+                                _ if owner == self.module => Some(""),
+                                found => found,
+                            };
+                            if let Some(alias) = alias.filter(|a| a.len() + export.len() <= 512) {
+                                types
+                                    .deferred
+                                    .insert(span(e), (alias.into(), export.clone()));
+                            }
                         }
                         self.direct = true;
                         return self.bind_call(owner, method, args, Some((&t, v)));

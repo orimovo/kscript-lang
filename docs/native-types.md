@@ -476,6 +476,34 @@ echo read({price: "GBP0.00", lines: ["a"], wait: "2s", tiny: "5"}) // price KS_R
 
 A named bound, from a `const`, stays a whole number. A list type cannot be a parameter of `main`.
 
+### Methods of a type
+
+A `type` block may hold methods after its rules. `this` is the value, typed as the declared type, and a method goes wherever the type is imported (decided 1 January 2027).
+
+```kscript
+type Step with [string] {
+    pattern: /^[a-z]+$/
+
+    fn shout(): string => this->upper()
+}
+type Long with [Step] {
+    min: 3
+
+    fn whisper(): string => this->shout()->lower()
+}
+
+let step: Long = "walk"
+echo step->shout()   // WALK
+echo step->whisper() // walk
+```
+
+- Every base a `type` is made on takes methods.
+- A method of the type wins over a built-in one of the base with the same name. The other built-in methods keep working.
+- A type made on another type has its methods, and may declare one of the same name, which then wins for it.
+- A method writes `this` as the methods of a struct do: only on a `var` of the type, and the new value keeps every rule of the type.
+- A method does not take the name of a rule, such as `min` or `check`. One file does not declare both a method and a function with `self` of the same type and name.
+- The methods belong to the declared type. A value whose type is not written, such as an item of a list written in place, is its base and has none of them: write the type, as in `list<Step>`.
+
 ## Representation experiments
 
 Benchmark integer minor units plus currency, packed colour, 128-bit UUIDs, address bytes and validated text with offsets. Reject any optimisation that changes precision, comparison, formatting or round trips. Specify widths, overflow and Unicode indexing before freezing binary interfaces.

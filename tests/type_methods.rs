@@ -1,0 +1,162 @@
+//! A `type` block may hold methods after its rules. They mean what methods of
+//! an interface mean, and go wherever the type is imported.
+use crate::support::program::Program;
+
+const STEPS: &str = r#"export type Step with [string] {
+    pattern: /^[a-z]+$/
+
+    /// Loud.
+    fn shout(): string => this->upper()
+    fn reverse(): string => "mine"
+    fn again(times: int = 2): string => this->repeat(times)
+    fn twice(): string => this->again(2)
+}
+export type Long with [Step] {
+    min: 2
+    fn whisper(): string => this->shout()->lower()
+}
+"#;
+
+#[test]
+fn a_method_of_a_type_goes_with_the_type() {
+    let main = r#"import "./steps.kscript" as steps
+struct Job { step: steps.Step, next?: steps.Step }
+let job = Job(step: "go")
+echo job.step->shout()
+echo job.step->twice()
+echo job.step->again(times: 3)
+echo job.step->upper()
+echo job.next?->shout()
+"#;
+    Program::new(main)
+        .file("steps.kscript", STEPS)
+        .prints("GO\ngogo\ngogogo\nGO\nnull");
+}
+
+#[test]
+fn a_method_of_the_type_wins_over_a_built_in_one() {
+    let main = r#"import "./steps.kscript" as steps
+let step: steps.Step = "go"
+echo step->reverse()
+let plain = "go"
+echo plain->reverse()
+"#;
+    Program::new(main)
+        .file("steps.kscript", STEPS)
+        .prints("mine\nog");
+}
+
+#[test]
+fn a_type_made_on_a_type_has_its_methods() {
+    let main = r#"import "./steps.kscript" as steps
+let long: steps.Long = "ok"
+echo long->whisper()
+echo long->shout()
+"#;
+    Program::new(main)
+        .file("steps.kscript", STEPS)
+        .prints("ok\nOK");
+}
+
+#[test]
+fn every_base_of_a_type_takes_methods() {
+    let main = r#"type Small with [int] { max: 9, fn twice(): int => this * 2 }
+type Rate with [float] { fn half(): float => this / 2.0 }
+type Price with [money] { min: GBP0.00, fn doubled(): money => this + this }
+type Wait with [duration] { fn twice(): duration => this + this }
+type Names with [list<string>] {
+    max: 3
+    fn head(): string => this[0]
+}
+let small: Small = 4
+echo small->twice()
+let rate: Rate = 3.0
+echo rate->half()
+let price: Price = GBP2.50
+echo price->doubled()
+let wait: Wait = 2s
+echo wait->twice()
+let names: Names = ["a", "b"]
+echo names->head()
+"#;
+    Program::new(main).prints("8\n1.5\nGBP5.00\n4s\na");
+}
+
+#[test]
+fn writing_this_follows_the_rules_of_the_type_and_of_the_binding() {
+    let grows = r#"type Step with [string] {
+    pattern: /^[a-z]+$/
+    fn grow(by: string) { this = this + by }
+}
+var step: Step = "a"
+step->grow("b")
+echo step
+"#;
+    Program::new(grows).prints("ab");
+    let (failed, _) = Program::new(&grows.replace("\"b\"", "\"b\" + \"1\"")).stops("KS_REFINEMENT");
+    assert_eq!(failed["span"]["line"], 3, "{failed}");
+    let fixed = grows.replace("var step", "let step");
+    let refused = Program::new(&fixed).invoke("check", &[], 1);
+    assert_eq!(refused["code"], "KS_IMMUTABLE", "{refused}");
+}
+
+#[test]
+fn what_a_type_block_refuses() {
+    let cases = [
+        ("fn min(): int => 1", "KS_SYNTAX", "name of a type rule"),
+        (
+            "fn a(): int => 1\n    fn a(): int => 2",
+            "KS_SYNTAX",
+            "Duplicate",
+        ),
+        ("fn a(): int => 1\n    max: 2", "KS_SYNTAX", "rules first"),
+        ("shout: 1", "KS_SYNTAX", "rules and then methods"),
+        ("fn a(): int => this", "KS_TYPE", ""),
+        (
+            "fn a(): int => 1\n}\nfn a(self: T): int => 2\nfn z() {",
+            "KS_DUPLICATE",
+            "method a",
+        ),
+    ];
+    for (body, code, says) in cases {
+        let source = format!("type T with [string] {{\n    {body}\n}}\necho 1\n");
+        let refused = Program::new(&source).invoke("check", &[], 1);
+        assert_eq!(refused["code"], code, "{body}: {refused}");
+        assert!(
+            refused["message"].as_str().unwrap().contains(says),
+            "{refused}"
+        );
+    }
+    let field = "struct S { a: string with { max: 3, fn f(): int => 1 } }\necho 1\n";
+    let refused = Program::new(field).invoke("check", &[], 1);
+    assert_eq!(refused["code"], "KS_SYNTAX", "{refused}");
+}
+
+#[test]
+fn a_value_that_is_not_of_the_type_has_no_such_method() {
+    let main = "import \"./steps.kscript\" as steps\nlet plain = \"go\"\necho plain->shout()\n";
+    let project = Program::new(main).file("steps.kscript", STEPS);
+    let refused = project.invoke("check", &[], 1);
+    assert_eq!(refused["code"], "KS_METHOD", "{refused}");
+    assert_eq!(refused["span"]["line"], 3, "{refused}");
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn completion_offers_the_methods_of_an_imported_type() {
+    for (kind, value) in [("Step", "go"), ("Long", "go")] {
+        let main = format!(
+            "import \"./steps.kscript\" as steps\nlet step: steps.{kind} = \"{value}\"\necho step->"
+        );
+        let project = Program::new(&main).file("steps.kscript", STEPS);
+        let at = main.len().to_string();
+        let items = project.run(&["complete", "main.kscript", &at])["result"]["items"].take();
+        let items = items.as_array().unwrap();
+        for name in ["shout", "again", "reverse"] {
+            assert!(
+                items.iter().any(|item| item == &format!("{name}()")),
+                "{kind}: {items:?}"
+            );
+        }
+    }
+}
