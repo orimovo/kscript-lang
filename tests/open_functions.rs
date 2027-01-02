@@ -20,10 +20,16 @@ fn main() {
     let show = fn(x: int) { echo "show {x}" }
     show(6)
     echo total
-    echo [1]->map(fn(x) { let y = x })
 }"#,
     )
-    .prints("1\n2\n3\nmore 5\nhi\nshow 6\n10\n[null]");
+    .prints("1\n2\n3\nmore 5\nhi\nshow 6\n10");
+}
+
+#[test]
+fn a_block_that_map_uses_has_to_give_a_value() {
+    let program = Program::new("echo [1]->map(fn(x) { let y = x })");
+    let found = program.invoke("check", &[], 1);
+    assert_eq!(found["code"], "KS_RETURN", "{found}");
 }
 
 #[test]

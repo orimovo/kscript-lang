@@ -32,6 +32,7 @@ mod budgets;
 mod build_session;
 mod built_files;
 mod bytes;
+mod callback_values;
 mod catalogue;
 mod caught_mistakes;
 mod checked_once;
