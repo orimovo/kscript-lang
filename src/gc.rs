@@ -149,6 +149,13 @@ impl<T: Clone, M> Shared<T, M> {
         self
     }
 
+    /// This map as a plain one again, copied first when shared.
+    pub fn unshape(&mut self) {
+        if self.shape() != 0 {
+            Rc::make_mut(&mut self.value).shape.set(0);
+        }
+    }
+
     /// This map with what `jsonAs` asked for, copied first when shared.
     pub fn with_written(mut self, written: Option<Rc<str>>) -> Self {
         if self.value.written != written {
