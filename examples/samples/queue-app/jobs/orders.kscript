@@ -1,0 +1,37 @@
+import "kscript/i18n" as i18n
+import "kscript/job" as job
+import "kscript/queue" as queue
+
+export queue High(retries: 3) {}
+export queue Default {}
+export queue Mail(retries: 5, waits: [10s, 1m, 5m]) {}
+
+export type Amount with [float] { min: 0.01 }
+
+/// Takes the payment for an order.
+export job ChargeCard(queues: [High]) {
+  order_id: int
+  amount: Amount
+  fn handle(item: ChargeCard): bool {
+    echo "Charged {i18n.number(item.amount, 'en', decimals: 2)} for order {item.order_id}"
+    return true
+  }
+}
+
+/// Books the courier once the order is paid.
+export job ShipOrder(queues: [Default]) {
+  order_id: int
+  fn handle(item: ShipOrder): bool {
+    echo "Shipping order {item.order_id}"
+    return true
+  }
+}
+
+/// Emails the receipt.
+export job SendReceipt(queues: [Mail]) {
+  order_id: int
+  fn handle(item: SendReceipt): bool {
+    echo "Receipt sent for order {item.order_id}"
+    return true
+  }
+}

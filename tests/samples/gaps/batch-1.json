@@ -44,7 +44,7 @@
   },
   {
    "id": "R-1",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A top-level const holding a list or a fenced block is `Unknown name` inside a fn",
    "decision": "gap, ruled by the design owner: such a const should be visible (language.md:2185), and say why when it is not",
    "example": "const a = [1, 2]\nfn main() { echo a }",
@@ -54,7 +54,7 @@
   },
   {
    "id": "R-2",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A struct read from a map without a value type loses its operators: KS_OPERATOR at run time. `map<V>` keeps them",
    "decision": "on purpose, with a better message, ruled by the design owner: language.md:24",
    "example": "struct M { a: int\n fn plus(o: M): M => M(a: this.a + o.a) }\nfn main() {\n var m = {}\n m = m->set('k', M(a: 1))\n echo m->get('k') + M(a: 2)\n}",
@@ -109,7 +109,7 @@
   },
   {
    "id": "R-5",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No `construct`: a function builds the value, and the field it computes is `private set` with no default, so no other file can skip it",
    "decision": "on purpose, ruled by the design owner: language.md:518",
    "files": [
@@ -132,7 +132,7 @@
   },
   {
    "id": "R-7",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`xs[-1]` is written `xs->last()`",
    "decision": "on purpose: parity 03-034",
    "files": [
@@ -188,7 +188,7 @@
   },
   {
    "id": "R-11",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`operator +` and `*` are `plus` and `times` on a struct",
    "decision": "on purpose: parity 02-095",
    "files": [
@@ -199,7 +199,7 @@
   },
   {
    "id": "R-12",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`cells(as: T)` is `convert(from: csv)` of kscript/convert with a typed `let`",
    "decision": "on purpose, ruled by the design owner: language.md:2556",
    "files": [
@@ -209,7 +209,7 @@
   },
   {
    "id": "R-13",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No month literal `1mo`: `calendar.addMonths`",
    "decision": "on purpose: parity 02-038",
    "files": [
@@ -219,7 +219,7 @@
   },
   {
    "id": "R-14",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`~/` and `%%` are `->divFloor` and `->modFloor`",
    "decision": "on purpose: parity 02-017",
    "files": [
@@ -230,7 +230,7 @@
   },
   {
    "id": "R-15",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`->sqrt()` and `->round(places)` are `sqrt` and `round` of kscript/math",
    "decision": "on purpose: parity 02-014",
    "files": [
@@ -240,7 +240,7 @@
   },
   {
    "id": "R-16",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A factory choosing among subtypes is one checked type with a function for each question; a token's neighbour, C# `.behind`, is passed in",
    "decision": "on purpose: parity 02-091",
    "files": [
@@ -254,7 +254,7 @@
   },
   {
    "id": "R-17",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Native stops where C# gave null, past the end of a list or on a nullable result, so a bound check or `??` is written",
    "decision": "on purpose: parity 03-034",
    "files": [

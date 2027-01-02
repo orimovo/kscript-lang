@@ -286,12 +286,20 @@ impl Compiler<'_, '_> {
         let said = match found.as_deref() {
             Some("KS_DIV_ZERO") => "This divides by zero every time it runs",
             Some("KS_OVERFLOW") => "This number is out of range every time it runs",
+            Some("KS_CURRENCY") if self.text_operand(e) => {
+                "This text is not an amount of the same currency"
+            }
             Some("KS_CURRENCY") => "These amounts have different currencies",
             Some("KS_INDEX") => "This index is outside the list every time it runs",
             Some("KS_KEY") => "The map has no such key, so this fails every time it runs",
             _ => return Ok(()),
         };
         Err(err(found.as_deref().unwrap_or_default(), span(e), said))
+    }
+
+    fn text_operand(&self, e: &Expr) -> bool {
+        let text = |e: &Expr| matches!(self.written_value(e), Some(Val::Str(_)));
+        matches!(&e.kind, E::Binary(a, _, b) if text(a) || text(b))
     }
 
     /// The value of a constant as it is written, if `e` is one.

@@ -34,10 +34,9 @@ fn testAMethodThatAssignsAFieldChangesTheRecord() {
 /// a bare field write keeps the declared field type
 fn testAFieldWriteKeepsTheDeclaredType() {
     var counter = Counter()
-    test.fails(fn() {
-        var copy = Counter()
-        copy->rename(["not", "text"])
-    }, "Type")
+    // C# throws Shape. Native's is fatal, so a script of its own does it.
+    let run = test.run("fatal.kscript", args: ["field-type"])
+    assert(run.code != 0 and run.errors->contains("KS_TYPE"))
     assert(counter.label == "clicks")
 }
 

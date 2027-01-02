@@ -1,0 +1,66 @@
+// Every script under convert/ holds one piece of the original file: native refuses
+// a mistake when it checks, so no test file can hold them together. Each test
+// asks kscript about its own script.
+import "kscript/test" as test
+
+fn report(command: string, name: string): list<map> {
+  let done = test.cli([command, "convert/{name}.kscript", "--json"])
+  let found: map = done.output->parseJson() catch Type => {}
+  return found->get('diagnostics', found->get('result', {})->get('diagnostics', []))
+}
+
+/// The first error a run of the script stops with.
+fn stops(name: string): map {
+  let errors = report("run", name)->filter(fn(problem) => problem->get('severity', 'error') == 'error')
+  return errors->first() ?? {}
+}
+
+/// What kscript check says of the scripts.
+fn said(names: list<string>): list<string> {
+  var all: list<string> = []
+  for name in names {
+    for problem in report("check", name) {
+      all->push(problem->get('message', ''))
+    }
+  }
+  return all
+}
+
+/// the old one-method-per-format spellings › ->json() says to use ->convert(from: json)
+fn testJsonSaysToUseConvertFromJson0() {
+  let stopped0 = stops("json-method")
+  assert(stopped0->get('message', '')->contains("->json() is no longer part of KScript. Use ->convert(from: json)"))
+}
+
+/// the old one-method-per-format spellings › ->to_csv() says to use ->convert(to: csv)
+fn testToCsvSaysToUseConvertToCsv1() {
+  let stopped0 = stops("to-csv-method")
+  assert(stopped0->get('message', '')->contains("->to_csv() is no longer part of KScript. Use ->convert(to: csv)"))
+}
+
+/// options that go with the other direction › convert needs from: or to:
+fn testConvertNeedsFromOrTo2() {
+  let stopped0 = stops("no-direction")
+  assert(stopped0->get('code', '') == 'KS_MISSING')
+  assert(stopped0->get('message', '') == "Missing from")
+}
+
+/// options that go with the other direction › `not header` goes with from: csv
+fn testNotHeaderGoesWithFromCsv3() {
+  let stopped0 = stops("header-json")
+  assert(stopped0->get('message', '')->contains("`not header` says a csv has no header line, so it goes with from: csv."))
+}
+
+/// options that go with the other direction › only text can be read
+fn testOnlyTextCanBeRead4() {
+  let stopped0 = stops("read-list")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Expected string, got list")
+}
+
+/// options that go with the other direction › only rows can be written as csv
+fn testOnlyRowsCanBeWrittenAsCsv5() {
+  let stopped0 = stops("csv-of-text")
+  assert(stopped0->get('code', '') == 'KS_THROW')
+  assert(stopped0->get('message', '') == "Only a list of rows can become a table")
+}

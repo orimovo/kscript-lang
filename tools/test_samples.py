@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -62,6 +64,17 @@ class Samples(unittest.TestCase):
     def test_checks_in_text_and_comments_do_not_count(self):
         written = "assert(a) // assert(b)\nlet t = 'assert(c)'\ntest.fails(f, 'Type')\n"
         self.assertEqual(samples.checks(samples.NATIVE_CHECKS, _Text(written)), 2)
+
+
+class Printed(unittest.TestCase):
+    def test_the_inventory_is_printed_and_the_check_says_nothing(self):
+        for words, printed in ((["inventory"], True), (["inventory", "--check"], False)):
+            with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")) as out:
+                self.assertEqual(samples.main(words), 0)
+                out.flush()
+                text = out.buffer.getvalue().decode()
+            self.assertEqual(text.startswith("# The C# samples on native\n"), printed)
+            self.assertEqual(text == "", not printed)
 
 
 class Refused(unittest.TestCase):
@@ -134,9 +147,22 @@ class Rights(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             work = self.work(folder, {"dependencies": {"kscript/crypto": {"service": True}}},
                              "fn testA() { let at = test.server('site.kscript') }\n")
+            (work / "app" / "site.kscript").write_text('import "kscript/crypto" as crypto\n')
             flags = samples.rights_of(work, "samples/app/a.test.kscript")
             self.assertEqual(flags[:3], ["--service", "local", "--listen"])
             self.assertRegex(flags[3], r"^127\.0\.0\.1:\d+$")
+
+    def test_only_what_reaches_a_granted_library_gets_the_service(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = self.work(folder, {"dependencies": {"kscript/crypto": {"service": True}}},
+                             'import "kscript/test" as test\nfn testA() { test.cli(["run", "plain.kscript"]) }\n')
+            app = work / "app"
+            (app / "plain.kscript").write_text('echo "kscript/crypto"\n')
+            self.assertEqual(samples.rights_of(work, "samples/app/a.test.kscript"), [])
+            (app / "b.test.kscript").write_text('import "./lib/keys.kscript"\n')
+            (app / "lib").mkdir()
+            (app / "lib" / "keys.kscript").write_text('import "kscript/crypto" as crypto\n')
+            self.assertEqual(samples.rights_of(work, "samples/app/b.test.kscript"), ["--service", "local"])
 
     def test_a_project_inside_takes_its_own_libraries(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -1,0 +1,1 @@
+echo ['fig']->map('count')

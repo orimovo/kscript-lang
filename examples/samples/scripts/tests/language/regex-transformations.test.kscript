@@ -2,9 +2,10 @@
 fn testCaptureSlotsKeepTheirPositions() {
     let ticket = /^(?<project>[A-Z]+)-(\d+)(?:-(?<zone>[a-z]+))?$/
     let full = "OPS-41-west"->find(ticket)
-    assert(full?.captures == ["OPS", "41", "west"])
+    // Native's captures start with the whole match, which C#'s leave out.
+    assert(full?.captures?->skip(1) == ["OPS", "41", "west"])
     let short = "OPS-41"->find(ticket)
-    assert(short?.captures == ["OPS", "41", null])
+    assert(short?.captures?->skip(1) == ["OPS", "41", null])
     assert(short?.groups?.zone == null)
 }
 
@@ -43,6 +44,7 @@ ready 7
     let status = /^ready (\d+)$/im
     let numbers = report
         ->findAll(status)
-        ->map(fn(hit) => hit.captures[0]->toInt())
+        // Item 0 is the whole match, so the first group is item 1.
+        ->map(fn(hit) => hit.captures[1]->toInt())
     assert(numbers == [12, 7])
 }

@@ -1,0 +1,2 @@
+/// Something counted in stock. A model that takes it gets the stock field.
+export interface Stocked { stock: int = 0 }

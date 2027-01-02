@@ -1,0 +1,3 @@
+fn label(name: string): string => "[{name}]"
+let trees = 7
+echo label(trees->toString())

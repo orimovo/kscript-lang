@@ -1,0 +1,31 @@
+import "kscript/providers" as environment { Setup }
+import "kscript/test" as test
+
+/// A provider like the ones kscript provider add installs: it fills in the
+/// setup it is given.
+struct Cache {
+  fn provide(setup: Setup): Setup {
+    var filled = setup
+    // C# writes 'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000'. A service image is pinned by its SHA-256 here.
+    filled->service(name: 'cache', image: 'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000')
+    filled->config({ cache: { driver: 'redis' } })
+    return filled
+  }
+}
+
+/// A setup is filled in where it is passed › a provider called from a test adds to the setup the test holds
+fn testAProviderAddsToTheSetupTheTestHolds() {
+  var setup = environment.setup(name: 'local')
+  setup = Cache()->provide(setup)
+  assert(setup.services->keys().length == 1)
+  assert(setup.services->values()[0]->get('image') == 'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000')
+  assert(setup.settings->get('cache')->get('driver') == 'redis')
+}
+
+/// A setup is filled in where it is passed › every variable holding the setup sees the change
+fn testEveryVariableHoldingTheSetupSeesTheChange() {
+  var setup = environment.setup(name: 'local')
+  var same = setup
+  same->run(kind: 'site', port: 8080)
+  assert(setup.port == 8080)
+}

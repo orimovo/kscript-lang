@@ -1,0 +1,2 @@
+// The Order model stands in product.kscript: a product names its orders and an
+// order its product, and two files cannot import each other.

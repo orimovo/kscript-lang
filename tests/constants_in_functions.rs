@@ -288,6 +288,7 @@ fn an_operation_on_constants_that_always_fails_is_told_by_check() {
         ("const z = 0\nfn f() { echo 1 / z }\nf()", "KS_DIV_ZERO"),
         ("echo 9223372036854775807 + 1", "KS_OVERFLOW"),
         ("echo GBP1 + USD1", "KS_CURRENCY"),
+        ("echo GBP1 + \" left\"", "KS_CURRENCY"),
         ("echo [1][5]", "KS_INDEX"),
         ("const xs = [1]\necho xs[1]", "KS_INDEX"),
         ("const xs = [1]\nfn f() { echo xs[-1] }\nf()", "KS_INDEX"),
