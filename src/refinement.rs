@@ -378,6 +378,26 @@ impl Rule {
         mark != 0 && proof > 1 && (proof == mark || self.numbers[1..].contains(&i64::from(proof)))
     }
 
+    /// Whether `items` is data where only a value of the model may stand: a
+    /// model with a hidden field is read through its library or written in
+    /// code, and either gives it the model's shape.
+    fn foreign(&self, items: &Shared<crate::values::Entries, crate::runtime::Methods>) -> bool {
+        self.base == "map"
+            && items.shape() != self.shape
+            && self.text.iter().any(|entry| entry.starts_with("sealed "))
+    }
+
+    /// Whether data gives a plain value for a hidden field of a model. A
+    /// model's own value holds it covered.
+    fn unsealed(&self, key: &str, raw: &Val) -> bool {
+        !matches!(raw, Val::Hidden(_) | Val::Null)
+            && self.base == "map"
+            && self
+                .text
+                .iter()
+                .any(|entry| entry.strip_prefix("sealed ") == Some(key))
+    }
+
     /// `Some(true)` for a `private` field, `Some(false)` for `private set`.
     pub(crate) fn private(&self, key: &str) -> Option<bool> {
         if self.base != "map" {
@@ -732,6 +752,9 @@ impl Rule {
             if depth >= 48 {
                 return Err(crate::memory::marked(DEEPEST).into());
             }
+            if self.foreign(items) {
+                return Err("KS_HIDDEN".into());
+            }
             let mut copy = None;
             let mut present = 0;
             // Only the declaring file's check, or a value this very type
@@ -754,6 +777,9 @@ impl Rule {
                     return Err("KS_FIELD".into());
                 };
                 present += 1;
+                if self.unsealed(key, raw) {
+                    return Err("KS_HIDDEN".into());
+                }
                 let sealed = mark != 0 && self.private(key) == Some(true);
                 // This type checked and covered it, and nothing has written
                 // to the value since, so it is never looked at again.
@@ -1260,6 +1286,9 @@ fn fault(
         Ok(_) => return report(found, name(ty, rules), "KS_TYPE".into()),
         Err(code) => return report(found, name(ty, rules), code),
     };
+    if rule.foreign(&items) {
+        return report(found, name(ty, rules), "KS_HIDDEN".into());
+    }
     for (key, kind) in rule.fields.iter() {
         if found.len() >= MAX_FAILURES {
             return;
@@ -1268,6 +1297,20 @@ fn fault(
             "" => owned(key),
             _ => format!("{path}.{key}"),
         };
+        if items
+            .get(key.as_str())
+            .is_some_and(|raw| rule.unsealed(key, raw))
+        {
+            found.push(Failure {
+                path,
+                expected: name(kind, rules),
+                code: "KS_HIDDEN".into(),
+                fields: vec![],
+                rule: "",
+                message: String::new(),
+            });
+            continue;
+        }
         let (mark, own) = rule.mark();
         let supplied = items.contains_key(key.as_str()) && rule.private(key).is_some();
         if supplied && !own && !rule.vouched(&items) {

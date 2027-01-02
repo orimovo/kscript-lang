@@ -293,7 +293,8 @@ impl Context<'_> {
         for id in 0..self.program.rules.len() {
             let base = self.base_of(id);
             if self.picked.contains(&base) {
-                self.program.rules[id].shape = base as u32 + 1;
+                let closed = self.program.rules[id].shape & crate::values::CLOSED;
+                self.program.rules[id].shape = closed | (base as u32 + 1);
             }
         }
         for &(twin, of) in &self.twins {

@@ -1,0 +1,51 @@
+/// Sign-up checks built from KScript's own types: emails, handles, passwords
+/// and refinement types.
+import "kscript/crypto" as crypto
+
+fn noTwoDashes(value: handle): bool => not value.name->contains('--')
+
+type Username with [handle] {
+  min: 3
+  max: 16
+  not: [@admin, @root]
+  check: noTwoDashes else "can't have two dashes in a row"
+}
+
+// C# password(min: 12) also refuses common passwords. This type does not.
+type Password with [string] { min: 12 }
+
+struct Signup {
+  handle: Username
+  email: email
+  password: hidden Password
+}
+
+struct Account {
+  handle: Username
+  email: email
+  stored: bool
+}
+
+fn signUp(form: Signup): Account {
+  let stored = crypto.hashPassword(form.password->reveal())
+  return Account(
+    handle: form.handle,
+    email: form.email,
+    stored: stored->startsWith('$argon2id$')
+  )
+}
+
+// The rules are checked as the form is read.
+fn entry(handle: string, address: string, password: string): map<string> {
+  return {handle: handle, email: address->trim(), password: password}
+}
+
+fn refused(error: map): Signup? {
+  for field in error.errors { echo "{field.path}: {field->get('message', field.code)}" }
+  return null
+}
+
+let good: Signup = entry('@Joan_S', ' Joan@Example.COM ', 'correct horse battery staple')
+echo signUp(good)
+let form: Signup? = entry('@a--b', 'joan@', 'short') catch Type => refused(err)
+if form != null => echo signUp(form)

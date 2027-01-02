@@ -1,0 +1,25 @@
+// The board on a web page: kscript serve, then open http://localhost:8080.
+import "kscript/component" as component
+import "kscript/routes" as routes
+import "kscript/view" as view
+import "./_components/task-board.kscript" { TaskBoard }
+import "./_components/finished-count.kscript" { FinishedCount }
+
+fn home() => ```html
+  <!DOCTYPE html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <title>Task board</title>
+    </head>
+    <body>
+      <h1>Task board</h1>
+      {TaskBoard()}
+      {FinishedCount()}
+    </body>
+  </html>
+```
+
+routes {
+  get("/", home)
+}
