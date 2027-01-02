@@ -1656,9 +1656,12 @@ impl Val {
                 let length = a.len().saturating_add(b.len());
                 room::items(length)?;
                 room::work(length.saturating_mul(size_of::<Val>()))?;
-                Ok(List(Shared::new(
-                    a.iter().chain(b.iter()).cloned().collect(),
-                )))
+                let joined = Shared::new(a.iter().chain(b.iter()).cloned().collect::<Vec<_>>());
+                // The items of the left stay first, so what they were checked
+                // for stays known and only those of the right are checked.
+                let (kind, known) = a.checked_items();
+                joined.set_checked(kind, known.min(a.len()));
+                Ok(List(joined))
             }
             (Bool(a), "and" | "&&", Bool(b)) => Ok(Bool(a && b)),
             (Bool(a), "or" | "||", Bool(b)) => Ok(Bool(a || b)),
