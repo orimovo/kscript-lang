@@ -2390,9 +2390,8 @@ fn cost(receiver: &Val, name: &str, args: &[Val]) -> Result<(), &'static str> {
                 // A value of its own for each character.
                 "chars" => room::charge(bytes, room::MADE),
                 "upper" | "lower" | "title" | "squish" | "trim" | "mask" | "wrap" | "replace"
-                | "toBytes" | "split" | "lines" | "words" | "numbers" | "blocks" | "grid" => {
-                    room::charge(bytes, room::READ)
-                }
+                | "toBytes" | "split" | "lines" | "words" | "numbers" | "blocks" | "grid"
+                | "toBase64Url" | "fromBase64" | "fromBase64Url" => room::charge(bytes, room::READ),
                 "utf8Bytes" => room::charge(bytes, room::MADE),
                 "slice" | "reverse" | "countOf" | "contains" => room::charge(bytes, room::HARD),
                 "repeat" | "startsWith" | "endsWith" => room::copied(bytes),
@@ -2419,7 +2418,10 @@ fn cost(receiver: &Val, name: &str, args: &[Val]) -> Result<(), &'static str> {
                 "skip" => room::charge(xs.len() - count(0).min(xs.len()), room::LOOKED),
                 // What is looked for may be compared with each item.
                 "contains" | "countOf" | "indexOf" | "remove" | "split" => {
-                    room::charge(all, room::LOOKED)?;
+                    // The receiver is gone through first for hidden values,
+                    // the lists in it too.
+                    let inner = nested(receiver).saturating_sub(xs.len());
+                    room::charge(all.saturating_add(inner), room::LOOKED)?;
                     // A list that is looked for is compared item by item.
                     let needle = args.first().map_or(0, nested);
                     room::charge(xs.len().saturating_mul(needle), room::LOOKED)?;
@@ -2451,6 +2453,10 @@ fn cost(receiver: &Val, name: &str, args: &[Val]) -> Result<(), &'static str> {
             }
             _ => room::copied(given),
         },
+        // Bytes written as text, or read from it, are changed one by one.
+        Bytes(bytes) if matches!(name, "toBase64" | "toBase64Url" | "utf8Text") => {
+            room::charge(bytes.len(), room::READ)
+        }
         _ => room::copied(room::heft(receiver).saturating_add(given)),
     }
 }

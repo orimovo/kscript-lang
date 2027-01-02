@@ -202,6 +202,7 @@ mod regex;
 mod request_log;
 mod resource_routes;
 mod route_literals;
+mod rule_constants;
 mod rule_match;
 mod rule_messages;
 mod safe_arrow;

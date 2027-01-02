@@ -1,0 +1,7 @@
+// The site: kscript serve --read data --edit data --read-env API_TOKEN
+import "kscript/routes" as routes
+
+bootstrap {
+  routes("routes.kscript")
+  routes("api.kscript", prefix: "/api")
+}

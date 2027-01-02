@@ -1,0 +1,13 @@
+// The page itself. Run with: kscript test samples/chat
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+/// page › the home page is HTML that may load its own script and style
+fn testPage() {
+  let page = app.get('/')
+  test.equal(page.status, 200)
+  test.contains(page->header('content-type') ?? '', 'text/html')
+  test.equal(page->header('content-security-policy'), "default-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+  test.contains(page.body, '<script src="/chat.js">')
+  test.contains(page.body, '<link rel="stylesheet" href="/chat.css">')
+}

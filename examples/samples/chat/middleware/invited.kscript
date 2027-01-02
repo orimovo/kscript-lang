@@ -1,0 +1,11 @@
+import "kscript/crypto" as crypto
+
+// A demonstration code. A code in an address ends up in access logs and in the
+// browser's history, so a real invitation is better sent another way.
+fn code(): hidden string => 'kscript-demo-invite'
+
+/// Lets a socket open only when its address carries the invite code. sameSecret
+/// compares in a time that does not tell how much of it was right.
+export fn invited(query: string): bool {
+  return query->startsWith('code=') and crypto.sameSecret(query->after('code='), code())
+}

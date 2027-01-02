@@ -153,3 +153,14 @@ fn a_list_of_lists_already_converted_is_only_looked_at() {
         "2000000",
     );
 }
+
+#[test]
+fn a_search_pays_for_the_lists_in_the_list_it_goes_through() {
+    // 100 searches of 100 lists of 1,000: 100,000 items each.
+    costs(
+        "let xs = (0..100)->map(fn(i) => (0..1000)->map(fn(j) => [j]))\nvar n = 0\nfor i in 0..100 { if xs->contains(1) { n += 1 } }\necho n",
+        "1000000",
+        "5000000",
+        "0",
+    );
+}
