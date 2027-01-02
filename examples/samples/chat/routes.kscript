@@ -1,0 +1,89 @@
+// A chat room over WebSockets: the page connects to /chat/{room}, and every
+// message a visitor sends goes to everyone in that room.
+import "kscript/socket" as socket
+import "kscript/rooms" as rooms
+import "kscript/routes" as routes
+import "kscript/http" as http
+import "./controllers/chat.kscript" as chat
+import "./controllers/echo.kscript" as answers
+import "./middleware/invited.kscript" { invited }
+import "./views.kscript" { Index }
+
+/// The sites whose pages may open a socket here.
+const origins = ['http://localhost:8080']
+
+/// What a socket is, kept with it for its later events.
+struct Seat { route: string, room: string = "", name: string = "" }
+
+fn keep(id: int, route: string, room: string = '', name: string = '') {
+  rooms.keep(id, {route: route, room: room, name: name}->toJson())
+}
+
+fn accept(): int? => socket.accept(maxMessage: 4096, origins: origins)
+
+/// One of the smaller sockets: it is counted with every other, and kept.
+fn open(route: string): int? {
+  let id = accept()
+  if id != null {
+    rooms.join('all', id, "socket-{id}")
+    keep(id, route)
+  }
+  return id
+}
+
+fn upgrade(request: socket.Upgrade) {
+  let params = socket.route(request, '/chat/:room')
+  if params != null {
+    // Only a slug is a room.
+    let room: slug? = params->get('room', '') catch Type => null
+    if room == null {
+      socket.refuse(404)
+    } else {
+      let id = accept()
+      if id != null => keep(id, 'chat', "{room}", chat.join(id, "{room}"))
+    }
+  } else if request.path == '/echo' or request.path == '/react' {
+    let _id = open(request.path)
+  } else if request.path == '/invited' {
+    if not invited(request.query) {
+      socket.refuse(401)
+    } else {
+      let id = open(request.path)
+      if id != null => answers.welcome(id)
+    }
+  } else {
+    socket.refuse(404)
+  }
+}
+
+fn home() => Index()
+
+let event = rooms.receive()
+if event.kind == 'http' {
+  let request = socket.upgrade(event)
+  if request == null {
+    let plain = http.receive()
+    routes(request: plain) {
+      get("/", home)
+    }
+  } else {
+    upgrade(request)
+  }
+} else if event.kind == 'message' {
+  let kept = rooms.kept(event.socket)
+  if kept != null {
+    let seat: Seat = kept->parseJson()
+    match seat.route {
+      'chat' => chat.say(event.socket, seat.room, seat.name, event.data),
+      '/echo' => answers.reply(event.socket, event.data),
+      '/react' => answers.react(event.socket, event.data),
+      any => answers.farewell(event.socket, event.data)
+    }
+  }
+} else if event.kind == 'close' {
+  let kept = rooms.kept(event.socket)
+  if kept != null {
+    let seat: Seat = kept->parseJson()
+    if seat.route == 'chat' => chat.leave(seat.room, seat.name)
+  }
+}

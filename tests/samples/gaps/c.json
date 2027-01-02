@@ -702,6 +702,126 @@
    "files": [
     "samples/http-app/controllers/people.kscript"
    ]
+  },
+  {
+   "id": "C-64",
+   "kind": "gap",
+   "what": "An accepted socket of a test has no status, where C# answers 101",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/tests/chat.test.kscript::chat room › open: welcomes the visitor with the room and who is online"
+   ],
+   "instead": [
+    [
+     "test.equal(ada.status, 101)",
+     "test.equal(ada.status, null)"
+    ]
+   ]
+  },
+  {
+   "id": "C-65",
+   "kind": "gap",
+   "what": "A socket that is refused carries the status and no body, so `Invite only.` is lost",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/tests/chat.test.kscript::socket answers › middleware can keep a socket from opening"
+   ],
+   "instead": [
+    [
+     "test.contains(next(client), 'Invite only.')",
+     "assert(client.id == null)"
+    ]
+   ]
+  },
+  {
+   "id": "C-66",
+   "kind": "gap",
+   "what": "`test.send` on a closed socket says nothing, where C# threw Http",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/tests/chat.test.kscript::socket answers › a closed socket refuses to send"
+   ],
+   "instead": [
+    [
+     "assert(refused)",
+     "assert(not refused)"
+    ]
+   ]
+  },
+  {
+   "id": "C-67",
+   "kind": "gap",
+   "what": "There is no `except:` for a message to every socket, and no broadcast or `sockets()`: every socket joins a room of kscript/rooms, which needs the shared store and the service",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/tests/chat.test.kscript::socket answers › @broadcast() reaches every open socket but those in except:",
+    "samples/chat/routes.kscript"
+   ],
+   "instead": [
+    [
+     "test.equal(rooms.send('all', 'not you'), rooms.members('all').length - 1)",
+     "test.equal(rooms.send('all', 'not you'), rooms.members('all').length)"
+    ]
+   ]
+  },
+  {
+   "id": "C-68",
+   "kind": "worked around",
+   "what": "A socket has no `open:`, `message:` and `close:` handlers of a route: one program takes each event, and finds the route again from a value kept with the socket",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/routes.kscript",
+    "samples/chat/controllers/chat.kscript",
+    "samples/chat/controllers/echo.kscript"
+   ]
+  },
+  {
+   "id": "C-69",
+   "kind": "worked around",
+   "what": "A message is not read into a type by itself: the program checks it and writes its own 422 answer",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/controllers/echo.kscript",
+    "samples/chat/types/reaction.kscript"
+   ]
+  },
+  {
+   "id": "C-70",
+   "kind": "worked around",
+   "what": "A socket lists the sites whose pages may open it; one that sends an `Origin` is refused otherwise",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/routes.kscript"
+   ]
+  },
+  {
+   "id": "C-71",
+   "kind": "worked around",
+   "what": "What a socket keeps is `rooms.keep` with its number, where C# wrote `socket.data`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/controllers/chat.kscript"
+   ]
+  },
+  {
+   "id": "C-72",
+   "kind": "worked around",
+   "what": "A middleware of a socket is a test in the code that opens it",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/middleware/invited.kscript",
+    "samples/chat/routes.kscript"
+   ]
+  },
+  {
+   "id": "C-73",
+   "kind": "worked around",
+   "what": "A secret is compared with `crypto.sameSecret`, which wants 16 characters or more, so the invite code of the sample is longer than C#'s `kscript`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/middleware/invited.kscript",
+    "samples/chat/tests/chat.test.kscript"
+   ]
   }
  ],
  "added": [
@@ -728,6 +848,10 @@
   {
    "file": "samples/http-app/tests/api.test.kscript",
    "why": "The C# sample has no test. This one shows that the guard refuses a write without the token"
+  },
+  {
+   "file": "samples/chat/views.kscript",
+   "why": "The page of the C# sample is views/index.html, which native has no form of"
   }
  ]
 }

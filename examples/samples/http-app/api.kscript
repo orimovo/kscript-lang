@@ -10,7 +10,8 @@ fn sendsJson(request: http.Request): bool => jsonOnly(request)
 fn allowed(request: http.Request): bool => signedIn(request)
 
 /// The C# sample's api group has a throttle. kscript/shared counts the calls, and
-/// needs the service.
+/// needs the service. It runs after the guard, so it counts no wrong token: a
+/// long random token is what keeps those out.
 fn limited(request: http.Request): bool {
   if not shared.take("api:{request.visitor}", limit: 60, per: 1m).allowed {
     throw TooManyRequests 'Try again in a minute.'

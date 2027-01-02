@@ -19,6 +19,8 @@ fn all(): list<Person> {
 
 fn find(id: int): Person? => all()->filter(fn(p) => p.id == id)->first()
 
+// Two writes at the same moment can lose one: the file is read, changed and
+// replaced without a lock.
 fn save(people: list<Person>) {
   io.replaceText(file, people->toJson())
 }
