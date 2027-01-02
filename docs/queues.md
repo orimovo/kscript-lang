@@ -360,6 +360,7 @@ Without job blocks, `queue.enqueue` stores a string and `queue.reserve` takes it
 | Delivery | At least once. A slow or crashed worker means a job can run twice, so make handlers safe to repeat |
 | Job payload | Up to 8,000 characters and 32 fields. Raw queue payloads up to 64 KiB |
 | Jobs per `worker` block | Up to 16 |
+| Input from outside | Give a job that takes input from outside a `timeout:`, or start the worker with `--deadline` |
 | Handlers | Have the rights of [`kscript worker`](#run-the-jobs), and in a `worker` block those of the library, so there they cannot read files or environment variables (`KS_GRANT`) |
 | Secrets | Payloads are stored as plain text. Never put keys or passwords in them. A job cannot carry a `hidden` field |
 | Access | `"service": true` allows every operation enabled in the provider. Use a separate provider for unrelated apps |

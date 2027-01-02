@@ -657,6 +657,8 @@ A step is one instruction, and one more for each of these that an instruction do
 | Items of the windows of `window` | 4 items |
 | Items made, hashed or checked: `chars`, a range, a loop over text or map keys, `flatten`, `chunk`, `zip`, the set operations, a typed list, a number written as text, the entries of a copied map | 1 item |
 
+Steps count work, not time: how long a step takes depends on the work and the machine. Only a time limit bounds time. A budget spent wholly on copying large text can take about 25 s on a slow machine; a request's time limit ends it sooner. Give a job that takes input from outside a `timeout:`, or start the worker with `--deadline`.
+
 To build a long text in a loop, collect the parts in a list and join them once: `+=` copies the whole text each time. A run that ends out of steps after joining and comparing text took 10,000,000 of them says so, with their count and nothing of the text. One call that took 5,000,000 or more, or ran out with 100,000 or more, is named with the items or bytes it was on, as in `Out of steps. A range on 6000000 items needs 6000000 of them`, or `took` where the call was done. Nothing is said of a call on a hidden value or given one, and no count goes by the size of a hidden value.
 
 Comparing every item with every other, as `unique` does for values that are not all whole numbers or texts, counts each comparison. Finding a value where it stands, as `list[i]` and `map->get(key)` do, costs nothing more. A person's own run has no limit.
@@ -686,7 +688,7 @@ A process has one memory budget and stays inside it.
 | --- | --- | --- |
 | A value the program makes | Before an operation builds a list, a map or a text it asks the budget for the memory. Without room: `KS_MEMORY`, before anything is taken | `tests/large_values.rs` |
 | One value over 2 GB | `KS_VALUE_LIMIT`, whatever the budget | `tests/large_values.rs` |
-| Long work | A step stands for about 100 ns, so work that one instruction does is counted too, by [what it is](#what-a-step-is). It is counted before the work where the size is known. A walk through a value looks at the deadline after 1,024 lists and maps | `step_weights`, `src/room/tests.rs` |
+| Long work | Steps count work, not time: how long a step takes depends on the work and the machine. Only a time limit bounds time. Work that one instruction does is counted too, by [what it is](#what-a-step-is). It is counted before the work where the size is known. A walk through a value looks at the deadline after 1,024 lists and maps | `step_weights`, `src/room/tests.rs` |
 | Whole files | `hostRead`, `hostReadBytes` without a length, `hostWrite` and `hostReplace` take up to 64 MiB, as `hostCopy` does (decided 29 December 2026 by the owner). The budget is asked first (`KS_MEMORY`) and each 16 bytes above the first MiB count a step. A request with `--read` or `--write` can so hold 64 MiB where it held 1 | `system::tests::a_whole_file_is_read_and_written_past_a_mebibyte` |
 | Unchanged | A request body, a part of a file, what `appendText` adds, `readTextOrNull`, a line, a frame, a reply of a provider, the answer of a host call (1 MiB), nesting (64), arguments of a [slot](#memory-budget), what `kscript test` and the debugger keep of the output | their own tests |
 | JSON | In a request 10,000 items in a list or map, 100,000 values and 1 MiB, as before. A script has the room of the budget | `src/room/tests.rs` |

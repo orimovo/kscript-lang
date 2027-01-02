@@ -147,8 +147,8 @@ fn widen(text: &mut String, more: usize) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A step stands for about 100 ns of work (docs/security.md). These are how
-/// much of each kind of work that is: bytes of text walked, or searched the
+/// A step counts work, not time (docs/security.md). These are how much of
+/// each kind of work one step is: bytes of text walked, or searched the
 /// hard way, bytes read and changed, items looked at or copied, and items
 /// made, hashed or checked.
 pub const WALKED_BYTES: usize = 128;

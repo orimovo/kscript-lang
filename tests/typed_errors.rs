@@ -371,7 +371,7 @@ fn a_private_error_is_unknown_to_other_modules_like_a_private_type() {
         ("echo a.f() catch a.Hidden => 1", "a.Hidden"),
         (
             "try { a.f() } catch Other | a.Hidden { echo 1 }",
-            "Other | a.Hidden",
+            "a.Hidden",
         ),
         ("throw a.Hidden \"m\" { x: 9 }", "a.Hidden"),
         ("try { a.f() } catch a.Missing { echo 1 }", "a.Missing"),

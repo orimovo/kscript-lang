@@ -4,7 +4,7 @@
 // expect fix: Remove the statement
 // expect check: error KS2003 at 11:5: Expected ';' between statements, found '=>'.
 // expect check: error KS1001 at 12:1: This } doesn't close anything.
-// expect run: KS_SYNTAX at 11:3: Expected a name
+// expect run: KS_SYNTAX at 10:1: Write match: match x { 1 => 'one', any => 'other' }
 
 let x = 1
 switch x {

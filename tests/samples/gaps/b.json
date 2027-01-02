@@ -573,7 +573,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/missing-return.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
-     "value": "expected ok, got KS_RETURN at 5:3: Function must return a value on every path"
+     "value": "expected ok, got KS_RETURN at 4:4: Function must return a value on every path: one ends without it at line 5"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/record-unknown-named.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
@@ -609,11 +609,11 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/field-type-lowercase-typo.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
-     "value": "expected ok, got KS_TYPE at 5:1: Unknown or private type"
+     "value": "expected ok, got KS_TYPE at 6:10: Unknown or private type"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/unknown-field-type.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
-     "value": "expected ok, got KS_TYPE at 4:1: Unknown or private type"
+     "value": "expected ok, got KS_TYPE at 5:10: Unknown or private type"
     }
    },
    "files": [
@@ -666,136 +666,42 @@
   },
   {
    "id": "B-14",
-   "kind": "gap",
-   "what": "The same mistake is reported at another place: mostly at the end of the line or the start of the next one, at the `import` rather than its path, or at the declaration rather than the field",
-   "decision": "fault, ruled by the design owner for syntax errors: the span belongs at the end of the unfinished line; other places not ruled",
-   "example": "for i in {\n}",
+   "kind": "on purpose",
+   "what": "A message points at what has to change, or at the word that opened what is unfinished, where C# points elsewhere",
+   "decision": "on purpose, ruled by the design owner: errors.md:288",
+   "example": "f(x) with one argument too many: the argument, not the name",
    "fails": {
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/bad-word-value.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
-    },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/flags/old-method-family.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
      "value": "expected error KS5003 at 6:12: Unknown method ->without_query()., got [error KS_CALL at 5:15: Unknown function url]"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/imports/im-alias-missing-member.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/imports/im-missing-import.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/imports/im-unknown-package.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/names/plus-equals-undeclared.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
      "value": "expected error KS4001 at 6:7: $count is not defined., got [error KS_NAME at 5:1: Unknown name count]"
     },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/foreach.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/key-equals-arg.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
-    },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/match-arm-no-arrow.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected error KS2001 at 6:1: This match has no arms, so it never matches anything. Write one arm for each case: match $x { 1 => 'one', _ => 'other' }., got [error KS_SYNTAX at 7:5: Expected =>]"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/number-two-dots.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/print.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/switch.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_THROW",
-     "value": "expected error KS3001 at 10:1: KScript writes match, not switch: match $value { 1 => { } _ => { } }, got [error KS_SYNTAX at 11:3: Expected a name]"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/triple-equals-assign.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "\"\""
+     "value": "expected error KS2001 at 6:1: This match has no arms, so it never matches anything. Write one arm for each case: match $x { 1 => 'one', _ => 'other' }., got [error KS_SYNTAX at 7:3: Expected =>]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/unclosed-single.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
      "value": "expected error KS2001 at 5:9: This string is missing its closing '., got [error KS_SYNTAX at 5:12: Unterminated string]"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/missing-return.kscript \u203a the run stops with the same mistake": {
-     "code": "KS_THROW",
-     "value": "expected ok, got KS_RETURN at 5:3: Function must return a value on every path"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/unknown-field-type.kscript \u203a the run stops with the same mistake": {
-     "code": "KS_THROW",
-     "value": "expected ok, got KS_TYPE at 4:1: Unknown or private type"
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/bad-word-value.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript",
     "samples/scripts/tests/mistakes/sad-path/calls/lambda-too-many.kscript",
     "samples/scripts/tests/mistakes/sad-path/calls/null-method.kscript",
     "samples/scripts/tests/mistakes/sad-path/calls/too-many-args.kscript",
-    "samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript",
-    "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript",
     "samples/scripts/tests/mistakes/sad-path/flags/old-method-family.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/flags/old-method-family.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/imports/im-alias-missing-member.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/imports/im-alias-missing-member.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript",
-    "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript",
     "samples/scripts/tests/mistakes/sad-path/imports/im-file-not-found.kscript",
-    "samples/scripts/tests/mistakes/sad-path/imports/im-missing-import.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/imports/im-missing-import.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/imports/im-unknown-package.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/imports/im-unknown-package.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/names/duplicate-fn.kscript",
-    "samples/scripts/tests/mistakes/sad-path/names/field-and-method.kscript",
     "samples/scripts/tests/mistakes/sad-path/names/plus-equals-undeclared.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/names/plus-equals-undeclared.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/arrow-before-block.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/arrow-no-method.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/elseif.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/for-missing-source.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/foreach.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/foreach.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/identifier-starting-digit.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/if-no-cond.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/key-equals-arg.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/syntax/lambda-no-body.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/match-arm-no-arrow.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/match-arm-no-arrow.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/match-no-arms.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/member-trailing-dot.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/number-two-dots.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/number-two-dots.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/print.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/print.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/switch.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/trailing-operator.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/triple-equals-assign.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/syntax/unclosed-single.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/unclosed-single.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/while-no-cond.kscript",
-    "samples/scripts/tests/mistakes/sad-path/types/as-unknown-type.kscript",
-    "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript",
-    "samples/scripts/tests/mistakes/sad-path/types/unknown-type-param.kscript",
-    "samples/scripts/tests/mistakes/sad-path/calls/missing-return.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/missing-return.kscript \u203a the run stops with the same mistake",
-    "samples/scripts/tests/mistakes/sad-path/types/unknown-field-type.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/unknown-field-type.kscript \u203a the run stops with the same mistake",
-    "samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript"
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/unclosed-single.kscript \u203a kscript check reports each mistake where it is, in its words"
    ]
   },
   {
@@ -1042,7 +948,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/foreach.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
-     "value": "\"\""
+     "value": "\"for\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/function-keyword.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -1090,7 +996,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/print.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
-     "value": "\"\""
+     "value": "\"echo\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/single-quote-var.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
@@ -1098,7 +1004,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/switch.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected error KS3001 at 10:1: KScript writes match, not switch: match $value { 1 => { } _ => { } }, got [error KS_SYNTAX at 11:3: Expected a name]"
+     "value": "expected error KS3001 at 10:1: KScript writes match, not switch: match $value { 1 => { } _ => { } }, got [error KS_SYNTAX at 10:1: Write match: match x { 1 => 'one', any => 'other' }]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/trailing-comma.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -1162,7 +1068,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/field-type-lowercase-typo.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
-     "value": "expected ok, got KS_TYPE at 5:1: Unknown or private type"
+     "value": "expected ok, got KS_TYPE at 6:10: Unknown or private type"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/fields-typo.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
@@ -1230,7 +1136,6 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/flags/bool-param-number.kscript \u203a the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/flags/bool-param-text.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/flags/flag-unknown-word.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/imports/im-alias-missing-member.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/imports/im-alias-missing-member.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/imports/im-missing-import.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/imports/im-missing-import.kscript \u203a kscript check reports each mistake where it is, in its words",
@@ -1255,7 +1160,6 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/statements/dropped-graph-result.kscript \u203a the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path/statements/extend-non-fn.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/statements/extend-non-fn.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/statements/extend-unknown-type.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/statements/extend-unknown-type.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/statements/unknown-stmt-arg.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/assign-no-dollar.kscript \u203a kscript check reports each mistake where it is, in its words",
@@ -1284,11 +1188,9 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/let.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/let.kscript \u203a the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/needless-double.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/number-two-dots.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/number-two-dots.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/param-with-dollar.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/power-negative.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/syntax/print.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/print.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/syntax/single-quote-var.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/syntax/switch.kscript",
@@ -1314,7 +1216,6 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/extends-missing-method.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/extends-wrong-sig.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/types/field-type-lowercase-typo.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/field-type-lowercase-typo.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/field-type-lowercase-typo.kscript \u203a the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/types/fields-typo.kscript \u203a kscript check reports each mistake where it is, in its words",
@@ -1780,43 +1681,43 @@
    "what": "kscript/markdown highlights few tokens, with its own classes (`keyword`, `string`, `number`, `comment`): no functions, types, variables, operators, interpolation or HTML attributes; an unknown language is not refused, and its name is matched by case",
    "example": "md.highlight('x', 'klingon')",
    "fails": {
-    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › keywords, functions, types, variables and operators each get a class": {
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript \u203a keywords, functions, types, variables and operators each get a class": {
      "code": "KS_ASSERT",
      "value": "\"<pre><code class=\\\"language-kscript\\\"><span class=\\\"keyword\\\">fn</span> add(a: int) =&gt; $a + <span class=\\\"number\\\">1</span></code></pre>\""
     },
-    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › a comment is one span, and its text is escaped": {
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript \u203a a comment is one span, and its text is escaped": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › the braces of a value in double quotes are hl-expr": {
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript \u203a the braces of a value in double quotes are hl-expr": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/highlight.test.kscript::other languages › a page has its tags, attributes and { values } coloured": {
+    "samples/scripts/tests/highlight.test.kscript::other languages \u203a a page has its tags, attributes and { values } coloured": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/highlight.test.kscript::other languages › languages VS Code knows work by name": {
+    "samples/scripts/tests/highlight.test.kscript::other languages \u203a languages VS Code knows work by name": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/highlight.test.kscript::other languages › text is only escaped": {
+    "samples/scripts/tests/highlight.test.kscript::other languages \u203a text is only escaped": {
      "code": "KS_ASSERT",
      "value": "\"<pre><code class=\\\"language-text\\\">&lt;b&gt;</code></pre>\""
     },
-    "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are": {
+    "samples/scripts/tests/highlight.test.kscript::other languages \u203a an unknown language names the ones there are": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
-    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › keywords, functions, types, variables and operators each get a class",
-    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › a comment is one span, and its text is escaped",
-    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › the braces of a value in double quotes are hl-expr",
-    "samples/scripts/tests/highlight.test.kscript::other languages › a page has its tags, attributes and { values } coloured",
-    "samples/scripts/tests/highlight.test.kscript::other languages › languages VS Code knows work by name",
-    "samples/scripts/tests/highlight.test.kscript::other languages › text is only escaped",
-    "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are"
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript \u203a keywords, functions, types, variables and operators each get a class",
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript \u203a a comment is one span, and its text is escaped",
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript \u203a the braces of a value in double quotes are hl-expr",
+    "samples/scripts/tests/highlight.test.kscript::other languages \u203a a page has its tags, attributes and { values } coloured",
+    "samples/scripts/tests/highlight.test.kscript::other languages \u203a languages VS Code knows work by name",
+    "samples/scripts/tests/highlight.test.kscript::other languages \u203a text is only escaped",
+    "samples/scripts/tests/highlight.test.kscript::other languages \u203a an unknown language names the ones there are"
    ]
   },
   {
@@ -1825,7 +1726,7 @@
    "what": "A service image must be pinned by SHA-256: `redis:7` is refused",
    "example": "setup->service(name: 'cache', image: 'redis:7')",
    "files": [
-    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › a provider called from a test adds to the setup the test holds"
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed \u203a a provider called from a test adds to the setup the test holds"
    ],
    "decision": "ruled by the design owner: plans/sample-decisions.md:117"
   },
@@ -1836,13 +1737,13 @@
    "decision": "on purpose: values stay values (language.md, Methods on their own line); plans/sample-decisions.md:118",
    "example": "var same = setup\nsame->run(kind: 'site', port: 8080)",
    "fails": {
-    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › every variable holding the setup sees the change": {
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed \u203a every variable holding the setup sees the change": {
      "code": "KS_ASSERT",
      "value": "0"
     }
    },
    "files": [
-    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › every variable holding the setup sees the change"
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed \u203a every variable holding the setup sees the change"
    ]
   },
   {
@@ -1861,18 +1762,18 @@
    "what": "Text that reads as true or false, or as a number, is not converted where a parameter asks for a bool or a number",
    "example": "[3, 1, 3]->common('1')",
    "fails": {
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false › text that reads as true or false is converted": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false \u203a text that reads as true or false is converted": {
      "code": "KS_ASSERT",
      "value": "\"\""
     },
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number › text that reads as a number is converted": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number \u203a text that reads as a number is converted": {
      "code": "KS_ASSERT",
      "value": "\"\""
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false › text that reads as true or false is converted",
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number › text that reads as a number is converted"
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false \u203a text that reads as true or false is converted",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number \u203a text that reads as a number is converted"
    ],
    "decision": "ruled by the design owner: plans/sample-decisions.md:121"
   },
@@ -1882,18 +1783,18 @@
    "what": "A callback block that is empty, or never returns a value, is accepted by check and run",
    "example": "echo ['fig']->map(fn(word) {\n  let shouted = word->upper()\n})",
    "fails": {
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › an empty block gives nothing for by: to use": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function \u203a an empty block gives nothing for by: to use": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › a block that never returns gives nothing for map to use": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function \u203a a block that never returns gives nothing for map to use": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › an empty block gives nothing for by: to use",
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › a block that never returns gives nothing for map to use"
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function \u203a an empty block gives nothing for by: to use",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function \u203a a block that never returns gives nothing for map to use"
    ]
   },
   {
@@ -1902,13 +1803,13 @@
    "what": "`not header` with `from: json` is accepted and does nothing",
    "example": "formats.convert('[1]', from: json, not header)",
    "fails": {
-    "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction › `not header` goes with from: csv": {
+    "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction \u203a `not header` goes with from: csv": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction › `not header` goes with from: csv"
+    "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction \u203a `not header` goes with from: csv"
    ]
   },
   {
@@ -1917,18 +1818,18 @@
    "what": "The retired `->json()` and `->to_csv()` are unknown methods with no word of `->convert`",
    "example": "echo '[1]'->json()",
    "fails": {
-    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->json() says to use ->convert(from: json)": {
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings \u203a ->json() says to use ->convert(from: json)": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->to_csv() says to use ->convert(to: csv)": {
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings \u203a ->to_csv() says to use ->convert(to: csv)": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->json() says to use ->convert(from: json)",
-    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->to_csv() says to use ->convert(to: csv)"
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings \u203a ->json() says to use ->convert(from: json)",
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings \u203a ->to_csv() says to use ->convert(to: csv)"
    ]
   },
   {
@@ -1937,63 +1838,63 @@
    "what": "There is no `csv` type and no `->cells()`, `->rows()` or `->column()`: the scripts keep that spelling and are refused for it, which proves nothing",
    "example": "prices->cells(column: 'cost')",
    "fails": {
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::csv text is not a file › @read takes a path, not csv text": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::csv text is not a file \u203a @read takes a path, not csv text": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a header name that is not there lists the headers": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a a header name that is not there lists the headers": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a name needs a header line": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a a name needs a header line": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a row past the last": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a a row past the last": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows of different lengths under a header say to use not header": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a rows of different lengths under a header say to use not header": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › one of each pair: row or rows, column or columns": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a one of each pair: row or rows, column or columns": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and columns together, or one row and every column, make no sense": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a rows and columns together, or one row and every column, make no sense": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a bare row needs a value, and kscript check points to rows": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a a bare row needs a value, and kscript check points to rows": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and column are now cells": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a rows and column are now cells": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false › header: false runs, and kscript check asks for not header": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false \u203a header: false runs, and kscript check asks for not header": {
      "code": "KS_ASSERT",
      "value": "\"\""
     },
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes › the path and the quoted text": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes \u203a the path and the quoted text": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::csv text is not a file › @read takes a path, not csv text",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a header name that is not there lists the headers",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a name needs a header line",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a row past the last",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows of different lengths under a header say to use not header",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › one of each pair: row or rows, column or columns",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and columns together, or one row and every column, make no sense",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a bare row needs a value, and kscript check points to rows",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and column are now cells",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false › header: false runs, and kscript check asks for not header",
-    "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes › the path and the quoted text"
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::csv text is not a file \u203a @read takes a path, not csv text",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a a header name that is not there lists the headers",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a a name needs a header line",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a a row past the last",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a rows of different lengths under a header say to use not header",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a one of each pair: row or rows, column or columns",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a rows and columns together, or one row and every column, make no sense",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a a bare row needs a value, and kscript check points to rows",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells \u203a rows and column are now cells",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false \u203a header: false runs, and kscript check asks for not header",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes \u203a the path and the quoted text"
    ],
    "decision": "ruled by the design owner: plans/sample-decisions.md:122"
   },
@@ -2003,23 +1904,23 @@
    "what": "A grid or a text has no `->shapes()`: kscript/mask finds drawn shapes only",
    "example": "field->shapes(square, of: '#')",
    "fails": {
-    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › a grid needs of:, as its cells can hold anything": {
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a a grid needs of:, as its cells can hold anything": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › repeated is for a mask": {
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a repeated is for a mask": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › kscript check reports the missing of: with a fix": {
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a kscript check reports the missing of: with a fix": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › a grid needs of:, as its cells can hold anything",
-    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › repeated is for a mask",
-    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › kscript check reports the missing of: with a fix"
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a a grid needs of:, as its cells can hold anything",
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a repeated is for a mask",
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a kscript check reports the missing of: with a fix"
    ]
   },
   {
@@ -2028,18 +1929,18 @@
    "what": "A `null` symbol of a mask has no word of `any`: it is refused as `Expected a scalar cell`",
    "example": "mask.define(\"Tree\", layout, {\".\": null})",
    "fails": {
-    "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols › null was renamed to any, and the run says so": {
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols \u203a null was renamed to any, and the run says so": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     },
-    "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes › with the words the editor shows": {
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes \u203a with the words the editor shows": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols › null was renamed to any, and the run says so",
-    "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes › with the words the editor shows"
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols \u203a null was renamed to any, and the run says so",
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes \u203a with the words the editor shows"
    ]
   },
   {
@@ -2049,13 +1950,13 @@
    "example": "echo ['fig']->union(3)",
    "decision": "gap, ruled by the design owner: check finds what follows from a known type",
    "fails": {
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run › every mistake above is an error in the editor and in kscript check": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run \u203a every mistake above is an error in the editor and in kscript check": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
-    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run › every mistake above is an error in the editor and in kscript check"
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run \u203a every mistake above is an error in the editor and in kscript check"
    ]
   },
   {
@@ -2071,6 +1972,27 @@
     "samples/scripts/tests/mistakes/text-arguments.test.kscript"
    ],
    "decision": "ruled by the design owner: plans/sample-decisions.md:120"
+  },
+  {
+   "id": "B-70",
+   "kind": "on purpose",
+   "what": "An unknown unit is reported at the start of its number: C# points at the unit",
+   "decision": "on purpose, ruled by the design owner: errors.md:288",
+   "example": "let d = 5q",
+   "files": [
+    "samples/scripts/tests/mistakes/sad-path/durations/unknown-unit.kscript"
+   ]
+  },
+  {
+   "id": "B-71",
+   "kind": "gap",
+   "what": "Native reports another mistake first, so its place cannot be the one of C#",
+   "decision": "gap, moved from B-14 by the design owner",
+   "example": "an elif after an else",
+   "files": [
+    "samples/scripts/tests/mistakes/sad-path/syntax/elseif.kscript",
+    "samples/scripts/tests/mistakes/sad-path/elements/no-content.kscript"
+   ]
   }
  ],
  "added": [
