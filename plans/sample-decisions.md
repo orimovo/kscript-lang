@@ -144,3 +144,38 @@ The design owner ruled each of these on purpose on 1 and 2 January 2027. A row o
 | A-7 | A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT) |
 | A-13 | Text grows past 100 million characters with no Limit error; one value is capped at 2 GB |
 | A-136 | No password type with upper and not common: a hidden checked text with a pattern, without the list of common ones |
+
+## The rows of the apps and the rest
+
+The design owner ruled these on 2 January 2027.
+
+| Row | What native does otherwise | How native says it |
+| --- | --- | --- |
+| B-79 | Models of two files cannot name each other, so Author has no `books` and Book no `loans`: the rows are counted with where. A model has no methods: `since`, `available` and `daysLate` are functions with `self`. Holds while the error says to put the two models in one file; the first to reopen after the move, as C-29 | A file cannot import one that imports it: `check` refuses |
+| C-94 | Migrations are kscript/migration blocks. The third of C# only adds users and guests and their links, which native has no tables for | The C# form is not there |
+| C-76 | kscript/auth keeps the accounts itself: there is no User model and no `users` setting, and the app's own rows hang on `user.subject` | The C# form is not there |
+| C-86 | Making a token asks for the password, so the form has a password box | The form asks |
+| C-84 | "Keep me signed in" picks the lifetime: 30 days, out after two without a visit, else an hour | See the moving page |
+| C-79 | Sign-up answers the same for a new and a taken address, so C#'s "already taken" message is gone | No message: it behaves so |
+| C-80 | Sign-up signs nobody in: signing in right after would show whether the address was taken | No message: it behaves so |
+| C-82 | The reset link carries the provider's code in `?code=`, where C# had the token in the path. The code works once and for a short time, and the page sends no referrer to another site or subdomain (read by the security reviewer at 25de364f, libraries 793a9fc9) | The link carries `?code=` |
+| C-81 | The provider makes the reset link and writes the mail: the app builds no link from the request and logs none | The C# form is not there |
+| C-83 | A password reset ends every session and token and signs nobody in, where C# kept the person signed in | No message: it behaves so |
+| C-85 | A refused sign-in looks like a wrong password also after too many tries, so the 429 is a limit of the sample's own with kscript/shared, thirty a minute for each visitor, for sign-in, sign-up, reset and token requests | See the moving page |
+| C-47 | A password is hashed with kscript/crypto and its service. The original needs neither | A run without the service is refused |
+| C-89 | The parts of the pages are views with plain forms, not components | The C# form is not there |
+| C-73 | A secret is compared with `crypto.sameSecret`, which wants 16 characters or more, so the invite code of the sample is longer than C#'s `kscript` | A shorter secret fails |
+| C-93 | The two route files are joined by `bootstrap` in main.kscript | The C# form is not there |
+| C-61 | A refused request is an exposed error, so the JSON has `error` with the error's name and `message`, where C# wrote the text as `error` | See the moving page |
+| C-70 | A socket lists the sites whose pages may open it; one that sends an `Origin` is refused otherwise | The socket is refused |
+| C-75 | A page is sent with `default-src 'none'`, so kscript.json gives the chat page `default-src 'self'`, and its script and style are served with `--public public`; C# served the files of the folder as they were | The browser blocks the file |
+| C-71 | What a socket keeps is `rooms.keep` with its number, where C# wrote `socket.data` | The C# form is not there |
+| C-74 | A PATCH is read back as a Person: a field that a person does not have is dropped, and a field of the wrong type is refused with 422, where C# stored both. A client gets no error for a misspelt field | See the moving page |
+| C-53 | A page that is not there, or a press that is refused, gives a reply with its status where `@visit` threw NotFound or Http | See the moving page |
+| A-69 | Money carries no exchange rates: kscript/money converts each amount before it is added; a project has no setting of quotes, so they are a settings block of the program | `KS_CURRENCY` |
+| B-74 | A program has no global `$cache` and a closure cannot fill one: the sheet passes the values it knows along, and the road minutes are worked out each time. There is no operator of a type: Tally has `plus` | The C# form is not there |
+| B-81 | A number of a cell is read with toInt, so 19 digits or more stop with KS_OVERFLOW where C# reads them. Follows A-78 | `KS_OVERFLOW` |
+| A-140 | A variable hides a function of the same name, which then cannot be called (KS_CALL); the variable is renamed | `KS_CALL` |
+| B-17 | `wait` takes no names, so a misspelt argument name of it cannot be made: `wait(duration: 2s)` is refused too, and the fix `duration` does not run | `wait` takes no names |
+| B-83 | input(into:) is terminal.ask, files() is the items of io.list, and trim of one end is a pattern (C-2) | The C# form is not there |
+| B-76 | graph.middle gives every node that is as central; C# gives the first | See the moving page |

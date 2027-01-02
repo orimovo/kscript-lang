@@ -19,16 +19,19 @@
    "example": "orders->filter(fn(o) => o.id == id)->first()",
    "files": [
     "samples/scripts/errors.kscript"
-   ]
+   ],
+   "after": true,
+   "decision": "after the move, ruled by the design owner: a filter and `->first()` find the item"
   },
   {
    "id": "B-83",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "input(into:) is terminal.ask, files() is the items of io.list, and trim of one end is a pattern (C-2)",
    "example": "part->replace(/^\\.+/, '')",
    "files": [
     "samples/scripts/move-files.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:180"
   },
   {
    "id": "B-72",
@@ -37,11 +40,13 @@
    "example": "for i in 0..100 by 5 { echo i }",
    "files": [
     "samples/scripts/tour.kscript"
-   ]
+   ],
+   "after": true,
+   "decision": "after the move, ruled by the design owner: a loop over positions and an `if` in the arm say the same. That a list in a `for` gives no position is on purpose"
   },
   {
    "id": "B-73",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A native type with a factory is a function that reads the label and gives a union of structs; a neighbour, C# `.ahead` and `.behind`, is passed in",
    "decision": "on purpose: parity 02-091",
    "example": "type MicrowaveButton = NumberEntry | MultiplierEntry",
@@ -71,14 +76,15 @@
   },
   {
    "id": "B-74",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A program has no global `$cache` and a closure cannot fill one: the sheet passes the values it knows along, and the road minutes are worked out each time. There is no operator of a type: Tally has `plus`",
    "example": "found = solve(cells, source, found)",
    "files": [
     "samples/programs/spreadsheet/sheet.kscript",
     "samples/programs/spreadsheet/types/tally.kscript",
     "samples/programs/routes/network.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:176"
   },
   {
    "id": "B-75",
@@ -98,12 +104,14 @@
   },
   {
    "id": "B-76",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "graph.middle gives every node that is as central; C# gives the first",
    "example": "graph.middle(roads)->first()",
    "files": [
     "samples/programs/routes/main.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:181",
+   "silent": true
   },
   {
    "id": "B-77",
@@ -115,20 +123,8 @@
    ]
   },
   {
-   "id": "B-78",
-   "kind": "worked around",
-   "what": "SILENT until run: database.tables of a model imported from another file fails (KS_TYPE) and no catch takes it, so each model file makes its own table",
-   "example": "export fn bookTable() => database.tables([Book])",
-   "files": [
-    "samples/programs/models/author.kscript",
-    "samples/programs/models/book.kscript",
-    "samples/programs/models/loan.kscript",
-    "samples/programs/library/desk.kscript"
-   ]
-  },
-  {
    "id": "B-79",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Models of two files cannot name each other, so Author has no `books` and Book no `loans`: the rows are counted with where. A model has no methods: `since`, `available` and `daysLate` are functions with `self`",
    "example": "Book->where(author_id: author.id)->count()",
    "files": [
@@ -136,7 +132,8 @@
     "samples/programs/models/book.kscript",
     "samples/programs/models/loan.kscript",
     "samples/programs/library/main.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:154"
   },
   {
    "id": "B-80",
@@ -149,13 +146,14 @@
   },
   {
    "id": "B-81",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A number of a cell is read with toInt, so 19 digits or more stop with KS_OVERFLOW where C# reads them",
    "example": "A1 = 1234567890123456789012",
    "files": [
     "samples/programs/natives/number-cell.kscript",
     "samples/programs/natives/sum-cell.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:177"
   },
   {
    "id": "C-3",

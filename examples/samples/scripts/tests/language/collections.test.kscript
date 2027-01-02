@@ -90,18 +90,9 @@ fn latest(versions: list<semver>): semver? {
 /// Collections and equality › lists sort item by item, numbers as numbers
 fn testListsSortItemByItem() {
     let scores: list<list<any>> = [["bea", 9], ["al", 10], ["cy", -18], ["di", -12], ["al", 9]]
-    let ranked = scores->sortBy(fn(score) => score[0])->sortBy(fn(score) => score[1])
+    let ranked = scores->sortBy(fn(score) => [score[1], score[0]])
     assert(ranked == [["cy", -18], ["di", -12], ["al", 9], ["bea", 9], ["al", 10]])
     // A shorter list that matches so far comes first.
-    assert([[1, 2], [1], [0, 5]]->sortWith(itemByItem) == [[0, 5], [1], [1, 2]])
-    assert([[2, "b"], [10, "a"]]->sortWith(itemByItem)->last() == [10, "a"])
-}
-
-/// Below zero when `a` comes first: item by item, the shorter list first.
-fn itemByItem(a: list<any>, b: list<any>): int {
-    for i in 0 .. a.length->min(b.length) {
-        if a[i] < b[i] => return -1
-        if a[i] > b[i] => return 1
-    }
-    return a.length - b.length
+    assert([[1, 2], [1], [0, 5]]->sortBy(fn(list) => list) == [[0, 5], [1], [1, 2]])
+    assert([[2, "b"], [10, "a"]]->max() == [10, "a"])
 }

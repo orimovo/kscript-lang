@@ -608,7 +608,7 @@
    "id": "A-37",
    "kind": "gap",
    "what": "A graph written with toJson cannot be read back: its fields are private (KS_PRIVATE)",
-   "decision": "",
+   "decision": "after the move, ruled by the design owner: no site reads a graph back from JSON",
    "files": [
     "samples/scripts/tests/language/graphs.test.kscript::Writing a graph › json writes nodes and edges, and reads back as a graph"
    ],
@@ -618,7 +618,8 @@
      "code": "KS_PRIVATE",
      "value": "Execution failed"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-38",
@@ -828,7 +829,7 @@
    "id": "A-50",
    "kind": "gap",
    "what": "err.message of a broken rule is `Invalid value type`; the rule message is only in err.errors",
-   "decision": "",
+   "decision": "repair before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › the type rules run before the factory, so a value they reject never reaches it"
    ],
@@ -1054,9 +1055,9 @@
   },
   {
    "id": "A-69",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Money carries no exchange rates: kscript/money converts each amount before it is added; a project has no setting of quotes, so they are a settings block of the program",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:175",
    "files": [
     "samples/scripts/tests/language/checkout-workflow.test.kscript",
     "samples/scripts/tests/language/money-conversion.test.kscript",
@@ -1103,7 +1104,7 @@
    "id": "A-74",
    "kind": "worked around",
    "what": "A list method's callback gets no position: filter or map over 0..xs.length",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/builtin-api.test.kscript",
     "samples/scripts/tests/language/collections.test.kscript",
@@ -1140,7 +1141,7 @@
    "id": "A-77",
    "kind": "worked around",
    "what": "A map has no filter or map, and merge takes no function: loops",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/map-updates.test.kscript",
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript"
@@ -1261,7 +1262,7 @@
    "id": "A-88",
    "kind": "worked around",
    "what": "No partition, unique(by:), find(.., last), pick or omit",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/builtin-api.test.kscript"
    ],
@@ -1271,7 +1272,7 @@
    "id": "A-89",
    "kind": "worked around",
    "what": "No parse_query for the text of a query",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/builtin-api.test.kscript"
    ],
@@ -1375,7 +1376,7 @@
    "id": "A-99",
    "kind": "worked around",
    "what": "No url type: kscript/url, and a new path is written by joining it with the query and fragment",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/calendar-helpers.test.kscript"
    ],
@@ -1491,7 +1492,7 @@
    "id": "A-110",
    "kind": "worked around",
    "what": "A filePath has no folder or segments: text methods",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/file-paths.test.kscript"
    ],
@@ -1511,7 +1512,7 @@
    "id": "A-112",
    "kind": "worked around",
    "what": "No read of a file as a list of lines: a loop over io.lines",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/file-paths.test.kscript"
    ],
@@ -1521,7 +1522,7 @@
    "id": "A-113",
    "kind": "worked around",
    "what": "kscript/io has no isFile or isFolder: io.info",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/file-paths.test.kscript"
    ],
@@ -1561,11 +1562,12 @@
    "id": "A-117",
    "kind": "worked around",
    "what": "No `Type->is(value)`: a typed let with catch; whether one type is another is asked with a value",
-   "decision": "",
+   "decision": "after the move, ruled by the design owner: a typed `let` with `catch` answers the same",
    "files": [
     "samples/scripts/tests/language/joined-types.test.kscript"
    ],
-   "example": "struct A { a: int }\nfn main() {\n echo A->is({a: 1})\n}\n"
+   "example": "struct A { a: int }\nfn main() {\n echo A->is({a: 1})\n}\n",
+   "after": true
   },
   {
    "id": "A-119",
@@ -1740,7 +1742,7 @@
    "id": "A-134",
    "kind": "worked around",
    "what": "A type made from another does not take its functions with self",
-   "decision": "",
+   "decision": "repair before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/review-scores.test.kscript"
    ],
@@ -1750,7 +1752,7 @@
    "id": "A-135",
    "kind": "worked around",
    "what": "A parameter type takes no rules: they are written in a named type",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/rule-constants.test.kscript"
    ],
@@ -1799,9 +1801,9 @@
   },
   {
    "id": "A-140",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A variable hides a function of the same name, which then cannot be called (KS_CALL); the variable is renamed",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:178",
    "files": [
     "samples/scripts/tests/language/variables-and-functions.test.kscript"
    ],
@@ -1809,7 +1811,7 @@
   },
   {
    "id": "A-141",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No `text * n`: repeat. These tests were written before `list + list` and use flatten and push",
    "decision": "on purpose: parity 03-040",
    "files": [
@@ -1926,7 +1928,7 @@
    "id": "A-152",
    "kind": "worked around",
    "what": "No count_by, take_while, skip_while, common(least), common(by:), difference(by:) or permutations(n): functions of the test",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "files": [
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript"
    ],
@@ -2116,19 +2118,6 @@
    "id": "R-7",
    "files": [
     "samples/scripts/tests/language/typed-loops.test.kscript"
-   ]
-  },
-  {
-   "id": "R-8",
-   "files": [
-    "samples/scripts/tests/language/collections.test.kscript",
-    "samples/scripts/tests/language/native-values.test.kscript"
-   ]
-  },
-  {
-   "id": "R-9",
-   "files": [
-    "samples/scripts/tests/language/collections.test.kscript"
    ]
   },
   {

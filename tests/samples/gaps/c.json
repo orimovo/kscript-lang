@@ -15,13 +15,6 @@
    ]
   },
   {
-   "id": "R-8",
-   "files": [
-    "samples/life-lab/lib/life.kscript",
-    "samples/life-lab/life.kscript"
-   ]
-  },
-  {
    "id": "R-10",
    "files": [
     "samples/life-lab/lib/life.kscript",
@@ -495,10 +488,11 @@
    "id": "C-46",
    "kind": "worked around",
    "what": "No conversion between units of length: a function with the factors",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: a function with the factors converts",
    "files": [
     "samples/types/dimensions.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-48",
@@ -515,7 +509,8 @@
      "/<button data-ks-live-disable disabled>Add/",
      "/<button>Add/"
     ]
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-49",
@@ -539,7 +534,8 @@
      "'data-ks-bind-debounce=\"300\"'",
      "'data-bind=\"live 300ms\"'"
     ]
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-50",
@@ -554,28 +550,31 @@
    "id": "C-51",
    "kind": "worked around",
    "what": "A test cannot press a key or change a box that is bound outside a form: it posts the call that the script would post, with `_call`, `_kind` and `_set.<name>`",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: a test posts the call that the page would post",
    "files": [
     "samples/task-board/tests/board.test.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-52",
    "kind": "worked around",
    "what": "A handler names one action of the component, so `toggle:`, `add: to:`, `remove: from:`, `increment:`, `set: to:`, `reset:` and `cycle:` are each written as an action",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: an action of a few lines does each",
    "files": [
     "samples/task-board/_components/task-board.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-53",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A page that is not there, or a press that is refused, gives a reply with its status where `@visit` threw NotFound or Http",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:174",
    "files": [
     "samples/task-board/tests/board.test.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-54",
@@ -591,10 +590,11 @@
    "id": "C-55",
    "kind": "worked around",
    "what": "`press` of kscript/test-app takes no `type=\"button\"` button, which a component's own page can have. The buttons are written without a type",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: the buttons are written without a type",
    "files": [
     "samples/task-board/_components/task-board.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "A-136",
@@ -614,9 +614,9 @@
   },
   {
    "id": "C-47",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A password is hashed with kscript/crypto and its service. The original needs neither",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:165",
    "files": [
     "samples/types/accounts.kscript"
    ]
@@ -625,10 +625,11 @@
    "id": "C-56",
    "kind": "worked around",
    "what": "The bearer token of `http.auth.token_env` is not built in: a guard compares it with `crypto.sameSecret`, which needs the service and a token of 16 characters or more",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: a guard compares the token",
    "files": [
     "samples/http-app/api.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-57",
@@ -643,10 +644,11 @@
    "id": "C-58",
    "kind": "worked around",
    "what": "There is no `log` middleware: a request that succeeds is not logged",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: a handler can log what it answers",
    "files": [
     "samples/http-app/routes.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-59",
@@ -661,20 +663,22 @@
    "id": "C-60",
    "kind": "worked around",
    "what": "`use:` takes a guard of its own file, so an imported guard is wrapped in one",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: a guard of the same file wraps the imported one",
    "files": [
     "samples/http-app/api.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-61",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A refused request is an exposed error, so the JSON has `error` with the error's name and `message`, where C# wrote the text as `error`",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:169",
    "files": [
     "samples/http-app/middleware/security.kscript",
     "samples/http-app/controllers/people.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-62",
@@ -704,7 +708,7 @@
    "id": "C-64",
    "kind": "gap",
    "what": "An accepted socket of a test has no status, where C# answers 101",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: only a test reads the status of an accepted socket",
    "files": [
     "samples/chat/tests/chat.test.kscript::chat room › open: welcomes the visitor with the room and who is online"
    ],
@@ -713,13 +717,14 @@
      "test.equal(ada.status, 101)",
      "test.equal(ada.status, null)"
     ]
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-65",
    "kind": "gap",
    "what": "A socket that is refused carries the status and no body, so `Invite only.` is lost",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: the status says that it was refused",
    "files": [
     "samples/chat/tests/chat.test.kscript::socket answers › middleware can keep a socket from opening"
    ],
@@ -728,13 +733,14 @@
      "test.contains(next(client), 'Invite only.')",
      "assert(client.id == null)"
     ]
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-66",
    "kind": "gap",
    "what": "`test.send` on a closed socket says nothing, where C# threw Http",
-   "decision": "sent to the design owner",
+   "decision": "repair before the move, ruled by the design owner: a test that sends to a closed socket fails",
    "files": [
     "samples/chat/tests/chat.test.kscript::socket answers › a closed socket refuses to send"
    ],
@@ -749,7 +755,7 @@
    "id": "C-67",
    "kind": "gap",
    "what": "There is no `except:` for a message to every socket, and no broadcast or `sockets()`: every socket joins a room of kscript/rooms, which needs the shared store and the service",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: a room holds who is to get a message",
    "files": [
     "samples/chat/tests/chat.test.kscript::socket answers › @broadcast() reaches every open socket but those in except:",
     "samples/chat/routes.kscript"
@@ -759,43 +765,46 @@
      "test.equal(rooms.send('all', 'not you'), rooms.members('all').length - 1)",
      "test.equal(rooms.send('all', 'not you'), rooms.members('all').length)"
     ]
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-68",
    "kind": "worked around",
    "what": "A socket has no `open:`, `message:` and `close:` handlers of a route: one program takes each event, and finds the route again from a value kept with the socket",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: one program takes every socket event",
    "files": [
     "samples/chat/routes.kscript",
     "samples/chat/controllers/chat.kscript",
     "samples/chat/controllers/echo.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-69",
    "kind": "worked around",
    "what": "A message is not read into a type by itself: the program checks it and writes its own 422 answer",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: a handler checks the message itself",
    "files": [
     "samples/chat/controllers/echo.kscript",
     "samples/chat/types/reaction.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-70",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A socket lists the sites whose pages may open it; one that sends an `Origin` is refused otherwise",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:170",
    "files": [
     "samples/chat/routes.kscript"
    ]
   },
   {
    "id": "C-71",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "What a socket keeps is `rooms.keep` with its number, where C# wrote `socket.data`",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:172",
    "files": [
     "samples/chat/controllers/chat.kscript"
    ]
@@ -804,17 +813,18 @@
    "id": "C-72",
    "kind": "worked around",
    "what": "A middleware of a socket is a test in the code that opens it",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: the code that opens a socket tests what the middleware tested",
    "files": [
     "samples/chat/middleware/invited.kscript",
     "samples/chat/routes.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-73",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A secret is compared with `crypto.sameSecret`, which wants 16 characters or more, so the invite code of the sample is longer than C#'s `kscript`",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:167",
    "files": [
     "samples/chat/middleware/invited.kscript",
     "samples/chat/tests/chat.test.kscript"
@@ -822,27 +832,28 @@
   },
   {
    "id": "C-74",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A PATCH is read back as a Person: a field that a person does not have is dropped, and a field of the wrong type is refused with 422, where C# stored both",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:173",
    "files": [
     "samples/http-app/controllers/people.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-75",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A page is sent with `default-src 'none'`, so kscript.json gives the chat page `default-src 'self'`, and its script and style are served with `--public public`; C# served the files of the folder as they were",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:171",
    "files": [
     "samples/chat/routes.kscript"
    ]
   },
   {
    "id": "C-76",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "kscript/auth keeps the accounts itself: there is no User model and no `users` setting, and the app's own rows hang on `user.subject`",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:156",
    "files": [
     "samples/auth-app/models/user.kscript",
     "samples/auth-app/models/profile.kscript",
@@ -871,9 +882,9 @@
   },
   {
    "id": "C-79",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Sign-up answers the same for a new and a taken address, so C#'s \"already taken\" message is gone",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:159",
    "files": [
     "samples/auth-app/controllers/accounts.kscript",
     "samples/auth-app/_components/sign-up-form.kscript"
@@ -881,9 +892,9 @@
   },
   {
    "id": "C-80",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Sign-up signs nobody in: signing in right after would show whether the address was taken",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:160",
    "files": [
     "samples/auth-app/controllers/accounts.kscript",
     "samples/auth-app/tests/notes.test.kscript"
@@ -891,18 +902,18 @@
   },
   {
    "id": "C-81",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "The provider makes the reset link and writes the mail: the app builds no link from the request and logs none",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:162",
    "files": [
     "samples/auth-app/controllers/accounts.kscript"
    ]
   },
   {
    "id": "C-82",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "The reset link carries the provider's code in `?code=`, where C# had the token in the path",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:161",
    "files": [
     "samples/auth-app/routes/web.kscript",
     "samples/auth-app/controllers/accounts.kscript"
@@ -910,37 +921,39 @@
   },
   {
    "id": "C-83",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A password reset ends every session and token and signs nobody in, where C# kept the person signed in",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:163",
    "files": [
     "samples/auth-app/controllers/accounts.kscript"
    ]
   },
   {
    "id": "C-84",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "\"Keep me signed in\" picks the lifetime: 30 days, out after two without a visit, else an hour",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:158",
    "files": [
     "samples/auth-app/_components/sign-in-form.kscript",
     "samples/auth-app/controllers/accounts.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-85",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A refused sign-in looks like a wrong password also after too many tries, so the 429 is a limit of the sample's own with kscript/shared, thirty a minute for each visitor, for sign-in, sign-up, reset and token requests",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:164",
    "files": [
     "samples/auth-app/controllers/accounts.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-86",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Making a token asks for the password, so the form has a password box",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:157",
    "files": [
     "samples/auth-app/_components/api-tokens.kscript",
     "samples/auth-app/controllers/accounts.kscript",
@@ -951,29 +964,31 @@
    "id": "C-87",
    "kind": "worked around",
    "what": "There is no model update route and no `autosave`: the profile is a form, and the handler reads the account from the session and takes only the bio. The saved bio is always shown",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: a profile form with its own handler saves the same fields",
    "files": [
     "samples/auth-app/_components/profile-editor.kscript",
     "samples/auth-app/routes/web.kscript",
     "samples/auth-app/tests/pages.test.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-88",
    "kind": "worked around",
    "what": "orm.Owned has no `mine()`: every read and write says `ownedBy`, and a changed owner is a ModelError, not Forbidden",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: each read and write says `ownedBy`, which works today. That a changed owner is a ModelError is on purpose",
    "files": [
     "samples/auth-app/models/note.kscript",
     "samples/auth-app/controllers/notes.kscript",
     "samples/auth-app/tests/notes.test.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-89",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "The parts of the pages are views with plain forms, not components",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:166",
    "files": [
     "samples/auth-app/_components/api-tokens.kscript",
     "samples/auth-app/_components/account-details.kscript",
@@ -985,26 +1000,28 @@
    "id": "C-90",
    "kind": "worked around",
    "what": "A message after a redirect is written into the page that answers, not flashed to the next one",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: the message can stand in the page that answers",
    "files": [
     "samples/auth-app/_components/status-message.kscript",
     "samples/auth-app/controllers/accounts.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-91",
    "kind": "gap",
    "what": "The sample has no passkeys: a test cannot answer for an authenticator",
-   "decision": "sent to the design owner",
+   "decision": "after the move, ruled by the design owner: passkeys work in a site; only a test cannot answer for one",
    "files": [
     "samples/auth-app/_components/api-tokens.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-92",
    "kind": "worked around",
    "what": "kscript/orm needs `\"handlers\": true` beside functions of the app that use the service, which `lib add` cannot give",
-   "decision": "sent to the design owner",
+   "decision": "repair before the move, ruled by the design owner: `lib add` gives the grant or the sample needs none, never one written by hand",
    "files": [
     "samples/auth-app/models/profile.kscript",
     "samples/auth-app/controllers/accounts.kscript"
@@ -1012,9 +1029,9 @@
   },
   {
    "id": "C-93",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "The two route files are joined by `bootstrap` in main.kscript",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:168",
    "files": [
     "samples/auth-app/routes/web.kscript",
     "samples/auth-app/routes/api.kscript"
@@ -1022,9 +1039,9 @@
   },
   {
    "id": "C-94",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Migrations are kscript/migration blocks. The third of C# only adds users and guests and their links, which native has no tables for",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:155",
    "files": [
     "samples/auth-app/database/migrations/2026_11_22_185206_create_profiles.kscript",
     "samples/auth-app/database/migrations/2026_11_27_174401_create_notes.kscript"

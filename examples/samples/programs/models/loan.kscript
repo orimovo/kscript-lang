@@ -1,5 +1,4 @@
 import "kscript/orm" as orm
-import "kscript/database" as database
 import "./book.kscript" { Book }
 
 type Member with [string] { max: 40 }
@@ -24,6 +23,3 @@ export fn daysLate(self: Loan): int {
 
 /// Copies of a book not out on loan right now.
 export fn available(self: Book): int => self.copies - Loan->where(book_id: self.id, returned: null)->count()
-
-/// The table, which only the file of a model can make.
-export fn loanTable() => database.tables([Loan])

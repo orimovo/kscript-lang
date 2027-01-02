@@ -11,7 +11,7 @@ fn pin(text: any): PinPassword {
     return checked
 }
 
-fn latest(versions: list<semver>): semver? => versions->sortBy(fn(version) => version)->last()
+fn latest(versions: list<semver>): semver? => versions->max()
 fn releases(versions: list<semver>): list<semver> => versions->filter(
     fn(version) => version.prerelease == ""
 )

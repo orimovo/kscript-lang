@@ -46,5 +46,4 @@ export fn longest_gap(payments: list<Payment>): duration => payments
     ->sortBy(.on)
     ->window(2)
     ->map(fn(pair) => pair[1].on - pair[0].on)
-    ->sortBy(fn(gap) => gap)
-    ->last()
+    ->max()

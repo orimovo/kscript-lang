@@ -57,8 +57,7 @@ export fn critical_path(steps: list<Step>): map {
   }
   let last = finish
     ->keys()
-    ->sortBy(fn(name) => name)
-    ->sortBy(fn(name) => -finish[name])
+    ->sortBy(fn(name) => [-finish[name], name])
     ->first()
   var chain = [last]
   while through->get(chain->first(), null) != null {

@@ -29,8 +29,8 @@ fn combine(operator: string, left: int|float, right: int|float): int|float => ma
 }
 
 fn apply(name: string, values: list): int|float => match name {
-  'max' => values->sortBy(fn(value) => value)->last()
-  'min' => values->sortBy(fn(value) => value)->first()
+  'max' => values->max()
+  'min' => values->min()
   'sqrt' => math.sqrt(values[0])
   'avg' => values->average()
   any => throw NotFound "There is no function called { name }"

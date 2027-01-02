@@ -1374,9 +1374,9 @@
   },
   {
    "id": "B-17",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "`wait` takes no names, so a misspelt argument name of it cannot be made: `wait(duration: 2s)` is refused too, and the fix `duration` does not run",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:179",
    "example": "wait(duration: 2s)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/statements/unknown-stmt-arg.kscript \u203a kscript check reports each mistake where it is, in its words"
@@ -1412,7 +1412,7 @@
    "id": "B-36",
    "kind": "gap",
    "what": "A wrong const that `pattern:` names is refused where C# refuses it, but the sample writes the name as `nameLines` and C# as `name_lines`, so the two places compare unequal",
-   "decision": "",
+   "decision": "missing before the move, ruled by the design owner",
    "example": "type T with [string] { pattern: nameLines }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/rule-const-unknown.kscript"
@@ -1711,7 +1711,9 @@
     "samples/scripts/tests/highlight.test.kscript::other languages \u203a languages VS Code knows work by name",
     "samples/scripts/tests/highlight.test.kscript::other languages \u203a text is only escaped",
     "samples/scripts/tests/highlight.test.kscript::other languages \u203a an unknown language names the ones there are"
-   ]
+   ],
+   "after": true,
+   "decision": "after the move, ruled by the design owner: code is highlighted with fewer colours"
   },
   {
    "id": "B-57",
@@ -1788,7 +1790,8 @@
    "files": [
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function \u203a an empty block gives nothing for by: to use",
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function \u203a a block that never returns gives nothing for map to use"
-   ]
+   ],
+   "decision": "repair before the move, ruled by the design owner: an error for a callback written empty"
   },
   {
    "id": "B-64",
@@ -1803,7 +1806,8 @@
    },
    "files": [
     "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction \u203a `not header` goes with from: csv"
-   ]
+   ],
+   "decision": "repair before the move, ruled by the design owner"
   },
   {
    "id": "B-65",
@@ -1935,7 +1939,9 @@
    "files": [
     "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols \u203a null was renamed to any, and the run says so",
     "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes \u203a with the words the editor shows"
-   ]
+   ],
+   "after": true,
+   "decision": "after the move, ruled by the design owner: the mask names its empty cells another way"
   },
   {
    "id": "B-69",

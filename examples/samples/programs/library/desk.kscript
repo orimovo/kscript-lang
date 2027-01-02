@@ -2,13 +2,13 @@ import "kscript/orm" as orm
 import "kscript/database" as database
 import "kscript/convert" as formats
 import "kscript/sql" as sql { atomic }
-import "../models/author.kscript" { Author, authorTable }
-import "../models/book.kscript" { Book, bookTable }
-import "../models/loan.kscript" { Loan, available, loanTable }
+import "../models/author.kscript" { Author }
+import "../models/book.kscript" { Book }
+import "../models/loan.kscript" { Loan, available }
 
 /// Makes the tables and fills the shelves.
 export fn openLibrary() {
-    database.migrate([authorTable(), bookTable(), loanTable()])
+    database.migrate([database.tables([Author, Book, Loan])])
     var authors: map = {}
     for writer in [
         { name: 'Ann Vale', born: 1951 },

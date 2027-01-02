@@ -2,15 +2,15 @@
 // in-memory database, run whole and timed in parts.
 import "kscript/orm" as orm
 import "../library/desk.kscript" { openLibrary, lend, giveBack }
-import "../models/author.kscript" { Author, authorTable }
-import "../models/book.kscript" { Book, bookTable }
-import "../models/loan.kscript" { Loan, available, loanTable }
+import "../models/author.kscript" { Author }
+import "../models/book.kscript" { Book }
+import "../models/loan.kscript" { Loan, available }
 import "kscript/database" as database
 import "kscript/test" as test
 
 // The cases of a run share one database, where C# gave each its own.
 fn freshLibrary() {
-  database.migrate([authorTable(), bookTable(), loanTable()])
+  database.migrate([database.tables([Author, Book, Loan])])
   Loan->deleteAll(everyRow: true)
   Book->deleteAll(everyRow: true)
   Author->deleteAll(everyRow: true)

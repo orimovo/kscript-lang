@@ -23,8 +23,7 @@ export fn editDistance(from: string, to: string): int {
 /// likely slip: at most half of its letters out.
 export fn closest(typed: string, words: list<string>): string? {
   let best = words
-    ->sortBy(fn(word) => word)
-    ->sortBy(fn(word) => editDistance(typed, word))
+    ->sortBy(fn(word) => [editDistance(typed, word), word])
     ->first()
   return editDistance(typed, best) * 2 <= typed.length ? best : null
 }

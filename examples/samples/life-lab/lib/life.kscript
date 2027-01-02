@@ -131,7 +131,7 @@ export fn randomGrid(width: int, height: int, density: float = 30.0): list<strin
 export fn parseCells(text: string): list<string> {
   let lines = text->lines()->map(fn(line) => line->replace(/\s+$/, ''))->filter(fn(line) => not line->startsWith('!'))
   let widths = lines->map(fn(line) => line.length)
-  let w = widths.length == 0 ? 0 : widths->sortBy(fn(n) => n)->last()
+  let w = widths->max() ?? 0
   if w == 0 => throw Pattern "That pattern has no cells in it."
   let padded = lines->map(fn(line: string) => line->padEnd(w, '.'))
   let alive = padded->map(fn(line) => line->replace(/[oO*#X]/, aliveCell))

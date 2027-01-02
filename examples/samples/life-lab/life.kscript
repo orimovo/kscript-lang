@@ -17,7 +17,7 @@ import "./lib/life.kscript" { Pattern, aliveCell, patterns, blank, width, height
 // fonts.
 fn boardWidth(): int {
   let fits = ((terminal.width() - 4) / 2)->floor()
-  return fits < 40 ? fits : 40
+  return fits->min(40)
 }
 const boardHeight = 20
 fn frameTime(): duration => 70ms
@@ -76,8 +76,8 @@ fn loadPattern(nameOrPath: string, wrap: bool = true): map {
   return newWorld(
     place(
       blank(
-        width: width(rows) + 2 > boardWidth() ? width(rows) + 2 : boardWidth(),
-        height: height(rows) + 2 > boardHeight ? height(rows) + 2 : boardHeight
+        width: boardWidth()->max(width(rows) + 2),
+        height: boardHeight->max(height(rows) + 2)
       ),
       rows: rows
     ),

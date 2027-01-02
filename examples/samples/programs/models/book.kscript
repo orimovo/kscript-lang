@@ -1,5 +1,4 @@
 import "kscript/orm" as orm
-import "kscript/database" as database
 import "../library/types/genre.kscript" { Genre }
 import "./author.kscript" { Author }
 
@@ -21,6 +20,3 @@ export orm Book with [orm.Timestamps] {
 
 /// Books published in or after `year`.
 export fn since(self: Book.Query, year: int): Book.Query => self->where(.published >= year)
-
-/// The table, which only the file of a model can make.
-export fn bookTable() => database.tables([Book])
