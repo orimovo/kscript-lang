@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 4:15: `echo` is a reserved word, so it names nothing here
-// expect run: KS_SYNTAX at 4:15: `echo` is a reserved word, so it names nothing here
+// expect check: error KS_SYNTAX at 4:15: A value is missing after `+`
+// expect run: KS_SYNTAX at 4:15: A value is missing after `+`
 
 let total = 5 +
 echo total

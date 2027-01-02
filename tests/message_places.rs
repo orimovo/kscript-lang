@@ -184,3 +184,46 @@ fn a_method_without_a_value_at_its_name() {
         found.0
     );
 }
+
+#[test]
+fn a_line_that_stops_says_what_is_missing() {
+    let found = checked("stops", &[("main.kscript", "let a = 1 +\n\necho a\n")]);
+    assert_eq!((found.1, found.2), (1, 11));
+    assert_eq!(found.0, "A value is missing after `+`");
+}
+
+#[test]
+fn the_line_of_the_first_member_is_not_that_of_the_same_word_elsewhere() {
+    for (name, source) in [
+        (
+            "used",
+            "struct P {\n  fn f() => this.a\n  b: int\n  a: int\n  a: int\n}\n",
+        ),
+        (
+            "default",
+            "enum C { a }\nstruct P {\n  b: C = a\n  a: int\n  a: int\n}\n",
+        ),
+        (
+            "in-a-map",
+            "struct P {\n  b: map = {\n    a: 1\n  }\n  a: int\n  a: int\n}\n",
+        ),
+    ] {
+        let found = checked(name, &[("main.kscript", source)]);
+        let line = source.lines().position(|l| l == "  a: int").unwrap() + 1;
+        assert!(
+            found.0.ends_with(&format!("first declared at line {line}")),
+            "{name}: {}",
+            found.0
+        );
+    }
+}
+
+#[test]
+fn the_unknown_name_of_a_union() {
+    assert_eq!(
+        place("bound", "let x: int | Nope = 1\necho x\n"),
+        (1, 14, 18)
+    );
+    let field = "struct A {\n  a: Nope | string\n}\necho 1\n";
+    assert_eq!(place("union-field", field), (2, 6, 10));
+}

@@ -3209,11 +3209,28 @@ impl<'a> Parser<'a> {
     #[cold]
     #[inline(never)]
     fn twice(&self, keyword: Token, name: &str, from: usize) -> Value {
-        let named = |token: &&Token| token.text == name;
         let begin = self.tokens.partition_point(|t| t.start < keyword.start);
-        let body = &self.tokens[begin..];
-        let at = body.iter().filter(named).find(|t| t.start >= from);
-        let first = body.iter().find(named).map_or(from, |t| t.start);
+        let mut depth = 0_i32;
+        let (mut first, mut at) = (from, (from, from));
+        for (i, token) in self.tokens.iter().enumerate().skip(begin) {
+            match token.text {
+                "{" | "(" | "[" => depth += 1,
+                "}" | ")" | "]" => depth -= 1,
+                _ => {}
+            }
+            // A member's name, and not the same word in a type or a value.
+            let member = depth == 1
+                && token.text == name
+                && (token.newline || matches!(self.tokens[i - 1].text, "fn" | "{" | ","));
+            if !member {
+                continue;
+            }
+            if token.start >= from {
+                at = (token.start, token.end);
+                break;
+            }
+            first = first.min(token.start);
+        }
         let line = line_of(self.source, first).to_string();
         let parts = [
             "Duplicate declaration member: ",
@@ -3221,8 +3238,7 @@ impl<'a> Parser<'a> {
             " is first declared at line ",
             &line,
         ];
-        let (start, end) = at.map_or((from, from), |t| (t.start, t.end));
-        diagnostic_at("KS_SYNTAX", &parts.concat(), start, end)
+        diagnostic_at("KS_SYNTAX", &parts.concat(), at.0, at.1)
     }
     // What a statement adds is kept out of `statement`, whose frame every
     // level of nesting takes again.
@@ -6866,6 +6882,12 @@ fn at_unfinished_line(mut error: Value, tokens: &[Token], source: &str) -> Value
         // On the last word of that line, where C# KScript reports it too.
         error["start"] = json!(last.start);
         error["end"] = json!(last.end);
+        // Not what the next line starts with, which is not what is wrong.
+        let next = error["message"].as_str().unwrap_or_default();
+        if goes_on && next.ends_with("names nothing here") {
+            let text = ["A value is missing after `", last.text, "`"];
+            error["message"] = json!(text.concat());
+        }
     }
     error
 }

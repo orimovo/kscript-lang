@@ -143,7 +143,11 @@ fn known(t: &str) -> bool {
 #[cold]
 #[inline(never)]
 fn no_type(at: Span, t: &str) -> Value {
-    let part = innermost(t);
+    let part = t
+        .split('|')
+        .map(innermost)
+        .find(|&base| base != "any" && !TYPES.contains(&base))
+        .unwrap_or(t);
     let mut error = err("KS_TYPE", at, &unknown_type(t));
     // A misused `Self` is about the whole signature, and it is not unknown.
     if !part.starts_with("Self") {
