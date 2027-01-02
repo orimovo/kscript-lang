@@ -1,0 +1,13 @@
+// A desktop app: kscript counter.kscript opens the window, and
+// kscript build counter.kscript builds it as a program.
+import "kscript/desktop" as ui
+
+fn view(count: int): ui.Element => ui.column([
+  ui.text("{count}"),
+  ui.row([
+    ui.button("Add one", fn() => count + 1, primary),
+    ui.button("Reset", fn() => 0)
+  ], gap: 8)
+])
+
+ui.window('Counter', 0, view, width: 320, height: 220)

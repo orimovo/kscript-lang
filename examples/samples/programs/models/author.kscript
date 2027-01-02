@@ -1,0 +1,8 @@
+import "kscript/orm" as orm
+import "kscript/database" as database
+
+/// Someone who wrote books the library holds.
+export orm Author { id: orm.Id, name: string(unique), born: int }
+
+/// The table, which only the file of a model can make.
+export fn authorTable() => database.tables([Author])

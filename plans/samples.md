@@ -11,10 +11,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 314 |
+| Same | 322 |
 | Different on purpose | 27 |
 | Gap | 162 |
-| Not yet converted | 76 |
+| Not yet converted | 68 |
 
 ## Differences
 
@@ -231,6 +231,9 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-75 | gap | The message of a loop is the one of kscript/graph, in other words and starting the loop at another node (A-17) | 1 |
 | B-76 | worked around | graph.middle gives every node that is as central; C# gives the first | 1 |
 | B-77 | worked around | The test of the spreadsheet expects the loop message of B-75 | 1 |
+| B-78 | worked around | SILENT until run: database.tables of a model imported from another file fails (KS_TYPE) and no catch takes it, so each model file makes its own table | 4 |
+| B-79 | worked around | Models of two files cannot name each other, so Author has no `books` and Book no `loans`: the rows are counted with where. A model has no methods: `since`, `available` and `daysLate` are functions with `self` | 4 |
+| B-80 | worked around | The cases of a test file share one database, where C# gave each its own: the later cases empty the tables first | 1 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 10 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
@@ -368,12 +371,12 @@ Needed by a conversion, with no original:
 | `samples/programs/ledger/types/category.kscript` | file | yes | yes | same |
 | `samples/programs/ledger/types/payment.kscript` | file | yes | yes | same (R-3) |
 | `samples/programs/ledger/types/summary.kscript` | file | yes | yes | same (R-11) |
-| `samples/programs/library/desk.kscript` | file | yes | no | not yet converted |
-| `samples/programs/library/main.kscript` | program | yes | no | not yet converted |
-| `samples/programs/library/types/genre.kscript` | file | yes | no | not yet converted |
-| `samples/programs/models/author.kscript` | file | yes | no | not yet converted |
-| `samples/programs/models/book.kscript` | file | yes | no | not yet converted |
-| `samples/programs/models/loan.kscript` | file | yes | no | not yet converted |
+| `samples/programs/library/desk.kscript` | file | yes | yes | same (B-78) |
+| `samples/programs/library/main.kscript` | program | yes | yes | same (B-79) |
+| `samples/programs/library/types/genre.kscript` | file | yes | yes | same |
+| `samples/programs/models/author.kscript` | file | yes | yes | same (B-78, B-79) |
+| `samples/programs/models/book.kscript` | file | yes | yes | same (B-78, B-79) |
+| `samples/programs/models/loan.kscript` | file | yes | yes | same (B-78, B-79) |
 | `samples/programs/natives/cell.kscript` | file | yes | yes | same (B-73) |
 | `samples/programs/natives/copy-cell.kscript` | file | yes | yes | same (B-73) |
 | `samples/programs/natives/mark-token.kscript` | file | yes | no | not yet converted (R-16) |
@@ -410,7 +413,7 @@ Needed by a conversion, with no original:
 | `samples/programs/tests/calculator.test.kscript` | test | yes, 3 of 3 | yes | gap (P-1, S-3) |
 | `samples/programs/tests/diff.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (P-1) |
 | `samples/programs/tests/ledger.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1, P-2, R-4) |
-| `samples/programs/tests/library.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
+| `samples/programs/tests/library.test.kscript` | test | yes, 3 of 3 | yes | same (B-80) |
 | `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | yes | same |
@@ -427,7 +430,7 @@ Needed by a conversion, with no original:
 | `samples/queue-app/jobs/send-welcome.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/signup.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/tests/jobs.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/scripts/counter.kscript` | file | yes | no | not yet converted |
+| `samples/scripts/counter.kscript` | file | yes | yes | same |
 | `samples/scripts/errors.kscript` | file | yes | yes | same (B-70) |
 | `samples/scripts/errors/order-not-found.kscript` | file | yes | yes | same (A-104) |
 | `samples/scripts/errors/out-of-stock.kscript` | file | yes | yes | same (A-104) |

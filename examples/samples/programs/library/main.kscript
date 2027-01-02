@@ -1,0 +1,48 @@
+import "kscript/orm" as orm
+import "kscript/sql" as sql
+import "./desk.kscript" { openLibrary, lend, giveBack }
+import "../models/author.kscript" { Author }
+import "../models/book.kscript" { Book, since }
+import "../models/loan.kscript" { Loan, available, daysLate }
+
+fn main() {
+    openLibrary()
+    echo "{ Book->count() } titles, { Book->sum(.copies) } copies by { Author->count() } authors"
+
+    let start: date = '2026-03-02'
+    lend('978-03', 'dana', start)
+    lend('978-03', 'eli', start + 1d)
+    lend('978-04', 'dana', start + 2d)
+    lend('978-05', 'fay', start + 3d)
+    try {
+        lend('978-04', 'gus', start + 4d)
+    } catch Conflict as err {
+        echo "Refused: { err.message }"
+    }
+    giveBack('978-03', 'dana', start + 10d)
+    giveBack('978-04', 'dana', start + 20d)
+    lend('978-04', 'gus', start + 21d)
+
+    echo 'On the shelves:'
+    for book in Book->with([.author])->orderBy(.title)->all() {
+        echo "  { book.title } ({ book.author->one()?.name }, { book.published }): { book->available() } of { book.copies }"
+    }
+
+    echo "Science since 2010: { Book->since(2010)->where(genre: "science")->orderBy(.published)->pluck(.title)->join(', ') }"
+
+    echo 'Loans by author:'
+    for author in Author->orderBy(.name)->all() {
+        let books = Book->where(author_id: author.id)->count()
+        let loans = Loan->with([.book])->all()->filter(fn(loan) => loan.book->one()?.author_id == author.id)
+        echo "  { author.name }: { books } books, { loans.length } loans"
+    }
+
+    let late = Loan->where(.returned != null)->all()->filter(fn(loan) => loan->daysLate() > 0)
+    let lateness = late->map(fn(loan) => "{ loan.member } ({ loan->daysLate() } days)")
+    echo "Late returns: { lateness->join(', ') }"
+    echo "Still out: { Loan->where(returned: null)->orderBy(.member)->pluck(.member)->join(', ') }"
+
+    let byGenre = sql.query('select genre, count(*) as titles from books group by genre order by genre')
+    let genres = byGenre.rows->map(fn(row) => "{ row.genre } { row.titles }")
+    echo "Titles by genre: { genres->join(', ') }"
+}

@@ -1868,6 +1868,39 @@
    "files": [
     "samples/programs/tests/spreadsheet.test.kscript"
    ]
+  },
+  {
+   "id": "B-78",
+   "kind": "worked around",
+   "what": "SILENT until run: database.tables of a model imported from another file fails (KS_TYPE) and no catch takes it, so each model file makes its own table",
+   "example": "export fn bookTable() => database.tables([Book])",
+   "files": [
+    "samples/programs/models/author.kscript",
+    "samples/programs/models/book.kscript",
+    "samples/programs/models/loan.kscript",
+    "samples/programs/library/desk.kscript"
+   ]
+  },
+  {
+   "id": "B-79",
+   "kind": "worked around",
+   "what": "Models of two files cannot name each other, so Author has no `books` and Book no `loans`: the rows are counted with where. A model has no methods: `since`, `available` and `daysLate` are functions with `self`",
+   "example": "Book->where(author_id: author.id)->count()",
+   "files": [
+    "samples/programs/models/author.kscript",
+    "samples/programs/models/book.kscript",
+    "samples/programs/models/loan.kscript",
+    "samples/programs/library/main.kscript"
+   ]
+  },
+  {
+   "id": "B-80",
+   "kind": "worked around",
+   "what": "The cases of a test file share one database, where C# gave each its own: the later cases empty the tables first",
+   "example": "Loan->deleteAll(everyRow: true)",
+   "files": [
+    "samples/programs/tests/library.test.kscript"
+   ]
   }
  ],
  "added": [
