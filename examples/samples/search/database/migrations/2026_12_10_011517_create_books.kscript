@@ -1,0 +1,13 @@
+// Written from the models. Read it, change it if you need to, then run kscript
+// db migrate.
+import "kscript/migration" as migration
+
+export migration createBooks {
+  create("books") {
+    id()
+    string("title", length: 200)
+    string("author", length: 120)
+    enum("genre", ["fiction", "science", "history"])
+    integer("year")
+  }
+}

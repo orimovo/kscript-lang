@@ -1059,6 +1059,27 @@
    "files": [
     "samples/auth-app/_components/api-tokens.kscript"
    ]
+  },
+  {
+   "id": "C-98",
+   "kind": "worked around",
+   "what": "A model has no `searchable`, `filterable` or `sortable` list. The search names its columns where it is called, and a filter that comes as data is read into a type that names what may be filtered. A field the type does not name is dropped as it is read, so a filter of nothing else is a ModelError, where C# refused the field by name as an Argument error",
+   "decision": "Fable, Design: no `filterable` keyword, the guard is the type",
+   "files": [
+    "samples/search/models/book.kscript",
+    "samples/search/catalogue.kscript",
+    "samples/search/tests/book.test.kscript"
+   ]
+  },
+  {
+   "id": "C-99",
+   "kind": "worked around",
+   "what": "A query reads a stated number of rows, `rows(100)` where C# wrote `get()`. The database is that of `--service local` and no connection in kscript.json, and the search needs no `@search(Book)->import()`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/search/catalogue.kscript",
+    "samples/search/tests/book.test.kscript"
+   ]
   }
  ],
  "added": [
