@@ -2,6 +2,7 @@ abs	0		The number without its sign	echo (-3)->abs()	3
 divFloor	1	divisor	Divides and rounds down	echo 7->divFloor(2)	3
 modFloor	1	divisor	What is left after dividing and rounding down	echo (-7)->modFloor(3)	2
 round	0		The nearest whole number	echo 2.5->round()	3
+float.round	1	places	Rounded to so many places by the digits that it prints, half away from zero	echo 2.675->round(2)	2.68
 floor	0		The whole number below	echo 2.9->floor()	2
 ceil	0		The whole number above	echo 2.1->ceil()	3
 exp	0		e raised to the number	echo 0.0->exp()	1.0

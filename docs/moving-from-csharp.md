@@ -29,6 +29,7 @@ These forms look as they did in the C# KScript and mean something else here. Eac
 | C-21 | A large number in a document table | Is written as it is, `12400` | `i18n.number` of `kscript/i18n` |
 | C-33 | A price that is a `float` | Prints `12.0`, not `12` | Money, or format it |
 | P-2 | Money, printed | Prints as `GBP12.50` and `-GBP12.50`, without a space | Nothing: compare against the new text |
+| C-3 | `x->round(2)` of a float that ends on a half, such as `2.675` | Gives `2.68`, by the digits that the number prints, where C# gave `2.67` | Nothing: compare against the new value |
 
 ## Not there yet
 

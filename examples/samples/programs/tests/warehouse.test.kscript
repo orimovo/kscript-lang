@@ -42,7 +42,7 @@ let rows = (0..40)
   )
 let floor = floorOf(rows)
 for attempt in 1..=2 {
-test.within(steps: 3800000, run: fn() {
+test.within(steps: 1500000, run: fn() {
   let sizes = floor->spill(from: Point(row: 0, column: 0), ticks: 200)
   assert(sizes->last() == 45 * 40 - floor.shelves.length)
 })

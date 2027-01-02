@@ -70,6 +70,7 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | --- | --- |
 | Numbers compare by value, inside lists and maps too. `===` also compares types | `[1] == [1.0]` and `[1, 2]->contains(1.0)` are true |
 | A float always prints a decimal point. `floor`, `ceil` and `round` return `int` | `6 / 2` prints `3.0`. `7.5->floor()` is the `int` 7 |
+| `x->round(places)` gives a `float`. The digits that the number prints decide, and a half goes away from zero. Past 15 places the number is unchanged, and below 0 it fails as `Math`, or `KS_ARGUMENT` where written | `2.675->round(2)` is `2.68`, `-2.675->round(2)` is `-2.68` |
 | `.length` is the size of text, a list or a map, even when the map stores a key named `length`. Read that key with `m["length"]`. A declared record or class field named `length` is still read as the field. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `{length: "x"}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
 | `in`, `not in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
 | `+` joins text with text, and a list with a list. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"`. `[1] + [2]` is `[1, 2]`; `[1] + 2` is `KS_OPERATOR`, so write `->push(2)` |
