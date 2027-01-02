@@ -1688,15 +1688,18 @@ fn at_import(diagnostic: Value, path: &Path, written: (usize, usize)) -> Value {
 #[cold]
 #[inline(never)]
 fn cycle(mut diagnostic: Value, importer: &Path, line: usize) -> Value {
-    let text = diagnostic["message"].as_str().unwrap_or_default();
-    if diagnostic["code"] == "KS_IMPORT_CYCLE"
-        && text == "Cyclic module import"
+    // Of that message alone, and once: what is added ends the match.
+    if diagnostic["message"] == "Cyclic module import"
         && diagnostic["file"] != importer.to_string_lossy().as_ref()
     {
         let file = importer.file_name().unwrap_or_default().to_string_lossy();
-        let line = line.to_string();
-        let text = [text, ": ", &file, " imports this file at line ", &line].concat();
-        diagnostic["message"] = json!(text);
+        let text = [
+            "Cyclic module import: ",
+            &file,
+            " imports this file at line ",
+            &line.to_string(),
+        ];
+        diagnostic["message"] = json!(text.concat());
     }
     diagnostic
 }
@@ -3848,11 +3851,10 @@ impl<'a> Graph<'a> {
             {
                 let written = syntax::written_path(&self.modules[id].source, stmt.start, stmt.end);
                 let here = |e| at_import(e, &path, written);
+                // A repeated import is the whole statement, which is removed.
                 let duplicate = || {
-                    here(error(
-                        "KS_DUPLICATE_IMPORT",
-                        "Repeated import or module alias",
-                    ))
+                    let e = error("KS_DUPLICATE_IMPORT", "Repeated import or module alias");
+                    at(e, &path, Some(stmt))
                 };
                 if imports.contains_key(alias) {
                     return Err(duplicate());

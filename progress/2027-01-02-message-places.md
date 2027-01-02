@@ -21,4 +21,4 @@ Milestone: diagnostics parity (gap B-14, ruled by the design owner). Rule and ta
 
 ## Size
 
-Linux x64 production command with both changes of this branch, against main at `bfff24d0`: static profile-guided 3,219,680 bytes (main 3,211,968, budget 3,220,000), ordinary release 3,218,552 (main 3,208,016). The helpers that only write a message are marked `#[cold]` and are not inlined, to stay under the budget. ⚠️ 320 bytes are left in the static build.
+Linux x64 production command with both changes of this branch, against main at `bfff24d0`: static profile-guided 3,219,872 bytes (main 3,211,968, budget 3,220,000), ordinary release 3,217,112 (main 3,208,016). The helpers that only write a message are marked `#[cold]` and are not inlined, to stay under the budget. ⚠️ 128 bytes are left in the static build.

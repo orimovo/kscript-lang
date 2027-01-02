@@ -172,3 +172,15 @@ fn a_function_without_a_value_at_its_name() {
         found.0
     );
 }
+
+#[test]
+fn a_method_without_a_value_at_its_name() {
+    let source = "struct P {\n  fn f(): int {\n    if true { return 1 }\n  }\n}\necho 1\n";
+    let found = checked("method", &[("main.kscript", source)]);
+    assert_eq!((found.1, found.2, found.3), (2, 6, 7));
+    assert!(
+        found.0.ends_with("one ends without it at line 3"),
+        "{}",
+        found.0
+    );
+}

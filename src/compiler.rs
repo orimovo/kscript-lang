@@ -146,8 +146,8 @@ fn no_type(at: Span, t: &str) -> Value {
     let part = innermost(t);
     let mut error = err("KS_TYPE", at, &unknown_type(t));
     // A misused `Self` is about the whole signature, and it is not unknown.
-    if part != "Self" && !part.starts_with("Self.") {
-        error["named"] = json!(part.trim_end_matches(['?', '[', ']']));
+    if !part.starts_with("Self") {
+        error["named"] = json!(part.trim_end_matches('?'));
     }
     error
 }
@@ -2363,9 +2363,9 @@ fn private_column(at: Span, name: &str) -> Value {
 fn in_declaration(module: &Module, index: usize, mut diagnostic: Value) -> Value {
     let file = module.statement_file(index);
     // The offsets of a statement of another part are into that file.
-    if *file == *module.path {
-        narrow(&module.source, &mut diagnostic);
-    }
+    let own = *file == *module.path;
+    let source: &str = if own { &module.source } else { "" };
+    narrow(source, &mut diagnostic);
     diagnostic["file"] = json!(file.to_string_lossy());
     diagnostic
 }
@@ -3566,6 +3566,10 @@ impl Compiler<'_, '_> {
     fn no_value(&self, name: &str, end: usize) -> Value {
         let source = &self.cx.modules[self.module].source;
         let text = "Function must return a value on every path";
+        // A method is named `#Struct.name`, and written `fn name`.
+        let bytes = name.as_bytes();
+        let own = bytes.iter().rposition(|&b| b == b'.');
+        let name = &name[own.map_or(0, |at| at + 1)..];
         let head = ["fn ", name].concat();
         let before = source.as_bytes().get(..self.at.0).unwrap_or_default();
         let found = (0..before.len())

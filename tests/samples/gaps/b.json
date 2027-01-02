@@ -547,12 +547,12 @@
      "value": "expected ok, got KS_TYPE at 6:27: Value does not satisfy the declared type"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/imports/im-twice.kscript › kscript check reports each mistake where it is, in its words": {
-     "code": "KS_THROW",
-     "value": "expected error KS_DUPLICATE_IMPORT at 6:1: Repeated import or module alias, got [error KS_DUPLICATE_IMPORT at 6:8: Repeated import or module alias]"
+     "code": "KS_ASSERT",
+     "value": "\"\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/imports/im-twice.kscript › the run stops with the same mistake": {
      "code": "KS_THROW",
-     "value": "expected ok, got KS_DUPLICATE_IMPORT at 6:8: Repeated import or module alias"
+     "value": "expected ok, got KS_DUPLICATE_IMPORT at 6:1: Repeated import or module alias"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/names/pascal-type.kscript › the run stops with the same mistake": {
      "code": "KS_THROW",
@@ -826,12 +826,12 @@
      "value": "\"\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/imports/im-twice.kscript › kscript check reports each mistake where it is, in its words": {
-     "code": "KS_THROW",
-     "value": "expected error KS_DUPLICATE_IMPORT at 6:1: Repeated import or module alias, got [error KS_DUPLICATE_IMPORT at 6:8: Repeated import or module alias]"
+     "code": "KS_ASSERT",
+     "value": "\"\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/imports/im-twice.kscript › the run stops with the same mistake": {
      "code": "KS_THROW",
-     "value": "expected ok, got KS_DUPLICATE_IMPORT at 6:8: Repeated import or module alias"
+     "value": "expected ok, got KS_DUPLICATE_IMPORT at 6:1: Repeated import or module alias"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/imports/im-unknown-package.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
