@@ -36,4 +36,6 @@ Instructions of a release run against main, `tools/pr_profile.py`: `run mixed` +
 
 After Maren's review: a list or map converted to a built-in type is two steps an item (it ran over 20 s for 10 million steps, now 1.3 to 3.8 s, `list<float>` the slowest); a negative end of `slice` counts; lists inside lists are counted by items when compared or looked for; windows are counted as made; and what a built-in may still take is set from what remains each time steps are counted. Near or over 200 ns a step and left so: `"{floats}"` 268, `map->keys()` 261, `->values()` 226, a list of a pattern type 207.
 
+A first repair charged every item of such a list, also a list of lists that was already converted, and `kscript/graph`'s `testReadsFullDrawings` ran out of the default. Only an item that is really converted costs two steps; one that is looked at costs as one looked at. `tests/library_examples.py`: 365 tests and examples pass.
+
 Checks: `step_weights::`, `budgets::`, `large_values::`, `language::`, `methods::`, `regex::`, the converted samples on the VM.

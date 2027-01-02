@@ -1074,8 +1074,7 @@ impl Val {
                 return Ok(List(items));
             }
             room::items(items.len())?;
-            // Each is read and built anew: two steps an item.
-            room::charge((items.len() - known).saturating_mul(2), room::MADE)?;
+            conversion_cost(items[known..].iter(), inner)?;
             let checked = items[known..]
                 .iter()
                 .map(|v| {
@@ -1099,7 +1098,7 @@ impl Val {
                 return Ok(Map(items));
             }
             room::items(items.len())?;
-            room::charge(items.len().saturating_mul(2), room::MADE)?;
+            conversion_cost(items.values(), inner)?;
             let mut items = items;
             for value in items.make_mut().values_mut() {
                 crate::memory::check()?;
@@ -2335,6 +2334,24 @@ pub(crate) fn may_grow(map: &Entries) -> Result<(), &'static str> {
 
 fn ran_out(done: &ValueResult) -> bool {
     matches!(done, Err(code) if code == "KS_STEP_LIMIT")
+}
+
+/// What converting `values` to `inner` costs. A scalar that becomes another is
+/// read and built anew: two steps. One that stays, and a list or map, which
+/// counts its own items, is only looked at.
+fn conversion_cost<'a>(
+    values: impl Iterator<Item = &'a Val>,
+    inner: &str,
+) -> Result<(), &'static str> {
+    let plain = inner.strip_suffix('?').unwrap_or(inner);
+    let nested = plain.ends_with("[]") || crate::refinement::entry(plain).is_some();
+    let (mut all, mut built) = (0, 0usize);
+    for value in values {
+        all += 1;
+        built += usize::from(!nested && value.ty() != plain && *value != Null);
+    }
+    room::charge(all, room::LOOKED)?;
+    room::charge(built.saturating_mul(2), room::MADE)
 }
 
 /// The items of a list or map and of those directly in it, which a comparison
