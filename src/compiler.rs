@@ -828,7 +828,8 @@ fn private_error(at: Span) -> Value {
     )
 }
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
-    let decl = &*bounds::named_values(cx, owner, decl, at)?;
+    let decl = &*crate::modules::named_rules::named_values(cx.modules, owner, decl, at)
+        .map_err(|refused| err(refused.code, refused.at, refused.message))?;
     let blocks = &cx.blocks[owner];
     // A tagged enum's members name the record holding each variant's payload.
     let tagged = decl.base == "enum" && decl.members.iter().any(|(_, kind)| kind.contains('#'));

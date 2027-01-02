@@ -51,6 +51,7 @@ pub(crate) use manifest::{series, set_version_pin};
 mod members;
 pub(crate) mod mistakes;
 mod named;
+pub(crate) mod named_rules;
 mod publisher;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) mod shell;

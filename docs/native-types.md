@@ -234,7 +234,7 @@ Use `oneOf` to allow a nonempty set of literals or `not` to exclude literals. Pi
 export type Storage with [string] { oneOf: ["local", "remote"] }
 ```
 
-**A constant by name.** `min`, `max`, `pattern`, `oneOf` and `not` may name a const, one above the type in this file or an imported one: `max: longestName`, `max: limits.longest`, `pattern: CODE`, `oneOf: sizes`. The const is written out: a whole number for a bound, a `/pattern/` or text for `pattern`, a literal or a list of literals for `oneOf` and `not`. A bound or a pattern that names anything else is `KS_SYNTAX` at the name, and such a list value is `KS_REFINEMENT`.
+**A constant by name.** `min`, `max`, `pattern`, `oneOf` and `not` may name a const, one above the type in this file or an imported one: `max: longestName`, `max: limits.longest`, `pattern: CODE`, `oneOf: sizes`. The const is written out: a whole number for a bound, a `/pattern/` or text for `pattern`, a literal or a list of literals for `oneOf` and `not`. A bound or a pattern that names anything else is `KS_SYNTAX` at the name, as is an empty list for `oneOf`, and such a list value is `KS_REFINEMENT`. `kscript make` writes no sample for a type whose rule names a const of another file.
 
 **Mapping flags (F21).** A `string` refinement may start with `trim`, `lower` or `upper`. They run in that fixed order, after conversion to the base type and before every check, so `min`, `max`, `oneOf` and `not` see the mapped value and the caller receives it. `lower` with `upper`, a repeated flag and a flag on `int` or `handle` are `KS_REFINEMENT`, as is a `oneOf` or `not` literal the mapping would change (`lower` with `"Admin"`). Mapping is idempotent, so reading a stored value back gives the same result.
 

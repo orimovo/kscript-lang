@@ -6,6 +6,7 @@ export const low = 1
 export const names = ["s", "m"]
 export const code = /[a-z]+/
 const hidden = 5
+export const below = -5
 "#;
 
 const TYPES: &str = r#"import "./limits.kscript" as limits { longest, names, code }
@@ -65,8 +66,28 @@ fn a_name_that_is_no_written_const_is_refused() {
         ("type Z with [string] { max: limits.hidden }", "KS_SYNTAX"),
         ("var m = 2\ntype Z with [string] { max: m }", "KS_SYNTAX"),
         ("type Z with [string] { oneOf: nope }", "KS_REFINEMENT"),
+        (
+            "const none = []\ntype Z with [string] { oneOf: none }",
+            "KS_SYNTAX",
+        ),
     ] {
         let failed = program(body).invoke("check", &[], 1);
         assert_eq!(failed["code"], code, "{body}: {failed}");
     }
+}
+
+#[test]
+fn a_negative_const_is_a_bound() {
+    program(
+        r#"const lowest = -5
+type Near with [int] { min: lowest }
+type Far with [int] { min: limits.below }
+fn near(v: any): Near => v
+fn far(v: any): Far => v
+echo near(-5)
+echo far(-5)
+try { echo near(-6) } catch Type { echo "no" }
+try { echo far(-6) } catch Type { echo "no" }"#,
+    )
+    .prints("-5\n-5\nno\nno");
 }
