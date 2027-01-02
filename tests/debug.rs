@@ -1473,10 +1473,13 @@ echo first() + second()
     #[test]
     fn a_mistake_in_a_value_counts_as_caught_only_where_its_name_is() {
         for (handler, stops) in [
-            ("let n = [1, 2][9] catch Index => 0\necho n", false),
-            ("try {\n    echo [1, 2][9]\n} catch {\n    echo 0\n}", true),
+            ("let n = [1, 2][9 + 0] catch Index => 0\necho n", false),
             (
-                "try {\n    echo [1, 2][9]\n} catch Key {\n    echo 0\n}",
+                "try {\n    echo [1, 2][9 + 0]\n} catch {\n    echo 0\n}",
+                true,
+            ),
+            (
+                "try {\n    echo [1, 2][9 + 0]\n} catch Key {\n    echo 0\n}",
                 true,
             ),
         ] {
