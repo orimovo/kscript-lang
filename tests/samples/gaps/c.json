@@ -80,7 +80,8 @@
     "samples/life-lab/life.kscript",
     "samples/life-lab/tests/life.test.kscript::front ends › the terminal version reports unknown patterns"
    ],
-   "example": "import \"kscript/log\" as log\nfn main() { log.error(\"nope\") }\n"
+   "example": "import \"kscript/log\" as log\nfn main() { log.error(\"nope\") }\n",
+   "silent": true
   },
   {
    "id": "C-6",
@@ -166,7 +167,8 @@
    "files": [
     "samples/documents/invoice.kscript"
    ],
-   "example": "import \"kscript/invoice\" as invoice\nfn main() {\n let bill = invoice.new(number: '1', date: '2026-11-20', from: '**Ann**', to: 'Joe')\n echo bill->document()->toText()\n}\n"
+   "example": "import \"kscript/invoice\" as invoice\nfn main() {\n let bill = invoice.new(number: '1', date: '2026-11-20', from: '**Ann**', to: 'Joe')\n echo bill->document()->toText()\n}\n",
+   "silent": true
   },
   {
    "id": "C-14",
@@ -197,13 +199,14 @@
     "samples/documents/invoice.kscript",
     "samples/documents/letter.kscript"
    ],
-   "example": "fn main() {\n echo 'a\\nb'\n}\n"
+   "example": "fn main() {\n echo 'a\\nb'\n}\n",
+   "silent": true
   },
   {
    "id": "C-17",
    "kind": "on purpose",
    "what": "A callback takes one value and a `for` over a list gives no index: `row at y` and `map(fn(r, i))` are loops over indexes",
-   "decision": "sent to the design owner; plans/sample-decisions.md:129",
+   "decision": "sent to the design owner; plans/sample-decisions.md:128",
    "files": [
     "samples/life-lab/lib/life.kscript",
     "samples/life-lab/desktop.kscript"
@@ -214,7 +217,7 @@
    "id": "C-18",
    "kind": "on purpose",
    "what": "A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it",
-   "decision": "sent to the design owner; plans/sample-decisions.md:130",
+   "decision": "sent to the design owner; plans/sample-decisions.md:129",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -224,21 +227,23 @@
    "id": "C-19",
    "kind": "on purpose",
    "what": "The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet",
-   "decision": "sent to the design owner; plans/sample-decisions.md:131",
+   "decision": "sent to the design owner; plans/sample-decisions.md:130",
    "files": [
     "samples/storage/notes.kscript"
    ],
-   "example": "import \"kscript/io\" as io\nfn main() {\n echo io.app(\"data\").path\n}\n"
+   "example": "import \"kscript/io\" as io\nfn main() {\n echo io.app(\"data\").path\n}\n",
+   "silent": true
   },
   {
    "id": "C-20",
    "kind": "on purpose",
    "what": "A number with a default of 30.0 shows as 30.0 in the question, and in the board's title as `random 30.0%`, where C# shows 30",
-   "decision": "sent to the design owner; plans/sample-decisions.md:132",
+   "decision": "sent to the design owner; plans/sample-decisions.md:131",
    "files": [
     "samples/life-lab/life.kscript"
    ],
-   "example": "import \"kscript/terminal\" as terminal\nfn main() {\n echo terminal.askNumber(\"How full?\", default: 30.0)\n}\n"
+   "example": "import \"kscript/terminal\" as terminal\nfn main() {\n echo terminal.askNumber(\"How full?\", default: 30.0)\n}\n",
+   "silent": true
   },
   {
    "id": "C-21",
@@ -248,7 +253,8 @@
    "files": [
     "samples/documents/report.kscript"
    ],
-   "example": "import \"kscript/document\" as document\nfn main() {\n echo document.new()->table(['Visitors'], [[12400]])->toText()\n}\n"
+   "example": "import \"kscript/document\" as document\nfn main() {\n echo document.new()->table(['Visitors'], [[12400]])->toText()\n}\n",
+   "silent": true
   },
   {
    "id": "C-22",
@@ -302,7 +308,7 @@
    "id": "C-26",
    "kind": "on purpose",
    "what": "Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first",
-   "decision": "sent to the design owner; plans/sample-decisions.md:133",
+   "decision": "sent to the design owner; plans/sample-decisions.md:132",
    "files": [
     "samples/components/tests/recipe-card.test.kscript::recipe card › on a page it draws its html render, and Method shows the steps"
    ]
@@ -311,7 +317,7 @@
    "id": "C-27",
    "kind": "on purpose",
    "what": "A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui`",
-   "decision": "sent to the design owner; plans/sample-decisions.md:134",
+   "decision": "sent to the design owner; plans/sample-decisions.md:133",
    "files": [
     "samples/components/print.kscript",
     "samples/components/book.kscript",
@@ -324,7 +330,7 @@
    "id": "C-28",
    "kind": "on purpose",
    "what": "A file page, index.html, is a route of an entry script",
-   "decision": "sent to the design owner; plans/sample-decisions.md:135",
+   "decision": "sent to the design owner; plans/sample-decisions.md:134",
    "files": [
     "samples/components/main.kscript"
    ]
@@ -379,7 +385,8 @@
    "files": [
     "samples/data/models/product.kscript",
     "samples/data/shop.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-36",
@@ -442,27 +449,28 @@
   },
   {
    "id": "C-42",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`kscript worker` needs an entry script, so kscript.json names signup.kscript as `main`, and the package kscript/worker with the service right. The original needs neither. `--stop-when-empty` is `worker once`",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:135",
    "files": [
     "samples/queue-app/signup.kscript"
    ]
   },
   {
    "id": "C-43",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "The C# shop keeps its database in memory. With `--service local` it stays, so a second run stops on the unique sku",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:136",
    "files": [
     "samples/data/shop.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-44",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A taken unique value is `Validation`, where C# throws `UniqueViolation`",
-   "decision": "sent to the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:137",
    "files": [
     "samples/data/tests/product.test.kscript"
    ]
