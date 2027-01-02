@@ -187,6 +187,23 @@ class Rights(unittest.TestCase):
                 samples.gaps([dict(item, **wrong)])
 
 
+class Silent(unittest.TestCase):
+    def test_a_silent_difference_on_purpose_stands_on_the_moving_page(self):
+        rows = [{"id": "A-1", "kind": "on purpose", "silent": True}, {"id": "A-7", "kind": "gap", "silent": True}]
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder, samples.MOVING)
+            page.parent.mkdir()
+            page.write_text("| Row |\n| A-7 | x |\n\n## Not there yet\n| A-1 | y |\n", encoding="utf-8")
+            self.assertEqual(samples.silent_problems(Path(folder), rows),
+                             [f"A-1 is silent and on purpose, and {samples.MOVING} does not say it"])
+            page.write_text("| A-1 | x |\n| A-9 | z |\n", encoding="utf-8")
+            self.assertEqual(samples.silent_problems(Path(folder), rows), [f"{samples.MOVING} names A-9, which is no row"])
+
+    def test_a_file_written_around_a_gap_is_not_the_same(self):
+        for kind, state in (("worked around", "gap"), ("on purpose", samples.ON_PURPOSE)):
+            self.assertEqual(samples.state_of("a", True, {"a": [{"kind": kind}]}), state)
+
+
 class _Text:
     def __init__(self, text):
         self.text = text

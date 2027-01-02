@@ -6,7 +6,7 @@ import "kscript/test" as test
 struct Cache {
   fn provide(setup: Setup): Setup {
     var filled = setup
-    // C# writes 'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000'. A service image is pinned by its SHA-256 here.
+    // C# writes 'redis:7'. A service image is pinned by its SHA-256 here.
     filled->service(name: 'cache', image: 'docker.io/library/redis@sha256:0000000000000000000000000000000000000000000000000000000000000000')
     filled->config({ cache: { driver: 'redis' } })
     return filled
