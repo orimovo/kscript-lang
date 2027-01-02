@@ -106,3 +106,32 @@ fn fromText(value: string): Big {
     Program::new("struct K { json: int, read: string }\necho K(json: 1, read: \"a\")->toJson()")
         .prints("{\"json\":1,\"read\":\"a\"}");
 }
+
+/// The editor offers what can stand on the line.
+#[test]
+fn the_names_on_the_line_are_completed() {
+    let source = "struct Big {
+    digits: string
+    count: int = 0
+    secret: private string = \"s\"
+    covered: hidden string = \"h\"
+    json digits read fromText
+}
+fn fromText(value: string): Big => Big(digits: value)
+fn other(value: int): Big => Big(digits: \"1\")
+";
+    for (after, offered) in [
+        ("    json ", &["digits", "count"][..]),
+        ("json digits read ", &["fromText"][..]),
+    ] {
+        let at = source.find(after).unwrap() + after.len();
+        let found = Program::new(source).invoke("complete", &[&at.to_string()], 0);
+        let items: Vec<&str> = found["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect();
+        assert_eq!(items, offered, "{after}: {found}");
+    }
+}
