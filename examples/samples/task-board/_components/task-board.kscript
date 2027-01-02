@@ -1,0 +1,81 @@
+// A small task list. Each control runs an action of its own; a wait on an input
+// is written on its bind, and a key on the event.
+import "kscript/component" as component
+import "kscript/view" as view
+
+export component TaskBoard {
+  tasks: list<string> = ['Buy milk', 'Call the bank']
+  done: list<string> = []
+  draft: string = ''
+  search: string = ''
+  goal: int = 3
+  compact: bool = false
+  tips: bool = true
+  added: int = 0
+  filter: string = 'all'
+  style: string = 'list'
+  note: string = ''
+
+  computed shown(): list<string> {
+    let wanted = search->trim()->lower()
+    return tasks->filter(fn(task) => (filter == 'all' or not done->contains(task)) and task->lower()->contains(wanted))
+  }
+
+  computed classes(): string {
+    var names: list<string> = []
+    if compact { names->push('compact') }
+    if filter == 'open' { names->push('is-filtered') }
+    if style == 'grid' { names->push('grid') }
+    return names->join(' ')
+  }
+
+  action hideTips() => {tips: false}
+  action add(draft: string) {
+    let task = draft->trim()
+    if task == '' => return {draft: ''}
+    return {tasks: tasks->push(task), added: added + 1, draft: ''}
+  }
+  action clearSearch() => {search: ''}
+  action toggleCompact() => {compact: not compact}
+  action setFilter(value: string) => {filter: value}
+  action cycleView() => {style: style == 'list' ? 'grid' : 'list'}
+  action finish(task: string) => {done: done->push(task), note: "Finished {task}"}
+  action remove(task: string) => {tasks: tasks->filter(fn(one) => one != task)}
+  action dragHint() => {note: 'Drag a task here to finish it'}
+  action dropped(item: string) => {done: done->push(item), note: "Finished {item}"}
+
+  ```html
+  <div>
+  <p hidden={not tips}>
+    Tip: press Escape in the search box to clear it.
+    <button on:click.once={hideTips}>Hide tips</button>
+  </p>
+  <form on:submit={add}>
+    <input bind={draft} required placeholder="New task">
+    <button>Add</button>
+  </form>
+  <p>
+    <input bind.live.300ms={search} on:keydown.escape={clearSearch} placeholder="Search">
+    <label>Goal <input type="number" bind={goal}></label>
+  </p>
+  <p>
+    <button on:click={toggleCompact}>Compact</button>
+    <button on:click={setFilter('all')}>All</button>
+    <button on:click={setFilter('open')}>Open</button>
+    <button on:click={cycleView}>View</button>
+  </p>
+  <ul class={classes()}>
+    <k:for task in shown()>
+    <li data-key="{task}">
+      <span class={done->contains(task) ? 'done struck' : ''} drag.task={task}>{task}</span>
+      <button on:click={finish(task)}>Finish {task}</button>
+      <button on:click={remove(task)}>Remove {task}</button>
+    </li>
+    </k:for>
+  </ul>
+  <p class="drop" on:dblclick={dragHint} on:drop.task={dropped}>Drop a task here to finish it</p>
+  <p>Added {added} · Showing {filter} · {style} · Goal {goal}</p>
+  <k:if note != ''><p>{note}</p></k:if>
+  </div>
+  ```
+}

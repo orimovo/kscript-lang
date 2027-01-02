@@ -863,6 +863,23 @@ impl Compiler<'_, '_> {
             // Its block already held every default to its type.
             #[cfg(feature = "host")]
             Some(_) if self.cx.modules[owner].settings_library() => expr(E::Null),
+            // A column cannot start with one, which is said below.
+            Some(arg) if empties::empty(&arg.value).is_some() => arg.value.clone(),
+            // A bare word is a member of the enum that the field has, as in a
+            // struct.
+            Some(arg)
+                if matches!(&arg.value.kind, E::Name(word) if rule_id(&resolved)
+                    .is_some_and(|id| self.cx.program.rules[id].variants.binary_search(word).is_ok())
+                    && !self.bound_word(word)) =>
+            {
+                let E::Name(word) = &arg.value.kind else {
+                    unreachable!("a bare word");
+                };
+                Expr {
+                    kind: E::Str(word.clone()),
+                    ..arg.value.clone()
+                }
+            }
             Some(arg) => {
                 self.cx
                     .check_constant(self.module, Some(plain), &arg.value)?;
@@ -872,7 +889,7 @@ impl Compiler<'_, '_> {
         };
         if empties::empty(&value).is_some() && !self.exported(owner, "member") {
             let text = format!(
-                "A column cannot start with an empty list or map: {}",
+                "A column cannot start with an empty list or map: {}. Make it optional, or a relation",
                 child.name
             );
             return Err(err("KS_CONST", self.at, &text));
@@ -3572,8 +3589,11 @@ impl Compiler<'_, '_> {
             self.spans.pop();
             self.self_checks.pop();
         }
-        let key = self.key(record);
         self.cx.decodable(record, at)?;
+        // The row is the library's own, so a hidden field is no reason to
+        // refuse it.
+        let opened = rule_id(record).map(|id| format!("#{}", self.cx.opened(id)));
+        let key = self.key(opened.as_deref().unwrap_or(record));
         let pc = self.emit(Op::Parse(key));
         self.spans[pc] = at;
         Ok(())

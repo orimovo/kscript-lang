@@ -140,7 +140,7 @@
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/errors/renamed.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected error KS5011 at 7:9: The error type QueryError was renamed to Query., got []"
+     "value": "expected error KS5011 at 7:9: The error type QueryError was renamed to Query., got [warning KS_CATCH_UNKNOWN at 7:9: No file here names an error QueryError]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/errors/renamed.kscript › the run stops with the same mistake": {
      "code": "KS_THROW",
@@ -885,7 +885,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/errors/renamed.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected error KS5011 at 7:9: The error type QueryError was renamed to Query., got []"
+     "value": "expected error KS5011 at 7:9: The error type QueryError was renamed to Query., got [warning KS_CATCH_UNKNOWN at 7:9: No file here names an error QueryError]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/errors/renamed.kscript › the run stops with the same mistake": {
      "code": "KS_THROW",
@@ -1725,22 +1725,6 @@
     "samples/scripts/tests/performance/syntax.test.kscript",
     "samples/scripts/tests/performance/cache.test.kscript",
     "samples/scripts/tests/performance/graphs.test.kscript"
-   ]
-  },
-  {
-   "id": "B-51",
-   "kind": "gap",
-   "what": "`->lines()` of a text that ends in a line break gives an empty last line, so a test that reads a script's lines sees one more",
-   "decision": "gap, ruled by the design owner: a line break at the very end makes no extra item",
-   "example": "echo \"a\\n\"->lines().length",
-   "fails": {
-    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma": {
-     "code": "KS_ASSERT",
-     "value": "[\"ADA\", \"12, 18\", \"\"]"
-    }
-   },
-   "files": [
-    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma"
    ]
   },
   {

@@ -1,0 +1,24 @@
+import "kscript/math" as math
+
+enum Unit { cm, in, mm }
+
+/// A size such as H4cmW12in: height 4 cm, width 12 inches.
+type Dimensions with [string] {
+  pattern: /^H(?<height>[\d.]+)(?<heightUnit>cm|in|mm)W(?<width>[\d.]+)(?<widthUnit>cm|in|mm)$/i
+}
+
+// How many millimetres one of each unit is.
+fn millimetres(unit: string): float => match unit->lower() {
+  'cm' => 10.0,
+  'in' => 25.4,
+  any => 1.0
+}
+
+fn widthIn(size: Dimensions, unit: Unit): float {
+  let parts = size.groups
+  let mm = parts->get('width', '0')->toNumber() * millimetres(parts->get('widthUnit', 'mm'))
+  return mm / millimetres("{unit}")
+}
+
+let size: Dimensions = 'H4cmW12in'
+echo "{size.groups->get('width', '')} {size.groups->get('widthUnit', '')} is {math.round(widthIn(size, Unit.cm), places: 2)} cm"
