@@ -1,0 +1,71 @@
+// A small shop on kscript/orm: models, relations, queries, a transaction and
+// raw SQL. Run it with: kscript shop.kscript --service local
+import "kscript/database" as database
+import "kscript/log" as log
+import "kscript/orm" as orm
+import "kscript/sql" as sql { atomic }
+import "./models/product.kscript" { Product, Order }
+import "./types/order-status.kscript" { OrderStatus }
+
+/// Takes stock and records the order, together or not at all.
+fn place(sku: string, customer: email, quantity: int): Order->atomic() {
+  let product = Product->findBy(sku: sku) ?? throw NotFound "No product {sku}"
+  if product.stock < quantity {
+    throw Conflict "Only {product.stock} {product.name} left"
+  }
+  Product->update(product.id, stock: product.stock - quantity)
+  return Order->create(product_id: product.id, customer: customer, quantity: quantity)
+}
+
+fn main(): int {
+  database.migrate()
+
+  Product->create(sku: 'TEA-1', name: 'Green tea', price: 4.5, stock: 20, tags: ['drinks'])
+  Product->create(sku: 'MUG-1', name: 'Blue mug', price: 12.0, stock: 3, tags: ['kitchen'])
+  Product->create(sku: 'POT-1', name: 'Tea pot', price: 30.0, stock: 1, tags: ['kitchen'])
+
+  try {
+    place('TEA-1', 'ada@example.com', 2)
+    place('MUG-1', 'ben@example.com', 1)
+  } catch Conflict as err {
+    log.error('Could not place the initial orders', {message: err.message})
+    return 3
+  }
+  try {
+    place('POT-1', 'cy@example.com', 2)
+  } catch Conflict as e {
+    echo "Not placed: {e.message}"
+  }
+
+  Order->where(customer: 'ben@example.com')->updateAll(status: OrderStatus.paid)
+
+  echo 'Kitchen things under 20:'
+  let cheap = 20.0
+  for p in Product->where(.price < cheap and .sku->startsWith('MUG'))->orderBy(.name)->rows(100) {
+    echo "- {p.name}: {p.price} ({p.stock} left)"
+  }
+
+  echo "Open orders: {Order->where(status: OrderStatus.open)->count()}"
+  echo "Paid orders: {Order->where(status: OrderStatus.paid)->count()}"
+  // A figure over a field of a shared interface is refused, so it is added here.
+  var left = 0
+  for p in Product->all() { left += p.stock }
+  echo "Stock left: {left}"
+
+  echo 'Orders by product:'
+  let products = Product->orderBy(.name)->rows(100)
+  let counts = Product->counts(.orders, products)
+  for i in 0..products.length {
+    echo "- {products[i].name}: {counts[i]}"
+  }
+  for o in Order->with([.product])->having(.product, Product->where(.price > 10.0))->rows(100) {
+    echo "{o.customer} ordered a {o.product->one()?.name}"
+  }
+
+  let low = 5
+  echo 'Low on stock:'
+  for row in sql.query("select name, stock from products where stock < $1 order by stock", params: [low]).rows {
+    echo "- {row.name}: {row.stock}"
+  }
+  return 0
+}
