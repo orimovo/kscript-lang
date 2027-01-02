@@ -1,5 +1,5 @@
-// A type's rules are written with their values in place: a rule cannot name a
-// pattern, a list or an imported const.
+// A type's rules name a pattern, a list and an imported const. A parameter
+// takes no rules of its own, so a named type holds them.
 import "kscript/test" as test
 import "./types/name-line.kscript" { NameLine, name, rest }
 import "./types/person-name.kscript" { PersonName }
