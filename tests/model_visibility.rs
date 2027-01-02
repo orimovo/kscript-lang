@@ -381,3 +381,27 @@ fn testAWrittenFieldKeepsTheRow() {{
     let (status, said) = p.invoke(&["test"]);
     assert_eq!(status, Some(0), "{said}");
 }
+
+/// What a written write gives is the model, so the next one keeps it too.
+#[test]
+fn written_writes_in_a_row_keep_the_model() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
+fn renamed(m: Member): Member => m->set(\"name\", \"f\")->set(\"name\", \"g\")
+let row = Member->give({id: 1, name: \"a\", note: null})
+";
+    p.parity(
+        &format!(
+            "{MEMBER}echo Member->save(row->set(\"name\", \"b\")->merge({{name: \"c\"}}))
+echo Member->save(renamed(row))
+let next = row->set(\"name\", \"d\")
+echo Member->save(next->set(\"name\", \"e\"))"
+        ),
+        &[
+            "id:1 name:c note:null",
+            "id:1 name:g note:null",
+            "id:1 name:e note:null",
+        ],
+    );
+}

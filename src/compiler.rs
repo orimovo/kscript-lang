@@ -5472,7 +5472,7 @@ impl Compiler<'_, '_> {
     }
     fn expression(&mut self, e: &Expr) -> Result<String> {
         self.cx.nesting += 1;
-        let built = self.build(e);
+        let mut built = self.build(e);
         self.cx.nesting -= 1;
         let here = (self.module, span(e));
         if built.is_ok()
@@ -5481,6 +5481,8 @@ impl Compiler<'_, '_> {
         {
             self.restamps.pop();
             self.restamp(record, here.1);
+            // Checked as the model just now, so it is one to what follows.
+            built = Ok(format!("#{record}"));
         }
         built
     }

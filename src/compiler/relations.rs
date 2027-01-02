@@ -144,8 +144,13 @@ impl Context<'_> {
         copy
     }
 
-    /// Whether data cannot become a value of the record `id`.
+    /// Whether `id` is the rule of a model with a hidden field, or a copy.
     pub(super) fn closed(&self, id: usize) -> bool {
+        crate::values::closed_shape(self.program.rules[id].shape)
+    }
+
+    /// Whether data cannot become a value of the rule `id` itself.
+    fn takes_no_data(&self, id: usize) -> bool {
         let text = &self.program.rules[id].text;
         text.iter().any(|entry| entry.starts_with("sealed "))
     }
@@ -183,7 +188,7 @@ impl Context<'_> {
 
     fn reaches_sealed(&self, id: usize, seen: &mut HashSet<usize>) -> bool {
         seen.insert(id)
-            && (self.closed(id)
+            && (self.takes_no_data(id)
                 || self.program.rules.get(id).is_some_and(|rule| {
                     rule.fields.values().any(|kind| {
                         named_rule(kind).is_some_and(|(.., held)| self.reaches_sealed(held, seen))
