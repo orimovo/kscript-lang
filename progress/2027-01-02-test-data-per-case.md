@@ -12,8 +12,8 @@ The sample runner on Linux x64, 4 cores, debug build, 228 s with data per file a
 
 `test_grants`, `test_app`, `test_runner` and `local_service` of the Rust tests. `test_grants::each_case_has_data_of_its_own_unless_the_project_shares_it_in_a_file` fails without the change.
 
-## Not done
+## Known limit
 
-The runner does not release the locks of a server it stopped. A lock row of the store has a key, a token and an expiry, and no holder, so the runner has no way of the store's own to know which to free. Under `"data": "file"` such a lock still lasts until its lease ends.
+The runner does not release the locks of a server it stopped. A lock row of the store has a key, a token and an expiry, and no holder, so the runner has no way of the store's own to know which to free. Under `"data": "file"` such a lock still lasts until its lease ends, as `docs/testing.md` says. Left so: the default no longer shares a store between cases, and a holder for each lease is more than this is worth.
 
-Not checked: Windows, macOS, and the library tests of kscript-libraries with the new default.
+Not checked: Windows, macOS.
