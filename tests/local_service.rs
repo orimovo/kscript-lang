@@ -379,6 +379,47 @@ fn a_project_gets_the_stores_that_its_packages_need() {
     assert_eq!(settings(&place), expected);
 }
 
+/// `--service local` offered no `kscript/crypto`, so a program could hash no
+/// password outside `kscript test`.
+#[test]
+fn a_project_that_hashes_gets_the_crypto_of_the_service() {
+    for package in ["kscript/crypto", "kscript/orm"] {
+        let place = Place::new(if package.ends_with("orm") {
+            "orm"
+        } else {
+            "crypto"
+        });
+        let folder = package.replace('/', "-");
+        fs::create_dir_all(place.at(&format!("app/{folder}"))).unwrap();
+        place.put(
+            &format!("app/{folder}/kscript.json"),
+            &json!({"schemaVersion":1,"name":package,"kind":"library",
+                "version":"1.0.0","exports":{".":"index.kscript"}})
+            .to_string(),
+        );
+        place.put(
+            &format!("app/{folder}/index.kscript"),
+            "export fn on(): bool => true\n",
+        );
+        place.put(
+            "app/kscript.json",
+            &format!(
+                r#"{{"schemaVersion":1,"dependencies":{{"acme/clock":{{"path":"clock","host":["clock"]}},
+                    "{package}":{{"path":"{folder}"}}}}}}"#
+            ),
+        );
+        let lock = Command::new(place.at("bin/kscript"))
+            .current_dir(place.at("app"))
+            .env_remove("KSCRIPT_ENV")
+            .args(["lock", "main.kscript"])
+            .output()
+            .unwrap();
+        assert!(lock.status.success(), "{lock:?}");
+        place.ok();
+        assert_eq!(settings(&place)["crypto"], true, "{package}");
+    }
+}
+
 #[test]
 fn only_a_private_file_names_a_database_and_only_on_this_machine() {
     let place = Place::new("env");
