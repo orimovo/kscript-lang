@@ -349,3 +349,35 @@ let row = Member->give({id: 1, name: \"a\", note: null})
         &["id:1 name:b note:null"],
     );
 }
+
+/// What one program says about its models holds for it alone.
+#[cfg(feature = "testing")]
+#[test]
+fn two_test_files_do_not_share_what_their_models_are() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    p.put("kscript.json", "{\"schemaVersion\":1}");
+    for (file, model, field) in [
+        ("a.test.kscript", "Uuu", "name"),
+        ("b.test.kscript", "Bbb", "title"),
+    ] {
+        p.put(
+            file,
+            &format!(
+                "import './orm.kscript' as orm
+orm {model} {{ id: orm.Id, {field}: string, token: hidden string }}
+fn save(m: {model}): string => {model}->save(m)
+/// A written field keeps the row
+fn testAWrittenFieldKeepsTheRow() {{
+    let row: {model} = {{id: 1, {field}: \"a\", token: \"t\"}}
+    assert(save(row->set(\"{field}\", \"b\")) != \"\")
+    assert(save(row->set(\"token\", \"u\")) != \"\")
+    assert(save(row->merge({{token: \"v\"}})) != \"\")
+}}
+"
+            ),
+        );
+    }
+    let (status, said) = p.invoke(&["test"]);
+    assert_eq!(status, Some(0), "{said}");
+}

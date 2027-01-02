@@ -1413,7 +1413,7 @@ impl Val {
     /// The type a map carries, as a number: 0 for none.
     pub(crate) fn mark(&self) -> i64 {
         match self {
-            Val::Map(items) => items.shape().into(),
+            Val::Map(items) => (items.shape() & !CLOSED).into(),
             _ => 0,
         }
     }
@@ -1985,20 +1985,13 @@ impl Val {
     }
 }
 
-// The shapes of models with a hidden field. Any write takes such a shape off
-// its value, whatever it names: the value is data from then on.
-static CLOSED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-
-pub(crate) fn close_shape(shape: u32) {
-    let mut closed = CLOSED.lock().unwrap_or_else(|held| held.into_inner());
-    if !closed.contains(&shape) {
-        closed.push(shape);
-    }
-}
+/// Set in the shape of a model with a hidden field. Any write takes such a
+/// shape off its value, whatever it names: the value is data from then on. The
+/// shape itself says so, so two programs in one process never share it.
+pub(crate) const CLOSED: u32 = 1 << 31;
 
 pub(crate) fn closed_shape(shape: u32) -> bool {
-    let closed = CLOSED.lock().unwrap_or_else(|held| held.into_inner());
-    closed.contains(&shape)
+    shape & CLOSED != 0
 }
 
 /// Methods that give a changed list or map.

@@ -361,22 +361,8 @@ impl Rule {
     /// `value`, which this rule accepted, as a struct of its type.
     fn typed(&self, value: Val) -> Val {
         match value {
-            Val::Map(items) if self.shape != 0 => {
-                self.say_closed();
-                Val::Map(items.with_shape(self.shape))
-            }
+            Val::Map(items) if self.shape != 0 => Val::Map(items.with_shape(self.shape)),
             other => other,
-        }
-    }
-
-    /// Say that a write takes the shape of a model with a hidden field off.
-    fn say_closed(&self) {
-        let closed = |entry: &str| {
-            let sealed = entry.strip_prefix("sealed ");
-            sealed.or_else(|| entry.strip_prefix("open ")).is_some()
-        };
-        if self.base == "map" && self.text.iter().any(|entry| closed(entry)) {
-            crate::values::close_shape(self.shape);
         }
     }
 

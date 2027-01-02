@@ -1162,7 +1162,8 @@ impl<'a> Context<'a> {
             let rule = if decl.params.is_empty() {
                 make_rule(&cx, owner, decl, at).and_then(|mut rule| {
                     cx.mark_private(id, at, &mut rule)?;
-                    if exposure::library(&modules[owner], &decl.name).is_some() {
+                    let library = exposure::library(&modules[owner], &decl.name);
+                    if library.is_some_and(|library| modules[library].keeps_records()) {
                         // A private field has a lock of its own.
                         let hidden = rule
                             .fields
@@ -1172,7 +1173,7 @@ impl<'a> Context<'a> {
                         if !marks.is_empty() {
                             // A checked value of the record keeps this shape,
                             // also through a write, and data has none.
-                            rule.shape = id as u32 + 1;
+                            rule.shape = crate::values::CLOSED | (id as u32 + 1);
                             rule.text.extend(marks);
                         }
                     }
