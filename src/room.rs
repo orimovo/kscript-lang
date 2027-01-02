@@ -173,7 +173,6 @@ pub fn copied(bytes: usize) -> Result<(), &'static str> {
 
 /// What to say of a run that ended out of steps after text took many of them.
 /// Counts alone, nothing of a value.
-#[allow(dead_code)] // Only a host names it.
 pub fn text_took() -> Option<String> {
     let (steps, times) = TEXT.get();
     (steps >= 10_000_000).then(|| {
