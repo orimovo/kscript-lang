@@ -4,7 +4,6 @@ use serde_json::Value;
 const RELEASES: &str = "https://github.com/orimovo/kscript-libraries/releases";
 
 /// An address of KScript's own repository, whose name stands here alone.
-#[cfg(any(feature = "ide", feature = "fast-build"))]
 macro_rules! own {
     ($before:literal, $after:literal) => {
         concat!($before, "orimovo/kscript-lang", $after)
@@ -12,7 +11,6 @@ macro_rules! own {
 }
 
 /// Before the version of a release and the name of a file of it.
-#[cfg(any(feature = "ide", feature = "fast-build"))]
 pub(crate) const DOWNLOADS: &str = own!("https://github.com/", "/releases/download/v");
 /// The list of releases.
 #[cfg(feature = "ide")]

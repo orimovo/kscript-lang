@@ -359,7 +359,7 @@ class Release(Tree):
         text = (Path(dp.__file__).resolve().parents[1] / ".github/workflows/docs.yml").read_text(encoding="utf-8")
         job = text[text.index("  released:"):text.index("  # Disabled unless the repository variable DOCS_DEPLOY")]
         self.assertIn("github.ref_type == 'tag'", job)
-        self.assertIn("github.repository == 'orimovo/kscript-lang'", job)
+        self.assertIn("github.repository_id == '1497869698'", job)
         self.assertIn('if bash tools/require_released_commit.sh "$GITHUB_REF_NAME"; then', job)
         guard = (Path(dp.__file__).resolve().parent / "require_released_commit.sh").read_text(encoding="utf-8")
         self.assertIn("needs: [site, released]\n    if: ${{ needs.released.outputs.ok == 'true' && ", job)

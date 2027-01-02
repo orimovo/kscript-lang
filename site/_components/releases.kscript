@@ -5,7 +5,6 @@ import "./layout.kscript" as layout
 // The release data is the folder tools/site_releases.py writes (releases.txt, files-X.Y.Z.txt and
 // notes-X.Y.Z.md, and earlier.txt with its -cs- files for the C# version), so every value here was checked there. Text is still escaped when it is shown.
 // main.kscript reads the files and passes their text in, so this module needs no file grant.
-export const download = "https://github.com/orimovo/kscript-lang/releases/download/"
 export const repository = "https://github.com/orimovo/kscript-lang"
 export const earlierRepository = "https://github.com/orimovo/kscript"
 
@@ -52,7 +51,7 @@ export fn render(versions: list<string>, files: map, notes: map, earlier: list<s
         first = false
     }
     if list == "" {
-        list = '<p class="muted">The release notes are added when the site is deployed. Every release is on <a href="https://github.com/orimovo/kscript-lang/releases">GitHub</a>.</p>'
+        list = '<p class="muted">The release notes are added when the site is deployed. Every release is on <a href="' + repository + '/releases">GitHub</a>.</p>'
     }
     var older = ""
     // A version both have published keeps the plain anchor for the newer one.

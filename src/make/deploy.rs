@@ -421,7 +421,8 @@ impl Facts {
             }
         }
         plan.notes.push(format!(
-            "Fill in the sum of kscript-linux-x64-dev.zip in https://github.com/orimovo/kscript-lang/releases/download/v{}/SHA256SUMS",
+            "Fill in the sum of kscript-linux-x64-dev.zip in {}{}/SHA256SUMS",
+            crate::releases::DOWNLOADS,
             env!("CARGO_PKG_VERSION")
         ));
         let programs = if self.migrations {
