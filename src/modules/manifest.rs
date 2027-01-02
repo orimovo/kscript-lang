@@ -522,8 +522,9 @@ pub(crate) struct TestSettings {
     pub workers: Option<usize>,
     /// How long one test may take.
     pub timeout: Option<std::time::Duration>,
-    /// Each case has data of its own with `--temp-data`, not each file.
-    pub data_each_case: bool,
+    /// The cases of a file share its data with `--temp-data`. Without it each
+    /// case has data of its own.
+    pub data_per_file: bool,
 }
 
 /// `log`: how much a run writes and in which shape. No key names a place to
@@ -577,9 +578,9 @@ pub(crate) fn test_settings(value: &Value) -> Option<TestSettings> {
                 settings.timeout = Some(std::time::Duration::from_millis(ms));
             }
             "data" => {
-                settings.data_each_case = match value.as_str()? {
-                    "case" => true,
-                    "file" => false,
+                settings.data_per_file = match value.as_str()? {
+                    "case" => false,
+                    "file" => true,
                     _ => return None,
                 };
             }

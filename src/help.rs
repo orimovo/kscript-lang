@@ -483,8 +483,8 @@ Rights, for every test of this run
   --connect IP:PORT Allow one local or private connection
   --downloads       Let programs that a test starts download
   --jobs now        Run each job where it is dispatched, without a service
-  --temp-data       With fresh data for each test file, deleted afterwards
-  --app-data        The program's own folders, fresh for each test file
+  --temp-data       With fresh data for each test, deleted afterwards
+  --app-data        The program's own folders, fresh for each test
   --read-computer   Allow os.temp, os.user and os.machine
   --permit          Take the rights that tests.json beside kscript.json asks
                     for

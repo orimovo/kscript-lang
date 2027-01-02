@@ -1,6 +1,6 @@
 # C# samples: auth-app
 
-`samples/auth-app` is converted on kscript/auth, routes, orm and views: accounts, sign-in and out, password reset, API tokens, the profile and the notes of guests and users. Rows C-76 to C-94 in `tests/samples/gaps/c.json`. Passkeys are a gap.
+`samples/auth-app` is converted on kscript/auth, routes, orm and views: accounts, sign-in and out, password reset, API tokens, the profile and the notes of guests and users. Rows C-76 to C-94, C-96 and C-97 in `tests/samples/gaps/c.json`. Passkeys are a gap.
 
 The original's 7 cases are there. `tests/safety.test.kscript` adds cases for who may see and change what: another's note and token, forms without the session's proof, sign-out, the same answer for known and unknown addresses, extra form fields and the limit on tries.
 

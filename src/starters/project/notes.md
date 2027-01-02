@@ -15,6 +15,6 @@ Nobody signs in yet, so guests read and the last command answers 403. To let the
 | `routes/api.kscript` | The address of each request |
 | `policies/note.kscript` | Who may do what. Guests read, and change nothing |
 | `database/migrations/` | The tables. Change a model, then run `kscript db make` |
-| `tests/` | The requests that `kscript test` tries, each file with data of its own |
+| `tests/` | The requests that `kscript test` tries, each test with data of its own |
 
 `--service local` keeps the data {{where}}, and `kscript serve` runs new migrations before it starts. It needs `kscript-services` beside `kscript`. If it is missing, the command says where to get it.
