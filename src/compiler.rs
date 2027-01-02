@@ -5102,11 +5102,14 @@ impl Compiler<'_, '_> {
         // A write on its own line, or assigned back, is kept as the struct,
         // which would drop a field that it does not have.
         let node = updates::node(call);
+        let row = self.record_model(id);
         // A block of settings is read over by data that may hold more.
-        let row = self.record_model(id).is_some_and(|(module, _)| {
+        #[cfg(feature = "host")]
+        let row = row.filter(|&(module, _)| {
             let name = &self.cx.declarations[id].name;
             !settings::is_settings(self.cx.modules, module, name)
         });
+        let row = row.is_some();
         let kept = row || self.dropped.contains_key(&node) || self.assigned_back.contains(&node);
         if !kept || !matches!(name, "set" | "merge") || args.iter().any(|a| a.label.is_some()) {
             return Ok(None);
