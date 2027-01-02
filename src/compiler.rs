@@ -3591,6 +3591,25 @@ impl Compiler<'_, '_> {
                 .get(name)
                 .is_some_and(|&t| !self.cx.declarations[t].spans.is_empty())
     }
+    /// Whether `e` is `alias.Name` for a model that another file declares.
+    fn imported_model(&self, e: &Expr) -> bool {
+        let E::Property(target, member, false, _) = &e.kind else {
+            return false;
+        };
+        let E::Name(alias) = &target.kind else {
+            return false;
+        };
+        let modules = self.cx.modules;
+        self.imported_block(e)
+            && modules[self.module]
+                .imports
+                .get(alias)
+                .is_some_and(|&owner| {
+                    // A component says to call it, as before.
+                    exposure::library(&modules[owner], member)
+                        .is_some_and(|library| modules[library].keeps_records())
+                })
+    }
     /// Whether `e` is `alias.Name` for an exported block of an imported module.
     fn imported_block(&self, e: &Expr) -> bool {
         let E::Property(target, member, false, _) = &e.kind else {
@@ -4351,6 +4370,7 @@ impl Compiler<'_, '_> {
                     if mode == "let"
                         && declared.is_none()
                         && matches!(value.kind, E::Fn(_) | E::Name(_) | E::Property(..))
+                        && !self.imported_model(value)
                         && let Some(lambda) = self.function_value(value)?
                     {
                         self.bind_function(name, lambda)?;
@@ -5963,6 +5983,14 @@ impl Compiler<'_, '_> {
                 if t == "string[]" { "string" } else { "any" }
             }
             E::Property(..) if self.call_key(e)? => "string",
+            // `alias.Block` is the block's value, as `Block` is in its own file.
+            E::Property(..) if self.imported_model(e) => {
+                return self.expr(&Expr {
+                    kind: E::Call(Box::new(e.clone()), vec![]),
+                    start: e.start,
+                    end: e.end,
+                });
+            }
             E::Property(v, name, optional, at) => {
                 #[cfg(feature = "host")]
                 if !*optional && let Some(op) = self.computer_fact(v, name, span(e))? {

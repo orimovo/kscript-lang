@@ -906,3 +906,23 @@ fn a_variable_keeps_one_model() {
         );
     }
 }
+
+/// A model of another file is its value wherever one goes, as in its own file.
+#[test]
+fn a_model_of_another_file_is_a_value() {
+    let p = project();
+    p.put(
+        "kept.kscript",
+        "import './orm.kscript' as orm\nexport orm Book { id: orm.Id, title: string }",
+    );
+    p.parity(
+        "import './kept.kscript' as kept
+fn one(model: orm.Model): string => model.table
+fn all(models: list<orm.Model>): string => models->map(fn(m) => m.table)->join(\",\")
+echo one(kept.Book)
+echo all([kept.Book])
+let held = kept.Book
+echo one(held)",
+        &["books", "books", "books"],
+    );
+}
