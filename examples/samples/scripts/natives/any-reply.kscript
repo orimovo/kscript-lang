@@ -1,0 +1,5 @@
+/// Any reply with text in it.
+export struct AnyReply {
+    kind: "any"
+    text: string with { min: 1 }
+}

@@ -2277,10 +2277,11 @@ impl<'a> Context<'a> {
             return Ok(None);
         }
         if rule.variants.binary_search(member).is_err() {
-            return Err(err(
+            return Err(Compiler::not_among(
                 "KS_ENUM",
-                (at, at + member.len()),
                 text!("Unknown enum member"),
+                (member, (at, at + member.len())),
+                rule.variants.iter().map(String::as_str),
             ));
         }
         Ok(Some(id))
@@ -8022,7 +8023,14 @@ impl Compiler<'_, '_> {
                 f.params
                     .iter()
                     .position(|p| p.name == *label)
-                    .ok_or_else(|| err("KS_LABEL", range, text!("Unknown argument label")))?
+                    .ok_or_else(|| {
+                        Self::not_among(
+                            "KS_LABEL",
+                            text!("Unknown argument label"),
+                            (label, range),
+                            f.params.iter().map(|p| p.name.as_str()),
+                        )
+                    })?
             } else if let Some((i, _)) = flag {
                 named = true;
                 i

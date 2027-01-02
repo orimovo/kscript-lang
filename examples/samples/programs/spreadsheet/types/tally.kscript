@@ -1,0 +1,21 @@
+/// A running count, total, smallest and largest of some numbers. Two tallies
+/// add up to the tally of both lots of numbers.
+export struct Tally {
+    count: int = 0
+    total: float = 0.0
+    smallest: float? = null
+    largest: float? = null
+
+    fn plus(other: Tally): Tally => Tally(
+        count: this.count + other.count,
+        total: this.total + other.total,
+        smallest: [this.smallest, other.smallest]->filter(fn(n) => n != null)->min(),
+        largest: [this.largest, other.largest]->filter(fn(n) => n != null)->max()
+    )
+
+    /// The mean of the numbers, or 0 for none.
+    fn average(): float => this.count == 0 ? 0.0 : this.total / this.count
+}
+
+/// The tally of one number.
+export fn tallyOf(number: float): Tally => Tally(count: 1, total: number, smallest: number, largest: number)

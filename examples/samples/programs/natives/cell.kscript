@@ -1,0 +1,37 @@
+/// One line of a sheet, such as `B2 = A1 + 4`: a cell's address and the
+/// formula that works out its value.
+import "./number-cell.kscript" { NumberCell }
+import "./range-cell.kscript" { RangeCell }
+import "./sum-cell.kscript" { SumCell }
+import "./copy-cell.kscript" { CopyCell }
+
+export type Cell = NumberCell | RangeCell | SumCell | CopyCell
+
+export fn cell(line: string): Cell {
+    if line->matches(/^[A-Z][0-9]+ = -?[0-9]+(\.[0-9]+)?$/) => return { kind: "number", line: line }
+    if line->matches(/^[A-Z][0-9]+ = (sum|avg|min|max)\([A-Z][0-9]+:[A-Z][0-9]+\)$/) => return { kind: "range", line: line }
+    if line->matches(/^[A-Z][0-9]+ = ([A-Z][0-9]+|-?[0-9]+) [-+*\/] ([A-Z][0-9]+|-?[0-9]+)$/) => return { kind: "sum", line: line }
+    if line->matches(/^[A-Z][0-9]+ = [A-Z][0-9]+$/) => return { kind: "copy", line: line }
+    throw Validation "Can't read the formula in '{line}'"
+}
+
+export fn addressOf(self: Cell): string => match self {
+    NumberCell => self->address()
+    RangeCell => self->address()
+    SumCell => self->address()
+    CopyCell => self->address()
+}
+
+export fn readsOf(self: Cell): list<string> => match self {
+    NumberCell => self->reads()
+    RangeCell => self->reads()
+    SumCell => self->reads()
+    CopyCell => self->reads()
+}
+
+export fn valueOf(self: Cell, known: map): float => match self {
+    NumberCell => self->value(known)
+    RangeCell => self->value(known)
+    SumCell => self->value(known)
+    CopyCell => self->value(known)
+}

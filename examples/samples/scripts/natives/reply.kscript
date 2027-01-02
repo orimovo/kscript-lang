@@ -1,0 +1,11 @@
+/// A chat reply. Every short reply is also any reply, so ShortReply is tried
+/// first: the first type that fits wins.
+import "./short-reply.kscript" { ShortReply }
+import "./any-reply.kscript" { AnyReply }
+
+export type Reply = ShortReply | AnyReply
+
+export fn reply(text: string): Reply {
+    if text.length <= 3 => return { kind: "short", text: text }
+    return { kind: "any", text: text }
+}

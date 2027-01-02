@@ -1,6 +1,6 @@
-// expect check: error KS_LABEL at 6:12: Unknown argument label
+// expect check: error KS_LABEL at 6:12: Unknown argument label. Did you mean who?
 // expect fix: Change to who
-// expect run: KS_LABEL at 6:12: Unknown argument label
+// expect run: KS_LABEL at 6:12: Unknown argument label. Did you mean who?
 
 fn greet(who: string) => 'Hi ' + who
 echo greet(whom: 'x')

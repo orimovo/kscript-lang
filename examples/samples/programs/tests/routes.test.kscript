@@ -1,0 +1,60 @@
+// The route planner, run whole and timed in parts: a typed graph of roads,
+// cheapest routes with rules, and a delivery round that asks for many routes.
+import "../routes/network.kscript" { network }
+import "../routes/rounds.kscript" { planRound }
+import "../routes/types/drop.kscript" { Drop }
+import "kscript/graph" as graph
+import "kscript/test" as test
+
+/// Route planner › plans routes and a delivery round
+fn testRoutePlannerPlansRoutesAndADeliveryRound() {
+let result = test.run('../routes/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  9 towns, 11 roads
+  Ashby to Garth: Ashby > Brook > Corfe > Dunmore > Eldon > Fenwick > Garth (71 min)
+  Without tolls: Ashby > Corfe > Dunmore > Fenwick > Garth (81 min)
+  Brook to Garth through Ashby: Brook > Ashby > Brook > Corfe > Dunmore > Eldon > Fenwick > Garth (83 min)
+  Ashby to Islay: no road
+  Within 40 minutes of Ashby: Ashby, Brook, Corfe, Dunmore
+  Separate networks: Ashby/Brook/Corfe/Dunmore/Eldon/Fenwick/Garth and Hollin/Islay
+  Gritting plan: 86 minutes of road
+  Best depot: Dunmore
+  Round from Ashby at 09:00:
+    09:14 Brook
+    09:54 Eldon (late)
+    10:13 Dunmore
+    10:53 Garth
+  Crates: 10, late stops: 1
+  ``` + "\n")
+}
+
+/// Route planner › stays quick finding routes on a long ring road
+fn testRoutePlannerStaysQuickFindingRoutesOnALongRingRoad() {
+var ring = graph.fromEdges([])
+for town in 0..200 {
+  ring->connect("town { town }", "town { (town + 1) % 200 }", town % 5 + 1)
+}
+for run in 1..=10 {
+test.within(steps: 90000, run: fn() {
+  let route = ring->path(from: 'town 0', to: 'town 100')
+  assert(route?.steps == 100)
+})
+}
+}
+
+/// Route planner › stays quick planning a round
+fn testRoutePlannerStaysQuickPlanningARound() {
+let roads = network()
+let drops: list<Drop> = [
+  '2 crates to Garth by 12:00',
+  '1 crate to Brook by 09:30',
+  '3 crates to Eldon by 11:00',
+  '4 crates to Corfe by 10:00'
+]
+for run in 1..=10 {
+test.within(steps: 130000, run: fn() {
+  assert(planRound(roads, 'Ashby', drops, 9 * 60).length == 4)
+})
+}
+}

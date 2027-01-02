@@ -1,0 +1,8 @@
+/// A road between two towns: how long it takes to drive and whether it charges.
+export struct Road {
+    from: string
+    to: string
+    minutes: int with { min: 1 }
+    toll: bool = false
+    closed: bool = false
+}

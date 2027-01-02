@@ -149,3 +149,48 @@ fn a_fault_in_a_package_reports_the_applications_call_site() {
     assert_eq!(d["callSite"]["span"]["line"], 3);
     fs::remove_dir_all(dir).unwrap();
 }
+
+// A mistyped name of a short list says which one is near and offers it.
+#[test]
+fn a_mistyped_enum_member_or_label_offers_the_near_one() {
+    let dir = std::env::temp_dir().join(format!("ks-diag-near-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    for (source, code, written, near) in [
+        (
+            "enum Color { red, green }\necho Color.gren\n",
+            "KS_ENUM",
+            "gren",
+            "green",
+        ),
+        (
+            "fn greet(who: string) => who\necho greet(whom: 'x')\n",
+            "KS_LABEL",
+            "whom",
+            "who",
+        ),
+    ] {
+        fs::write(dir.join("main.kscript"), source).unwrap();
+        let (_, v) = cli(&["check", "main.kscript", "--json"], &dir);
+        let d = &v["diagnostics"][0];
+        assert_eq!(d["code"], code, "{v}");
+        assert!(
+            d["message"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("Did you mean {near}?")),
+            "{v}"
+        );
+        let edit = &d["edits"][0];
+        let start = source.find(written).unwrap();
+        assert_eq!(edit["start"], start, "{v}");
+        assert_eq!(edit["end"], start + written.len(), "{v}");
+        assert_eq!(edit["text"], near, "{v}");
+        assert_eq!(d["certain"], false, "{v}");
+        let fix = &d["fixes"][0];
+        assert_eq!(fix["title"], format!("Change to {near}"), "{v}");
+        assert_eq!(fix["certain"], false, "{v}");
+        assert_eq!(fix["edits"][0]["text"], near, "{v}");
+        assert_eq!(fix["edits"][0]["file"], d["file"], "{v}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

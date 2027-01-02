@@ -1,0 +1,60 @@
+// The spreadsheet program, run whole and timed in parts. A sheet works out each
+// cell once, reading the cells it names first, so a long chain of cells must
+// stay quick.
+import "../spreadsheet/sheet.kscript" { sheet }
+import "kscript/test" as test
+
+/// Spreadsheet › works out every cell in the order the cells need
+fn testSpreadsheetWorksOutEveryCellInTheOrderTheCellsNeed() {
+let result = test.run('../spreadsheet/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  Order: A1 B1 A2 B2 A3 B3 B4 C1 A4 E1 C2 C3 D1 D2 D4 E2 D3
+  A1 = 1200
+  B1 = 14400
+  A2 = 340
+  B2 = 4080
+  A3 = 95
+  B3 = 1140
+  B4 = 19620
+  C1 = 0.73
+  A4 = 1635
+  E1 = 1635
+  C2 = 0.21
+  C3 = 0.06
+  D1 = 1200
+  D2 = 95
+  D4 = 1105
+  E2 = 2740
+  D3 = 545
+  A2 changes: A4 B2 B4 C1 C2 C3 D1 D2 D3 D4 E1 E2
+  With A2 = 400: B4 = 20340, E2 = 2800
+  Loop: A1 -> C1 -> B1 -> A1
+  No order: These nodes wait for each other: 'A1' -> 'C1' -> 'B1' -> 'A1'
+  Can't work out C1: C1 divides by zero
+  ``` + "\n")
+}
+
+/// Spreadsheet › works out a long chain of cells
+fn testSpreadsheetWorksOutALongChainOfCells() {
+let chain = (1..=120)->map(fn(row) => row == 1 ? 'A1 = 1' : "A{ row } = A{ row - 1 } + 1")
+let made = sheet('chain', chain)
+assert(made->value('A120') == 120)
+assert(made->order().length == 120)
+}
+
+/// Spreadsheet › stays quick for a fresh sheet of totals
+fn testSpreadsheetStaysQuickForAFreshSheetOfTotals() {
+var lines: list<string> = []
+for row in 1..=40 {
+  lines->push("A{ row } = { row * 3 }")
+  lines->push("B{ row } = A{ row } * 2")
+}
+lines->push('C1 = sum(A1:A40)')
+lines->push('C2 = sum(B1:B40)')
+for run in 1..=10 {
+test.within(steps: 60000, run: fn() {
+  assert(sheet("totals { run }", lines)->value('C2') == 4920)
+})
+}
+}

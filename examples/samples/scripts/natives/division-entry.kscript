@@ -1,0 +1,8 @@
+/// [/3] divides the display, rounding down. [/0] is a broken button, not
+/// another kind.
+export struct DivisionEntry {
+    kind: "division"
+    label: string with { pattern: /^\[\/0*[1-9][0-9]*\]$/ else "needs a divisor" }
+
+    fn apply(total: int): int => total->divFloor(this.label->slice(2, this.label.length - 1)->toInt())
+}
