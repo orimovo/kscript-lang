@@ -324,8 +324,7 @@ impl Compiler<'_, '_> {
     #[inline(never)]
     pub(super) fn note_type_lost(&mut self, name: &str) {
         let module = &self.cx.modules[self.module];
-        let built = crate::domain::methods().any(|m| m.1 == name);
-        if built || built_in("any", name) || self.module != 0 && !module.is_local() {
+        if self.module != 0 && !module.is_local() {
             return;
         }
         // A method is a function named `#Type.method`. A struct's is found
@@ -343,8 +342,13 @@ impl Compiler<'_, '_> {
             }
         }
         let Some(of) = of else { return };
+        // A built-in of the name answers in its place, and nothing else says so.
+        let then = match built_in("any", name) || crate::domain::methods().any(|m| m.1 == name) {
+            true => format!("the built-in {name} runs, not `{name}` of `{of}`"),
+            false => format!("`{name}` of `{of}` {sure} be found"),
+        };
         let message = format!(
-            "The type of this value is not known here, so `{name}` of `{of}` {sure} be found. Give the value its type, as in let value: {of} = .."
+            "The type of this value is not known here, so {then}. Give the value its type, as in let value: {of} = .."
         );
         let mut note = err(TYPE_LOST, self.at, &message);
         note["severity"] = "warning".into();

@@ -8,6 +8,6 @@ Checks: `cargo test --features ide,testing,host --test it type_methods followed_
 
 Open:
 
-- A value whose type is lost (`any`, an item of a list written in place) does not find the method: a limit until the full rule for the item types of lists. `check` warns with KS_TYPE_LOST and the KS_METHOD of the run says the same; a built program still says only that the method failed. A struct's method is picked at run time; a checked text carries no type at run time.
+- A value whose type is lost (`any`, an item of a list written in place) does not find the method: a limit until the full rule for the item types of lists. `check` warns with KS_TYPE_LOST, also where a built-in of the name runs in its place, and the KS_METHOD of the run says the same; a built program still says only that the method failed. A struct's method is picked at run time; a checked text carries no type at run time.
 - The samples that spell these methods as `self` functions are not yet rewritten.
 - A type made on a type with `tidy` still cannot add a `check` (A-84).
