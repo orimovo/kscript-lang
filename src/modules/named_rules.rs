@@ -55,14 +55,9 @@ pub(crate) fn named_values<'a>(
         else {
             continue;
         };
-        // Where the name first stands in the rules of this declaration.
         let source: &str = &modules[owner].source;
-        let rules = source.get(declared.0..).unwrap_or_default();
-        let from = rules.find('{').unwrap_or(0);
-        let found = rules[from..]
-            .find(named)
-            .map(|found| declared.0 + from + found);
-        let at = found.map_or(declared, |start| (start, start + named.len()));
+        let key = ["min", "max"][side];
+        let at = value_of(source, declared.0, key, named).unwrap_or(declared);
         let path: Vec<&str> = named.split('.').collect();
         let number = written(modules, owner, &path, at.0, 0).and_then(whole);
         let Some(number) = number else {
@@ -107,6 +102,25 @@ pub(crate) fn named_values<'a>(
         }
     }
     Ok(Cow::Owned(made))
+}
+
+/// Where `named` stands as the value of the rule `key`, in the declaration
+/// that starts at `from`.
+fn value_of(source: &str, from: usize, key: &str, named: &str) -> Option<Span> {
+    let rules = source.get(from..)?;
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    rules.match_indices(key).find_map(|(at, _)| {
+        if rules[..at].ends_with(word) {
+            return None;
+        }
+        let rest = rules[at + key.len()..].trim_start().strip_prefix(':')?;
+        let value = rest.trim_start().strip_prefix(named)?;
+        if value.starts_with(word) {
+            return None;
+        }
+        let end = from + rules.len() - value.len();
+        Some((end - named.len(), end))
+    })
 }
 
 fn whole(value: &Expr) -> Option<i64> {

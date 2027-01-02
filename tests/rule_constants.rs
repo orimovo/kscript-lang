@@ -91,3 +91,19 @@ try { echo far(-6) } catch Type { echo "no" }"#,
     )
     .prints("-5\n-5\nno\nno");
 }
+
+/// The refusal stands at the name, not at the first place of its letters.
+#[test]
+fn a_refused_bound_points_at_its_name() {
+    for (rules, name) in [
+        ("min: 0,\n    max: in", "in"),
+        ("min: 0, max: a", "a"),
+        ("pattern: /^a+$/, max: a", "a"),
+    ] {
+        let source = format!("type A with [string] {{\n    {rules}\n}}\n");
+        let failed = Program::new(&source).invoke("check", &[], 1);
+        let at = source.rfind(name).unwrap();
+        assert_eq!(failed["start"], at, "{rules}: {failed}");
+        assert_eq!(failed["end"], at + name.len(), "{rules}: {failed}");
+    }
+}
