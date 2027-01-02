@@ -870,6 +870,10 @@
   {
    "file": "samples/chat/views.kscript",
    "why": "The page of the C# sample is views/index.html, which native has no form of"
+  },
+  {
+   "file": "samples/chat/tests/page.test.kscript",
+   "why": "The C# sample has no test of its page. This one shows that it answers as HTML and may load its script and style"
   }
  ]
 }
