@@ -474,11 +474,164 @@
    "files": [
     "samples/data/tests/product.test.kscript"
    ]
+  },
+  {
+   "id": "A-132",
+   "files": [
+    "samples/types/dimensions.kscript"
+   ]
+  },
+  {
+   "id": "R-6",
+   "files": [
+    "samples/types/accounts.kscript",
+    "samples/types/dimensions.kscript"
+   ]
+  },
+  {
+   "id": "C-46",
+   "kind": "worked around",
+   "what": "No conversion between units of length: a function with the factors",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/types/dimensions.kscript"
+   ]
+  },
+  {
+   "id": "C-48",
+   "kind": "gap",
+   "what": "A button cannot be switched off while a box is empty without a request: there is no `@live-disable(while:)`",
+   "decision": "kscript/component is to get it after the move, ruled by the design owner. The native way now is `required` on the input, which stops the submit without a script",
+   "files": [
+    "samples/task-board/_components/task-board.kscript",
+    "samples/task-board/tests/board.test.kscript::task board › @live-disable(while:) disables Add until there is a draft"
+   ],
+   "example": "component Box {\n  draft: string = ''\n  action add(draft: string) => {draft: ''}\n  ```html\n  <form on:submit={add}><input bind={draft}><button>Add</button></form>\n  ```\n}\n",
+   "instead": [
+    [
+     "/<button data-ks-live-disable disabled>Add/",
+     "/<button>Add/"
+    ]
+   ]
+  },
+  {
+   "id": "C-49",
+   "kind": "gap",
+   "what": "An action has no `confirm:`, and what carries an event's words and a wait to the browser is written otherwise (`data-words`, `data-bind=\"live 300ms\"`)",
+   "decision": "kscript/component is to get it, after the move unless a site that moves uses it, ruled by the design owner",
+   "files": [
+    "samples/task-board/_components/task-board.kscript",
+    "samples/task-board/tests/board.test.kscript::task board › modifiers reach the browser"
+   ],
+   "instead": [
+    [
+     "test.contains(html, 'Remove this task?')",
+     "assert(not html->contains('Remove this task?'))"
+    ],
+    [
+     "'data-ks-mods-click'",
+     "'data-words=\"once\"'"
+    ],
+    [
+     "'data-ks-bind-debounce=\"300\"'",
+     "'data-bind=\"live 300ms\"'"
+    ]
+   ]
+  },
+  {
+   "id": "C-50",
+   "kind": "worked around",
+   "what": "`press` of kscript/test-app sends one form, as a browser without the script does, so a component that listens starts again at each press. The test posts what the script posts, with the listener's `_seal.<id>`. In a browser the count adds up",
+   "decision": "a fault of kscript/test-app, to be fixed before the move, ruled by the design owner",
+   "files": [
+    "samples/task-board/tests/board.test.kscript"
+   ]
+  },
+  {
+   "id": "C-51",
+   "kind": "worked around",
+   "what": "A test cannot press a key or change a box that is bound outside a form: it posts the call that the script would post, with `_call`, `_kind` and `_set.<name>`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/task-board/tests/board.test.kscript"
+   ]
+  },
+  {
+   "id": "C-52",
+   "kind": "worked around",
+   "what": "A handler names one action of the component, so `toggle:`, `add: to:`, `remove: from:`, `increment:`, `set: to:`, `reset:` and `cycle:` are each written as an action",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/task-board/_components/task-board.kscript"
+   ]
+  },
+  {
+   "id": "C-53",
+   "kind": "worked around",
+   "what": "A page that is not there, or a press that is refused, gives a reply with its status where `@visit` threw NotFound or Http",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/task-board/tests/board.test.kscript"
+   ]
+  },
+  {
+   "id": "C-54",
+   "kind": "gap",
+   "what": "A component field named `view` is `Duplicate binding` beside `import \"kscript/view\" as view`, and the message does not say what it collides with",
+   "decision": "a fault in the message, which is to name both things and where they stand, ruled by the design owner",
+   "files": [
+    "samples/task-board/_components/task-board.kscript"
+   ],
+   "example": "import \"kscript/component\" as component\nimport \"kscript/view\" as view\ncomponent Box {\n  view: string = 'list'\n  ```html\n  <p>{view}</p>\n  ```\n}\n"
+  },
+  {
+   "id": "C-55",
+   "kind": "worked around",
+   "what": "`press` of kscript/test-app takes no `type=\"button\"` button, which a component's own page can have. The buttons are written without a type",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/task-board/_components/task-board.kscript"
+   ]
+  },
+  {
+   "id": "A-70",
+   "files": [
+    "samples/types/accounts.kscript"
+   ]
+  },
+  {
+   "id": "A-136",
+   "files": [
+    "samples/types/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-45",
+   "kind": "gap",
+   "what": "The message of a caught rule failure is the fixed text `Invalid value type`. The field and its rule's words are in `err.errors`, and a rule without words of its own has only a code",
+   "decision": "the first half is S-3 and A-50; a message for every entry of `err.errors` joins them, ruled by the design owner",
+   "files": [
+    "samples/types/accounts.kscript"
+   ],
+   "example": "fn no(value: handle): bool => false\ntype U with [handle] { check: no else \"own words\" }\nstruct S { handle: U }\nfn report(err: map) {\n echo err.message\n return null\n}\nfn data(): map<string> {\n return {handle: '@abc'}\n}\nlet s: S? = data() catch Type => report(err)\n"
+  },
+  {
+   "id": "C-47",
+   "kind": "worked around",
+   "what": "A password is hashed with kscript/crypto and its service. The original needs neither. `kscript run --service local` does not offer it; a test run does",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/types/accounts.kscript"
+   ]
   }
  ],
  "added": [
   {
    "file": "samples/components/main.kscript",
+   "why": "The page of the C# sample is index.html, a file page, which native has no form of"
+  },
+  {
+   "file": "samples/task-board/main.kscript",
    "why": "The page of the C# sample is index.html, a file page, which native has no form of"
   }
  ]

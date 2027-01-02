@@ -1,0 +1,14 @@
+// Counts the tasks finished on the board: it hears the board's finish action.
+import "kscript/component" as component
+import "kscript/view" as view
+import "./task-board.kscript" { TaskBoard }
+
+export component FinishedCount {
+  count: int = 0
+
+  action heard() => {count: count + 1}
+
+  ```html
+  <p on:done.TaskBoard.finish.page={heard}>Finished so far: {count}</p>
+  ```
+}
