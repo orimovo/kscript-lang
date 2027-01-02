@@ -439,6 +439,51 @@ echo Member->save(r)"
     );
 }
 
+/// A field assignment on a row is a `set` with the name written in code: it
+/// keeps the row, and may name a hidden field.
+#[test]
+fn a_field_assignment_on_a_row_is_a_written_set() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
+struct Held { m: Member }
+fn renamed(m: Member): Member {
+    var out = m
+    out.name = \"f\"
+    out.name += \"g\"
+    return out
+}
+let row = Member->give({id: 1, name: \"a\", note: null})
+var next: Member = row
+var h = Held(m: row)
+";
+    p.parity(
+        &format!(
+            "{MEMBER}next.name = \"b\"
+echo Member->save(next)
+echo Member->save(renamed(row))
+next.note = \"n\"
+echo Member->save(next)
+h.m.name = \"held\"
+echo Member->save(h.m)
+echo Member->save(row)"
+        ),
+        &[
+            "id:1 name:b note:null",
+            "id:1 name:fg note:null",
+            "id:1 name:b note:hidden",
+            "id:1 name:held note:null",
+            "id:1 name:a note:null",
+        ],
+    );
+    // A key that data may choose is no name written in code.
+    p.refused(
+        &format!("{MEMBER}let key: string = \"note\"\nnext[key] = null"),
+        "KS_TYPE",
+        "key",
+    );
+}
+
 /// A struct that names no hidden field is the author's list of what is
 /// written, as a sign-up or a generated controller has it.
 #[test]
