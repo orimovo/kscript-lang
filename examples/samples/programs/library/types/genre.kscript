@@ -1,0 +1,2 @@
+/// The shelf a book is kept on.
+export enum Genre { fiction, history, science, poetry }

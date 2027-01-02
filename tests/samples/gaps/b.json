@@ -733,11 +733,11 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/unknown-named-arg.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
-     "value": "\"\""
+     "value": "\"who\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/unknown-named-arg-builtin.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
-     "value": "\"\""
+     "value": "\"width\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/wrong-type-arg.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
@@ -1914,7 +1914,8 @@
     "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a a grid needs of:, as its cells can hold anything",
     "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a repeated is for a mask",
     "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid \u203a kscript check reports the missing of: with a fix"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "B-68",

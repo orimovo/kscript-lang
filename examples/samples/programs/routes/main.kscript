@@ -1,0 +1,52 @@
+import "kscript/graph" as graph
+import "./network.kscript" { network }
+import "./rounds.kscript" { planRound }
+import "./types/drop.kscript" { Drop, crates }
+
+fn drop(line: string): Drop {
+    let found: Drop = line
+    return found
+}
+
+fn main() {
+    let roads = network()
+    echo "{ roads.nodes.length } towns, { graph.edges(roads).length } roads"
+
+    let quick = roads->path(from: 'Ashby', to: 'Garth', by: .minutes, where: fn(road) => not road.closed)
+    echo "Ashby to Garth: { (quick?.nodes ?? [])->join(" > ") } ({ quick?.cost } min)"
+    let free = roads->path(from: 'Ashby', to: 'Garth', by: .minutes, where: fn(road) => not road.closed and not road.toll)
+    echo "Without tolls: { (free?.nodes ?? [])->join(" > ") } ({ free?.cost } min)"
+    let through = roads->path(from: 'Brook', to: 'Garth', by: .minutes, via: ['Ashby'], where: fn(road) => not road.closed)
+    echo "Brook to Garth through Ashby: { (through?.nodes ?? [])->join(" > ") } ({ through?.cost } min)"
+    let none = roads->path(from: 'Ashby', to: 'Islay')
+    echo "Ashby to Islay: { none == null ? 'no road' : (none?.nodes ?? [])->join(" > ") }"
+
+    let near = roads->distances(from: 'Ashby', within: 40, by: .minutes)
+    echo "Within 40 minutes of Ashby: { near->keys()->join(', ') }"
+    echo "Separate networks: { roads->components()->map(fn(towns) => towns->join('/'))->join(' and ') }"
+    var gritting = 0
+    for road in graph.edges(roads->tree(by: .minutes)) {
+        gritting += road.minutes
+    }
+    echo "Gritting plan: { gritting } minutes of road"
+    let main = roads->components()->first()
+    echo "Best depot: { roads->only(main)->middle()->first() }"
+
+    let list = ```text
+      4 crates to Dunmore by 10:30
+      2 crates to Garth by 11:15
+      1 crate to Brook by 09:20
+      3 crates to Eldon by 09:50
+      ```
+    let drops: list<Drop> = list->split("\n")->map(fn(line) => drop(line))
+    let round = planRound(roads, 'Ashby', drops, 9 * 60)
+    echo 'Round from Ashby at 09:00:'
+    for stop in round {
+        echo "  { stop->clock() } { stop.town }{ stop.late ? ' (late)' : '' }"
+    }
+    var total = 0
+    for item in drops {
+        total += item->crates()
+    }
+    echo "Crates: { total }, late stops: { round->filter(.late).length }"
+}

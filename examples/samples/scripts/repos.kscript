@@ -1,0 +1,18 @@
+// Typed JSON: the data is checked against Repo, and $repo. completes its
+// fields.
+import "kscript/io" as io
+import "./types/repo.kscript" { Repo, RepoApi }
+
+let repos: list<Repo> = io.readText("data/repos.json")->parseJson([RepoApi])
+for repo in repos {
+  echo "{ repo->label() } by { repo.owner.login }, licence: { repo.license ?? 'none' }"
+}
+
+// The same works for a live API: @api($url, as: Repo) with
+// KScript.Net.
+try {
+  let bad: Repo = '{"name": "x", "stargazers_count": "lots", "visibility": "secret"}'->parseJson(RepoApi)
+  echo "Not reached: {bad.name}"
+} catch Type as err {
+  echo "{ err.errors.length } problems, the first at { err.errors[0].path }"
+}

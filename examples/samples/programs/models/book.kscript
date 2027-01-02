@@ -1,0 +1,26 @@
+import "kscript/orm" as orm
+import "kscript/database" as database
+import "../library/types/genre.kscript" { Genre }
+import "./author.kscript" { Author }
+
+type Isbn with [string] { max: 20 }
+type Title with [string] { max: 120 }
+type Copies with [int] { min: 0 }
+
+/// A title the library holds, with how many copies of it are on the shelves.
+export orm Book with [orm.Timestamps] {
+    id: orm.Id
+    isbn: Isbn(unique)
+    title: Title
+    author_id: Author.Id
+    author: orm.BelongsTo<Author>
+    genre: Genre
+    published: int
+    copies: Copies = 1
+}
+
+/// Books published in or after `year`.
+export fn since(self: Book.Query, year: int): Book.Query => self->where(.published >= year)
+
+/// The table, which only the file of a model can make.
+export fn bookTable() => database.tables([Book])

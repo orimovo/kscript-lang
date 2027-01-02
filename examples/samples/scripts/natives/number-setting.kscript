@@ -1,0 +1,5 @@
+/// A setting whose value is a whole number: `width = 12`.
+export struct NumberSetting {
+    key: string with { pattern: /^[a-z]+$/ }
+    number: int
+}

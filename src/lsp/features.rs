@@ -298,11 +298,7 @@ impl Analysis<'_> {
             return None;
         }
         let edit = crate::fixes::edit(self.source, issue)?;
-        let name = match issue["code"].as_str() {
-            Some("KS_MATCH") => "Add the missing match arms",
-            Some("KS_UNUSED") => "Remove the unused import",
-            _ => &*edit.text,
-        };
+        let name = crate::fixes::title(issue, &edit);
         let range = self.range(&(edit.start..edit.end));
         Some(json!({"name":name,"kind":"quickfix","range":range,"newText":edit.text}))
     }

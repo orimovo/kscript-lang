@@ -163,8 +163,13 @@ fn locate(target: &mut Value, last: &mut Last) {
         let edit = crate::fixes::edit(&last.text, target);
         target["span"] = span(&last.text, &last.lines, start as usize, end);
         if let Some(edit) = edit {
+            let certain = target["certain"] == true;
+            let title = crate::fixes::title(target, &edit);
+            let mut change = edit.json();
+            change["file"] = target["file"].clone();
+            target["fixes"] = json!([{"title":title,"certain":certain,"edits":[change]}]);
             target["edits"] = json!([edit.json()]);
-            target["certain"] = json!(target["certain"] == true);
+            target["certain"] = json!(certain);
         }
     }
 }

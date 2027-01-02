@@ -188,7 +188,8 @@
    "files": [
     "samples/documents/paper.kscript"
    ],
-   "example": "import \"kscript/document\" as document\nfn main() {\n echo document.article(title: 'a', abstract: 'so $p = 4$')->toText()\n}\n"
+   "example": "import \"kscript/document\" as document\nfn main() {\n echo document.article(title: 'a', abstract: 'so $p = 4$')->toText()\n}\n",
+   "after": true
   },
   {
    "id": "C-16",
@@ -292,7 +293,8 @@
      "'<ol >'"
     ]
    ],
-   "example": "import \"kscript/view\" as view\nfn main() {\n let open = true\n echo ```html\n <ol hidden={not open}></ol>\n ```\n}\n"
+   "example": "import \"kscript/view\" as view\nfn main() {\n let open = true\n echo ```html\n <ol hidden={not open}></ol>\n ```\n}\n",
+   "after": true
   },
   {
    "id": "C-25",
@@ -435,7 +437,8 @@
    "files": [
     "samples/queue-app/jobs/orders.kscript",
     "samples/queue-app/jobs/send-welcome.kscript"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "C-41",

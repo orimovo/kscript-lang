@@ -150,6 +150,25 @@ impl Compiler<'_, '_> {
         Err(error)
     }
 
+    /// A name that is none of a short list, with the near one when there is one.
+    #[cold]
+    pub(super) fn not_among<'a>(
+        code: &str,
+        text: &str,
+        (name, at): (&str, (usize, usize)),
+        among: impl Iterator<Item = &'a str>,
+    ) -> Value {
+        let near = |known: &&str| near_miss(name.as_bytes(), known.as_bytes());
+        let Some(near) = among.filter(|_| name.len() <= LONGEST).find(near) else {
+            return err(code, at, text);
+        };
+        let mut error = err(code, at, &format!("{text}. Did you mean {near}?"));
+        // The place of the mistake can be wider than the name that is wrong.
+        error["replace"] = json!([at.0, at.0 + name.len()]);
+        error["fix"] = json!(near);
+        error
+    }
+
     /// `alias.name(..)` in a file without that import.
     #[cold]
     pub(super) fn unknown_alias(

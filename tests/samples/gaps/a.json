@@ -67,9 +67,9 @@
   },
   {
    "id": "A-7",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT)",
-   "decision": "the security rule for paths is on purpose, ruled by the design owner",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:144",
    "files": [
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path fills in values",
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path is read from the script folder",
@@ -126,9 +126,9 @@
   },
   {
    "id": "A-13",
-   "kind": "gap",
-   "what": "SILENT: text grows past 100 million characters with no Limit error; one value is capped at 2 GB",
-   "decision": "answered by the security reviewer: no hole, one value is capped at 2 GB and --memory holds",
+   "kind": "on purpose",
+   "what": "Text grows past 100 million characters with no Limit error; one value is capped at 2 GB",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:145",
    "files": [
     "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › multiplication rejects oversized output and a small product still works",
     "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › repeat rejects oversized output and a small repeat still works",
@@ -518,7 +518,8 @@
      "code": "KS_ASSERT",
      "value": "[\"Hidden\", \"Shown\"]"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-33",
@@ -534,7 +535,8 @@
      "code": "KS_STEP_LIMIT",
      "value": "Execution failed"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-34",
@@ -565,7 +567,8 @@
      "code": "KS_ASSERT",
      "value": "\"map\""
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-35",
@@ -581,7 +584,8 @@
      "code": "KS_ASSERT",
      "value": "{x: 1, y: 1}"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-36",
@@ -597,7 +601,8 @@
      "code": "KS_KEY",
      "value": "Execution failed"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-37",
@@ -649,7 +654,8 @@
      "code": "KS_ASSERT",
      "value": "\"\""
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-40",
@@ -665,7 +671,8 @@
      "code": "KS_THROW",
      "value": "Expected a scalar cell"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-41",
@@ -697,7 +704,8 @@
      "code": "KS_THROW",
      "value": "null"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-43",
@@ -919,7 +927,8 @@
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-59",
@@ -935,7 +944,8 @@
      "code": "KS_ASK",
      "value": "Execution failed"
     }
-   }
+   },
+   "after": true
   },
   {
    "id": "A-60",
@@ -1214,7 +1224,8 @@
    "files": [
     "samples/scripts/tests/language/types/big-multiplier.kscript"
    ],
-   "example": "fn tidy(t: string): string => t->trim()\nfn ok(t: string): bool => t != \"\"\ntype A with [string] { tidy: tidy }\ntype B with [A] { check: ok }\nlet b: B = \"x\"\necho b\n"
+   "example": "fn tidy(t: string): string => t->trim()\nfn ok(t: string): bool => t != \"\"\ntype A with [string] { tidy: tidy }\ntype B with [A] { check: ok }\nlet b: B = \"x\"\necho b\n",
+   "after": true
   },
   {
    "id": "A-85",
@@ -1315,7 +1326,8 @@
    "files": [
     "samples/scripts/tests/language/csv-values.test.kscript"
    ],
-   "example": "echo [\"-3 4\", 5]->numbers()\n"
+   "example": "echo [\"-3 4\", 5]->numbers()\n",
+   "after": true
   },
   {
    "id": "A-95",
@@ -1356,7 +1368,8 @@
    "files": [
     "samples/scripts/tests/language/calendar-helpers.test.kscript"
    ],
-   "example": "import \"kscript/random\" as random\necho random.uuid7().timestamp\n"
+   "example": "import \"kscript/random\" as random\necho random.uuid7().timestamp\n",
+   "after": true
   },
   {
    "id": "A-99",
@@ -1450,7 +1463,8 @@
    "files": [
     "samples/scripts/tests/language/expression-operators.test.kscript"
    ],
-   "example": "echo 6->bits(xor: 2)\n"
+   "example": "echo 6->bits(xor: 2)\n",
+   "after": true
   },
   {
    "id": "A-108",
@@ -1470,7 +1484,8 @@
    "files": [
     "samples/scripts/tests/language/expression-operators.test.kscript"
    ],
-   "example": "echo -15m->modFloor(1h)\n"
+   "example": "echo -15m->modFloor(1h)\n",
+   "after": true
   },
   {
    "id": "A-110",
@@ -1570,7 +1585,8 @@
    "files": [
     "samples/scripts/tests/language/lazy-sequences.test.kscript"
    ],
-   "example": "import \"kscript/collections\" { lazy }\nfn main() {\n echo lazy([1, 2])->sum()\n}\n"
+   "example": "import \"kscript/collections\" { lazy }\nfn main() {\n echo lazy([1, 2])->sum()\n}\n",
+   "after": true
   },
   {
    "id": "A-121",
@@ -1637,7 +1653,8 @@
     "samples/scripts/tests/language/grid-cells.test.kscript",
     "samples/scripts/tests/language/grid-shapes.test.kscript"
    ],
-   "example": "fn main() {\n echo \"ab\"->grid()->cells(columns)\n}\n"
+   "example": "fn main() {\n echo \"ab\"->grid()->cells(columns)\n}\n",
+   "after": true
   },
   {
    "id": "A-127",
@@ -1647,7 +1664,8 @@
    "files": [
     "samples/scripts/tests/language/grid-cells.test.kscript"
    ],
-   "example": "import \"kscript/collections\" { permutations }\nfn main() {\n echo [1, 2, 3]->permutations(2)\n}\n"
+   "example": "import \"kscript/collections\" { permutations }\nfn main() {\n echo [1, 2, 3]->permutations(2)\n}\n",
+   "after": true
   },
   {
    "id": "A-128",
@@ -1657,7 +1675,8 @@
    "files": [
     "samples/scripts/tests/language/grid-shapes.test.kscript"
    ],
-   "example": "import \"kscript/mask\" as mask\nfn main() {\n echo mask.find(\"##\\n##\", mask.square())\n}\n"
+   "example": "import \"kscript/mask\" as mask\nfn main() {\n echo mask.find(\"##\\n##\", mask.square())\n}\n",
+   "after": true
   },
   {
    "id": "A-129",
@@ -1739,9 +1758,9 @@
   },
   {
    "id": "A-136",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "No password type with upper and not common: a hidden checked text with a pattern, without the list of common ones",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:146",
    "files": [
     "samples/scripts/tests/language/native-values.test.kscript"
    ],
@@ -1921,7 +1940,8 @@
    "files": [
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript"
    ],
-   "example": "fn main() { echo [1, 2]->variance() }\n"
+   "example": "fn main() { echo [1, 2]->variance() }\n",
+   "after": true
   },
   {
    "id": "A-155",

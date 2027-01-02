@@ -25,6 +25,14 @@ pub(crate) fn edit(source: &str, issue: &Value) -> Option<Edit> {
     let text = match issue["code"].as_str()? {
         "KS_RENAMED" | "KS_FIELD" | "KS_METHOD" | "KS_CALL" | "KS_NAME" | "KS_IMPORT"
         | "KS_SYNTAX" => issue["fix"].as_str()?,
+        // A near name replaces the name alone.
+        "KS_ENUM" | "KS_LABEL" => {
+            let start = issue["replace"][0].as_u64()? as usize;
+            let end = issue["replace"][1].as_u64()? as usize;
+            source.get(start..end)?;
+            let text = issue["fix"].as_str()?.to_owned();
+            return Some(Edit { start, end, text });
+        }
         "KS_DEPRECATED" => issue["use"].as_str()?,
         // An unused import goes with its line.
         "KS_UNUSED" => {
@@ -39,6 +47,16 @@ pub(crate) fn edit(source: &str, issue: &Value) -> Option<Edit> {
     };
     let text = text.to_owned();
     Some(Edit { start, end, text })
+}
+
+/// What a fix does, in words that `check`, the editor and `--json` all show.
+pub(crate) fn title(issue: &Value, edit: &Edit) -> String {
+    match issue["code"].as_str() {
+        Some("KS_MATCH") => "Add the missing match arms".into(),
+        Some("KS_UNUSED") => "Remove the unused import".into(),
+        _ if edit.text.is_empty() => "Remove it".into(),
+        _ => format!("Change to {}", edit.text),
+    }
 }
 
 /// Adds an arm for each variant that the match leaves out.

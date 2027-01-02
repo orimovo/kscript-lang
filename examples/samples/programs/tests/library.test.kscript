@@ -1,0 +1,71 @@
+// The library program: models, relations, a transaction and raw SQL on an
+// in-memory database, run whole and timed in parts.
+import "kscript/orm" as orm
+import "../library/desk.kscript" { openLibrary, lend, giveBack }
+import "../models/author.kscript" { Author, authorTable }
+import "../models/book.kscript" { Book, bookTable }
+import "../models/loan.kscript" { Loan, available, loanTable }
+import "kscript/database" as database
+import "kscript/test" as test
+
+// The cases of a run share one database, where C# gave each its own.
+fn freshLibrary() {
+  database.migrate([authorTable(), bookTable(), loanTable()])
+  Loan->deleteAll(everyRow: true)
+  Book->deleteAll(everyRow: true)
+  Author->deleteAll(everyRow: true)
+  openLibrary()
+}
+
+/// Library › lends and takes back books
+fn testLibraryLendsAndTakesBackBooks() {
+let result = test.run('../library/main.kscript')
+assert(result.code == 0)
+assert(result.output == ```text
+  6 titles, 10 copies by 3 authors
+  Refused: Every copy of Night Orchard is out
+  On the shelves:
+    Glass Rivers (Ann Vale, 2001): 1 of 1
+    Iron Weather (Cy Moor, 2022): 1 of 2
+    Night Orchard (Bo Pike, 2019): 0 of 1
+    Salt Roads (Ann Vale, 1988): 2 of 2
+    Small Engines (Bo Pike, 2015): 2 of 3
+    The Long Count (Cy Moor, 2024): 1 of 1
+  Science since 2010: Small Engines, The Long Count
+  Loans by author:
+    Ann Vale: 2 books, 0 loans
+    Bo Pike: 2 books, 4 loans
+    Cy Moor: 2 books, 1 loans
+  Late returns: dana (4 days)
+  Still out: eli, fay, gus
+  Titles by genre: fiction 2, history 1, poetry 1, science 2
+  ``` + "\n")
+}
+
+/// Library › refuses a loan when every copy is out
+fn testLibraryRefusesALoanWhenEveryCopyIsOut() {
+freshLibrary()
+lend('978-04', 'ann', '2026-05-01')
+var refused = ""
+try {
+  lend('978-04', 'bo', '2026-05-02')
+} catch Conflict as err {
+  refused = err.message
+}
+assert(refused == "Every copy of Night Orchard is out")
+assert(Loan->count() == 1)
+}
+
+/// Library › stays quick lending and returning
+fn testLibraryStaysQuickLendingAndReturning() {
+freshLibrary()
+let day: date = '2026-06-01'
+for run in 1..=10 {
+test.within(steps: 60000, run: fn() {
+  lend('978-03', 'cy', day)
+  giveBack('978-03', 'cy', day + 3d)
+})
+}
+let book = Book->findBy(isbn: '978-03')
+assert(book != null and book->available() == 3)
+}

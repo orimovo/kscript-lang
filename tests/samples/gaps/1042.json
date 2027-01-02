@@ -1,0 +1,180 @@
+{
+ "differences": [
+  {
+   "id": "B-31",
+   "files": [
+    "samples/scripts/tour.kscript"
+   ]
+  },
+  {
+   "id": "B-34",
+   "files": [
+    "samples/scripts/repos.kscript"
+   ]
+  },
+  {
+   "id": "B-82",
+   "kind": "worked around",
+   "what": "A list has no find, and a caught typed error has no status (A-27): the first of a filter, and the numbers are written into the message",
+   "example": "orders->filter(fn(o) => o.id == id)->first()",
+   "files": [
+    "samples/scripts/errors.kscript"
+   ]
+  },
+  {
+   "id": "B-83",
+   "kind": "worked around",
+   "what": "input(into:) is terminal.ask, files() is the items of io.list, and trim of one end is a pattern (C-2)",
+   "example": "part->replace(/^\\.+/, '')",
+   "files": [
+    "samples/scripts/move-files.kscript"
+   ]
+  },
+  {
+   "id": "B-72",
+   "kind": "worked around",
+   "what": "A loop steps with `by`, a list in a `for` gives no position, and a `match` arm has no guard. A sort with a comparator is `sortBy`, and `->round(2)` is `round` of kscript/math",
+   "example": "for i in 0..100 by 5 { echo i }",
+   "files": [
+    "samples/scripts/tour.kscript"
+   ]
+  },
+  {
+   "id": "B-73",
+   "kind": "worked around",
+   "what": "A native type with a factory is a function that reads the label and gives a union of structs; a neighbour, C# `.ahead` and `.behind`, is passed in",
+   "decision": "on purpose: parity 02-091",
+   "example": "type MicrowaveButton = NumberEntry | MultiplierEntry",
+   "files": [
+    "samples/scripts/natives/any-reply.kscript",
+    "samples/scripts/natives/backspace-entry.kscript",
+    "samples/scripts/natives/division-entry.kscript",
+    "samples/scripts/natives/long-tile.kscript",
+    "samples/scripts/natives/microwave-button.kscript",
+    "samples/scripts/natives/multiplier-entry.kscript",
+    "samples/scripts/natives/number-entry.kscript",
+    "samples/scripts/natives/number-setting.kscript",
+    "samples/scripts/natives/replacement-entry.kscript",
+    "samples/scripts/natives/reply.kscript",
+    "samples/scripts/natives/setting.kscript",
+    "samples/scripts/natives/short-reply.kscript",
+    "samples/scripts/natives/square-tile.kscript",
+    "samples/scripts/natives/tile.kscript",
+    "samples/programs/natives/cell.kscript",
+    "samples/programs/natives/copy-cell.kscript",
+    "samples/programs/natives/number-cell.kscript",
+    "samples/programs/natives/range-cell.kscript",
+    "samples/programs/natives/sum-cell.kscript",
+    "samples/programs/spreadsheet/types/address.kscript",
+    "samples/programs/routes/types/drop.kscript"
+   ]
+  },
+  {
+   "id": "B-74",
+   "kind": "worked around",
+   "what": "A program has no global `$cache` and a closure cannot fill one: the sheet passes the values it knows along, and the road minutes are worked out each time. There is no operator of a type: Tally has `plus`",
+   "example": "found = solve(cells, source, found)",
+   "files": [
+    "samples/programs/spreadsheet/sheet.kscript",
+    "samples/programs/spreadsheet/types/tally.kscript",
+    "samples/programs/routes/network.kscript"
+   ]
+  },
+  {
+   "id": "B-75",
+   "kind": "gap",
+   "what": "The message of a loop is the one of kscript/graph, in other words and starting the loop at another node (A-17)",
+   "decision": "",
+   "example": "These nodes wait for each other: 'A1' -> 'C1' -> 'B1' -> 'A1'",
+   "instead": [
+    [
+     "These nodes need each other, so they have no order: C1 -> B1 -> A1 -> C1.",
+     "These nodes wait for each other: 'A1' -> 'C1' -> 'B1' -> 'A1'"
+    ]
+   ],
+   "files": [
+    "samples/programs/spreadsheet/main.kscript"
+   ]
+  },
+  {
+   "id": "B-76",
+   "kind": "worked around",
+   "what": "graph.middle gives every node that is as central; C# gives the first",
+   "example": "graph.middle(roads)->first()",
+   "files": [
+    "samples/programs/routes/main.kscript"
+   ]
+  },
+  {
+   "id": "B-77",
+   "kind": "worked around",
+   "what": "The test of the spreadsheet expects the loop message of B-75",
+   "example": "No order: These nodes wait for each other",
+   "files": [
+    "samples/programs/tests/spreadsheet.test.kscript"
+   ]
+  },
+  {
+   "id": "B-78",
+   "kind": "worked around",
+   "what": "SILENT until run: database.tables of a model imported from another file fails (KS_TYPE) and no catch takes it, so each model file makes its own table",
+   "example": "export fn bookTable() => database.tables([Book])",
+   "files": [
+    "samples/programs/models/author.kscript",
+    "samples/programs/models/book.kscript",
+    "samples/programs/models/loan.kscript",
+    "samples/programs/library/desk.kscript"
+   ]
+  },
+  {
+   "id": "B-79",
+   "kind": "worked around",
+   "what": "Models of two files cannot name each other, so Author has no `books` and Book no `loans`: the rows are counted with where. A model has no methods: `since`, `available` and `daysLate` are functions with `self`",
+   "example": "Book->where(author_id: author.id)->count()",
+   "files": [
+    "samples/programs/models/author.kscript",
+    "samples/programs/models/book.kscript",
+    "samples/programs/models/loan.kscript",
+    "samples/programs/library/main.kscript"
+   ]
+  },
+  {
+   "id": "B-80",
+   "kind": "worked around",
+   "what": "The cases of a test file share one database, where C# gave each its own: the later cases empty the tables first",
+   "example": "Loan->deleteAll(everyRow: true)",
+   "files": [
+    "samples/programs/tests/library.test.kscript"
+   ]
+  },
+  {
+   "id": "B-81",
+   "kind": "worked around",
+   "what": "A number of a cell is read with toInt, so 19 digits or more stop with KS_OVERFLOW where C# reads them",
+   "example": "A1 = 1234567890123456789012",
+   "files": [
+    "samples/programs/natives/number-cell.kscript",
+    "samples/programs/natives/sum-cell.kscript"
+   ]
+  },
+  {
+   "id": "C-3",
+   "files": [
+    "samples/scripts/tour.kscript"
+   ]
+  },
+  {
+   "id": "C-33",
+   "files": [
+    "samples/scripts/tour.kscript"
+   ]
+  },
+  {
+   "id": "C-43",
+   "files": [
+    "samples/programs/library/main.kscript"
+   ]
+  }
+ ],
+ "added": []
+}
