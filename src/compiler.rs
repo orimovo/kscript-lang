@@ -6348,6 +6348,7 @@ impl Compiler<'_, '_> {
                 {
                     return self.struct_sum(&t, &item, e);
                 }
+                self.gives_back(&base, name, args)?;
                 if matches!(name.as_str(), "map" | "filter" | "count" | "sortBy")
                     && matches!(receiver(&base), "list" | "any")
                 {
@@ -7200,6 +7201,34 @@ impl Compiler<'_, '_> {
         Err(err("KS_TYPE", self.at, &text))
     }
 
+    /// A `fn` block written at a call of a built-in that uses what it gives has
+    /// to give a value on every path. A named function, or one held in a
+    /// variable, is not judged here.
+    fn gives_back(&self, base: &str, name: &str, args: &[Arg]) -> Result<()> {
+        let list = matches!(receiver(base), "list" | "any");
+        let block = match name {
+            "map" | "filter" | "count" | "countOf" | "indexOf" | "split" | "sortBy" | "max"
+            | "min"
+                if list =>
+            {
+                args.first()
+            }
+            "replace" if matches!(receiver(base), "string" | "any") => args.get(1),
+            _ => None,
+        };
+        let Some((arg, E::Fn(function))) = block.map(|a| (a, &a.value.kind)) else {
+            return Ok(());
+        };
+        let Some(at) = ends_without(&function.body) else {
+            return Ok(());
+        };
+        let at = if at == (0, 0) { span(&arg.value) } else { at };
+        let text = format!(
+            "This callback gives nothing back; {name} needs a value for each item. To do something for each item, use for"
+        );
+        Err(err("KS_RETURN", at, &text))
+    }
+
     fn bind_call(
         &mut self,
         owner: usize,
@@ -7880,6 +7909,48 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 }
+/// Where a function block can end without a value: a `return` with none, or
+/// the last statement of a path that just stops. `None` where every path gives a
+/// value, throws or never ends.
+fn ends_without(stmts: &[Stmt]) -> Option<Span> {
+    use crate::naming::{Item, visit};
+    // A function written inside the block answers for itself.
+    let mut inside: Vec<Span> = vec![];
+    let mut bare = None;
+    let mut valued = false;
+    visit(stmts, &mut |item| match item {
+        Item::Function(f) => inside.extend(f.body.iter().map(|s| (s.start, s.end))),
+        Item::Stmt(s) if !inside.iter().any(|at| at.0 <= s.start && s.end <= at.1) => {
+            match s.kind {
+                S::Return(None) => bare = bare.or(Some((s.start, s.end))),
+                S::Return(Some(_)) => valued = true,
+                _ => {}
+            }
+        }
+        _ => {}
+    });
+    if bare.is_some() {
+        return bare.filter(|_| valued).or_else(|| whole(stmts));
+    }
+    let endless = matches!(stmts.last().map(|s| &s.kind), Some(S::While(test, body))
+        if matches!(test.kind, E::Bool(true)) && !body.iter().any(|s| matches!(s.kind, S::Break)));
+    if returns(stmts) || endless {
+        return None;
+    }
+    match stmts.last() {
+        Some(last) if valued => Some((last.start, last.end)),
+        _ => whole(stmts),
+    }
+}
+
+/// All of a block, and nothing where it is empty.
+fn whole(stmts: &[Stmt]) -> Option<Span> {
+    Some(match (stmts.first(), stmts.last()) {
+        (Some(first), Some(last)) => (first.start, last.end),
+        _ => (0, 0),
+    })
+}
+
 fn returns(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| match &s.kind {
         S::Return(_)

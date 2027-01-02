@@ -17,9 +17,6 @@ use serde_json::Value;
 #[path = "lint/banned.rs"]
 mod banned;
 #[cfg(feature = "lsp")]
-#[path = "lint/gives_nothing.rs"]
-mod gives_nothing;
-#[cfg(feature = "lsp")]
 #[path = "lint/lookalike.rs"]
 mod lookalike;
 #[cfg(feature = "lsp")]
@@ -34,7 +31,7 @@ mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 27] = [
+pub(crate) const RULES: [(&str, bool); 26] = [
     ("KS_ALLOW", false),
     ("KS_BAD_BLOCK", false),
     ("KS_BAD_CSV", false),
@@ -56,7 +53,6 @@ pub(crate) const RULES: [(&str, bool); 27] = [
     ("KS_NAMING", false),
     ("KS_NOT_CALLED", false),
     ("KS_PLAIN_BRACES", false),
-    ("KS_RETURN", false),
     ("KS_RETURN_TYPE", false),
     ("KS_SKIPPED", true),
     ("KS_THROWS", false),
@@ -246,7 +242,6 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
         found.extend(uncaught::warnings(graph));
     }
     found.extend(mask::warnings(graph));
-    found.extend(gives_nothing::warnings(graph));
     let file = entry.path.to_string_lossy();
     for warning in &mut found {
         if warning.get("file").is_none() {

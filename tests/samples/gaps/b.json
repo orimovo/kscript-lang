@@ -1885,7 +1885,7 @@
   {
    "id": "B-63",
    "kind": "gap",
-   "what": "A callback block that is empty, or never returns a value, is accepted by check and run",
+   "what": "`check` refuses a block given to a built-in that can end without a value, with its own words. A block given to a function of the program that asks for one, as `by:`, is accepted",
    "example": "echo ['fig']->map(fn(word) {\n  let shouted = word->upper()\n})",
    "fails": {
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › an empty block gives nothing for by: to use": {
@@ -2180,7 +2180,8 @@
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/map-no-return.kscript",
-   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/each-no-return.kscript",

@@ -13,54 +13,64 @@ fn refused(source: &str, code: &str, message: &str, at: &str) {
     );
 }
 
-#[cfg(feature = "lsp")]
-fn told(source: &str) -> Vec<(String, String)> {
-    let found = Program::new(source).run(&["check", "main.kscript"]);
-    let list = found["result"]["diagnostics"].as_array();
-    let list = list.unwrap_or_else(|| panic!("{source}: {found}"));
-    list.iter()
-        .filter(|d| d["code"] == "KS_RETURN")
-        .map(|d| {
-            assert_eq!(d["severity"], "warning", "{d}");
-            let at = |key: &str| d[key].as_u64().unwrap() as usize;
-            let said = d["message"].as_str().unwrap().to_owned();
-            (said, source[at("start")..at("end")].to_owned())
-        })
-        .collect()
+fn said(name: &str) -> String {
+    format!(
+        "This callback gives nothing back; {name} needs a value for each item. To do something for each item, use for"
+    )
 }
 
-#[cfg(feature = "lsp")]
 #[test]
-fn a_block_that_returns_nothing_is_told_where_its_value_is_used() {
-    for (name, source) in [
-        ("map", "echo [\"a\"]->map(fn(w) {})"),
-        (
-            "map",
-            "echo [\"a\"]->map(fn(w) {\n    let u = w->upper()\n})",
-        ),
-        (
-            "map",
-            "echo [\"a\"]->map(fn(w) {\n    echo w\n    return\n})",
-        ),
-        ("sortBy", "echo [\"a\"]->sortBy(fn(w) {})"),
-        ("max", "echo [\"a\"]->max(fn(w) {})"),
+fn a_block_that_gives_nothing_is_refused_for_each_built_in_that_uses_it() {
+    for (name, call) in [
+        ("map", "[\"a\"]->map(fn(w) {})"),
+        ("filter", "[\"a\"]->filter(fn(w) {})"),
+        ("count", "[\"a\"]->count(fn(w) {})"),
+        ("countOf", "[\"a\"]->countOf(fn(w) {})"),
+        ("indexOf", "[\"a\"]->indexOf(fn(w) {})"),
+        ("split", "[\"a\"]->split(fn(w) {})"),
+        ("sortBy", "[\"a\"]->sortBy(fn(w) {})"),
+        ("max", "[\"a\"]->max(fn(w) {})"),
+        ("min", "[\"a\"]->min(fn(w) {})"),
+        ("replace", "\"a\"->replace(/a/, fn(w) {})"),
     ] {
-        let found = told(source);
-        let said = format!("This fn block never returns a value, and {name} uses what it gives");
-        assert_eq!(found.len(), 1, "{source}: {found:?}");
-        assert_eq!(found[0].0, said);
-        assert!(found[0].1.starts_with("fn(w)"), "{found:?}");
-        // It is a warning: the program runs.
-        Program::new(source).invoke("run", &[], 0);
+        // It is a matter of the types, so it holds in a branch too.
+        let source = format!("if false {{\n    echo {call}\n}}");
+        refused(&source, "KS_RETURN", &said(name), "fn(w)");
     }
-    for source in [
-        "echo [\"a\"]->map(fn(w) => w)",
-        "echo [\"a\"]->map(fn(w) { return w })",
-        "echo [\"a\"]->map(fn(w) { if w == \"x\" { return 1 } })",
-        "echo [\"a\"]->map(fn(w) { throw \"no\" }) catch => []",
+}
+
+#[test]
+fn the_path_that_ends_without_a_value_is_pointed_at() {
+    for (body, at) in [
+        ("\n    echo w\n", "echo w"),
+        ("\n    let u = w->upper()\n", "let u"),
+        ("\n    echo w\n    return\n", "echo w"),
+        ("\n    if w == \"x\" {\n        return 1\n    }\n", "if w"),
+        (
+            "\n    if w == \"x\" {\n        return\n    }\n    return 1\n",
+            "return",
+        ),
     ] {
-        assert_eq!(told(source), [], "{source}");
+        let source = format!("echo [\"a\"]->map(fn(w) {{{body}}})");
+        refused(&source, "KS_RETURN", &said("map"), at);
     }
+}
+
+#[test]
+fn a_block_that_always_gives_a_value_and_a_function_by_name_are_taken() {
+    Program::new(
+        r#"fn nothing(w: string) { echo w }
+echo ["a"]->map(fn(w) => w)
+echo ["a"]->map(fn(w) { return w })
+echo ["a"]->map(fn(w) { if w == "x" { return 1 } else { return 2 } })
+echo ["a"]->map(nothing)
+let held = fn(w: string) { echo w }
+echo ["a"]->map(held)"#,
+    )
+    .prints("[a]\n[a]\n[2]\na\n[null]\na\n[null]");
+    let thrown =
+        "echo [\"a\"]->map(fn(w) { if w == \"a\" { throw \"no\" } else { return w } }) catch => []";
+    Program::new(thrown).prints("[]");
 }
 
 #[test]
