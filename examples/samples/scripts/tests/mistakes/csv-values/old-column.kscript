@@ -1,0 +1,6 @@
+const prices = ```csv
+  fruit,price
+  apple,3
+  plum,5
+  ```
+echo prices->column('price')

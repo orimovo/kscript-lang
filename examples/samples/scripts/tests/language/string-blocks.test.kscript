@@ -40,9 +40,11 @@ fn testAFencedStringRetainsIndentation() {
 
 /// String interpolation and blocks › a typed block checks and converts a packing slip as it is read
 fn testATypedBlockChecksAndConvertsAPackingSlip() {
-    let slip: PackingSlip = ```json
+    // C# turns the text into a number as the typed block is read. Natively data
+    // is not converted by a type, so it is read as the fields of a form are.
+    let slip: PackingSlip = PackingSlip.fromForm(```json
       { "item": "Tea", "qty": "3" }
-      ```->parseJson()
+      ```->parseJson())
     assert(slip.item == "Tea")
     assert(slip.qty == 3)
 }

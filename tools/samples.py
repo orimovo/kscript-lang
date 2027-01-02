@@ -11,8 +11,10 @@ examples/samples/. tests/samples/ holds the rest:
   refused/*.json  what native's `check` says of each converted file that it
                refuses, reviewed once, one file for each batch
 
-`inventory` writes plans/samples.md from those and the converted files, so no
-row is counted by hand. `native` runs the converted samples and compares with
+`inventory` prints a table of every sample from those and the converted files,
+so no row is counted by hand. It is not kept in git: every batch would change
+it. With `--check` it prints nothing and fails where the rows do not fit the
+samples. `native` runs the converted samples and compares with
 what C# did, on the VM and as a built program. It needs no C#.
 
   python3 -B tools/samples.py baseline --original DIR --reference KSCRIPT
@@ -41,7 +43,6 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 CONVERTED = ROOT / "examples/samples"
 RECORD = ROOT / "tests/samples"
-INVENTORY = ROOT / "plans/samples.md"
 REVISION = "86248ad2"
 VERSION = "0.72.0"
 # The one place where two right outputs are made equal. Each rule names why.
@@ -88,7 +89,7 @@ PAST = {}
 # its own README asks for, in the scratch copy. A grant of `listen` opens nothing
 # without `--listen`.
 GRANTED = {name: "service" for name in ("kscript/ai", "kscript/auth", "kscript/crypto", "kscript/database",
-                                        "kscript/orm", "kscript/queue", "kscript/sql")}
+                                        "kscript/job", "kscript/orm", "kscript/queue", "kscript/sql")}
 GRANTED["kscript/routes"] = "listen"
 SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
@@ -262,7 +263,13 @@ def added_of(folder):
             for entry in json.loads(file.read_text(encoding="utf-8")).get("added", [])}
 
 
-def added_problems(kscript, work, added, env):
+def wrong_of(folder):
+    """The added files that are faulty on purpose: a test asks about each."""
+    return {entry["file"] for file in sorted(folder.glob("*.json"))
+            for entry in json.loads(file.read_text(encoding="utf-8")).get("added", []) if entry.get("wrong")}
+
+
+def added_problems(kscript, work, added, env, wrong=()):
     """What is wrong with the files that have no original. Nothing of C# can be
     compared with them, so each has to say why it is there and pass `check`."""
     found = []
@@ -274,7 +281,10 @@ def added_problems(kscript, work, added, env):
             found.append(f"{path}: listed as added, and not there")
             continue
         done = run([kscript, "check", file.name, "--json"], file.parent, env)
-        if done["code"] != 0:
+        if path in wrong:
+            if done["code"] == 0:
+                found.append(f"{path}: added as faulty, and passes check")
+        elif done["code"] != 0:
             found.append(f"{path}: an added file does not pass check: {(done['out'] + done['err'])[:600]}")
     return found
 
@@ -357,7 +367,7 @@ def inventory(root=ROOT):
         "",
         f"Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand. Originals: `samples/` of "
         f"[orimovo/kscript](https://github.com/orimovo/kscript) at `{csharp['revision']}`, run with C# "
-        f"{csharp['version']}. A converted sample has the same path under [examples](../examples/samples).",
+        f"{csharp['version']}. A converted sample has the same path under examples/samples.",
         "",
         "**Whoever writes a sample differently adds a row under [Differences](#differences), also when the output is "
         "the same.** The same thing in the native spelling of the language itself (decided 24 December) needs none; "
@@ -410,14 +420,40 @@ def project_in(work, path):
     return next(folder for folder in file.parents if folder == work or (folder / "kscript.json").is_file())
 
 
-def needs_service(project):
+def served(project):
+    """The libraries that the project's manifest grants the service."""
     manifest = project / "kscript.json"
     if not manifest.is_file():
-        return False
+        return set()
     # A manifest can hold lines that are only a comment.
     text = re.sub(r"(?m)^\s*//.*$", "", manifest.read_text(encoding="utf-8"))
     dependencies = json.loads(text).get("dependencies", {})
-    return any(isinstance(entry, dict) and entry.get("service") is True for entry in dependencies.values())
+    return {name for name, entry in dependencies.items() if isinstance(entry, dict) and entry.get("service") is True}
+
+
+def needs_service(project):
+    return bool(served(project))
+
+
+# What a file imports, and the files of its own that it names: an import, or a
+# script or site that a test starts.
+IMPORTED = re.compile(r"""(?m)^import ["'](kscript/[a-z0-9-]+)["']""")
+NAMED = re.compile(r"""["']([^"'\n]+\.kscript)["']""")
+
+
+def uses_service(file, names):
+    """Whether a file, or any file it names, imports one of these libraries."""
+    seen, left = set(), [file]
+    while left:
+        found = left.pop().resolve()
+        if found in seen or not found.is_file():
+            continue
+        seen.add(found)
+        text = found.read_text(encoding="utf-8")
+        if names.intersection(IMPORTED.findall(text)):
+            return True
+        left += [found.parent / name for name in NAMED.findall(text)]
+    return False
 
 
 def free_port():
@@ -427,10 +463,12 @@ def free_port():
 
 
 def rights_of(work, path):
-    """The flags a test file is run with: fresh data where its project has a
-    grant for the service, and a loopback listener where it serves a site."""
+    """The flags a test file is run with: fresh data where it reaches a library
+    that its project grants the service, and a loopback listener where it serves
+    a site. No other file gets the service: under `--service` a `test.cli` of
+    `run` answers KS_USAGE."""
     flags = []
-    if needs_service(project_in(work, path)):
+    if uses_service(work.parent / path, served(project_in(work, path))):
         flags += ["--service", "local"]
     if SOCKETS.search((work.parent / path).read_text(encoding="utf-8")):
         flags += ["--listen", f"127.0.0.1:{free_port()}"]
@@ -733,7 +771,8 @@ def native(kscript, root=ROOT):
                     raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
         if any(needs_service(project) for project in projects):
             kscript = with_services(kscript, work.parent / "bin", env)
-        failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env)
+        failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env,
+                                 wrong_of(root / "tests/samples/gaps"))
         converted = [(path, sample) for path, sample in sorted(csharp.items()) if (work.parent / path).is_file()]
         # Each keeps to its own program file or a copy, so they run side by side.
         with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
@@ -757,7 +796,7 @@ def main(argv=None):
     parser.add_argument("--original", type=Path, help="a checkout of orimovo/kscript")
     parser.add_argument("--reference", help="the C# kscript")
     parser.add_argument("--kscript", help="the native kscript")
-    parser.add_argument("--check", action="store_true", help="fail if plans/samples.md is not up to date")
+    parser.add_argument("--check", action="store_true", help="print nothing, only fail where the rows are not consistent")
     args = parser.parse_args(argv)
     if args.command == "baseline":
         if not args.original or not args.reference:
@@ -773,13 +812,11 @@ def main(argv=None):
         if not args.kscript:
             parser.error("native needs --kscript")
         return native(str(Path(args.kscript).resolve()))
+    # Building the table is the check: it raises for a row that does not fit.
     text = inventory()
-    if args.check:
-        if not INVENTORY.is_file() or INVENTORY.read_text(encoding="utf-8") != text:
-            print("plans/samples.md is not up to date. Run python3 -B tools/samples.py inventory")
-            return 1
-        return 0
-    INVENTORY.write_text(text, encoding="utf-8", newline="\n")
+    if not args.check:
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+        print(text, end="")
     return 0
 
 

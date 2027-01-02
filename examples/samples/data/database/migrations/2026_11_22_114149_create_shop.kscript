@@ -1,0 +1,30 @@
+// Written from the models. Read it, change it if you need to, then run kscript
+// db migrate.
+import "kscript/migration" as migration
+
+export migration createShop {
+  create("products") {
+    id()
+    string("sku", length: 20)->unique()
+    string("name", length: 120)
+    float("price")
+    integer("stock")->default(0)
+    json("tags")->nullable()
+    timestamps()
+  }
+  create("orders") {
+    id()
+    foreignId("product_id", references: "products")
+    email("customer")
+    integer("quantity")
+    enum("status", ["open", "paid", "shipped", "cancelled"])->default("open")
+    timestamps()
+    softDeletes()
+    index(["status", "created_at"])
+    index(["product_id"])
+  }
+  down() {
+    drop("orders")
+    drop("products")
+  }
+}

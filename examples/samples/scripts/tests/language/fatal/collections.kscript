@@ -1,0 +1,11 @@
+// What stops a program natively, where C# let a test catch it. The test runs
+// this script and looks at how it ended.
+import "kscript/collections" { permutations }
+
+fn main(which: string) {
+    match which {
+        "replace-at" => echo ["a"]->replaceAt(3, "b")
+        "permutations" => echo (1 .. 20)->permutations().length
+        any => echo "no such case: {which}"
+    }
+}

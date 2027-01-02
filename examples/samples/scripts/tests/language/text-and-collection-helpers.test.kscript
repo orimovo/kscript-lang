@@ -7,6 +7,7 @@ import "kscript/collections" {
     permutations,
     percentile
 }
+import "kscript/crypto" as crypto
 import "kscript/test" as test
 
 /// Text helpers › case conversions split words, acronyms and separators
@@ -18,19 +19,13 @@ fn testCaseConversionsSplitWords() {
     assert("order-total id"->pascalCase() == "OrderTotalId")
 }
 
-// kscript/crypto has these, but needs the service program and a grant that the
-// sample run does not give, so each stands here and fails when it is called.
-fn sha1(text: string): string => throw Unavailable "SHA-1 needs kscript/crypto and its service"
-fn sha512(text: string): string => throw Unavailable "SHA-512 needs kscript/crypto and its service"
-fn hmac(
-    text: string,
-    key: string,
-    hash: string = "sha256"
-): string => throw Unavailable "HMAC needs kscript/crypto and its service"
-fn secureEquals(
-    first: string,
-    second: string
-): bool => throw Unavailable "A constant-time comparison needs kscript/crypto and its service"
+// The hashes are functions of kscript/crypto.
+fn sha1(text: string): string => crypto.legacySha1(text)
+fn sha512(text: string): string => crypto.sha512(text)
+fn hmac(text: string, key: string, hash: string = "sha256"): string {
+    return crypto.hmac(key, text, hash: hash == "sha1" ? crypto.Hash.sha1: crypto.Hash.sha256)
+}
+fn secureEquals(first: string, second: string): bool => crypto.sameSecret(second, first->hide())
 
 /// Text helpers › hashes, signatures and constant-time comparison
 fn testHashesSignaturesAndConstantTimeComparison() {
@@ -148,9 +143,10 @@ fn testCountByCommonTakeWhileSkipWhileWindowAndReplaceAt() {
     assert([1, 2, 3, 4, 5]->window(2, 2) == [[1, 2], [3, 4]])
     assert(["a", "x", "c"]->replaceAt(1, "b") == ["a", "b", "c"])
     assert(["a", "b", "x"]->replaceAt(-1, "c") == ["a", "b", "c"])
-    test.fails(fn() {
-        let _ = ["a"]->replaceAt(3, "b")
-    }, "Argument")
+    // C# throws a catchable Argument. Native stops the program, so a script of
+    // its own is run and asked how it ended.
+    let replaced = test.run("fatal/collections.kscript", args: ["replace-at"])
+    assert(replaced.code != 0 and replaced.errors->contains("KS_ARGUMENT"))
 }
 
 /// Collection helpers › a list splits into lists at a separator
@@ -238,7 +234,7 @@ fn testNumbersBlocksGridsProductsCombinationsScanAndRotate() {
     assert(scan([1, 2, 3], fn(total, n) => total * n, 10) == [10, 20, 60])
     assert([1, 2, 3, 4]->rotate(1) == [2, 3, 4, 1])
     assert([1, 2, 3, 4]->rotate(-1) == [4, 1, 2, 3])
-    test.fails(fn() {
-        let _ = (1 .. 20)->permutations()
-    }, "Limit")
+    // C# throws a catchable Limit. Native's step limit stops the program.
+    let tooMany = test.run("fatal/collections.kscript", args: ["permutations"])
+    assert(tooMany.code != 0 and tooMany.errors->contains("KS_STEP_LIMIT"))
 }

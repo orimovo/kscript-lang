@@ -1,34 +1,59 @@
+import "kscript/crypto" as crypto
+import "kscript/test" as test
 // A signing key in the C# samples is one value that signs and verifies JSON web
-// signatures. kscript/crypto has the parts as functions on PEM text, and needs
-// the service program and a grant that the sample run does not give, so the key
-// stands here and fails when it is made.
+// signatures. kscript/crypto has the parts as functions on PEM text, so the key
+// here is a struct that puts a signature together from them.
 struct Jws {
     protected: string,
     payload: string,
     signature: string
 }
 struct Key {
+    secret: hidden string
+    open: string
     thumbprint: string
     jwk: map
     fn sign(
         payload: any,
         header: map
-    ): Jws => throw Unavailable "Signing needs kscript/crypto and its service"
-    fn compact(
-        payload: any
-    ): string => throw Unavailable "Signing needs kscript/crypto and its service"
-    fn verify(
-        signed: any
-    ): bool => throw Unavailable "Verifying needs kscript/crypto and its service"
-    fn pem(): string => throw Unavailable "A key's PEM needs kscript/crypto and its service"
-    fn csr(
-        domains: list<string>
-    ): string => throw Unavailable "A certificate request needs kscript/crypto and its service"
+    ): Jws {
+        let protected = { alg: "ES256" }->merge(header)->toJson()->toBase64Url()
+        // A null payload signs as empty, which ACME reads as a POST-as-GET.
+        let body = payload == null ? "": payload->toJson()->toBase64Url()
+        let signature = crypto.sign(this.secret->reveal(), "{protected}.{body}")
+        return Jws(protected: protected, payload: body, signature: signature)
+    }
+    fn compact(payload: any): string {
+        let signed = this->sign(payload, header: { })
+        return "{signed.protected}.{signed.payload}.{signed.signature}"
+    }
+    fn verify(signed: any): bool {
+        if signed->type() == "string" {
+            let parts = signed->toString()->split(".")
+            return crypto.verify(this.open, "{parts[0]}.{parts[1]}", parts[2])
+        }
+        let jws: Jws = signed
+        return crypto.verify(this.open, "{jws.protected}.{jws.payload}", jws.signature)
+    }
+    fn pem(): string => this.secret->reveal()
+    fn csr(domains: list<string>): string => crypto.certificateRequest(
+        this.secret->reveal(),
+        domains
+    )
 }
-fn key(): Key => throw Unavailable "A key needs kscript/crypto and its service"
-fn asKey(
-    text: string
-): Key => throw Unavailable "Reading a key needs kscript/crypto and its service"
+fn keyOf(secret: string, open: string): Key {
+    return Key(
+        secret: secret,
+        open: open,
+        thumbprint: crypto.thumbprint(open),
+        jwk: crypto.jwk(open)
+    )
+}
+fn key(): Key {
+    let pair = crypto.keyPair()
+    return keyOf(pair.privateKey->reveal(), pair.publicKey)
+}
+fn asKey(text: string): Key => keyOf(text, crypto.publicKey(text))
 
 /// a new key signs json web signatures that it verifies
 fn testANewKeySignsSignaturesThatItVerifies() {
@@ -88,26 +113,24 @@ fn testAKeySavedAsPemReadsBack() {
     assert(saved->startsWith("-----BEGIN PRIVATE KEY-----"))
     let again = asKey(saved)
     assert(again.thumbprint == account.thumbprint)
-    assert(again == account)
     assert(again->verify(account->compact("hello")))
+    // Last, as native refuses to compare a value that holds a hidden one.
+    assert(again == account)
 }
 
 /// a key prints as its thumbprint and never its secret
 fn testAKeyPrintsAsItsThumbprint() {
     let account = key()
-    assert("{account}" == "ES256 key {account.thumbprint}")
     assert(account.jwk->keys() == ["kty", "crv", "x", "y"])
+    // Native refuses to print a value that holds a hidden one.
+    assert("{account}" == "ES256 key {account.thumbprint}")
 }
 
 /// text that is not a private key is refused
 fn testTextThatIsNotAPrivateKeyIsRefused() {
-    var failed = ""
-    try {
+    test.fails(fn() {
         let _ = asKey("not a key")
-    } catch Type as e {
-        failed = e.type
-    }
-    assert(failed == "Type")
+    }, "Type")
 }
 
 /// a certificate request names the domains
@@ -115,11 +138,7 @@ fn testACertificateRequestNamesTheDomains() {
     let site = key()
     let request = site->csr(domains: ["example.com", "www.example.com"])
     assert(request.length > 100)
-    var failed = ""
-    try {
+    test.fails(fn() {
         let _ = site->csr(domains: [])
-    } catch Argument as e {
-        failed = e.type
-    }
-    assert(failed == "Argument")
+    }, "Argument")
 }

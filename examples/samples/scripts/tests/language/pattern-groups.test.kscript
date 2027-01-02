@@ -90,8 +90,8 @@ fn testRawReadsNullWhenTheTextDoesNotMatch() {
     // trim takes the spaces away, so the text as given has spaces the pattern
     // doesn't allow.
     let measure: Measure = " 12 cm "
-    assert(measure->asWritten() == null)
     assert(measure->whole() == "12 cm")
+    assert(measure->asWritten() == null)
 }
 
 /// Pattern groups inside a type › a group the pattern does not have is an error that lists the
@@ -103,12 +103,6 @@ fn testAGroupThePatternDoesNotHaveIsAnError() {
     let past = 3
     let missing = "size"
     let misspelt = "amout"
-    test.fails(fn() {
-        let _ = measure->group(past)
-    }, "Value")
-    test.fails(fn() {
-        let _ = measure->group(missing)
-    }, "Value")
     try {
         let none = measure->group(misspelt)
         assert(none == null)
@@ -117,6 +111,13 @@ fn testAGroupThePatternDoesNotHaveIsAnError() {
             err.message == "There is no group named 'amout'. Did you mean 'amount'? Measure's pattern /^(?<amount>[0-9]+) *(?<unit>cm|mm|m)$/i has 2 groups: .group(0) is the whole match, .group(1) to .group(2) the groups, and .group('amount'), .group('unit') by name."
         )
     }
+    test.fails(fn() {
+        let _ = measure->group(missing)
+    }, "Value")
+    // Last, as a position past the end stops the program natively.
+    test.fails(fn() {
+        let _ = measure->group(past)
+    }, "Value")
 }
 
 /// Pattern groups inside a type › each variant reads the groups of its own pattern

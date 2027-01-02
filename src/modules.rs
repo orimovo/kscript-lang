@@ -1133,7 +1133,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 35] = [
+const REVIEWED: [Adapter; 36] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -1223,6 +1223,8 @@ const REVIEWED: [Adapter; 35] = [
     ("kscript/terminal", "214f1a939f03bcd71d95a778565acd947d859dc40135454f26c55b11483eecbb", &[]),
     // 0.1.0-rc.7 waits for a key.
     ("kscript/terminal", "a4c7eb419137f5bec977423d5145fa02dbdb2f8d88dc3432b11d6d3480a66758", &[]),
+    // 0.1.0-rc.8 clears a terminal and gives a piped progress bar one line.
+    ("kscript/terminal", "ad757e5e36fa089bb802f47fe1920cd51058c435f9ae8e85e078c2cb7fc68355", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
