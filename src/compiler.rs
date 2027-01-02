@@ -387,11 +387,9 @@ fn catch_refusals(program: &mut Program) {
         // The check of a list or a record that a method has just changed in
         // place stays as it is: it may be the only holder of the value. What
         // the method adds is checked before it (`runtime::refused_addition`).
-        let mut updated = false;
-        for op in &mut body.ops {
-            let after = updated;
-            updated = matches!(*op, Op::Method(k, n)
-                if crate::values::updates(&strings[k as usize], n as usize));
+        for at in 0..body.ops.len() {
+            let after = crate::vm::follows_update(&body.ops, at, strings);
+            let op = &mut body.ops[at];
             let Some(ty) = checked(*op, strings).filter(|_| !after) else {
                 continue;
             };

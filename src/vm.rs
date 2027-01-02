@@ -409,6 +409,18 @@ fn leave(locals: &mut Vec<Val>) {
     });
 }
 
+/// Whether the instruction at `at` checks what a method has just changed in
+/// place. The variable may have given the method its value, so nothing is left
+/// to go back to: a failure there ends the program, handler or not.
+pub(crate) fn follows_update<S: std::ops::Deref<Target = str>>(
+    ops: &[Op],
+    at: usize,
+    strings: &[S],
+) -> bool {
+    matches!(at.checked_sub(1).map(|at| ops[at]), Some(Op::Method(k, n))
+        if crate::values::updates(&strings[k as usize], n as usize))
+}
+
 /// The type that the next instruction checks the value just made against.
 pub(crate) fn checked_next<'a, S: std::ops::Deref<Target = str>>(
     next: &[Op],
@@ -1439,13 +1451,11 @@ impl Program {
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
                     let value = pop!();
-                    matched!(limited!(crate::refinement::refine(
-                        &self.rules,
-                        k,
-                        value,
-                        nullable,
-                        choice
-                    )))
+                    match crate::refinement::refine(&self.rules, k, value, nullable, choice) {
+                        // See `follows_update`.
+                        Err(code) if follows_update(ops, f.pc - 1, strings) => return Err(code),
+                        checked => matched!(limited!(checked)),
+                    }
                 }
                 Boundary(k) => match limited!({
                     let value = pop!();
@@ -1466,7 +1476,10 @@ impl Program {
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => {
                     let value = pop!();
-                    matched!(limited!(runtime::cast(value, &strings[k], &self.rules)))
+                    match runtime::cast(value, &strings[k], &self.rules) {
+                        Err(code) if follows_update(ops, f.pc - 1, strings) => return Err(code),
+                        checked => matched!(limited!(checked)),
+                    }
                 }
                 CastOwn(k, words) => {
                     let (kind, words) = (&strings[k as usize], &strings[words as usize]);

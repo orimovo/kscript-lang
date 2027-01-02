@@ -9,6 +9,8 @@ static RULES: std::sync::OnceLock<Vec<refinement::Rule>> = std::sync::OnceLock::
 struct State {
     methods: runtime::MethodScope,
     thrown: Option<Val>,
+    // The check of a value that a method changed in place is running.
+    updated: bool,
     constants: Vec<Option<Val>>,
     rules: &'static [refinement::Rule],
     locals: Vec<Val>,
@@ -46,6 +48,7 @@ impl State {
         State {
             methods: runtime::MethodScope::default(),
             thrown: None,
+            updated: false,
             constants: Vec::new(),
             rules: RULES.get_or_init(rules), locals, stack: Vec::with_capacity(32),
             output: runtime::Output::held(), depth: 0, remaining: step_budget(), next_check: State::next_check(step_budget()), location: (0, 0), null: (usize::MAX, 0),
@@ -96,6 +99,10 @@ impl State {
 
     // The failure `code` as a value, when its name can be caught.
     fn mistake(&mut self, code: &str) -> Result<Option<Val>, &'static str> {
+        // Nothing is left to go back to (`vm::follows_update`).
+        if self.updated {
+            return Ok(None);
+        }
         let null = self.null == self.location;
         let said = memory::mark().filter(|_| code == LIMIT);
         // A stop of the whole run comes before a limit of one call.

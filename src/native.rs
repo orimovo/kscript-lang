@@ -1199,7 +1199,15 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     true => format!(".map_err(|e|runtime::called(e,({id},{pc}),s.depth))"),
                     false => String::new(),
                 };
+                let last = matches!(op, Op::Refine(..) | Op::Cast(_))
+                    && crate::vm::follows_update(&body.ops, pc, &program.strings);
+                if last {
+                    source.push_str("s.updated=true;\n");
+                }
                 instruction(&mut source, program, op, operands, &passed, catches);
+                if last {
+                    source.push_str("s.updated=false;\n");
+                }
                 if patterns
                     && matches!(
                         op,

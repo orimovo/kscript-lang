@@ -530,3 +530,62 @@ fn a_handler_leaves_the_check_of_an_update_in_place_as_it_was() {
     let handled = format!("{loops}try {{ echo 1 }} catch {{ echo 2 }}\n");
     assert_eq!(after_methods(&handled), plain);
 }
+
+const BOUNDED: &str = r#"type Few with [list<int>] { max: 3, min: 2 }
+type Mails with [list<email>] { max: 1 }
+struct Room { cap: int, used: int
+    rule used <= cap else "over" }
+fn d(x: any): any => x
+var v: Few = [1, 2, 3]
+var low: Few = [1, 2]
+var mails: Mails = ["a@b.co"]
+var r = Room(cap: 3, used: 1)
+var m: map<Few> = {a: [1, 2, 3]}
+var l: list<Few> = [[1, 2]]
+var rooms: map<Room> = {a: Room(cap: 3, used: 1)}
+var row: list<Room> = [Room(cap: 3, used: 1)]
+var full: map<Few> = {a: [1, 2]}
+"#;
+
+/// A method that breaks a rule of the whole value may hold the only copy of
+/// it, so the program stops, as it did without a handler. A handler that took
+/// it would find the variable empty.
+#[test]
+fn a_write_that_breaks_a_rule_of_the_whole_value_stops_the_program() {
+    for write in [
+        "v->push(d(4))",
+        "v = v->push(d(4))",
+        "v->insert(0, d(4))",
+        "mails->push(d(\"c@d.co\"))",
+        "low->pop()",
+        "low->removeAt(d(0))",
+        "low = low->take(d(1))",
+        "r->set(\"used\", d(4))",
+        "r = r->merge(d({used: 4}))",
+        "m.a->push(d(4))",
+        "l[0]->pop()",
+        "full.a->pop()",
+        "rooms.a->set(\"used\", d(4))",
+        "rooms.a->merge(d({used: 4}))",
+        "row[0]->set(\"used\", d(4))",
+        "row[0]->merge(d({used: 4}))",
+    ] {
+        let folder = Folder::new(&format!(
+            "{BOUNDED}try {{\n  {write}\n}} catch {{ echo \"caught\" }} finally {{ echo \"after\" }}\necho v\n"
+        ));
+        let (status, data) = folder.kscript(&["run", "main.kscript"]);
+        assert_eq!(status, Some(3), "{write}{data}");
+        let code = &data["diagnostics"][0]["code"];
+        assert_eq!(code, "KS_REFINEMENT", "{write}{data}");
+        for (name, how) in [("fast", &[][..]), ("native", &["--native"])] {
+            let mut build = vec!["build", "main.kscript", "--out", name];
+            build.extend(how);
+            let (status, data) = folder.kscript(&build);
+            assert_eq!(status, Some(0), "{write}{data}");
+            let output = Command::new(folder.0.join(name)).output().unwrap();
+            assert_eq!(output.status.code(), Some(3), "{write}{how:?}{output:?}");
+            let printed = String::from_utf8_lossy(&output.stdout);
+            assert!(!printed.contains("caught"), "{write}{how:?}{printed}");
+        }
+    }
+}
