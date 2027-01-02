@@ -3929,18 +3929,31 @@ impl<'a> Parser<'a> {
                 "pattern" => {
                     self.need(":")?;
                     let t = self.bump();
-                    let (text, flags) = if t.pattern
+                    // A constant by name: `@` as its flags, read by the
+                    // compiler where the constant is known.
+                    let named =
+                        !t.pattern && t.text.starts_with(|c: char| c.is_alphabetic() || c == '_');
+                    let (text, flags, end) = if named {
+                        let mut text = t.text.to_owned();
+                        let mut end = t.end;
+                        while self.take(".") {
+                            let part = self.bump();
+                            text = format!("{text}.{}", part.text);
+                            end = part.end;
+                        }
+                        (text, "@".to_owned(), end)
+                    } else if t.pattern
                         && let Some((text, flags)) = pattern_parts(t.text)
                     {
-                        (text.to_owned(), flags.to_owned())
+                        (text.to_owned(), flags.to_owned(), t.end)
                     } else if t.text.starts_with(['\'', '"'])
                         && let E::Str(text) = self.string(t)?
                     {
-                        (text, String::new())
+                        (text, String::new(), t.end)
                     } else {
                         return Err(t.error("Write a pattern: /[a-z]+/"));
                     };
-                    pattern = Some(Box::new((text, flags, t.start, t.end)));
+                    pattern = Some(Box::new((text, flags, t.start, end)));
                 }
                 "trim" | "lower" | "upper" => {
                     let bit = match rule.text {
@@ -3977,7 +3990,11 @@ impl<'a> Parser<'a> {
                 "not" | "oneOf" => {
                     self.need(":")?;
                     one_of = rule.text == "oneOf";
-                    let items = self.list_items()?;
+                    let items = match self.text() {
+                        "[" => self.list_items()?,
+                        // A constant that holds the list.
+                        _ => vec![self.expr(0)?],
+                    };
                     if one_of && items.is_empty() {
                         return Err(rule.error("oneOf requires at least one value"));
                     }
@@ -4095,6 +4112,24 @@ impl<'a> Parser<'a> {
         let marked = text.starts_with(|c: char| c.is_ascii_digit())
             && (text.ends_with(|c: char| c.is_ascii_alphabetic())
                 || text.contains(['.', 'e', 'E']));
+        // A constant that this file does not write as one number, such as
+        // an imported one: the compiler reads it.
+        if sign == 0
+            && text.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && !money_literal(text)
+            && (self.ahead(1) == "." || self.constant_bound(text).is_none())
+        {
+            let first = self.bump();
+            let (start, mut end) = (first.start, first.end);
+            let mut name = first.text.to_owned();
+            while self.take(".") {
+                let part = self.bump();
+                name = format!("{name}.{}", part.text);
+                end = part.end;
+            }
+            // Where it stands goes along, for a name that is wrong.
+            return Ok((0, Some(format!("@{start}:{end}:{name}").into())));
+        }
         if whole || !(money_literal(text) || marked) {
             return Ok((self.integer_bound()?, None));
         }
