@@ -266,7 +266,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/names/doc-param.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS4007 at 6:4: The doc comment describes a parameter called whom, but greet has no parameter by that name. Its parameters: who., got []"
+     "value": "expected warning KS4007 at 6:4: The doc comment describes a parameter called whom, but greet has no parameter by that name. Its parameters: who., got [warning KS_DOC at 5:5: greet has no parameter whom. Its parameters: who]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/names/duplicate-param.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -1773,7 +1773,7 @@
   {
    "id": "B-63",
    "kind": "gap",
-   "what": "A callback block that is empty, or never returns a value, is accepted by check and run",
+   "what": "`check` refuses a block given to a built-in that can end without a value, with its own words. A block given to a function of the program that asks for one, as `by:`, is accepted",
    "example": "echo ['fig']->map(fn(word) {\n  let shouted = word->upper()\n})",
    "fails": {
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function \u203a an empty block gives nothing for by: to use": {
@@ -1940,16 +1940,31 @@
   {
    "id": "B-69",
    "kind": "gap",
-   "what": "`check` says nothing of a wrong argument to `common` or `union`, nor of a callback with no value: only the run stops",
+   "what": "`check` refuses a value that is no list given to `union`, and one that is no count given to `common`, with its own words, so the run says them too. It says nothing of a callback with no value",
    "example": "echo ['fig']->union(3)",
    "decision": "gap, ruled by the design owner: check finds what follows from a known type",
    "fails": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A list takes a list \u203a text, a number and a map are not lists": {
+     "code": "KS_ASSERT",
+     "value": "\"union takes a list, and this is string\""
+    },
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number \u203a a list, a map, a block function and fn => are not numbers": {
+     "code": "KS_ASSERT",
+     "value": "\"common takes a count, and this is map\""
+    },
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number \u203a other text is not a number": {
+     "code": "KS_ASSERT",
+     "value": "\"common takes a count, and this is string\""
+    },
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run \u203a every mistake above is an error in the editor and in kscript check": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
    },
    "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A list takes a list \u203a text, a number and a map are not lists",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number \u203a a list, a map, a block function and fn => are not numbers",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number \u203a other text is not a number",
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run \u203a every mistake above is an error in the editor and in kscript check"
    ]
   },
@@ -2025,11 +2040,13 @@
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/count-text.kscript",
-   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/count-word.kscript",
-   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/count-list.kscript",
@@ -2037,7 +2054,8 @@
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/count-map.kscript",
-   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/count-function.kscript",
@@ -2072,7 +2090,8 @@
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/map-no-return.kscript",
-   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/each-no-return.kscript",
@@ -2080,15 +2099,18 @@
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/union-text.kscript",
-   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/union-number.kscript",
-   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
   },
   {
    "file": "samples/scripts/tests/mistakes/argument-kinds/union-map.kscript",
-   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
   },
   {
    "file": "samples/scripts/tests/mistakes/convert/json-method.kscript",

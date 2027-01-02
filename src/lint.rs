@@ -34,7 +34,7 @@ mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 28] = [
+pub(crate) const RULES: &[(&str, bool)] = &[
     ("KS_ALLOW", false),
     ("KS_BAD_BLOCK", false),
     ("KS_BAD_CSV", false),
@@ -46,6 +46,7 @@ pub(crate) const RULES: [(&str, bool); 28] = [
     ("KS_COMMENT_DIVIDE", false),
     ("KS_DEAD_CODE", false),
     ("KS_DEPRECATED", false),
+    ("KS_DOC", false),
     ("KS_DROPPED", false),
     ("KS_ELSE_RETURN", false),
     ("KS_ERROR_NAME", false),
@@ -57,6 +58,7 @@ pub(crate) const RULES: [(&str, bool); 28] = [
     ("KS_NAMING", false),
     ("KS_NOT_CALLED", false),
     ("KS_PLAIN_BRACES", false),
+    ("KS_RETURN", false),
     ("KS_RETURN_TYPE", false),
     ("KS_SKIPPED", true),
     ("KS_THROWS", false),
@@ -165,7 +167,7 @@ pub(crate) fn config(entry: &Module) -> Result<Value> {
     let levels = Levels::of(entry)?;
     // Inserted one by one: `collect` brings a sort of its own.
     let mut rules = serde_json::Map::new();
-    for (code, _) in RULES {
+    for &(code, _) in RULES {
         let (level, from) = levels.level(code);
         rules.insert(code.to_owned(), json!({"level": level, "from": from}));
     }
