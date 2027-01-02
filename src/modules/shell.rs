@@ -45,7 +45,7 @@ pub(super) fn read(
     if let Some(text) = known.get(path).or_else(|| new.get(path)) {
         let left = budget.checked_sub(text.len() as u64);
         *budget =
-            left.ok_or_else(|| error("KS_MODULE_LIMIT", "Module graph exceeds size limit"))?;
+            left.ok_or_else(|| error("KS_MODULE_LIMIT", text!("Module graph exceeds size limit")))?;
         return Ok(text.to_string());
     }
     let text = super::read(path, budget)?;
@@ -86,7 +86,7 @@ impl Typed {
 
     pub(crate) fn load(&mut self, text: &str, stmts: Vec<Stmt>, dev: bool) -> Result<Vec<Module>> {
         if text.len() as u64 > MAX_BYTES {
-            return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+            return Err(error("KS_MODULE_LIMIT", text!("Module exceeds size limit")));
         }
         let mut graph = Graph::new(&self.app, self.omit.clone(), dev, Some(stmts));
         graph.within(self.library.clone());

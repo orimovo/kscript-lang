@@ -50,13 +50,13 @@ pub(super) fn declaration(p: &mut Parser<'_>, export: bool) -> Result<Refinement
         // `...field` lexes as `..` and an adjoining `.`.
         if p.take("..") {
             if p.text() != "." || p.peek().start != p.end() {
-                return Err(first.error("Expected ...field"));
+                return Err(first.error(text!("Expected ...field")));
             }
             p.bump();
             let label = p.name()?;
             rest.push((label, first.start, p.end()));
             if rest.len() > 1 {
-                return Err(first.error("A mapping keeps unknown keys in one field"));
+                return Err(first.error(text!("A mapping keeps unknown keys in one field")));
             }
             p.key_separator()?;
             continue;
@@ -75,7 +75,7 @@ pub(super) fn declaration(p: &mut Parser<'_>, export: bool) -> Result<Refinement
             (path, with)
         };
         if keys.len() >= 256 {
-            return Err(first.error("Too many mapped fields"));
+            return Err(first.error(text!("Too many mapped fields")));
         }
         keys.push(MappedField {
             field,
@@ -117,9 +117,9 @@ fn text<'a>(p: &mut Parser<'a>, token: Token<'a>) -> Result<String> {
     match token.text.starts_with(['\'', '"']) {
         true => match p.string(token)? {
             E::Str(text) => Ok(text),
-            _ => Err(token.error("Expected a literal JSON key")),
+            _ => Err(token.error(text!("Expected a literal JSON key"))),
         },
-        false => Err(token.error("Expected a literal JSON key")),
+        false => Err(token.error(text!("Expected a literal JSON key"))),
     }
 }
 
@@ -164,7 +164,7 @@ fn path(p: &mut Parser<'_>) -> Result<String> {
         return Err(unreadable(whole));
     }
     if steps.len() > STEPS || bytes > 256 {
-        return Err(whole.error("A JSON path holds up to 16 steps and 256 bytes"));
+        return Err(whole.error(text!("A JSON path holds up to 16 steps and 256 bytes")));
     }
     Ok(steps.join(STEP.encode_utf8(&mut [0; 4])))
 }
@@ -177,6 +177,6 @@ fn position(text: &str) -> Option<String> {
 
 fn unreadable(token: Token<'_>) -> serde_json::Value {
     token.error(
-        "A dot separates the steps of a path and [0] is a position in a list. Give keys that hold those characters as a list, such as [\"app.version\"] or [\"items\", 0, \"name\"]",
+        text!("A dot separates the steps of a path and [0] is a position in a list. Give keys that hold those characters as a list, such as [\"app.version\"] or [\"items\", 0, \"name\"]"),
     )
 }

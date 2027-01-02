@@ -556,7 +556,7 @@ impl Plan {
             let later = |plan: &mut Self| {
                 plan.next.push(command.clone());
                 if test && name == "kscript.dev.lock" {
-                    plan.next.push("kscript lock --tests".into());
+                    plan.next.push(text!("kscript lock --tests").into());
                 }
             };
             if !exists(&path)? || !modules::regular(&path)?.is_file() {

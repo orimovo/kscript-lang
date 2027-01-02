@@ -227,14 +227,14 @@ fn check(default: &Expr, params: &[Param], before: usize) -> Result<Vec<Param>> 
                 own.extend(each.value.as_deref());
             }
             S::Return(_) if !functions.iter().any(|f| f.0 <= s.start && s.end <= f.1) => {
-                found.get_or_insert(refuse((s.start, s.end), "A default cannot return"));
+                found.get_or_insert(refuse((s.start, s.end), text!("A default cannot return")));
             }
             _ => {}
         },
         Item::Expr(e) => match &e.kind {
             E::Fn(_) => functions.push((e.start, e.end)),
             E::Throw(_) => {
-                found.get_or_insert(refuse((e.start, e.end), "A default cannot throw"));
+                found.get_or_insert(refuse((e.start, e.end), text!("A default cannot throw")));
             }
             E::Name(name) if !own.contains(name.as_str()) => {
                 // One of several alternatives says nothing by itself, and Self
