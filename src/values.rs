@@ -2479,6 +2479,8 @@ fn wrap(text: &str, width: i64) -> ValueResult {
 fn rows(s: &str, name: &str) -> ValueResult {
     let text = s.replace("\r\n", "\n");
     if name == "lines" {
+        // A line break at the very end makes no extra line.
+        let text = text.strip_suffix('\n').unwrap_or(&text);
         return text_items(text.split('\n'));
     }
     let text = if name == "grid" {

@@ -40,7 +40,7 @@ mod every;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 pub use entry::hide_places;
-mod error_names;
+pub(crate) mod error_names;
 mod exceptions;
 mod families;
 pub(crate) mod moments;

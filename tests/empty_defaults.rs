@@ -132,5 +132,10 @@ fn a_column_of_a_model_has_no_empty_default() {
             .file("rows.kscript", FIELDS)
             .invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_CONST", "{found}");
+        let said = found["message"].as_str().unwrap();
+        assert!(
+            said.starts_with("A column cannot start with an empty"),
+            "{said}"
+        );
     }
 }
