@@ -51,23 +51,13 @@
   {
    "id": "A-6",
    "kind": "gap",
-   "what": "SILENT: `for x in graph` gives the names of the struct's fields, `x in graph` and `graph->contains(x)` look at field names",
+   "what": "SILENT: `x in graph` and `graph->contains(x)` look at the names of the struct's fields; `for x in graph` walks the nodes now",
    "decision": "missing in kscript/graph, which is to define part(): language.md:1472",
    "files": [
-    "samples/scripts/tests/language/graphs.test.kscript::Changing a graph › a copy made with = changes on its own, as with a map",
-    "samples/scripts/tests/language/graphs.test.kscript::Operators › a for loop walks the nodes",
     "samples/scripts/tests/language/graphs.test.kscript::Operators › in asks whether a node is in the graph"
    ],
-   "example": "import \"kscript/graph\" as graph\nfn main() {\n let g = graph.fromEdges([[\"a\", \"b\"]])\n for x in g { echo x }\n echo \"a\" in g\n}\n",
+   "example": "import \"kscript/graph\" as graph\nfn main() {\n let g = graph.fromEdges([[\"a\", \"b\"]])\n echo \"a\" in g\n}\n",
    "fails": {
-    "samples/scripts/tests/language/graphs.test.kscript::Changing a graph › a copy made with = changes on its own, as with a map": {
-     "code": "KS_ASSERT",
-     "value": "false"
-    },
-    "samples/scripts/tests/language/graphs.test.kscript::Operators › a for loop walks the nodes": {
-     "code": "KS_ASSERT",
-     "value": "[\"directed\", \"nodes\", \"index\"]"
-    },
     "samples/scripts/tests/language/graphs.test.kscript::Operators › in asks whether a node is in the graph": {
      "code": "KS_ASSERT",
      "value": "false"
@@ -149,23 +139,6 @@
     "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › line anchors and case folding find only status lines"
    ],
    "example": "fn main() {\n echo \"ready 7\"->find(/^ready (\\d+)$/)?.captures\n}\n",
-   "silent": true
-  },
-  {
-   "id": "A-12",
-   "kind": "gap",
-   "what": "Silent: allocate of kscript/money gives the left-over unit to the first part, not to the largest fraction",
-   "decision": "gap in kscript/money, ruled by the design owner: largest remainder",
-   "files": [
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › allocation gives the remaining unit to the largest fractional share"
-   ],
-   "example": "import \"kscript/money\" as money\nfn main() {\n let b = JPY5\n echo b->allocate([1, 3, 0])\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/money-arithmetic.test.kscript::Money arithmetic › allocation gives the remaining unit to the largest fractional share": {
-     "code": "KS_ASSERT",
-     "value": "[2.0, 3.0, 0.0]"
-    }
-   },
    "silent": true
   },
   {
@@ -704,22 +677,6 @@
    }
   },
   {
-   "id": "A-39",
-   "kind": "gap",
-   "what": "mask.circle(1) takes the diagonal cells too; C# circle of radius 1 has four",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › circles by distance"
-   ],
-   "example": "import \"kscript/mask\" as mask\nfn main() {\n echo mask.find(\".#.\\n#.#\\n.#.\", mask.circle(1))\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/grid-shapes.test.kscript::Built-in shapes › circles by distance": {
-     "code": "KS_ASSERT",
-     "value": "0"
-    }
-   }
-  },
-  {
    "id": "A-40",
    "kind": "gap",
    "what": "A mask symbol cannot be a function or a regex: MaskError `Expected a scalar cell`",
@@ -974,22 +931,6 @@
    "example": "import \"kscript/test\" as test\nimport \"kscript/collections\" { permutations }\nfn testMany() {\n test.fails(fn() { let _ = (1..20)->permutations() }, \"Limit\")\n}\n"
   },
   {
-   "id": "A-56",
-   "kind": "gap",
-   "what": "test.near does not say `within X of Y`",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › close_to allows for floating point error"
-   ],
-   "example": "import \"kscript/test\" as test\nfn testNear() {\n var m = \"\"\n try { test.near(4.1, 4.0, 0.001) } catch TestFailure as e { m = e.message }\n assert(m->contains(\"within 0.001 of 4\"))\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › close_to allows for floating point error": {
-     "code": "KS_ASSERT",
-     "value": "Execution failed"
-    }
-   }
-  },
-  {
    "id": "A-57",
    "kind": "gap",
    "what": "No matcher for part of a map or of each list item, and no message that names the path",
@@ -1000,22 +941,6 @@
    "example": "import \"kscript/test\" as test\nfn testHas() {\n test.has([{a: 1, b: 2}], {a: 1})\n}\n",
    "fails": {
     "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Checks for floats and partial structures › has matches a subset of a map, nested maps and each list item": {
-     "code": "KS_ASSERT",
-     "value": "Execution failed"
-    }
-   }
-  },
-  {
-   "id": "A-58",
-   "kind": "gap",
-   "what": "terminal.progress draws a bar; no one-line `label (n)` and `DONE` when piped",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Terminal progress and multiple choice › a progress bar finishes with one line when output is piped"
-   ],
-   "example": "import \"kscript/terminal\" as terminal\nfn main() { terminal.progress(done: 3, total: 3, label: \"Importing\") }\n",
-   "fails": {
-    "samples/scripts/tests/language/test-checks-and-fakes.test.kscript::Terminal progress and multiple choice › a progress bar finishes with one line when output is piped": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
     }
@@ -1846,15 +1771,12 @@
   {
    "id": "A-135",
    "kind": "worked around",
-   "what": "A type rule cannot name a pattern, list or imported const, and a parameter type takes no rules: the values are written in a named type",
+   "what": "A parameter type takes no rules: they are written in a named type",
    "decision": "",
    "files": [
-    "samples/scripts/tests/language/rule-constants.test.kscript",
-    "samples/scripts/tests/language/types/name-line.kscript",
-    "samples/scripts/tests/language/types/person-name.kscript",
-    "samples/scripts/tests/language/types/shirt-size.kscript"
+    "samples/scripts/tests/language/rule-constants.test.kscript"
    ],
-   "example": "const sizes = [\"s\", \"m\"]\ntype Size with [string] { oneOf: sizes }\nfn main() { let s: Size = \"s\"\n echo s }\n"
+   "example": "fn slugged(text: string with { pattern: /[a-z]+/ }): string => text\nfn main() { echo slugged(\"a\") }\n"
   },
   {
    "id": "A-136",
@@ -2041,22 +1963,6 @@
     "samples/scripts/tests/language/text-and-collection-helpers.test.kscript"
    ],
    "example": "fn main() { echo [1, 2]->variance() }\n"
-  },
-  {
-   "id": "A-154",
-   "kind": "gap",
-   "what": "The rates of kscript/money imply a third pair through their base; C# converts only a quoted pair",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair"
-   ],
-   "example": "import \"kscript/money\" as money\nfn main() {\n let r = money.rates(\"NZD\", { AUD: 0.9, JPY: 100.0 })\n let a: money = \"AUD 1\"\n echo a->convert(\"JPY\", r)\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/money-conversion.test.kscript::Adding money with exchange rates › two quoted exchange pairs do not imply a third pair": {
-     "code": "KS_THROW",
-     "value": "null"
-    }
-   }
   },
   {
    "id": "A-155",

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "http": {
+    "port": 8080,
+    "corsOrigins": ["*"],
+    "corsPaths": ["/api"],
+    "cacheControl": ["public, max-age=60", "private, no-cache"]
+  }
+}

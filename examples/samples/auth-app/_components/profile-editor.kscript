@@ -1,0 +1,15 @@
+import "kscript/view" as view
+
+/// Edits the signed-in user's bio. The account is the signed-in one: the form
+/// names no account.
+export view ProfileEditor(csrf: string, bio: string, typed: string, problem: string = "") {
+  ```html
+  <k:if (problem != "")><p class="error">bio: {problem}</p></k:if>
+  <form method="post" action="/profile">
+    <input type="hidden" name="csrf" value="{csrf}">
+    <p><label>Bio<br><input name="bio" value="{typed}" maxlength="160"></label></p>
+    <button>Save profile</button>
+  </form>
+  <p>Saved bio: {bio}</p>
+  ```
+}

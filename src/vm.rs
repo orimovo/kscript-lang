@@ -107,6 +107,8 @@ pub enum Op {
     IsStruct(usize),
     /// `Binary("+")` of the text a local held and another, into that local.
     Append(usize),
+    /// The second value, with the marks that the first had as this struct.
+    Reproof(usize),
     /// A call where no type is written, of a method that needs a right: the
     /// function and its name. See `compiler/own_methods.rs`.
     Unwritten(u32, u32),
@@ -1345,6 +1347,11 @@ impl Program {
                     continue;
                 }
                 IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!(), &self.rules)),
+                Reproof(k) => {
+                    let after = pop!();
+                    let before = pop!();
+                    crate::refinement::reproof(&self.rules, k, &before, after)
+                }
                 Unwritten(_, name) => {
                     return Err(crate::problems::untyped(&strings[name as usize]));
                 }

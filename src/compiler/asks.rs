@@ -62,9 +62,13 @@ impl Context<'_> {
                         false => (stmt.start, stmt.end),
                     };
                     let refused = if again {
-                        err("KS_DUPLICATE", place, "This field already asks this")
+                        err("KS_DUPLICATE", place, text!("This field already asks this"))
                     } else if at >= ASKS {
-                        err("KS_LIMIT", place, "A struct asks at most 8 questions")
+                        err(
+                            "KS_LIMIT",
+                            place,
+                            text!("A struct asks at most 8 questions"),
+                        )
                     } else {
                         continue;
                     };
@@ -134,25 +138,29 @@ impl Context<'_> {
             err(
                 "KS_TYPE",
                 named_at,
-                "Expected a model that a library declares",
+                text!("Expected a model that a library declares"),
             )
         })?;
         let (column, column_at) = match rest {
             [] => (None, named_at),
             [(column, at)] => (Some(column.as_str()), *at),
             [_, (_, at), ..] => {
-                return Err(err("KS_FIELD", *at, "An ask names one field of a model"));
+                return Err(err(
+                    "KS_FIELD",
+                    *at,
+                    text!("An ask names one field of a model"),
+                ));
             }
         };
         let key = column.or_else(|| exposure::key_field(&self.modules[holder], record));
-        let key = key.ok_or_else(|| err("KS_TYPE", column_at, "This model has no key"))?;
+        let key = key.ok_or_else(|| err("KS_TYPE", column_at, text!("This model has no key")))?;
         let given = self.asked_kind(id, field, *field_at)?;
         let held = self.asked_kind(model, key, column_at)?;
         let rules = &self.program.rules;
         let one = item(&given, rules).filter(|item| !item.ends_with('?'));
         let list = one.is_some();
         if list && word != EXISTS {
-            return Err(err("KS_TYPE", *field_at, "Only exists takes a list"));
+            return Err(err("KS_TYPE", *field_at, text!("Only exists takes a list")));
         }
         if !self.column_takes(one.unwrap_or(&given), &held) {
             let text = format!(
@@ -182,7 +190,11 @@ impl Context<'_> {
             return Err(err("KS_FIELD", at, "Unknown field"));
         };
         if rule.private(name).is_some() {
-            return Err(err("KS_PRIVATE", at, "An ask cannot read a private field"));
+            return Err(err(
+                "KS_PRIVATE",
+                at,
+                text!("An ask cannot read a private field"),
+            ));
         }
         let covered = |kind: &str| {
             is_hidden(kind) || rule_id(kind).is_some_and(|id| self.program.rules[id].hidden)
@@ -190,7 +202,11 @@ impl Context<'_> {
         if covered(kind)
             || item(kind.trim_end_matches('?'), &self.program.rules).is_some_and(covered)
         {
-            return Err(err("KS_HIDDEN", at, "An ask cannot read a hidden field"));
+            return Err(err(
+                "KS_HIDDEN",
+                at,
+                text!("An ask cannot read a hidden field"),
+            ));
         }
         Ok(kind.trim_end_matches('?').to_owned())
     }
@@ -233,7 +249,7 @@ impl Context<'_> {
             err(
                 "KS_CALL",
                 word_at,
-                "This model's library answers no such ask",
+                text!("This model's library answers no such ask"),
             )
         };
         let name = scoped::hook_name("ask", word, word_at).map_err(|_| unknown())?;

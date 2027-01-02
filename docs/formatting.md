@@ -201,6 +201,7 @@ There is no separate lint command: `kscript check` of the developer command warn
 | `KS_BANNED` | An import or a function that `check.ban` of `kscript.json` names. See [bans](#bans-of-your-own) |
 | `KS_KEPT_OLD` | `let top = stack->pop()` where the answer holds the changed stack and nothing reads it |
 | `KS_MINUS` | A minus written into a number that `->` or `**` follows, as in `-5->abs()` or `-2 ** 2`. Write `(-5)->abs()` or `-(5->abs())` |
+| `KS_KEY` | `m.nme` where `m` is a `let` that holds a map written in the program with no such key |
 | `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
 | `KS_CATCH` | A lowercase `catch` word that looks like an error name |

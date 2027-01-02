@@ -43,7 +43,6 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 | A-38 | No ->cells() or ->positions_of(), so their errors and messages are not there: reading past a grid is an Index error |
 | A-40 | A mask symbol cannot be a function or a regex: MaskError `Expected a scalar cell` |
 | A-42 | No read of a group by number or computed name that fails with a message listing the groups: a position past the end is KS_INDEX, a missing name is null |
-| A-56 | test.near does not say `within X of Y` |
 | A-57 | No matcher for part of a map or of each list item, and no message that names the path |
 | A-59 | A test cannot type the answers to a question (KS_ASK) |
 | A-84 | A type made from a type with tidy: cannot add a check: (KS_CHECK), so it repeats both rules |
@@ -61,11 +60,10 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 | A-126 | No ->cells() and no ->positions_of(): helper functions over the rows |
 | A-127 | permutations takes no size: take(2) of each and unique |
 | A-128 | A mask has one size: no squares or rectangles of any size, and diagonal lines are their own mask |
-| A-135 | A type rule cannot name a pattern, list or imported const, and a parameter type takes no rules: the values are written in a named type |
+| A-135 | A parameter type takes no rules: they are written in a named type |
 | A-136 | No password type with upper and not common: a hidden checked text with a pattern, without the list of common ones |
 | A-152 | No count_by, take_while, skip_while, common(least), common(by:), difference(by:) or permutations(n): functions of the test |
 | A-153 | No variance or mode |
-| B-36 | `pattern:` takes a written regex only, never a const, so a wrong const cannot be told from a right one |
 | B-67 | A grid or a text has no `->shapes()`: kscript/mask finds drawn shapes only |
 | C-15 | The abstract of a document is plain text: it takes no maths |
 | C-24 | `hidden={false}` leaves the space before it: native writes `<ol >` where C# writes `<ol>`. A browser reads both alike |

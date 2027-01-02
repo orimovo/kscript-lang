@@ -30,7 +30,7 @@ Checks: `cargo test --features ide,testing,host --test it append::`.
 
 ## The charge, once steps count copied text
 
-Whoever merges second, this or #1054, charges an append in place for the bytes added, and for the whole text where its room grew or another holder made it copy (ruled 2 January 2027). An append that cannot be done in place is charged in full by `+`. In `src/values.rs`, `Text::push` answers whether it copied the whole text, and `grow` then calls `room::copied(if whole { text.len() } else { more.len() })` in place of `room::work`. The figures above with #1054 are of that code.
+Whoever merges second, this or #1054, charges an append in place for the bytes added, and for the whole text where its room grew or another holder made it copy (ruled 2 January 2027). An append that cannot be done in place is charged in full by `+`. The charge comes before the append, so that a run without steps left does not start the copy and a refused append changes nothing: in `src/values.rs`, `grow` decides first whether the whole text will be copied (another holder has the buffer, or its room is too small for what is added), calls `room::copied` for that length or for the added bytes in place of `room::work`, and only then appends. The figures above with #1054 are of a build that charged the same amounts after the copy.
 
 A shared text is no longer copied by `Rc::make_mut`: it takes the same path as a first append, which asks the memory budget for the length before the copy (Maren's LOW). The two paths end in the same limit error, so no test can tell them apart; the holder tests cover the copy.
 

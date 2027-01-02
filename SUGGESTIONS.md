@@ -114,3 +114,7 @@ Use the same fixtures, data, query counts, authentication checks, external delay
 ## Appends to a text are done in place
 
 `s += x` and a view's `<k:for>` no longer copy the whole text each time: 1 MB built by 100-byte appends took 999 ms and takes 4 ms, and a view of 10,000 rows took 263 ms and takes 17 ms. Not done: `s = s + a + b`, a field or an item of text. [Measurements](progress/2027-01-02-append-in-place.md).
+
+## A write of a struct's field checks the whole struct
+
+`this.count += 1` copies the struct, writes, and checks every field and rule again ([writing a field](docs/language.md#writing-a-field)). Measured on Linux x64, release build: 200,000 writes to a struct of one field take 0.11 s, against under 0.01 s for a local. To try: check only the field written and the rules that name it, where nothing else of the struct can have changed.

@@ -1,0 +1,42 @@
+// Notes belong to whoever wrote them: a guest before they sign up, a user after.
+import "kscript/auth" as auth
+import "kscript/database" as database
+import "kscript/orm" as orm
+import "kscript/test" as test
+import "kscript/test-app" as app
+import "../models/note.kscript" { Note }
+
+const site = {Host: 'auth.example', Origin: 'https://auth.example'}
+const password = 'correct-horse-battery-9'
+
+fn beforeEach() {
+  database.migrate()
+  Note->anyOwner()->forceDeleteAll(everyRow: true)
+}
+
+/// Notes › each guest sees only their own notes
+fn testGuests() {
+  let milk = app.post('/api/notes', json: {text: 'milk'}, headers: site)
+  let eggs = milk->post('/api/notes', json: {text: 'eggs'}, headers: site)
+  test.equal(eggs->visit('/api/notes', headers: site)->json(), ['milk', 'eggs'])
+
+  test.equal(app.get('/api/notes', headers: site)->json(), [])
+  test.equal(Note->anyOwner()->count(), 2)
+}
+
+/// Notes › a note's owner is whoever made it
+fn testOwner() {
+  let address: email = 'cy@example.test'
+  let user = auth.register(address, password, name: 'Cy')
+  assert(user != null)
+  let token = auth.token(address, password, 'test')
+  let bearer = {Host: 'auth.example', Authorization: "Bearer {token?.token ?? ''}"}
+  let note: map = app.post('/api/notes', json: {text: 'bread'}, headers: bearer)->json()
+  test.equal(note['owner'], user?.subject ?? '')
+  test.equal(auth.authenticate("Bearer {token?.token ?? ''}").user?.name, 'Cy')
+  let id: int = note['id']
+  assert(Note->ownedBy(user?.subject ?? '')->find(id) != null)
+  test.fails(fn() {
+    let moved = Note->ownedBy(user?.subject ?? '')->update(id, owner: 'someone-else')
+  }, 'ModelError')
+}
