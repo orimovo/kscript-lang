@@ -814,7 +814,11 @@ fn suite(
         };
         for (name, about, stmts) in runs {
             #[cfg(feature = "host")]
-            if std::mem::replace(&mut used, true) && settings().data_each_case {
+            // Without data of its own there is nothing to start again.
+            if std::mem::replace(&mut used, true)
+                && (run.temp_data || run.app_data)
+                && !settings().data_per_file
+            {
                 arm(&graph)?;
             }
             graph[0].stmts.extend(stmts);

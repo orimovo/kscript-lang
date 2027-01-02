@@ -1,0 +1,21 @@
+import "kscript/orm" as orm
+
+export enum Genre { fiction, science, history }
+export type BookTitle with [string] { max: 200 }
+export type AuthorName with [string] { max: 120 }
+
+/// A book in the shop. Its title and author are searched, in that order of
+/// importance; searches can keep one genre and sort by year.
+export orm Book {
+  id: orm.Id
+  title: BookTitle
+  author: AuthorName
+  genre: Genre
+  year: int
+}
+
+/// What a filter that comes as data may name: the genre, and nothing else.
+export struct Filter { genre?: Genre }
+
+/// The books that hold every word, in the title or the author.
+export fn found(text: string): Book.Query => Book->search(text, [.title, .author])

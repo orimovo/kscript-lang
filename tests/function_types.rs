@@ -218,7 +218,7 @@ fn a_signature_never_creates_a_sealed_value() {
 #[test]
 fn unsupported_spellings_are_refused() {
     check_fails("fn t(g: list<fn(int): int>) => 1\n", "KS_SYNTAX", "fn(");
-    check_fails("fn t(g: fn(Nope): int) => 1\n", "KS_TYPE", "g:");
+    check_fails("fn t(g: fn(Nope): int) => 1\n", "KS_TYPE", "Nope");
 }
 
 #[test]

@@ -44,7 +44,7 @@ macro_rules! instructions {
             55 MapAs(n:at,k:usize), 56 Unwritten(body:at,name:usize),
             57 CastOwn(k:at,words:usize), 58 Mark, 59 Where, 60 Back(layout:at),
             61 Cached(slot:at,end:usize), 62 Keep(slot:at),
-            63 Reproof(k:at)
+            63 Reproof(k:at,n:usize)
         }
     };
 }
