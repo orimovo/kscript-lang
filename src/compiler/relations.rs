@@ -159,26 +159,39 @@ impl Context<'_> {
     /// code writes: at every depth it takes a model with a hidden field, and
     /// marks it with that model's shape.
     pub(super) fn opened(&mut self, id: usize) -> usize {
+        self.copied(id, true)
+    }
+
+    /// The same for the result of a function whose library has not the right
+    /// to read rows: each hidden field has to hold a hidden value already.
+    pub(super) fn held(&mut self, id: usize) -> usize {
+        self.copied(id, false)
+    }
+
+    fn copied(&mut self, id: usize, opened: bool) -> usize {
         if !self.reaches_sealed(id, &mut HashSet::new()) {
             return id;
         }
-        if let Some(&(_, copy)) = self.opened.iter().find(|(from, _)| *from == id) {
+        // The two kinds of copy are told apart by the key.
+        let key = |id: usize| if opened { id } else { !id };
+        if let Some(&(_, copy)) = self.opened.iter().find(|(from, _)| *from == key(id)) {
             return copy;
         }
         // Reserve the ID first, so a field naming this rule again ends.
         let copy = self.program.rules.len();
         self.program.rules.push(instances::placeholder());
-        self.opened.push((id, copy));
-        self.opened.push((copy, copy));
+        self.opened.push((key(id), copy));
+        self.opened.push((key(copy), copy));
         let mut rule = self.program.rules[id].clone();
+        let word = if opened { "open" } else { "held" };
         for entry in &mut rule.text {
             if let Some(field) = entry.strip_prefix("sealed ") {
-                *entry = format!("open {field}");
+                *entry = format!("{word} {field}");
             }
         }
         for kind in rule.fields.values_mut() {
             if let Some((start, end, held)) = named_rule(kind) {
-                let to = self.opened(held);
+                let to = self.copied(held, opened);
                 kind.replace_range(start..end, &to.to_string());
             }
         }

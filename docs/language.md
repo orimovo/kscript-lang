@@ -2570,6 +2570,8 @@ The model's own `Book.Field` is the closed list of every visible field: its valu
 
 Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. A value read or written so stays one through `any`, and through a write whose field name stands in the source there: `->set("name", x)` or a constant as the name, `->merge({...})` written at the call, and `x.name = y`. A write whose name comes from data leaves a plain map, which is refused as the model: `->set(key, x)`, `->merge(data)`, `->remove(key)` and `x[key] = y`. On a value typed as the model, `->set` and `->merge` must name their fields so. A model without a `hidden` field takes data as any record does. A hook of such a model takes its row as a `map`. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
 
+⚠️ What a library returns as `Self`, `Self?` or `list<Self>` is believed about a hidden field only when the library is a package with the [`service` right](processes.md). Otherwise each hidden field has to hold a hidden value, and `null` is none: `KS_HIDDEN`. Make a record library of your own a package and grant it `service` in `kscript.json`.
+
 #### Conditions
 
 `where(.pages > 300 and .genre == novel)` above is a condition. Others are `.sold or not (.title->contains("sea", ignoreCase))` and `.author_id in [ada.id, eve.id]`.

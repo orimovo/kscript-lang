@@ -390,12 +390,15 @@ impl Rule {
     /// Whether data gives a plain value for a hidden field of a model. A
     /// model's own value holds it covered.
     fn unsealed(&self, key: &str, raw: &Val) -> bool {
-        !matches!(raw, Val::Hidden(_) | Val::Null)
-            && self.base == "map"
-            && self
-                .text
+        // `held` is a result that nothing vouches for: not even null.
+        let marked = |word: &str| {
+            self.text
                 .iter()
-                .any(|entry| entry.strip_prefix("sealed ") == Some(key))
+                .any(|entry| entry.strip_prefix(word) == Some(key))
+        };
+        !matches!(raw, Val::Hidden(_))
+            && self.base == "map"
+            && (marked("held ") || !matches!(raw, Val::Null) && marked("sealed "))
     }
 
     /// `Some(true)` for a `private` field, `Some(false)` for `private set`.
@@ -1094,6 +1097,31 @@ pub struct Failure {
 
 /// A catchable failure lists at most this many fields.
 pub(crate) const MAX_FAILURES: usize = 64;
+
+/// The hidden fields that the result checked by the rule `id` does not take
+/// from a plain value, of every record that it holds.
+pub(crate) fn held_fields(id: usize, rules: &[Rule]) -> Vec<&str> {
+    let mut queue = vec![id];
+    let mut held = vec![];
+    let mut next = 0;
+    while let Some(rule) = queue.get(next).and_then(|&id| rules.get(id)) {
+        next += 1;
+        held.extend(rule.text.iter().filter_map(|t| t.strip_prefix("held ")));
+        for kind in rule.fields.values() {
+            let Some((_, digits)) = kind.split_once('#') else {
+                continue;
+            };
+            let end = digits.find(|c: char| !c.is_ascii_digit());
+            let held = digits[..end.unwrap_or(digits.len())].parse();
+            if let Ok(held) = held
+                && !queue.contains(&held)
+            {
+                queue.push(held);
+            }
+        }
+    }
+    held
+}
 
 // Cold path after a failed check: one pass over every failing declared field,
 // so the cost stays linear in the input. Names come from declarations.

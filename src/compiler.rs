@@ -455,10 +455,32 @@ impl Compiled {
         let strings: Vec<_> = self.program.strings.iter().map(|s| &**s).collect();
         json!({"bodies":bodies,"functions":self.symbols,"types":self.types,"strings":strings,"layouts":self.program.slots})
     }
+    /// What to say of a result that a package without the right to read rows
+    /// gave with a plain value for a hidden field.
+    #[cfg(feature = "host")]
+    fn unbelieved(&self, f: &Fault) -> Option<String> {
+        let id = match *self.program.bodies.get(f.body)?.ops.get(f.pc)? {
+            Op::Refine(id, ..) => id,
+            Op::Boundary(k) => rule_id(self.program.strings.get(k)?.trim_end_matches('?'))?,
+            _ => return None,
+        };
+        let held = crate::refinement::held_fields(id, &self.program.rules).join(", ");
+        (!held.is_empty()).then(|| {
+            format!(
+                "This call returned a record with a plain value for the hidden field {held}, from a package that does not hold `service`. A record library of your own becomes a package, granted `service` in kscript.json"
+            )
+        })
+    }
     pub fn diagnostic(&self, f: Fault) -> Value {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], text!("Execution failed"));
         diag["file"] = json!(path);
+        #[cfg(feature = "host")]
+        if f.code == "KS_HIDDEN"
+            && let Some(message) = self.unbelieved(&f)
+        {
+            diag["message"] = json!(message);
+        }
         #[cfg(feature = "host")]
         if f.code == "KS_SETTING" || f.code == "KS_THROW" && self.reads_settings(&f) {
             settings::describe(&mut diag);
@@ -8022,14 +8044,14 @@ impl Compiler<'_, '_> {
                     self.cast(&erased, &result, None)?;
                 }
             }
-            self.check_self_result(model, f.result.as_deref().unwrap_or("any"), &result)?;
+            self.check_self_result(owner, model, f.result.as_deref().unwrap_or("any"), &result)?;
             self.fits_picked(picked, checks || self.checks_since(called))?;
             self.returned = (self.body.ops.len(), back);
             return Ok(result);
         }
         let declared = f.result.as_deref().unwrap_or("any");
         let result = self.bound_result(owner, model, declared)?;
-        self.check_self_result(model, declared, &result)?;
+        self.check_self_result(owner, model, declared, &result)?;
         self.fits_picked(picked, checks || self.checks_since(called))?;
         self.returned = (self.body.ops.len(), back);
         Ok(result)
@@ -8113,6 +8135,7 @@ impl Compiler<'_, '_> {
     // caller's record, which also drops any field the record does not declare.
     fn check_self_result(
         &mut self,
+        owner: usize,
         model: Option<queries::Model>,
         declared: &str,
         result: &str,
@@ -8138,9 +8161,22 @@ impl Compiler<'_, '_> {
                     self.body.ops[at] = Op::Refine(id, null, choice);
                 }
             }
-            // What the library returns is a value of the model.
+            // What the library returns is a value of the model. Only a
+            // package with the right to read rows is believed about a hidden
+            // field: a program's own files cannot be told apart from data.
             if let Op::Refine(id, null, choice) = self.body.ops[at] {
-                self.body.ops[at] = Op::Refine(self.cx.opened(id), null, choice);
+                #[cfg(feature = "host")]
+                let reads = self.cx.modules[owner].service_access;
+                #[cfg(not(feature = "host"))]
+                let reads = {
+                    let _ = owner;
+                    false
+                };
+                let checked = match reads {
+                    true => self.cx.opened(id),
+                    false => self.cx.held(id),
+                };
+                self.body.ops[at] = Op::Refine(checked, null, choice);
             }
             if self.catching {
                 self.catchable(at, result);
