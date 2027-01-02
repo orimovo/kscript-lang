@@ -1406,3 +1406,71 @@ echo Card("/ok", "red")
          <a HREF=\"/ok?q=red\">a</a><p style=\"color: red\">b</p>",
     );
 }
+
+const FORMS: &str = r#"import './view.kscript' as view
+
+export view Frame(content: view.Html, side: view.Html? = null) {
+    ```html
+    <section>{content}</section><aside>{side}</aside>
+    ```
+}
+export view Row(name: string, n: int) {
+    ```html
+    <li>{name}:{n}</li>
+    ```
+}
+export view Table(names: list<string>, counts: map) {
+    ```html
+    <k:layout Frame() />
+    <ul><k:for n in names><li>{n}</li></k:for></ul>
+    <ul><k:for a in names><k:for b in names><i>{a}{b}</i></k:for></k:for></ul>
+    <ul><k:for i in 0..4><k:if i == 1><b>one</b><k:else if i == 2 /><b>two</b><k:else />{i}</k:if></k:for></ul>
+    <ul><k:for n in names><k:match n><k:case "a" />A<k:case "b" />B<k:else />?</k:match></k:for></ul>
+    <ul><k:for k, v in counts>{Row(k, v)}</k:for></ul>
+    <ul><k:for n in names><k:raw><br data-x="{no slot}"></k:raw>{n}</k:for></ul>
+    <k:for n in names><k:let t = n + n />{t}</k:for>
+    ```
+}
+"#;
+
+/// A view builds its markup by appending, in every form it has.
+#[test]
+fn every_form_of_a_view_builds_the_same_markup() {
+    let p = Project::new("forms");
+    p.put("forms.kscript", FORMS);
+    p.put(
+        "main.test.kscript",
+        "import './forms.kscript' as forms\necho forms.Table([\"a\", \"b\", \"<c>\"], {x: 1, y: 2})\necho forms.Table([], {})\n",
+    );
+    let expected = r##"<section><ul><li>a</li><li>b</li><li>&lt;c&gt;</li></ul>
+<ul><i>aa</i><i>ab</i><i>a&lt;c&gt;</i><i>ba</i><i>bb</i><i>b&lt;c&gt;</i><i>&lt;c&gt;a</i><i>&lt;c&gt;b</i><i>&lt;c&gt;&lt;c&gt;</i></ul>
+<ul>0<b>one</b><b>two</b>3</ul>
+<ul>AB?</ul>
+<ul><li>x:1</li><li>y:2</li></ul>
+<ul><br data-x="{no slot}">a<br data-x="{no slot}">b<br data-x="{no slot}">&lt;c&gt;</ul>
+aabb&lt;c&gt;&lt;c&gt;</section><aside></aside>
+<section><ul></ul>
+<ul></ul>
+<ul>0<b>one</b><b>two</b>3</ul>
+<ul></ul>
+<ul></ul>
+<ul></ul>
+</section><aside></aside>"##;
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], expected);
+    let app = p.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        app.to_str().unwrap(),
+        "--locked",
+    ]);
+    let native = Command::new(app).output().unwrap();
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout),
+        format!("{expected}\n")
+    );
+}
