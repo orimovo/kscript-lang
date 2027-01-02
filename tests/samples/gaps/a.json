@@ -10,7 +10,8 @@
     "samples/scripts/tests/language/catch-propagation.test.kscript::a null fallback logs once and the original error reaches the caller",
     "samples/scripts/tests/language/guards-and-inline-catch.test.kscript::Guards and inline catches › a null fallback propagates the original error"
    ],
-   "example": "fn read(fallback: any) {\n    throw Network \"down\"\n} catch Network {\n    return fallback\n}\necho read(null)\n"
+   "example": "fn read(fallback: any) {\n    throw Network \"down\"\n} catch Network {\n    return fallback\n}\necho read(null)\n",
+   "silent": true
   },
   {
    "id": "A-2",
@@ -21,7 +22,8 @@
     "samples/scripts/tests/language/collections.test.kscript::Collections and equality › membership, counting and removal agree on numeric text",
     "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › membership checks items in a list, keys in a map and substrings in text"
    ],
-   "example": "let xs: list<any> = [5, 7, 9]\necho \"07\" in xs\nlet ys: list<any> = [\"1\"]\necho ys->contains(1)\n"
+   "example": "let xs: list<any> = [5, 7, 9]\necho \"07\" in xs\nlet ys: list<any> = [\"1\"]\necho ys->contains(1)\n",
+   "silent": true
   },
   {
    "id": "A-3",
@@ -32,7 +34,8 @@
     "samples/scripts/tests/language/expression-operators.test.kscript::Expression operators › a range stops before its end and ..= takes the end in",
     "samples/scripts/tests/language/iteration-boundaries.test.kscript::Iteration boundaries › descending ranges stop before the end even when a step lands on it"
    ],
-   "example": "echo 3..=1\necho 1..=0\n"
+   "example": "echo 3..=1\necho 1..=0\n",
+   "silent": true
   },
   {
    "id": "A-4",
@@ -42,7 +45,8 @@
    "files": [
     "samples/scripts/tests/language/throw-values.test.kscript"
    ],
-   "example": "fn f(): string {\n let x = match 3 {\n  1 => \"one\"\n  any => {\n   if 3 > 2 { return \"big\" }\n   \"small\"\n  }\n }\n return \"x={x}\"\n}\nfn main() { echo f() }\n"
+   "example": "fn f(): string {\n let x = match 3 {\n  1 => \"one\"\n  any => {\n   if 3 > 2 { return \"big\" }\n   \"small\"\n  }\n }\n return \"x={x}\"\n}\nfn main() { echo f() }\n",
+   "silent": true
   },
   {
    "id": "A-6",
@@ -99,7 +103,8 @@
      "code": "KS_GRANT",
      "value": "Execution failed"
     }
-   }
+   },
+   "silent": true
   },
   {
    "id": "A-9",
@@ -113,7 +118,8 @@
     "samples/scripts/tests/language/sets.test.kscript::Set methods › callbacks keep a set, and sort gives a list",
     "samples/scripts/tests/language/sets.test.kscript::Set methods › union, intersect and difference"
    ],
-   "example": "fn main() {\n let s: set<string> = [\"red\", \"green\", \"red\", \"blue\"]\n echo s\n}\n"
+   "example": "fn main() {\n let s: set<string> = [\"red\", \"green\", \"red\", \"blue\"]\n echo s\n}\n",
+   "silent": true
   },
   {
    "id": "A-10",
@@ -140,7 +146,8 @@
     "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › capture slots keep their positions when an optional part is absent",
     "samples/scripts/tests/language/regex-transformations.test.kscript::Regular expressions › line anchors and case folding find only status lines"
    ],
-   "example": "fn main() {\n echo \"ready 7\"->find(/^ready (\\d+)$/)?.captures\n}\n"
+   "example": "fn main() {\n echo \"ready 7\"->find(/^ready (\\d+)$/)?.captures\n}\n",
+   "silent": true
   },
   {
    "id": "A-12",
@@ -162,7 +169,7 @@
    "id": "A-13",
    "kind": "gap",
    "what": "SILENT: text grows past 100 million characters with no Limit error; one value is capped at 2 GB",
-   "decision": "with the security reviewer; a value is capped at 2 GB",
+   "decision": "answered by the security reviewer: no hole, one value is capped at 2 GB and --memory holds",
    "files": [
     "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › multiplication rejects oversized output and a small product still works",
     "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › repeat rejects oversized output and a small repeat still works",
@@ -200,7 +207,8 @@
     "samples/scripts/tests/language/type-factories.test.kscript::->type() on a value a factory made › it names the type the factory picked, not the string it is made from",
     "samples/scripts/tests/language/type-factories.test.kscript::A native type with a factory › ->type() names the type the factory made, and a list of them the type they share"
    ],
-   "example": "struct T { id: int }\necho T(id: 1)->type()\n"
+   "example": "struct T { id: int }\necho T(id: 1)->type()\n",
+   "silent": true
   },
   {
    "id": "A-15",
@@ -408,7 +416,8 @@
      "code": "KS_ASSERT",
      "value": "\"1 hour, 30 minutes\""
     }
-   }
+   },
+   "silent": true
   },
   {
    "id": "A-25",
@@ -778,7 +787,7 @@
   {
    "id": "A-44",
    "kind": "on purpose",
-   "what": "kscript/markdown leaves a javascript: link as its source text. C# writes a link to #",
+   "what": "kscript/markdown leaves a javascript: link as its source text. C# writes a link to #. On purpose by the design owner; the security reviewer may overrule",
    "decision": "ruled by the design owner: plans/sample-decisions.md:24",
    "files": [
     "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a javascript: link goes nowhere",
@@ -794,7 +803,8 @@
      "code": "KS_ASSERT",
      "value": "true"
     }
-   }
+   },
+   "silent": true
   },
   {
    "id": "A-45",
@@ -2071,9 +2081,9 @@
   },
   {
    "id": "A-157",
-   "kind": "on purpose",
+   "kind": "worked around",
    "what": "So a refused result is tested with a typed `let` and its own catch",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:81",
+   "decision": "being fixed (#997, #1009)",
    "files": [
     "samples/scripts/tests/language/joined-types.test.kscript",
     "samples/scripts/tests/language/mail-routing.test.kscript"
@@ -2130,7 +2140,7 @@
    "id": "A-159",
    "kind": "on purpose",
    "what": "`==` on a struct with a hidden field stops with KS_HIDDEN",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:82",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:81",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key"
    ],
@@ -2146,7 +2156,7 @@
    "id": "A-160",
    "kind": "on purpose",
    "what": "`crypto.jwk` gives its keys as crv, kty, x, y; C# as kty, crv, x, y",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:83",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:82",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret"
    ],
@@ -2156,13 +2166,14 @@
      "code": "KS_ASSERT",
      "value": "[\"crv\", \"kty\", \"x\", \"y\"]"
     }
-   }
+   },
+   "silent": true
   },
   {
    "id": "A-161",
    "kind": "on purpose",
    "what": "kscript/crypto throws CryptoService where C# threw Type or Argument",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:84",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:83",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused",
     "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains"
