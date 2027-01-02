@@ -66,6 +66,11 @@ jobs:
         if: ${{ !github.event.pull_request.head.repo.fork }}
         shell: bash
         run: '[[ "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]'
+      - name: Number the build
+        if: ${{ !inputs.release }}
+        # Between two releases, newest libraries refuse the last number. A
+        # release is checked with the number it has.
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/starter_upgrade.py --number
       - name: Build production
         run: cargo build --locked --release --no-default-features --bin kscript
       - name: Package production
