@@ -659,7 +659,7 @@ A step is one instruction, and one more for each of these that an instruction do
 
 Steps count work, not time: how long a step takes depends on the work and the machine. Only a time limit bounds time. A budget spent wholly on copying large text can take about 25 s on a slow machine; a request's time limit ends it sooner. Give a job that takes input from outside a `timeout:`, or start the worker with `--deadline`.
 
-To build a long text in a loop, collect the parts in a list and join them once: `+=` copies the whole text each time. A run that ends out of steps after joining and comparing text took 10,000,000 of them says so, with their count and nothing of the text.
+To build a long text in a loop, collect the parts in a list and join them once: `+=` copies the whole text each time. A run that ends out of steps after joining and comparing text took 10,000,000 of them says so, with their count and nothing of the text. One call that took 5,000,000 or more, or ran out with 100,000 or more, is named with the items or bytes it was on, as in `Out of steps. A range on 6000000 items needs 6000000 of them`, or `took` where the call was done. Nothing is said of a call on a hidden value or given one, and no count goes by the size of a hidden value.
 
 Comparing every item with every other, as `unique` does for values that are not all whole numbers or texts, counts each comparison. Finding a value where it stands, as `list[i]` and `map->get(key)` do, costs nothing more. A person's own run has no limit.
 

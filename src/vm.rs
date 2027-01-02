@@ -388,7 +388,7 @@ fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
     }
     // Here, as a build without `host` says it too.
     if fault.code == "KS_STEP_LIMIT" {
-        fault.message = crate::room::text_took().or(fault.message);
+        fault.message = crate::room::spent_on().or(fault.message);
     }
     #[cfg(feature = "host")]
     {

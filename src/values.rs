@@ -1650,7 +1650,10 @@ impl Val {
                 };
                 let length = usize::try_from(count).unwrap_or(usize::MAX);
                 room::items(length)?;
-                room::charge(length, room::MADE)?;
+                let before = room::pending();
+                let done = room::charge(length, room::MADE);
+                room::one_call("..", (length, "items"), before, done.is_err(), || false);
+                done?;
                 Ok(List(Shared::new(
                     (0..count as i64).map(|i| Int(a + i)).collect(),
                 )))
@@ -1818,6 +1821,24 @@ impl Val {
     /// `#sortBy` orders a list by a parallel list of keys, stably, and `#best`
     /// takes the item that would then come first.
     pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
+        let (size, before) = (self.size(), room::pending());
+        let done = self.run_internal(name, args);
+        room::one_call(name, size, before, ran_out(&done), || false);
+        done
+    }
+
+    /// How large a value is, as a person counts it.
+    fn size(&self) -> (usize, &'static str) {
+        match self {
+            Str(text) => (text.len(), "bytes of text"),
+            List(items) => (items.len(), "items"),
+            Map(map) => (map.len(), "entries"),
+            Bytes(bytes) => (bytes.len(), "bytes"),
+            _ => (0, "bytes"),
+        }
+    }
+
+    fn run_internal(self, name: &str, args: &[Self]) -> ValueResult {
         match (self, name, args) {
             (v, "#own", []) => Ok(v.unseal()),
             // The compiler puts this before a write that data names.
@@ -1910,6 +1931,16 @@ impl Val {
     }
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
+        let (size, before) = (self.size(), room::pending());
+        let done = self.run_method(name, args);
+        // Nothing is said of a call that was given a hidden value.
+        room::one_call(name, size, before, ran_out(&done), || {
+            args.iter().any(Val::holds_hidden)
+        });
+        done
+    }
+
+    fn run_method(self, name: &str, args: &[Self]) -> ValueResult {
         let exposed = match &self {
             Hidden(_) => true,
             // Finding, grouping and removing elements compare them.
@@ -2299,6 +2330,10 @@ pub(crate) fn may_grow(map: &Entries) -> Result<(), &'static str> {
         true => room::room(map.places().saturating_mul(room::ENTRY)),
         false => Ok(()),
     }
+}
+
+fn ran_out(done: &ValueResult) -> bool {
+    matches!(done, Err(code) if code == "KS_STEP_LIMIT")
 }
 
 /// What converting `values` to `inner` costs. A scalar that becomes another is

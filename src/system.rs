@@ -481,7 +481,7 @@ pub(crate) fn told(
         _ => {}
     }
     let said = match code {
-        "KS_STEP_LIMIT" => crate::room::text_took().or(said),
+        "KS_STEP_LIMIT" => crate::room::spent_on().or(said),
         _ => said,
     };
     if crate::runtime::logged() {
@@ -492,7 +492,7 @@ pub(crate) fn told(
         let late = |until| Instant::now() >= until;
         let flag = match code {
             "KS_TIMEOUT" if host.until.is_some_and(late) => "--deadline",
-            "KS_STEP_LIMIT" if host.steps.is_some() && crate::room::text_took().is_none() => {
+            "KS_STEP_LIMIT" if host.steps.is_some() && crate::room::spent_on().is_none() => {
                 "--steps"
             }
             _ => return said,
