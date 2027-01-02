@@ -23,7 +23,11 @@ impl<'a> Context<'a> {
                     let checked = self
                         .union_member(owner, ty, at)
                         .and_then(|id| match members.contains(&id) {
-                            true => Err(err("KS_DUPLICATE", at, "The struct is already named")),
+                            true => Err(err(
+                                "KS_DUPLICATE",
+                                at,
+                                text!("The struct is already named"),
+                            )),
                             false => Ok(id),
                         })
                         .map_err(|e| in_declaration(module, index, e))?;
@@ -37,7 +41,7 @@ impl<'a> Context<'a> {
                 if label.is_none()
                     && let Some(&at) = decl.spans.first()
                 {
-                    let text = "Two of these models are written the same way in lower case";
+                    let text = text!("Two of these models are written the same way in lower case");
                     return Err(in_declaration(module, index, err("KS_DUPLICATE", at, text)));
                 }
                 let shared: Vec<String> = self.program.rules[members[0]]
@@ -67,7 +71,7 @@ impl<'a> Context<'a> {
                 err(
                     "KS_TYPE",
                     at,
-                    "A union joins visible structs without type parameters",
+                    text!("A union joins visible structs without type parameters"),
                 )
             })
     }
@@ -162,7 +166,7 @@ impl<'a> Context<'a> {
             true => Err(err(
                 "KS_METHOD",
                 at,
-                "A struct in this union has its own toJson. Match the union first",
+                text!("A struct in this union has its own toJson. Match the union first"),
             )),
             false => Ok(()),
         }
@@ -353,7 +357,7 @@ impl Compiler<'_, '_> {
                     || base.contains('|')
                     || choice && base == "bool")
                 {
-                    return Err(err("KS_TYPE", at, "Expected a struct of the union"));
+                    return Err(err("KS_TYPE", at, text!("Expected a struct of the union")));
                 }
                 if value.is_some() {
                     self.cx.told_apart(expected, false, at)?;
@@ -401,7 +405,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_CONST",
                     span(value),
-                    "type is written as text or a constant here",
+                    text!("type is written as text or a constant here"),
                 ));
             }
         };
@@ -416,7 +420,7 @@ impl Compiler<'_, '_> {
             None => Err(err(
                 "KS_TYPE",
                 span(value),
-                "This names no model the field can hold",
+                text!("This names no model the field can hold"),
             )),
         }
     }
@@ -468,7 +472,7 @@ impl Compiler<'_, '_> {
             Err(err(
                 "KS_TYPE",
                 span(pattern),
-                "Only a union matches by struct. Give the value a union type first",
+                text!("Only a union matches by struct. Give the value a union type first"),
             ))
         })
     }
@@ -523,7 +527,11 @@ impl Compiler<'_, '_> {
             let member = member.map(|(n, k)| (n.clone(), k.clone()));
             members.push((
                 member.ok_or_else(|| {
-                    err("KS_TYPE", span(pattern), "Expected a name this union joins")
+                    err(
+                        "KS_TYPE",
+                        span(pattern),
+                        text!("Expected a name this union joins"),
+                    )
                 })?,
                 span(pattern),
             ));

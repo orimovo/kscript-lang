@@ -115,7 +115,7 @@ fn parse(kind: &str, word: &str) -> Result<Field> {
         e["example"] = json!(example(kind));
         e
     };
-    let unread = || wrong("This is no field");
+    let unread = || wrong(text!("This is no field"));
     let word = word.trim();
     let marks = [':', ' ', '?'];
     let name = &word[..word.find(marks).unwrap_or(word.len())];
