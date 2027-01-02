@@ -1,8 +1,8 @@
-// expect check: error KS_SYNTAX at 7:9: Expected a newline or ;
+// expect check: error KS_SYNTAX at 7:1: Write for: for x in items { }
 // expect fix: Change to for
 // expect check: error KS4001 at 8:9: $x is not defined.
 // expect check: error KS1001 at 9:1: This } doesn't close anything.
-// expect run: KS_SYNTAX at 7:9: Expected a newline or ;
+// expect run: KS_SYNTAX at 7:1: Write for: for x in items { }
 
 foreach x in [1, 2] {
   echo x

@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 7:10: Expected :
-// expect run: KS_SYNTAX at 7:10: Expected :
+// expect check: error KS_SYNTAX at 6:35: Expected :
+// expect run: KS_SYNTAX at 6:35: Expected :
 
 let names = ['ada', 'grace']
 // The braces after => make a map, so return reads as one of its keys.

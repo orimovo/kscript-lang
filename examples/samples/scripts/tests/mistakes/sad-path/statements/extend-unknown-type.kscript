@@ -1,5 +1,5 @@
-// expect check: error KS_TYPE at 5:10: Unknown or private type
+// expect check: error KS_TYPE at 5:16: Unknown or private type
 // expect fix: Change to string
-// expect run: KS_TYPE at 5:10: Unknown or private type
+// expect run: KS_TYPE at 5:16: Unknown or private type
 
 fn shout(self: strng) => self->upper()

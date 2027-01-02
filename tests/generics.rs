@@ -391,7 +391,7 @@ fn misusing_a_generic_record_is_a_type_error_at_its_own_span() {
         ),
         ("let a: Page<Issue?> = Page(items: [])", "Issue?"),
         ("let a: Page<Issue | Tag> = Page(items: [])", "Issue | Tag"),
-        ("let a: Page<Nope> = Page(items: [])", "let a: Page<Nope>"),
+        ("let a: Page<Nope> = Page(items: [])", "Nope"),
         ("let a: Page<int> = Page(items: [\"x\"])", "\"x\""),
         ("fn f(p: Page<fn(): int>) => 1", "fn(): int"),
     ] {

@@ -140,6 +140,22 @@ fn known(t: &str) -> bool {
             base == "any" || TYPES.contains(&base)
         })
 }
+/// `unknown_type` at the name of that type.
+#[cold]
+#[inline(never)]
+fn no_type(at: Span, t: &str) -> Value {
+    let part = t
+        .split('|')
+        .map(innermost)
+        .find(|&base| base != "any" && !TYPES.contains(&base))
+        .unwrap_or(t);
+    let mut error = err("KS_TYPE", at, &unknown_type(t));
+    // A misused `Self` is about the whole signature, and it is not unknown.
+    if !part.starts_with("Self") {
+        error["named"] = json!(part.trim_end_matches('?'));
+    }
+    error
+}
 // Name the core type that replaces a removed alias.
 fn unknown_type(t: &str) -> String {
     if t.split('.')
@@ -1190,6 +1206,11 @@ impl<'a> Context<'a> {
                     cx.mark_private(id, at, &mut rule)?;
                     let library = exposure::library(&modules[owner], &decl.name);
                     if library.is_some_and(|library| modules[library].keeps_records()) {
+                        // Refused here, before a program can keep one.
+                        let marked = rule.fields.iter().find(|f| rule.private(f.0).is_some());
+                        if let Some((name, _)) = marked {
+                            return Err(private_column(at, name));
+                        }
                         // A private field has a lock of its own.
                         let hidden = rule
                             .fields
@@ -1666,11 +1687,13 @@ impl<'a> Context<'a> {
                     return Err(err("KS_TYPE", at, text));
                 }
                 let trait_id = trait_id.ok_or_else(|| {
-                    err(
+                    let mut error = err(
                         "KS_TYPE",
                         at,
                         text!("Expected a visible interface to compose"),
-                    )
+                    );
+                    error["named"] = json!(name);
+                    error
                 })?;
                 if trait_id == id {
                     let text = if error {
@@ -1986,7 +2009,7 @@ impl<'a> Context<'a> {
             && item_rule(plain).is_none()
             && self.held_rule(plain).is_none()
         {
-            return Err(err("KS_TYPE", at, &unknown_type(t)));
+            return Err(no_type(at, t));
         }
         Ok(resolved)
     }
@@ -2267,11 +2290,8 @@ impl<'a> Context<'a> {
                 || name == "assert"
                 || crate::syntax::money_literal(name)
             {
-                return Err(err(
-                    "KS_DUPLICATE",
-                    at,
-                    text!("Duplicate or reserved function"),
-                ));
+                let error = taken_name(module, function, stmt);
+                return Err(in_module(module, error));
             }
             let checked = self.check_header(owner, name, function, at);
             self.keep(checked.map_err(|e| in_module(module, e)))?;
@@ -2352,8 +2372,43 @@ impl<'a> Context<'a> {
     }
 }
 
+/// A function's name that is taken, with the line of the function that has it.
+#[cold]
+#[inline(never)]
+fn taken_name(module: &Module, function: &Function, stmt: &Stmt) -> Value {
+    let name = function.name.as_str();
+    let mut text = text!("Duplicate or reserved function").to_owned();
+    let first = module
+        .stmts
+        .iter()
+        .find(|s| matches!(&s.kind, S::Fn(f) if f.name == name));
+    if let Some(first) = first.filter(|first| first.start < stmt.start) {
+        let line = crate::syntax::line_of(&module.source, first.start).to_string();
+        text = [&text, ": ", name, " is first declared at line ", &line].concat();
+    }
+    let mut error = err("KS_DUPLICATE", (stmt.start, stmt.end), &text);
+    error["named"] = json!(name);
+    error
+}
+
+#[cold]
+#[inline(never)]
+fn private_column(at: Span, name: &str) -> Value {
+    let text = [
+        "A model cannot take the private or private set field ",
+        name,
+        " from a struct. Write the field on the model without a mark",
+    ];
+    err("KS_PRIVATE", at, &text.concat())
+}
+
 fn in_declaration(module: &Module, index: usize, mut diagnostic: Value) -> Value {
-    diagnostic["file"] = json!(module.statement_file(index).to_string_lossy());
+    let file = module.statement_file(index);
+    // The offsets of a statement of another part are into that file.
+    let own = *file == *module.path;
+    let source: &str = if own { &module.source } else { "" };
+    narrow(source, &mut diagnostic);
+    diagnostic["file"] = json!(file.to_string_lossy());
     diagnostic
 }
 
@@ -2365,8 +2420,26 @@ fn in_own_module(module: &Module, mistake: Value) -> Value {
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
+    narrow(&module.source, &mut diagnostic);
     diagnostic["file"] = json!(module.path.to_string_lossy());
     diagnostic
+}
+
+/// A message about one name of a statement points at that name.
+#[cold]
+#[inline(never)]
+fn narrow(source: &str, diagnostic: &mut Value) {
+    let named = diagnostic
+        .as_object_mut()
+        .and_then(|fields| fields.remove("named"));
+    if let Some(name) = named.as_ref().and_then(Value::as_str) {
+        let at = |key: &str| diagnostic[key].as_u64().unwrap_or_default() as usize;
+        let found = crate::syntax::word_in(source, at("start"), at("end"), name);
+        if let Some((start, end)) = found {
+            diagnostic["start"] = json!(start);
+            diagnostic["end"] = json!(end);
+        }
+    }
 }
 
 // Collect the same expression types used for code generation. Keep the
@@ -3525,15 +3598,39 @@ impl Compiler<'_, '_> {
             && !t.ends_with('?')
             && !returns(&f.body)
         {
-            return Err(err(
-                "KS_RETURN",
-                self.at,
-                text!("Function must return a value on every path"),
-            ));
+            let end = f.body.last().map_or(self.at.1, |last| last.end);
+            return Err(self.no_value(&f.name, end));
         }
         self.emit(Op::Null);
         self.emit_return()?;
         Ok(())
+    }
+    /// A path ends without a value: at the name of the function, with the
+    /// line where that path ends.
+    #[cold]
+    #[inline(never)]
+    fn no_value(&self, name: &str, end: usize) -> Value {
+        let source = &self.cx.modules[self.module].source;
+        let text = text!("Function must return a value on every path");
+        // A method is named `#Struct.name`, and written `fn name`.
+        let bytes = name.as_bytes();
+        let own = bytes.iter().rposition(|&b| b == b'.');
+        let name = &name[own.map_or(0, |at| at + 1)..];
+        let head = ["fn ", name].concat();
+        let before = source.as_bytes().get(..self.at.0).unwrap_or_default();
+        let found = (0..before.len())
+            .rev()
+            .find(|&at| before[at..].starts_with(head.as_bytes()))
+            .filter(|_| !name.is_empty());
+        let Some(found) = found else {
+            return err("KS_RETURN", self.at, text);
+        };
+        let path = source
+            .get(..end)
+            .map_or(end, |before| before.trim_end().len());
+        let line = crate::syntax::line_of(source, path).to_string();
+        let text = [text, ": one ends without it at line ", &line].concat();
+        err("KS_RETURN", (found + 3, found + head.len()), &text)
     }
     fn layout(&mut self, slots: Vec<usize>) -> usize {
         let i = self.cx.program.slots.len();
@@ -4012,7 +4109,7 @@ impl Compiler<'_, '_> {
         let actual = actual_base.as_ref();
         let base_of_expected = expected.trim_end_matches('?');
         if !known(expected) {
-            return Err(err("KS_TYPE", where_, &unknown_type(expected)));
+            return Err(no_type(where_, expected));
         }
         // A struct is no map of values.
         if entry(base_of_expected).is_some() && rule_id(given).is_some() && actual == "map" {

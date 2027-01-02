@@ -1,5 +1,5 @@
-// expect check: error KS_IMPORT_CYCLE at 4:1: Cyclic module import
-// expect run: KS_IMPORT_CYCLE at 4:1: Cyclic module import
+// expect check: error KS_IMPORT_CYCLE at 4:8: Cyclic module import: im-cycle-a.kscript imports this file at line 4
+// expect run: KS_IMPORT_CYCLE at 4:8: Cyclic module import: im-cycle-a.kscript imports this file at line 4
 
 import "./im-cycle-b.kscript" as b
 fn main() { echo 1 }

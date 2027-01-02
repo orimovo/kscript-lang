@@ -101,8 +101,9 @@ fn production_skips_dev_sources_and_explicit_dev_resolves_both_scopes() {
     p.write(MAIN, &format!("{DEV}\n{PROD}"));
     for action in ["run", "check", "tree", "lock", "emit-rust", "build"] {
         let err = p.fails(&[action, MAIN], "KS_IMPORT");
-        assert_eq!(err["start"], 0);
-        assert_eq!(err["end"], DEV.find('\n').unwrap());
+        // At the quoted path.
+        assert_eq!(err["start"], "import ".len());
+        assert_eq!(err["end"], DEV.find(" as ").unwrap());
     }
     let output = "development only\n42";
     assert_eq!(
