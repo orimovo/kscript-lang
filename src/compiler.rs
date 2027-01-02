@@ -4216,6 +4216,14 @@ impl Compiler<'_, '_> {
         let mut kind = root.to_owned();
         for key in path {
             present(&kind, self.at)?;
+            // What `any` holds has rules that no check here knows.
+            if kind.trim_end_matches('?') == "any" {
+                return Err(err(
+                    "KS_TYPE",
+                    self.at,
+                    "This write goes through a value of type any. Take it out, change it and write it back",
+                ));
+            }
             if let Some(id) = rule_id(&kind)
                 && self.cx.program.rules[id].base == "map"
             {
@@ -4226,9 +4234,6 @@ impl Compiler<'_, '_> {
                         "A struct's field is written by its name",
                     ));
                 };
-                if self.cx.model_id(id).is_some() {
-                    return Err(err("KS_TYPE", self.at, REBUILD));
-                }
                 self.private_key(&kind, name, true, span(key))?;
                 let rule = &self.cx.program.rules[id];
                 let Some(field) = rule.fields.get(name.as_str()) else {
@@ -4326,7 +4331,11 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(b.slot));
         self.emit(Op::Store(copy));
         self.emit(Op::SetPath(copy as u32, path.len() as u32 | mark));
+        // The checks of the struct know its own value by its mark, which the
+        // write took away.
+        self.emit(Op::Load(b.slot));
         self.emit(Op::Load(copy));
+        self.emit(Op::Reproof(id));
         self.emit(Op::Refine(id, false, false));
         self.emit(Op::Store(b.slot));
         self.emit(Op::Clear(copy as u32, copy as u32 + 1));

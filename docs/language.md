@@ -950,10 +950,14 @@ echo "{tally.count} {tally.names}" // 11 [ann]
 | --- | --- |
 | Checks | The new value is checked as a written one: every field's type and rule, and the rules between fields, of each struct on the way |
 | All or nothing | A refused write changes nothing. To change two fields that only fit together, build them in one step with `->merge({..})` or the constructor |
-| Path | Any depth, and items of lists and maps as in any `var`. An unknown field is `KS_FIELD` at check. A step through a value that may be null is refused |
+| Path | Any depth, and items of lists and maps as in any `var`. An unknown field is `KS_FIELD` at check. A step through a value that may be null is refused, and so is a step through a value of type `any`, or an untyped map, whose rules no check knows (`KS_TYPE`) |
+| Private fields | A struct's own file writes its `private` and `private set` fields as it builds them. A value written through a struct of another type does not get its private fields back |
+| Tidying | The checks run on the whole struct, so a `tidy:` of any field runs again at each write, as for `->set`. One that does not give the same answer twice, such as one that adds a character or hashes, changes its field each time |
+| Cost | A write into a list or a map inside a struct copies that container, as `->set` does. Many writes into a large one are slow: collect into a `var` first |
 | Where | `this` in a method, which then changes `this` with every rule of the table above, or a `var`. Under a `let` it is `KS_IMMUTABLE` |
 | Values | Another binding that holds the same value does not change |
-| Not | A model's row is not written this way (`KS_TYPE`): write the row |
+| A model's row | `m.name = v` on a `var` is `m->set("name", v)` with the name written in code: the row stays a row, and a hidden field may be named. Nothing reaches the table until it is saved (decided 2 January 2027) |
+| Not checked | These rules hold for a `var` of a struct, and for what it holds. An item of a list written in place, `var xs = [B()]`, and a struct held in a `var` typed `any` are written as plain maps: no rule of `B` runs. A `var` typed `list<B>` refuses `xs[0].used = 5` (`KS_TYPE`) |
 
 `kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries).
 
@@ -961,7 +965,7 @@ A known [currency code](../src/syntax.rs) followed by a digit is a money literal
 
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
-Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`. A struct takes [a write of its field](#writing-a-field); models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`. A struct and a model's row take [a write of their field](#writing-a-field); other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
 
 ### Methods on their own line
 

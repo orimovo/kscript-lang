@@ -105,6 +105,8 @@ pub enum Op {
     NotSql,
     /// Whether the value on top is a struct of the type of this rule.
     IsStruct(usize),
+    /// The second value, with the marks that the first had as this struct.
+    Reproof(usize),
     /// A call where no type is written, of a method that needs a right: the
     /// function and its name. See `compiler/own_methods.rs`.
     Unwritten(u32, u32),
@@ -1332,6 +1334,11 @@ impl Program {
                     continue;
                 }
                 IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!(), &self.rules)),
+                Reproof(k) => {
+                    let after = pop!();
+                    let before = pop!();
+                    crate::refinement::reproof(&self.rules, k, &before, after)
+                }
                 Unwritten(_, name) => {
                     return Err(crate::problems::untyped(&strings[name as usize]));
                 }
