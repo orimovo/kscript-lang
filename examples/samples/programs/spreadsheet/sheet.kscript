@@ -1,0 +1,67 @@
+import "kscript/graph" as graph
+import "../natives/cell.kscript" { Cell, cell, addressOf, readsOf, valueOf }
+
+/// A sheet of cells read from its lines, one `ADDRESS = formula` a line.
+export interface Sheet {
+    name: string
+    cells: map
+
+    /// The value of the cell at `address`. A cell nothing fills in is 0.
+    fn value(address: string): float => solve(this.cells, address, {})[address]
+
+    /// Which cell reads which: an edge from each cell to every cell that
+    /// reads it.
+    fn links(): graph.Graph<any, map> {
+        var links = graph.fromEdges([], directed: true)
+        for address, made in this.cells {
+            let held: Cell = made
+            links->add(address)
+            for source in held->readsOf() {
+                links->connect(source, address)
+            }
+        }
+        return links
+    }
+
+    /// The cells in an order where each comes after every cell it reads.
+    fn order(): list<any> => this->links()->order()
+
+    /// Every cell that changes when `address` changes, nearest first.
+    fn affectedBy(address: string): list<any> => this->links()->walk(from: address)->skip(1)
+
+    /// A copy of the sheet named `name`, with one cell's formula replaced.
+    fn withCell(line: string, name: string): Sheet {
+        let changed = cell(line)
+        var lines: list<string> = []
+        for made in this.cells->values() {
+            let held: Cell = made
+            lines->push(held->addressOf() == changed->addressOf() ? changed.line : held.line)
+        }
+        return sheet(name, lines)
+    }
+}
+
+export fn sheet(name: string, lines: list<string>): Sheet {
+    var cells: map = {}
+    for line in lines {
+        let made = cell(line)
+        cells[made->addressOf()] = made
+    }
+    return { name: name, cells: cells }
+}
+
+/// `known` with the value of `address`, and of every cell it reads.
+fn solve(cells: map, address: string, known: map): map {
+    if known->has(address) => return known
+    var found = known
+    if not cells->has(address) {
+        found[address] = 0.0
+        return found
+    }
+    let made: Cell = cells[address]
+    for source in made->readsOf() {
+        found = solve(cells, source, found)
+    }
+    found[address] = made->valueOf(found)
+    return found
+}

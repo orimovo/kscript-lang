@@ -1,0 +1,11 @@
+/// One line of a delivery list: "4 crates to Wexley by 11:30".
+export type Drop with [string] { pattern: /^[0-9]+ crates? to [A-Z][a-z]+ by [0-9][0-9]:[0-9][0-9]$/ }
+
+export fn crates(self: Drop): int => self->before(" ")->toInt()
+export fn town(self: Drop): string => self->after(" to ")->before(" by ")
+
+/// Minutes after midnight the crates must arrive by.
+export fn deadline(self: Drop): int {
+    let clock = self->after(" by ")->split(":")
+    return clock[0]->toInt() * 60 + clock[1]->toInt()
+}

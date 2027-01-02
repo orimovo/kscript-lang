@@ -11,10 +11,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 298 |
+| Same | 314 |
 | Different on purpose | 27 |
-| Gap | 161 |
-| Not yet converted | 93 |
+| Gap | 162 |
+| Not yet converted | 76 |
 
 ## Differences
 
@@ -226,7 +226,11 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-70 | worked around | A list has no find, and a caught typed error has no status (A-27): the first of a filter, and the numbers are written into the message | 1 |
 | B-71 | worked around | input(into:) is terminal.ask, files() is the items of io.list, and trim of one end is a pattern (C-2) | 1 |
 | B-72 | worked around | A loop steps with `by`, a list in a `for` gives no position, and a `match` arm has no guard | 1 |
-| B-73 | worked around, on purpose: parity 02-091 | A native type with a factory is a function that reads the label and gives a union of structs; a neighbour, C# `.ahead` and `.behind`, is passed in | 14 |
+| B-73 | worked around, on purpose: parity 02-091 | A native type with a factory is a function that reads the label and gives a union of structs; a neighbour, C# `.ahead` and `.behind`, is passed in | 21 |
+| B-74 | worked around | A program has no global `$cache` and a closure cannot fill one: the sheet passes the values it knows along, and the road minutes are worked out each time. There is no operator of a type: Tally has `plus` | 3 |
+| B-75 | gap | The message of a loop is the one of kscript/graph, in other words and starting the loop at another node (A-17) | 1 |
+| B-76 | worked around | graph.middle gives every node that is as central; C# gives the first | 1 |
+| B-77 | worked around | The test of the spreadsheet expects the loop message of B-75 | 1 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 10 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
@@ -370,15 +374,15 @@ Needed by a conversion, with no original:
 | `samples/programs/models/author.kscript` | file | yes | no | not yet converted |
 | `samples/programs/models/book.kscript` | file | yes | no | not yet converted |
 | `samples/programs/models/loan.kscript` | file | yes | no | not yet converted |
-| `samples/programs/natives/cell.kscript` | file | yes | no | not yet converted |
-| `samples/programs/natives/copy-cell.kscript` | file | yes | no | not yet converted |
+| `samples/programs/natives/cell.kscript` | file | yes | yes | same (B-73) |
+| `samples/programs/natives/copy-cell.kscript` | file | yes | yes | same (B-73) |
 | `samples/programs/natives/mark-token.kscript` | file | yes | no | not yet converted (R-16) |
 | `samples/programs/natives/name-token.kscript` | file | yes | no | not yet converted (R-16) |
-| `samples/programs/natives/number-cell.kscript` | file | yes | no | not yet converted |
+| `samples/programs/natives/number-cell.kscript` | file | yes | yes | same (B-73) |
 | `samples/programs/natives/number-token.kscript` | file | yes | no | not yet converted (R-16) |
 | `samples/programs/natives/operator-token.kscript` | file | yes | no | not yet converted (R-16) |
-| `samples/programs/natives/range-cell.kscript` | file | yes | no | not yet converted |
-| `samples/programs/natives/sum-cell.kscript` | file | yes | no | not yet converted |
+| `samples/programs/natives/range-cell.kscript` | file | yes | yes | same (B-73) |
+| `samples/programs/natives/sum-cell.kscript` | file | yes | yes | same (B-73) |
 | `samples/programs/natives/token.kscript` | file | yes | yes | same (R-16) |
 | `samples/programs/pathfinder/main.kscript` | program | yes | yes | same (L-1) |
 | `samples/programs/pathfinder/search.kscript` | file | yes | yes | same (R-10, R-17) |
@@ -388,16 +392,16 @@ Needed by a conversion, with no original:
 | `samples/programs/planner/order.kscript` | file | yes | yes | same (R-10, R-9) |
 | `samples/programs/planner/types/groups.kscript` | file | yes | yes | same (L-1) |
 | `samples/programs/planner/types/step.kscript` | file | yes | yes | same (R-6) |
-| `samples/programs/routes/main.kscript` | program | yes | no | not yet converted |
-| `samples/programs/routes/network.kscript` | file | yes | no | not yet converted |
-| `samples/programs/routes/rounds.kscript` | file | yes | no | not yet converted |
-| `samples/programs/routes/types/drop.kscript` | file | yes | no | not yet converted |
-| `samples/programs/routes/types/road.kscript` | file | yes | no | not yet converted |
-| `samples/programs/routes/types/stop.kscript` | file | yes | no | not yet converted |
-| `samples/programs/spreadsheet/main.kscript` | program | yes | no | not yet converted |
-| `samples/programs/spreadsheet/sheet.kscript` | file | yes | no | not yet converted |
-| `samples/programs/spreadsheet/types/address.kscript` | file | yes | no | not yet converted |
-| `samples/programs/spreadsheet/types/tally.kscript` | file | yes | no | not yet converted |
+| `samples/programs/routes/main.kscript` | program | yes | yes | same (B-76) |
+| `samples/programs/routes/network.kscript` | file | yes | yes | same (B-74) |
+| `samples/programs/routes/rounds.kscript` | file | yes | yes | same |
+| `samples/programs/routes/types/drop.kscript` | file | yes | yes | same (B-73) |
+| `samples/programs/routes/types/road.kscript` | file | yes | yes | same |
+| `samples/programs/routes/types/stop.kscript` | file | yes | yes | same |
+| `samples/programs/spreadsheet/main.kscript` | program | yes | yes | gap (B-75) |
+| `samples/programs/spreadsheet/sheet.kscript` | file | yes | yes | same (B-74) |
+| `samples/programs/spreadsheet/types/address.kscript` | file | yes | yes | same (B-73) |
+| `samples/programs/spreadsheet/types/tally.kscript` | file | yes | yes | same (B-74) |
 | `samples/programs/sudoku/main.kscript` | program | yes | yes | same |
 | `samples/programs/sudoku/reader.kscript` | file | yes | yes | same (R-10) |
 | `samples/programs/sudoku/solver.kscript` | file | yes | yes | same |
@@ -409,8 +413,8 @@ Needed by a conversion, with no original:
 | `samples/programs/tests/library.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/programs/tests/pathfinder.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
 | `samples/programs/tests/planner.test.kscript` | test | yes, 3 of 3 | yes | different on purpose (P-1) |
-| `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
-| `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
+| `samples/programs/tests/routes.test.kscript` | test | yes, 3 of 3 | yes | same |
+| `samples/programs/tests/spreadsheet.test.kscript` | test | yes, 3 of 3 | yes | same (B-77) |
 | `samples/programs/tests/sudoku.test.kscript` | test | yes, 2 of 2 | yes | different on purpose (P-1) |
 | `samples/programs/tests/warehouse.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (P-1, R-5) |
 | `samples/programs/warehouse/main.kscript` | program | yes | yes | same (L-1, R-10, R-5) |

@@ -1,0 +1,73 @@
+import "kscript/math" as math
+import "kscript/graph" as graph
+import "./sheet.kscript" { sheet }
+import "../natives/sum-cell.kscript" { CellError }
+
+/// A household budget: monthly costs in A, yearly in B, each one's share of
+/// the year in C, and a few summaries in D and E. The lines are in no
+/// particular order: each cell is worked out after the cells it reads.
+const budget = ```text
+  E2 = E1 + D4
+  C1 = B1 / B4
+  A1 = 1200
+  B4 = sum(B1:B3)
+  A2 = 340
+  B1 = A1 * 12
+  B2 = A2 * 12
+  A4 = sum(A1:A3)
+  B3 = A3 * 12
+  C2 = B2 / B4
+  C3 = B3 / B4
+  A3 = 95
+  D1 = max(A1:A3)
+  D2 = min(A1:A3)
+  D3 = avg(A1:A3)
+  D4 = D1 - D2
+  E1 = A4
+  ```
+
+/// Cells that read each other in a loop, which no order can work out.
+const circular = ```text
+  A1 = B1 + 1
+  B1 = C1 * 2
+  C1 = A1
+  D1 = 7
+  ```
+
+/// A value as the sheet prints it: a whole number has no point.
+fn shown(value: float): string {
+    let rounded = math.round(value, 2)
+    return rounded == math.round(rounded) ? math.round(rounded)->toString()->replace(".0", "") : rounded->toString()
+}
+
+fn main() {
+    let budgeted = sheet('budget', budget->split("\n"))
+    let order = budgeted->order()
+    echo "Order: { order->join(' ') }"
+    for address in order {
+        echo "{ address } = { shown(budgeted->value(address)) }"
+    }
+    echo "A2 changes: { budgeted->affectedBy('A2')->sortBy(fn(a) => a)->join(' ') }"
+
+    let raised = budgeted->withCell('A2 = 400', name: 'raised')
+    echo "With A2 = 400: B4 = { shown(raised->value('B4')) }, E2 = { shown(raised->value('E2')) }"
+
+    let looped = sheet('loop', circular->split("\n"))
+    for cycle in looped->links()->cycles() {
+        echo "Loop: { cycle.nodes->join(' -> ') }"
+    }
+    try {
+        let _ = looped->order()
+    } catch err {
+        echo "No order: { err.message }"
+    }
+
+    let broken = budgeted
+        ->withCell('A1 = 0', name: 'zero')
+        ->withCell('C1 = B2 / A1', name: 'broken')
+    try {
+        echo broken->value('C1')
+    } catch CellError as err {
+        echo "Can't work out C1: { err.message }"
+    }
+}

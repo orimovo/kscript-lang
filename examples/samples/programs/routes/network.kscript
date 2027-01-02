@@ -1,0 +1,32 @@
+import "kscript/graph" as graph
+import "kscript/convert" as formats
+import "./types/road.kscript" { Road }
+
+/// Reads the road table into a two-way graph whose edges carry a Road.
+export fn network(): graph.Graph<string, Road> {
+    let table = ```csv
+      from,to,minutes,toll,closed
+      Ashby,Brook,12,false,false
+      Ashby,Corfe,25,false,false
+      Brook,Corfe,9,true,false
+      Brook,Dunmore,30,false,false
+      Corfe,Dunmore,14,false,false
+      Corfe,Eldon,22,false,true
+      Dunmore,Eldon,11,false,false
+      Eldon,Fenwick,18,true,false
+      Dunmore,Fenwick,35,false,false
+      Fenwick,Garth,7,false,false
+      Hollin,Islay,15,false,false
+      ```
+    var roads: list<Road> = []
+    for row in table->convert(from: csv, numbers: ["minutes"]) {
+        roads->push(Road(from: row.from, to: row.to, minutes: row.minutes, toll: row.toll == "true", closed: row.closed == "true"))
+    }
+    return graph.fromRecords(roads)
+}
+
+/// The quickest open route, in minutes, or -1 for none.
+export fn minutesBetween(roads: graph.Graph<string, Road>, from: string, to: string): int {
+    let route = roads->path(from: from, to: to, by: .minutes, where: fn(road) => not road.closed)
+    return route == null ? -1 : route.cost
+}

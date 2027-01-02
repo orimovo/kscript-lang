@@ -1,0 +1,12 @@
+/// `A1 = 12`: a cell that holds a number as written.
+export struct NumberCell {
+    kind: "number"
+    line: string
+
+    fn address(): string => this.line->before(" = ")
+    fn reads(): list<string> => []
+    fn value(known: map): float {
+        let written: float = this.line->after(" = ")->parseJson()
+        return written
+    }
+}

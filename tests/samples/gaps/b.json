@@ -1814,7 +1814,59 @@
     "samples/scripts/natives/setting.kscript",
     "samples/scripts/natives/short-reply.kscript",
     "samples/scripts/natives/square-tile.kscript",
-    "samples/scripts/natives/tile.kscript"
+    "samples/scripts/natives/tile.kscript",
+    "samples/programs/natives/cell.kscript",
+    "samples/programs/natives/copy-cell.kscript",
+    "samples/programs/natives/number-cell.kscript",
+    "samples/programs/natives/range-cell.kscript",
+    "samples/programs/natives/sum-cell.kscript",
+    "samples/programs/spreadsheet/types/address.kscript",
+    "samples/programs/routes/types/drop.kscript"
+   ]
+  },
+  {
+   "id": "B-74",
+   "kind": "worked around",
+   "what": "A program has no global `$cache` and a closure cannot fill one: the sheet passes the values it knows along, and the road minutes are worked out each time. There is no operator of a type: Tally has `plus`",
+   "example": "found = solve(cells, source, found)",
+   "files": [
+    "samples/programs/spreadsheet/sheet.kscript",
+    "samples/programs/spreadsheet/types/tally.kscript",
+    "samples/programs/routes/network.kscript"
+   ]
+  },
+  {
+   "id": "B-75",
+   "kind": "gap",
+   "what": "The message of a loop is the one of kscript/graph, in other words and starting the loop at another node (A-17)",
+   "decision": "",
+   "example": "These nodes wait for each other: 'A1' -> 'C1' -> 'B1' -> 'A1'",
+   "instead": [
+    [
+     "These nodes need each other, so they have no order: C1 -> B1 -> A1 -> C1.",
+     "These nodes wait for each other: 'A1' -> 'C1' -> 'B1' -> 'A1'"
+    ]
+   ],
+   "files": [
+    "samples/programs/spreadsheet/main.kscript"
+   ]
+  },
+  {
+   "id": "B-76",
+   "kind": "worked around",
+   "what": "graph.middle gives every node that is as central; C# gives the first",
+   "example": "graph.middle(roads)->first()",
+   "files": [
+    "samples/programs/routes/main.kscript"
+   ]
+  },
+  {
+   "id": "B-77",
+   "kind": "worked around",
+   "what": "The test of the spreadsheet expects the loop message of B-75",
+   "example": "No order: These nodes wait for each other",
+   "files": [
+    "samples/programs/tests/spreadsheet.test.kscript"
    ]
   }
  ],

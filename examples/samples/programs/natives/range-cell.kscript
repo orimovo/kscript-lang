@@ -1,0 +1,28 @@
+/// `D1 = sum(A1:B3)`: a total, average, smallest or largest of every cell in
+/// a rectangle.
+import "../spreadsheet/types/address.kscript" { address }
+import "../spreadsheet/types/tally.kscript" { Tally, tallyOf }
+
+export struct RangeCell {
+    kind: "range"
+    line: string
+
+    fn address(): string => this.line->before(" = ")
+
+    fn reads(): list<string> {
+        let corners = this.line->after("(")->before(")")->split(":")
+        return address(corners[0])->through(address(corners[1]))->map(fn(a) => a->label())
+    }
+
+    fn value(known: map): float {
+        var tally = Tally()
+        for read in this->reads() {
+            tally = tally->plus(tallyOf(known[read]))
+        }
+        let total = this.line->after(" = ")->before("(")
+        if total == 'sum' => return tally.total
+        if total == 'avg' => return tally->average()
+        if total == 'min' => return tally.smallest ?? 0.0
+        return tally.largest ?? 0.0
+    }
+}
