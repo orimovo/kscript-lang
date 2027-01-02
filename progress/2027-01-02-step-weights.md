@@ -38,4 +38,6 @@ After Maren's review: a list or map converted to a built-in type is two steps an
 
 A first repair charged every item of such a list, also a list of lists that was already converted, and `kscript/graph`'s `testReadsFullDrawings` ran out of the default. Only an item that is really converted costs two steps; one that is looked at costs as one looked at. `tests/library_examples.py`: 365 tests and examples pass.
 
+The `benchmarks / performance` job now prints nanoseconds for a charged step, one loop per weight, and fails nothing by them. On one Linux machine, release build: text copied 56, walked 75, searched 3 (a byte that is not there, which the search skips fast), changed 120, JSON read 113, items looked at 45, items made 31, a list converted 175.
+
 Checks: `step_weights::`, `budgets::`, `large_values::`, `language::`, `methods::`, `regex::`, the converted samples on the VM.

@@ -127,6 +127,43 @@ def peak_kib(binary, case, backend):
     return int(raw)
 
 
+# One endless loop for each kind of work that a built-in counts
+# (docs/security.md, "What a step is"). A step stands for about 100 ns.
+WEIGHTS = (
+    ("text copied, 1 MiB", 'let s = "a"->repeat(1048576)', 'let r = s + "b"'),
+    ("text walked", 'let s = "a"->repeat(1048576)', 'let r = s->indexOf("b")'),
+    ("text searched", 'let s = "a"->repeat(1048576)', 'let r = s->contains("b")'),
+    ("text changed", 'let s = "a"->repeat(1048576)', "let r = s->upper()"),
+    ("JSON read", "let s = (0..30000)->toJson()", "let r = s->parseJson()"),
+    ("items looked at", "let l = 0..30000", "let r = l->contains(-1)"),
+    ("items made", 'let s = "a"->repeat(100000)', "let r = s->chars()"),
+    ("list converted", "let x: any = (0..30000)->map(fn(i) => i)", "let y: list<float> = x"),
+)
+
+
+def step_times(cli, directory, limits=(5_000_000, 15_000_000)):
+    """Report the time of a step for each weight. It fails nothing."""
+    rows = ["### Nanoseconds for a charged step", "", "| Work | ns per step |", "| --- | ---: |"]
+    for label, setup, work in WEIGHTS:
+        source = directory / "step.kscript"
+        source.write_text(f"{setup}\nwhile true {{ {work} }}\n", encoding="utf-8", newline="\n")
+        times = []
+        for limit in limits:
+            start = time.perf_counter_ns()
+            done = subprocess.run([cli, source, "--steps", str(limit)], capture_output=True,
+                                  cwd=directory, timeout=120)
+            times.append(time.perf_counter_ns() - start)
+            if b"KS_STEP_LIMIT" not in done.stdout + done.stderr:
+                raise ValueError(f"{label}: the run did not end for its steps: {done.stderr!r}")
+        # The difference of two limits leaves out the start and the setup.
+        rows.append(f"| {label} | {(times[1] - times[0]) / (limits[1] - limits[0]):.0f} |")
+    summary = "\n".join(rows) + "\n"
+    print(summary)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
+            file.write(summary)
+
+
 def check_time(label, limit, measure):
     """One round on success. Confirm a miss with a majority of three rounds."""
     rounds = []
@@ -263,6 +300,7 @@ def main():
         compile_binary(meter)
     with tempfile.TemporaryDirectory(prefix="kscript-perf-") as tmp:
         binary = Path(args.target or "") / "release/kscript"
+        step_times(target / binary, Path(tmp))
         check(limits, target / binary, target / "meter" / binary, Path(tmp), target=args.target)
 
 

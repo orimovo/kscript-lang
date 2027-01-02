@@ -51,6 +51,7 @@ class BudgetTests(unittest.TestCase):
                     with patch.object(perf, "ROOT", Path(tmp)), \
                             patch.object(perf.sys, "argv", ["performance.py", "--parallel-builds", *target]), \
                             patch.object(perf, "check_production_dependencies") as deps, \
+                            patch.object(perf, "step_times"), \
                             patch.object(perf.subprocess, "run", side_effect=build), \
                             patch.object(perf, "check", side_effect=lambda *_a, **_kw:
                                          self.assertCountEqual(finished, expected)) as measured:

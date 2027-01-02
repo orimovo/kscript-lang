@@ -84,7 +84,7 @@ sum += "GBP2"
 echo sum"#,
     )
     .prints("[GBP10.00, 1h45m]\n[true, false, true, true]\nTotal: GBP9.50\nGBP3.00");
-    Program::new("echo GBP1 + \" left\"").stops("KS_CURRENCY");
+    Program::new("var left = \" left\"\necho GBP1 + left").stops("KS_CURRENCY");
 }
 
 #[test]

@@ -140,7 +140,7 @@ fn testTwoQuotedExchangePairsDoNotImplyAThird() {
     let rates = money.rates("NZD", { AUD: 1.0 / 1.10, JPY: 100.0 })
     test.fails(fn() {
         let _ = balance + incoming->convert("JPY", rates)
-    }, "Type")
+    }, "NoRate")
 }
 
 /// Adding money with exchange rates › a quote too precise for money arithmetic is rejected
