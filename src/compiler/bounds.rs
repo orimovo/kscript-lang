@@ -130,6 +130,7 @@ pub(super) fn named_values<'a>(
     cx: &Context<'_>,
     owner: usize,
     decl: &'a Refinement,
+    declared: Span,
 ) -> Result<std::borrow::Cow<'a, Refinement>> {
     let is_name = |e: &Expr| matches!(e.kind, E::Name(_) | E::Property(..));
     let pattern = decl
@@ -163,10 +164,15 @@ pub(super) fn named_values<'a>(
         else {
             continue;
         };
-        let mut parts = named.splitn(3, ':');
-        let mut place = || parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
-        let at = (place(), place());
-        let path: Vec<&str> = parts.next().unwrap_or("").split('.').collect();
+        // Where the name first stands in the rules of this declaration.
+        let source: &str = &cx.modules[owner].source;
+        let rules = source.get(declared.0..).unwrap_or_default();
+        let from = rules.find('{').unwrap_or(0);
+        let found = rules[from..]
+            .find(named)
+            .map(|found| declared.0 + from + found);
+        let at = found.map_or(declared, |start| (start, start + named.len()));
+        let path: Vec<&str> = named.split('.').collect();
         let number = cx
             .constant_written(owner, &path, at.0, 0)
             .and_then(|(_, value)| match value.kind {

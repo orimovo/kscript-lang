@@ -3986,10 +3986,12 @@ impl<'a> Parser<'a> {
                 "not" | "oneOf" => {
                     self.need(":")?;
                     one_of = rule.text == "oneOf";
-                    let items = match self.text() {
-                        "[" => self.list_items()?,
+                    let text = self.text();
+                    let named = text.starts_with(|c: char| c.is_alphabetic() || c == '_');
+                    let items = match named {
                         // A constant that holds the list.
-                        _ => vec![self.expr(0)?],
+                        true => vec![self.expr(0)?],
+                        false => self.list_items()?,
                     };
                     if one_of && items.is_empty() {
                         return Err(rule.error("oneOf requires at least one value"));
@@ -4134,9 +4136,8 @@ impl<'a> Parser<'a> {
             && !money_literal(text)
             && (self.ahead(1) == "." || self.constant_bound(text).is_none())
         {
-            let (name, start, end) = self.constant_path()?;
-            // Where it stands goes along, for a name that is wrong.
-            return Ok((0, Some(format!("@{start}:{end}:{name}").into())));
+            let (name, ..) = self.constant_path()?;
+            return Ok((0, Some(format!("@{name}").into())));
         }
         if whole || !(money_literal(text) || marked) {
             return Ok((self.integer_bound()?, None));
