@@ -87,6 +87,8 @@ CASES = {
     "list.difference/1": once(INTS, "xs->difference(xs->reverse())"),
     "list.intersect/1": once(INTS, "xs->intersect(xs->reverse())"),
     "list.union/1": once(INTS, "xs->union(xs->reverse())"),
+    "list.difference maps": once(ROWS, "xs->difference(xs->reverse())"),
+    "list.union maps": once(ROWS, "xs->union(xs->reverse())"),
     "list.unique text": once("let xs = texts(n)", "xs->unique()"),
     "list.map/1": once(INTS, "xs->map(fn(x) => x + 1)"),
     "list.filter/1": once(INTS, "xs->filter(fn(x) => x % 2 == 0)"),

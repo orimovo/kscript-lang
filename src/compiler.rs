@@ -7089,6 +7089,36 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
+                // Written out, so it is a mistake in the source. From data
+                // it fails when it runs: `Math` below 0, and `KS_ARGUMENT`
+                // for what is no int.
+                if name == "round"
+                    && receiver(&base) == "float"
+                    && let [places] = args.as_slice()
+                    && let E::Unary(op, of) = &places.value.kind
+                    && op == "-"
+                    && matches!(of.kind, E::Int(n) if n != 0)
+                {
+                    return Err(err(
+                        "KS_ARGUMENT",
+                        self.at,
+                        text!("A number has 0 decimal places or more"),
+                    ));
+                }
+                if name == "round"
+                    && receiver(&base) == "float"
+                    && let [places] = args.as_slice()
+                    && matches!(
+                        places.value.kind,
+                        E::Str(_) | E::Float(_) | E::Bool(_) | E::Null
+                    )
+                {
+                    return Err(err(
+                        "KS_ARGUMENT",
+                        self.at,
+                        text!("The places to round to are an int"),
+                    ));
+                }
                 // Before the built-ins, which answer for a name they have.
                 if receiver(&base) == "any" {
                     self.note_type_lost(name);
