@@ -13,8 +13,8 @@ fn testARefundSplitsIntoWholePennies() {
 fn testAllocationGivesTheRemainingUnitToTheLargestShare() {
     let budget: money = "JPY 5"
     let shares = budget->allocate([1, 3, 0])
-    assert(shares->map(.amount) == [1, 4, 0])
     assert(shares->total() == budget)
+    assert(shares->map(.amount) == [1, 4, 0])
 }
 
 /// Money arithmetic › scaling rounds to the minor unit for each currency
@@ -44,9 +44,9 @@ fn testInvalidSharesAndATotalWithNoCurrency() {
     test.fails(fn() {
         let _ = price->allocate([0, 0])
     }, "BadRatios")
-    test.fails(fn() {
-        let _ = price->split(0)
-    }, "Argument")
+    // A wrong argument is fatal, on purpose, so a script of its own makes the
+    // mistake. C# threw Argument, which a test could catch.
+    test.contains(test.run("./money-arithmetic-fatal.kscript").errors, "KS_ARGUMENT")
     let prices: list<money> = []
     assert(prices->total() == null)
 }

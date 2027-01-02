@@ -1,0 +1,6 @@
+import "kscript/io" as io
+const readings = ```csv
+  387
+  942
+  ```
+echo io.readText(readings)

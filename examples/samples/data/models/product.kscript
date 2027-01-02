@@ -1,0 +1,33 @@
+import "kscript/orm" as orm
+import "./stocked.kscript" { Stocked }
+import "../types/order-status.kscript" { OrderStatus }
+
+export type Sku with [string] { max: 20 }
+export type ProductName with [string] { max: 120 }
+export type Price with [float] { min: 0 }
+
+/// Something the shop sells.
+export orm Product with [Stocked, orm.Timestamps] {
+  id: orm.Id
+  sku: Sku(unique)
+  name: ProductName
+  price: Price
+  tags: list<string>? = null
+  orders: orm.HasMany<Order>
+}
+
+export type Quantity with [int] { min: 1 }
+
+/// An order for one product.
+export orm Order(index: [["status", "created_at"]]) with [orm.Timestamps, orm.SoftDeletes] {
+  id: orm.Id
+  product_id: Product.Id
+  product: orm.BelongsTo<Product>
+  customer: email
+  quantity: Quantity
+  status: OrderStatus = OrderStatus.open
+}
+
+export fn inStock(self: Product.Query): Product.Query => self->where(.stock > 0)
+
+export fn cheap(self: Product.Query, under: float = 10.0): Product.Query => self->where(.price < under)

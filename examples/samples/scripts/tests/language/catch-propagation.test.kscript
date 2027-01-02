@@ -9,10 +9,14 @@ struct StatusProbe {
             code: "denied"
         }
     } catch Network {
+        // A C# handler that gives null passes the failure on. Natively null is
+        // a value that recovers, so the handler throws.
+        if fallback == null => throw
         return fallback
     }
 } catch Network as err {
     log.warn(err.message)
+    throw
 }
 
 /// a null fallback logs once and the original error reaches the caller

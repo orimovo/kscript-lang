@@ -1,0 +1,5 @@
+// Run by money-arithmetic.test.kscript: no money splits into no parts.
+fn main() {
+    let price: money = "GBP 1.00"
+    echo price->split(0)
+}

@@ -176,12 +176,13 @@ fn testLinesNeedASizeAndRotatedLetsThemRunDiagonally() {
 /// Built-in shapes › circles by distance
 fn testCirclesByDistance() {
     let ring = mask.define("circle", "?~?\n~?~\n?~?", { "?": mask.any() })
-    assert(
-        mask.find(pond(), mask.circle(1)->set("symbols", { "#": "~", ".": mask.any() })).length == 1
-    )
     assert(mask.find(pond(), ring).length == 1)
     assert(
         mask.find(pond(), mask.define("circle", "~~~\n~?~\n~~~", { "?": mask.any() })).length == 0
+    )
+    // Last: the built-in circle is what native's library draws another way.
+    assert(
+        mask.find(pond(), mask.circle(1)->set("symbols", { "#": "~", ".": mask.any() })).length == 1
     )
 }
 

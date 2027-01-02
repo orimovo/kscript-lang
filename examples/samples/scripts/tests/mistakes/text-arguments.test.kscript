@@ -1,0 +1,74 @@
+// Every script under text-arguments/ holds one piece of the original file: native refuses
+// a mistake when it checks, so no test file can hold them together. Each test
+// asks kscript about its own script.
+import "kscript/test" as test
+
+fn report(command: string, name: string): list<map> {
+  let done = test.cli([command, "text-arguments/{name}.kscript", "--json"])
+  let found: map = done.output->parseJson() catch Type => {}
+  return found->get('diagnostics', found->get('result', {})->get('diagnostics', []))
+}
+
+/// The first error a run of the script stops with.
+fn stops(name: string): map {
+  let errors = report("run", name)->filter(fn(problem) => problem->get('severity', 'error') == 'error')
+  return errors->first() ?? {}
+}
+
+/// What kscript check says of the scripts.
+fn said(names: list<string>): list<string> {
+  var all: list<string> = []
+  for name in names {
+    for problem in report("check", name) {
+      all->push(problem->get('message', ''))
+    }
+  }
+  return all
+}
+
+/// A string parameter takes text › text goes in as it is
+fn testTextGoesInAsItIs0() {
+  let ran0 = test.run("text-arguments/label-text.kscript")
+  assert(ran0.output == "[7]\n")
+}
+
+/// A string parameter takes text › a number made text goes in too
+fn testANumberMadeTextGoesInToo1() {
+  let ran0 = test.run("text-arguments/label-made.kscript")
+  assert(ran0.output == "[7]\n")
+}
+
+/// A string parameter takes text › a number is not text
+fn testANumberIsNotText2() {
+  let stopped0 = stops("label-number")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Value does not satisfy the declared type")
+}
+
+/// A string parameter takes text › true or false is not text
+fn testTrueOrFalseIsNotText3() {
+  let stopped0 = stops("label-bool")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Value does not satisfy the declared type")
+}
+
+/// A string parameter takes text › a function that returns text cannot give a number
+fn testAFunctionThatReturnsTextCannotGiveANumber4() {
+  let stopped0 = stops("score")
+  assert(stopped0->get('code', '') == 'KS_TYPE')
+  assert(stopped0->get('message', '') == "Value does not satisfy the declared type")
+}
+
+/// A mask's symbols › null was renamed to any, and the run says so
+fn testNullWasRenamedToAnyAndTheRunSaysSo5() {
+  let stopped0 = stops("tree-null")
+  assert(stopped0->get('message', '')->contains("Tree's symbols: null was renamed to any"))
+}
+
+/// kscript check reports the same mistakes › with the words the editor shows
+fn testWithTheWordsTheEditorShows6() {
+  let messages0 = said(["label-number", "score", "tree-null"])
+  assert(messages0->contains("Value does not satisfy the declared type"))
+  assert(messages0->contains("Value does not satisfy the declared type"))
+  assert(messages0->contains("null was renamed to any: '.': any is a cell that isn't part of the shape."))
+}

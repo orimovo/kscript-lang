@@ -1,0 +1,9 @@
+// Run by typed-loops.test.kscript: a number written into a list of bool.
+fn main() {
+    var flags: list<bool> = [false, false]
+    for i in 0 .. 2 {
+        let written: any = i
+        flags[i] = written
+    }
+    echo flags
+}
