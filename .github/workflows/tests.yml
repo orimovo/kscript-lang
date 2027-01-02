@@ -494,7 +494,8 @@ jobs:
             # In the job's own target folder, so only kscript itself is built
             # again. No later step of this shard uses the program.
             # Newest libraries that need this build refuse the last number.
-            python3 -B tools/starter_upgrade.py --number
+            # A release candidate is checked with the number it has.
+            if [[ -z "$CANDIDATE" ]]; then python3 -B tools/starter_upgrade.py --number; fi
             cargo build --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript
             python3 -B tools/starter_upgrade.py --new target/debug/kscript --signed
             # A release candidate is also the last release of the next one, so

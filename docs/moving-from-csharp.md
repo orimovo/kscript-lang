@@ -43,7 +43,6 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 | A-38 | No ->cells() or ->positions_of(), so their errors and messages are not there: reading past a grid is an Index error |
 | A-40 | A mask symbol cannot be a function or a regex: MaskError `Expected a scalar cell` |
 | A-42 | No read of a group by number or computed name that fails with a message listing the groups: a position past the end is KS_INDEX, a missing name is null |
-| A-56 | test.near does not say `within X of Y` |
 | A-57 | No matcher for part of a map or of each list item, and no message that names the path |
 | A-59 | A test cannot type the answers to a question (KS_ASK) |
 | A-84 | A type made from a type with tidy: cannot add a check: (KS_CHECK), so it repeats both rules |
