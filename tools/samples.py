@@ -331,6 +331,22 @@ def state_of(path, converted, differences):
     return ON_PURPOSE if on_purpose else "same"
 
 
+# Where a silent difference is told to the person before they move.
+MOVING = "docs/moving-from-csharp.md"
+
+
+def silent_problems(root, record):
+    """A difference that is on purpose and `silent` gives another answer with no
+    error, so the moving page has to say it. A line there names its row."""
+    page = root / MOVING
+    told = set(re.findall(r"^\| ([A-Z]-\d+) \|", page.read_text(encoding="utf-8").partition("\n## ")[0], re.M)
+               if page.is_file() else ())
+    found = [f"{item['id']} is silent and on purpose, and {MOVING} does not say it" for item in record
+             if item.get("silent") and item["kind"] == "on purpose" and item["id"] not in told]
+    known = {item["id"] for item in record}
+    return found + [f"{MOVING} names {name}, which is no row" for name in sorted(told - known)]
+
+
 def kept_mistake(path, sample):
     """A file that is wrong on purpose, which the tests beside it ask about."""
     return "/mistakes/" in path and sample["kind"] != "test" and not sample["passes"]
@@ -340,6 +356,8 @@ def inventory(root=ROOT):
     csharp = load("csharp.json", root / "tests/samples")
     record = differences_of(root / "tests/samples/gaps")
     differences = gaps(record)
+    if problems := silent_problems(root, record):
+        raise ValueError("; ".join(problems))
     samples = csharp["samples"]
     added = added_of(root / "tests/samples/gaps")
     unknown = set(differences) - set(samples) - set(added)

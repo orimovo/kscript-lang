@@ -14,4 +14,4 @@ The design owner's other findings: C-42, C-43 and C-44 are on purpose, A-157 is 
 
 Owners that changed since [the first count](2027-01-02-samples-one-to-one.md): #1009 does A-10, A-31, A-69, A-70 and part of A-16; A-47 and the rest of A-16 are still Tamsin's; A-156 has no owner; A-12 is Priya's.
 
-Open: whether a difference that is on purpose but silent stays in the middle column is asked of the design owner. Checks run: `python3 -B tools/samples.py inventory --check` and `python3 -B tools/check.py`. No compiler change.
+A difference that is on purpose but gives another answer with no error is marked `silent` in the gap files, and `inventory` fails unless the moving page has a line for it (the design owner's bar). Checks run: `python3 -B tools/samples.py inventory --check` and `python3 -B tools/check.py`. No compiler change.

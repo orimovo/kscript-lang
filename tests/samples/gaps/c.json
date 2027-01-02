@@ -80,7 +80,8 @@
     "samples/life-lab/life.kscript",
     "samples/life-lab/tests/life.test.kscript::front ends › the terminal version reports unknown patterns"
    ],
-   "example": "import \"kscript/log\" as log\nfn main() { log.error(\"nope\") }\n"
+   "example": "import \"kscript/log\" as log\nfn main() { log.error(\"nope\") }\n",
+   "silent": true
   },
   {
    "id": "C-6",
@@ -166,7 +167,8 @@
    "files": [
     "samples/documents/invoice.kscript"
    ],
-   "example": "import \"kscript/invoice\" as invoice\nfn main() {\n let bill = invoice.new(number: '1', date: '2026-11-20', from: '**Ann**', to: 'Joe')\n echo bill->document()->toText()\n}\n"
+   "example": "import \"kscript/invoice\" as invoice\nfn main() {\n let bill = invoice.new(number: '1', date: '2026-11-20', from: '**Ann**', to: 'Joe')\n echo bill->document()->toText()\n}\n",
+   "silent": true
   },
   {
    "id": "C-14",
@@ -197,7 +199,8 @@
     "samples/documents/invoice.kscript",
     "samples/documents/letter.kscript"
    ],
-   "example": "fn main() {\n echo 'a\\nb'\n}\n"
+   "example": "fn main() {\n echo 'a\\nb'\n}\n",
+   "silent": true
   },
   {
    "id": "C-17",
@@ -228,7 +231,8 @@
    "files": [
     "samples/storage/notes.kscript"
    ],
-   "example": "import \"kscript/io\" as io\nfn main() {\n echo io.app(\"data\").path\n}\n"
+   "example": "import \"kscript/io\" as io\nfn main() {\n echo io.app(\"data\").path\n}\n",
+   "silent": true
   },
   {
    "id": "C-20",
@@ -238,7 +242,8 @@
    "files": [
     "samples/life-lab/life.kscript"
    ],
-   "example": "import \"kscript/terminal\" as terminal\nfn main() {\n echo terminal.askNumber(\"How full?\", default: 30.0)\n}\n"
+   "example": "import \"kscript/terminal\" as terminal\nfn main() {\n echo terminal.askNumber(\"How full?\", default: 30.0)\n}\n",
+   "silent": true
   },
   {
    "id": "C-21",
@@ -248,7 +253,8 @@
    "files": [
     "samples/documents/report.kscript"
    ],
-   "example": "import \"kscript/document\" as document\nfn main() {\n echo document.new()->table(['Visitors'], [[12400]])->toText()\n}\n"
+   "example": "import \"kscript/document\" as document\nfn main() {\n echo document.new()->table(['Visitors'], [[12400]])->toText()\n}\n",
+   "silent": true
   },
   {
    "id": "C-22",
@@ -379,7 +385,8 @@
    "files": [
     "samples/data/models/product.kscript",
     "samples/data/shop.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-36",
@@ -456,7 +463,8 @@
    "decision": "ruled by the design owner: plans/sample-decisions.md:136",
    "files": [
     "samples/data/shop.kscript"
-   ]
+   ],
+   "silent": true
   },
   {
    "id": "C-44",

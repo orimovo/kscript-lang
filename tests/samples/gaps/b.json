@@ -1755,7 +1755,8 @@
    "files": [
     "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:114"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:114",
+   "silent": true
   },
   {
    "id": "B-53",
