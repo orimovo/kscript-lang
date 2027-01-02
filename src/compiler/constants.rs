@@ -14,27 +14,6 @@ pub(super) struct Hoisted {
     function: Function,
 }
 
-/// The scalar literal that the constant `name` of the file comes to, through
-/// any number of names.
-fn scalar_of<'a>(module: &'a Module, name: &str) -> Option<&'a Expr> {
-    let value = module.stmts.iter().find_map(|s| match &s.kind {
-        S::Constant { name: n, value, .. } if n == name => Some(value),
-        S::Bind {
-            mode,
-            name: n,
-            value,
-            ..
-        } if mode == "const" && n == name => Some(value),
-        _ => None,
-    })?;
-    match &value.kind {
-        // A constant names only what is above it, so this ends.
-        E::Name(next) if next != name => scalar_of(module, next),
-        E::List(_) | E::Map(..) | E::Call(..) | E::Name(_) | E::Property(..) => None,
-        _ => Some(value),
-    }
-}
-
 impl<'a> Context<'a> {
     /// A constant may name imported ones and those written above it, so no
     /// circle can be made.
@@ -62,6 +41,9 @@ impl<'a> Context<'a> {
         for &import in module.imports.values() {
             self.constants_of_file(import, done, made)?;
         }
+        // The scalar literal that each constant so far comes to, through any
+        // number of names. A constant names only what is above it.
+        let mut scalars: HashMap<&str, Option<&Expr>> = HashMap::new();
         for (index, stmt) in module.stmts.iter().enumerate() {
             let (name, ty, value, export, required) = match &stmt.kind {
                 S::Constant { name, ty, value } => (name, ty, value, true, true),
@@ -74,6 +56,12 @@ impl<'a> Context<'a> {
                 _ => continue,
             };
             let key = name.as_str();
+            let scalar = match &value.kind {
+                E::Name(named) => scalars.get(named.as_str()).copied().flatten(),
+                E::List(_) | E::Map(..) | E::Call(..) | E::Property(..) => None,
+                _ => Some(value),
+            };
+            scalars.insert(key, scalar);
             // A scalar literal is copied to where it is read.
             if self.constants[owner].contains_key(key)
                 || self.local_constants[owner].contains_key(key)
@@ -91,7 +79,7 @@ impl<'a> Context<'a> {
             }
             // A typed name of a scalar is held to its type now, used or not.
             if let (Some(ty), E::Name(named)) = (ty, &value.kind)
-                && let Some(written) = scalar_of(module, named)
+                && let Some(written) = scalars.get(named.as_str()).copied().flatten()
             {
                 self.check_constant(owner, Some(ty), written)
                     .map_err(|mut e| {
@@ -213,6 +201,12 @@ impl<'a> Context<'a> {
             };
             self.hoisted
                 .insert(key, (id, kind.unwrap_or_else(|| "any".into())));
+            if declared.is_none() {
+                let compiler = Compiler::blank(self, constant.module, None);
+                if let Some(value) = compiler.written_value(&constant.value) {
+                    self.written_values.insert(id, value);
+                }
+            }
         }
     }
 }
@@ -268,5 +262,75 @@ impl Compiler<'_, '_> {
         self.emit(Op::Keep(id as u32));
         self.patch(cached);
         kind
+    }
+}
+
+impl Compiler<'_, '_> {
+    /// An operation on constants that fails every time is told now, with the
+    /// code that running it would give.
+    pub(super) fn always_fails(&self, e: &Expr) -> Result<()> {
+        if self.unsure > 0 {
+            return Ok(());
+        }
+        let found = match &e.kind {
+            E::Binary(a, op, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => self
+                .written_value(a)
+                .zip(self.written_value(b))
+                .and_then(|(a, b)| a.binary(op, b).err()),
+            E::Index(of, key) => self
+                .written_value(of)
+                .zip(self.written_value(key))
+                .and_then(|(of, key)| of.index(&key).err()),
+            _ => None,
+        };
+        let said = match found.as_deref() {
+            Some("KS_DIV_ZERO") => "This divides by zero every time it runs",
+            Some("KS_OVERFLOW") => "This number is out of range every time it runs",
+            Some("KS_CURRENCY") => "These amounts have different currencies",
+            Some("KS_INDEX") => "This index is outside the list every time it runs",
+            Some("KS_KEY") => "The map has no such key, so this fails every time it runs",
+            _ => return Ok(()),
+        };
+        Err(err(found.as_deref().unwrap_or_default(), span(e), said))
+    }
+
+    /// The value of a constant as it is written, if `e` is one.
+    fn written_value(&self, e: &Expr) -> Option<Val> {
+        if let Some(entry) = self.inline_constant(e) {
+            let constant = &self.cx.constant_values[entry];
+            let value = constant.value.clone();
+            return (constant.kind == value.ty()).then_some(value);
+        }
+        let all = |parts: &mut dyn Iterator<Item = &Expr>| {
+            parts
+                .map(|e| self.written_value(e))
+                .collect::<Option<Vec<_>>>()
+        };
+        match &e.kind {
+            E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Money(_) | E::Duration(_) => {
+                literal(e, self.blocks())?.ok()
+            }
+            E::Unary(..) => rule_literal(e, self.blocks())?.ok(),
+            E::List(items) => {
+                let items = all(&mut items.iter())?;
+                Some(Val::List(crate::gc::Shared::new(items)))
+            }
+            E::Map(items, _) => {
+                let values = all(&mut items.iter().map(|(_, e)| e))?;
+                let keys = items.iter().map(|(key, _)| key.clone());
+                let map = crate::values::entries(keys.zip(values));
+                Some(Val::Map(crate::gc::Shared::new(map)))
+            }
+            E::Name(name) => {
+                // A list or map constant of this file, unless a local hides it.
+                // A function holds no constant in a scope. The script holds
+                // its own in the first one.
+                let outer = usize::from(self.function.is_none());
+                let local = self.scopes.iter().skip(outer).any(|s| s.contains_key(name));
+                let (id, _) = self.cx.hoisted.get(&(self.module, name.as_str()))?;
+                (!local).then(|| self.cx.written_values.get(id).cloned())?
+            }
+            _ => None,
+        }
     }
 }

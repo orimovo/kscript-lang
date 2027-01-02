@@ -25,15 +25,20 @@
   {
    "id": "B-2",
    "kind": "gap",
-   "what": "`check` accepts an operation on constants that always fails. Ruled a fault (design, part B)",
+   "what": "`check` refuses an operation on constants that always fails, with its own code and words, so the run says them too and not `Execution failed`",
    "example": "echo 1 / 0",
    "fails": {
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/divide-by-zero.kscript › the run stops with the same mistake": {
+     "code": "KS_THROW",
+     "value": "expected KS_DIV_ZERO at 4:6: Execution failed, got KS_DIV_ZERO at 4:6: This divides by zero every time it runs"
+    },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/divide-by-zero.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected error KS5005 at 4:10: Division by zero in '1 / 0'., got []"
+     "value": "expected error KS5005 at 4:10: Division by zero in '1 / 0'., got [error KS_DIV_ZERO at 4:6: This divides by zero every time it runs]"
     }
    },
    "files": [
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/divide-by-zero.kscript › the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path/calls/divide-by-zero.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/divide-by-zero.kscript › kscript check reports each mistake where it is, in its words"
    ],
@@ -42,12 +47,12 @@
   {
    "id": "B-3",
    "kind": "gap",
-   "what": "`check` says nothing of a key that a written map does not have. Ruled a fault (design, part C: warning)",
+   "what": "A missing key of a written map: `check` warns with its own code and words, and the run stops where C# reads nothing. `check` says nothing of an unknown field of a caught error (rule A4)",
    "example": "let m = {name: 'Joan'}\necho m.nmae",
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/field-typo-map.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS5010 at 6:14: This map has no field 'nmae', so this reads as nothing. Did you mean name?, got []"
+     "value": "expected warning KS5010 at 6:14: This map has no field 'nmae', so this reads as nothing. Did you mean name?, got [warning KS_KEY at 6:6: The map person has no key nmae. Did you mean name?]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/field-typo-map.kscript › the run stops with the same mistake": {
      "code": "KS_THROW",
@@ -813,7 +818,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/field-typo-map.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS5010 at 6:14: This map has no field 'nmae', so this reads as nothing. Did you mean name?, got []"
+     "value": "expected warning KS5010 at 6:14: This map has no field 'nmae', so this reads as nothing. Did you mean name?, got [warning KS_KEY at 6:6: The map person has no key nmae. Did you mean name?]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/field-typo-map.kscript › the run stops with the same mistake": {
      "code": "KS_THROW",

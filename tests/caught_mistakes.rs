@@ -27,7 +27,7 @@ echo person->upper() catch Null => "method"
 echo person + 1 catch Null => "operator"
 echo person[0] catch Null => "index"
 echo xs[9] catch Math | Key | Index => "list"
-fn deep(n: int): any => n == 0 ? [1][7] : deep(n - 1)
+fn deep(n: int): any => n == 0 ? [1][7 + 0] : deep(n - 1)
 echo deep(20) catch Index => "from a call"
 "#,
         "0\nunknown\n0.5\n-1\n-\nmethod\noperator\nindex\nlist\nfrom a call",
@@ -37,16 +37,22 @@ echo deep(20) catch Index => "from a call"
 #[test]
 fn a_catch_without_the_name_lets_a_mistake_end_the_program() {
     for (source, code) in [
-        ("echo [1][3] catch => 0", "KS_INDEX"),
-        ("echo [1][3] catch Key => 0", "KS_INDEX"),
-        ("try { echo 1 / 0 } catch { echo \"no\" }", "KS_DIV_ZERO"),
-        ("try { echo 1 / 0 } catch err { echo err }", "KS_DIV_ZERO"),
+        ("echo [1][3 + 0] catch => 0", "KS_INDEX"),
+        ("echo [1][3 + 0] catch Key => 0", "KS_INDEX"),
         (
-            "try { echo 1 / 0 } catch Error { echo \"no\" }",
+            "try { echo 1 / (1 - 1) } catch { echo \"no\" }",
             "KS_DIV_ZERO",
         ),
         (
-            "try { echo 1 / 0 } catch Index { echo 1 } catch { echo 2 }",
+            "try { echo 1 / (1 - 1) } catch err { echo err }",
+            "KS_DIV_ZERO",
+        ),
+        (
+            "try { echo 1 / (1 - 1) } catch Error { echo \"no\" }",
+            "KS_DIV_ZERO",
+        ),
+        (
+            "try { echo 1 / (1 - 1) } catch Index { echo 1 } catch { echo 2 }",
             "KS_DIV_ZERO",
         ),
         (
@@ -82,9 +88,9 @@ fn a_mistake_that_nothing_takes_keeps_its_first_place() {
 #[test]
 fn a_stop_says_which_catch_takes_it() {
     for (source, name) in [
-        ("echo [1][3]", "Index"),
+        ("echo [1][3 + 0]", "Index"),
         ("let row = {a: 1}\necho row[\"b\"]", "Key"),
-        ("echo 1 / 0", "Math"),
+        ("echo 1 / (1 - 1)", "Math"),
         ("echo 9223372036854775807 + [1][0]", "Math"),
         ("let person: any = null\necho person.name->upper()", "Null"),
     ] {
@@ -97,7 +103,7 @@ fn a_stop_says_which_catch_takes_it() {
 #[test]
 fn finally_runs_once_and_the_program_still_ends() {
     let program = Program::new(
-        "fn f(): int {\n    try { return [1][4] } catch NotFound { return 1 } finally { echo \"end\" }\n}\n\
+        "fn f(): int {\n    try { return [1][4 + 0] } catch NotFound { return 1 } finally { echo \"end\" }\n}\n\
          try { echo f() } catch Index as e { echo e.code }",
     );
     program.prints("end\nKS_INDEX");
@@ -434,12 +440,12 @@ fn a_build_can_leave_the_places_out() {
 #[test]
 fn leaving_a_finally_does_not_drop_a_mistake() {
     for source in [
-        "fn check(): bool => [true][1]\n\
+        "fn check(): bool => [true][1 + 0]\n\
          fn guard(): bool {\n    var ok = true\n    try { ok = check() } finally { return ok }\n}\n\
          echo guard()",
-        "for i in 0..2 {\n    try { echo [1][3] } finally { continue }\n}\necho \"past\"",
-        "for i in 0..2 {\n    try { echo [1][3] } finally { break }\n}\necho \"past\"",
-        "fn f(): int {\n    try { echo [1][3] } finally {\n        try { return 1 } finally { echo \"end\" }\n    }\n}\n\
+        "for i in 0..2 {\n    try { echo [1][3 + 0] } finally { continue }\n}\necho \"past\"",
+        "for i in 0..2 {\n    try { echo [1][3 + 0] } finally { break }\n}\necho \"past\"",
+        "fn f(): int {\n    try { echo [1][3 + 0] } finally {\n        try { return 1 } finally { echo \"end\" }\n    }\n}\n\
          echo f()",
     ] {
         Program::new(source).stops("KS_INDEX");

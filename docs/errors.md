@@ -60,10 +60,11 @@ A capital letter filters by type. A lowercase word only names the failure. `kscr
 let xs = ["a", "b"]
 let row = {name: "Ada"}
 let person: any = null
+let parts = 0
 
 echo xs[3] catch Index => "none" // none
 echo row["city"] catch Key => "unknown" // unknown
-echo 10 / 0 catch Math => 0.5 // 0.5
+echo 10 / parts catch Math => 0.5 // 0.5
 echo person.name->upper() catch Null => "-" // -
 
 for text in ["4", "0", "x"] {

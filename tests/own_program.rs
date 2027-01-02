@@ -376,7 +376,7 @@ desk.guard(fn() => files.read("a"))
 desk.guard(fn() { throw Other "gone" })
 let caught = desk.guard(fn() => desk.free(fn() => save("s3cret", null)) catch => 5)
 echo caught.value
-echo [1][3]"#,
+echo [1][2 + 1]"#,
     );
     project.ways(&[], |how, output| {
         let said = String::from_utf8_lossy(&output.stdout);
