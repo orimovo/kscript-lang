@@ -108,6 +108,8 @@ fn testDisabled() {
 
 /// task board › key: escape clears the search, and other keys don't
 fn testEscape() {
+  // The page runs the action for the escape key and for no other.
+  test.contains(app.get('/').body, 'data-on="keydown.escape - clearSearch"')
   var page = send(app.get('/'), '', 'milk')
   test.equal(page.status, 200)
   assert(not page->text()->contains('Call the bank'))

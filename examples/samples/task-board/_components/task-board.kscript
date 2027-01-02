@@ -51,7 +51,7 @@ export component TaskBoard {
     <button on:click.once={hideTips}>Hide tips</button>
   </p>
   <form on:submit={add}>
-    <input bind={draft} placeholder="New task">
+    <input bind={draft} required placeholder="New task">
     <button>Add</button>
   </form>
   <p>
