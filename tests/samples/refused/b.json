@@ -605,12 +605,6 @@
    "code": "KS_SYNTAX",
    "line": 5,
    "column": 3
-  },
-  {
-   "file": "samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript",
-   "code": "KS_SYNTAX",
-   "line": 10,
-   "column": 3
   }
  ],
  "samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript": [

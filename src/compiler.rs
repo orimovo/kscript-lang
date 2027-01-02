@@ -6448,6 +6448,10 @@ impl Compiler<'_, '_> {
                         }
                     }
                 }
+                // Before the built-ins, which answer for a name they have.
+                if receiver(&base) == "any" {
+                    self.note_type_lost(name);
+                }
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, &mark)?
                 {
@@ -6522,9 +6526,6 @@ impl Compiler<'_, '_> {
                 // for a security verb says more.
                 if !self.dropped.contains_key(&updates::node(e)) {
                     self.untyped_library_method(&base, name)?;
-                }
-                if receiver(&base) == "any" {
-                    self.note_type_lost(name);
                 }
                 let given = self.builtin_args(&base, name, args)?;
                 let arity = given.count;

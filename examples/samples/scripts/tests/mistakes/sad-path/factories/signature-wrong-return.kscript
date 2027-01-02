@@ -1,4 +1,4 @@
-// expect check: error KS_SYNTAX at 10:3: A type block holds its rules first and then its methods
+// expect check: error KS_SYNTAX at 5:3: Expected a type rule: a type block holds rules and then methods
 // expect run: KS_SYNTAX at 5:3: Expected a type rule: a type block holds rules and then methods
 
 type Coin with [string] {
@@ -6,7 +6,7 @@ type Coin with [string] {
   fn side(): string;
 }
 type Heads with [Coin] {
-  fn side(): int => 1
   oneOf: ["heads"]
+  fn side(): int => 1
 }
 echo Coin('heads')->side()

@@ -184,9 +184,76 @@ fn check_warns_of_a_value_that_lost_its_type() {
     assert_eq!(warned["span"]["line"], 4, "{warned}");
     let failed = project.invoke("run", &[], 3);
     assert_eq!(failed["message"], warned["message"], "{failed}");
-    // A name that a built-in has is no sign of a lost type.
+    // A struct's method is found when the call runs, so there is nothing to
+    // warn of, unless a type has the name too.
+    let other = "struct Z { n: int = 1\n fn foo(): int => 2 }\nlet x: any = Z()\necho x->foo()\n";
+    let found = Program::new(other).invoke("check", &[], 0)["diagnostics"].take();
+    assert!(!found.to_string().contains("KS_TYPE_LOST"), "{found}");
+    let both = format!("struct Z {{ fn shout(): int => 2 }}\n{main}");
+    let both = both.replacen("import \"./steps.kscript\" as steps\n", "", 1);
+    let both = format!("import \"./steps.kscript\" as steps\n{both}");
+    let project = Program::new(&both).file("steps.kscript", STEPS);
+    let found = project.invoke("check", &[], 0)["diagnostics"].take();
+    assert!(found.to_string().contains("may not be found"), "{found}");
+    // A line may allow it, as any warning.
+    let allowed = main.replace("echo many", "// kscript: allow KS_TYPE_LOST\necho many");
+    let project = Program::new(&allowed).file("steps.kscript", STEPS);
+    let found = project.invoke("check", &[], 0)["diagnostics"].take();
+    assert!(!found.to_string().contains("KS_TYPE_LOST"), "{found}");
+    // A built-in that no type has a method of the name of is no sign.
     let built_in = main.replace("->shout()", "->upper()");
     let quiet = Program::new(&built_in).file("steps.kscript", STEPS);
     let found = quiet.invoke("check", &[], 0)["diagnostics"].take();
     assert!(!found.to_string().contains("KS_TYPE_LOST"), "{found}");
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn check_tells_where_a_built_in_answers_for_a_lost_type() {
+    let main = r#"type Step with [string] {
+    fn reverse(): string => "mine"
+    fn indexOf(x: string): int => 7
+}
+let step: Step = "ab"
+let many = [step]
+echo step->reverse()
+echo many[0]->reverse()
+echo many[0]->indexOf("a")
+let untyped: any = step
+echo untyped->reverse()
+fn turned(value: any): any => value->reverse()
+echo turned(step)
+let typed: Step = untyped
+echo typed->reverse()
+echo many[0]->upper()
+"#;
+    let found = Program::new(main).invoke("check", &[], 0)["diagnostics"].take();
+    let lines: Vec<_> = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "KS_TYPE_LOST")
+        .map(|d| d["span"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [8, 9, 11, 12], "{found}");
+    assert!(
+        found
+            .to_string()
+            .contains("`Step` has its own `reverse`. The type of this value is not known"),
+        "{found}"
+    );
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn a_struct_read_from_a_list_is_not_warned_of() {
+    let main = r#"struct Z { n: int = 1
+    fn foo(): int => 2 }
+let l = [Z()]
+echo l[0]->foo()
+echo l->map(fn(z) => z->foo())
+"#;
+    let found = Program::new(main).invoke("check", &[], 0)["diagnostics"].take();
+    assert!(!found.to_string().contains("KS_TYPE_LOST"), "{found}");
+    Program::new(main).prints("2\n[2]");
 }
