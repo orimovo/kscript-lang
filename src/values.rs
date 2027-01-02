@@ -706,7 +706,7 @@ pub fn grow(local: &mut Val, held: Val, more: Val) -> Result<(), String> {
             drop(held);
             text.push(&more)?;
         }
-        (local, held, more) => *local = held.binary("+", more)?,
+        (local, held, more) => *local = held.arithmetic("+", more)?,
     }
     Ok(())
 }

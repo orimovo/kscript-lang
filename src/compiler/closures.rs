@@ -347,7 +347,7 @@ impl Compiler<'_, '_> {
                         .is_some_and(|r| r.sites.iter().any(|&(_, gives)| gives == at))
                 };
                 child.body.ops.iter().enumerate().any(|(at, op)| match *op {
-                    Op::Store(to) => to == slot,
+                    Op::Store(to) | Op::Append(to) => to == slot,
                     Op::SetPath(to, _) => to as usize == slot,
                     Op::Back(layout) if !own(at) => child.cx.program.slots[layout]
                         .chunks_exact(2)

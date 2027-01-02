@@ -62,3 +62,58 @@ echo s->slice(0, 13)"#,
     )
     .prints("1100000\n0123456789ü01");
 }
+
+#[test]
+fn a_branch_beside_a_sum_is_still_stored() {
+    Program::new(
+        r#"var s = "start"
+var on = true
+s = on ? "yes" : s + "no"
+echo s
+on = false
+s = on ? "yes" : s + "no"
+echo s
+s = on ? s + "a" : "plain"
+echo s
+var t: string? = "kept"
+s = t ?? s + "b"
+echo s
+s += on ? "x" : "y"
+s = on ? s : s + (on ? "p" : "q")
+echo s
+for i in 0..3 { s = i == 1 ? "one" : s + "." }
+echo s"#,
+    )
+    .prints("yes\nyesno\nplain\nkept\nkeptyq\none.");
+}
+
+#[test]
+fn a_local_function_that_appends_gives_the_text_back() {
+    Program::new(
+        r#"fn main() {
+    var log = ""
+    var tail = ""
+    fn note(n: int): int {
+        log += "<{n}>"
+        return n > 0 ? note(n - 1) : 0
+    }
+    fn fails(n: int): int {
+        tail += "{n}"
+        if n == 0 { throw "stop" }
+        return fails(n - 1)
+    }
+    echo note(2)
+    echo log
+    try { echo fails(2) } catch e { echo tail }
+}"#,
+    )
+    .prints("0\n<2><1><0>\n210");
+}
+
+#[test]
+fn a_parallel_entry_appends_to_no_var_outside_it() {
+    let source =
+        "var s = \"\"\nlet r = parallel { a: [1]->map(fn(v) {\n  s += \"x\"\n  return v\n}) }\n";
+    let refused = Program::new(source).invoke("check", &[], 1);
+    assert_eq!(refused["code"], "KS_PARALLEL", "{refused}");
+}
