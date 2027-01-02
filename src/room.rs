@@ -147,17 +147,28 @@ fn widen(text: &mut String, more: usize) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Counts one operation on `bytes`: a step for each 16 above the first MiB.
+/// A step stands for about 100 ns of work (docs/security.md). These are how
+/// much of each kind of work that is: bytes of text copied or searched, bytes
+/// read and changed, items looked at or copied, and items made, hashed or
+/// checked.
+pub const COPIED: usize = 128;
+pub const READ: usize = 16;
+pub const LOOKED: usize = 8;
+pub const MADE: usize = 1;
+
+/// Counts `units` of one kind of work, rounded down: the instruction itself
+/// covers the rest. Say it before the work, so that work over the budget is not
+/// begun.
 #[inline]
-pub fn work(bytes: usize) -> Result<(), &'static str> {
-    if bytes <= MAX_BYTES {
-        return Ok(());
+pub fn charge(units: usize, per: usize) -> Result<(), &'static str> {
+    match units / per {
+        0 => Ok(()),
+        steps => count(steps),
     }
-    count((bytes - MAX_BYTES) / 16)
 }
 
-/// As `work`, for the host, which holds its state and looks at its own
-/// deadline.
+/// For the host, which holds its state and looks at its own deadline: a step
+/// for each 16 bytes above the first MiB of a file it reads.
 #[allow(dead_code)] // Only a host reads files.
 pub fn owe(bytes: usize) -> Result<(), &'static str> {
     let Some(more) = bytes.checked_sub(MAX_BYTES) else {

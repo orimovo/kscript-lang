@@ -275,7 +275,8 @@ impl Rule {
             return Err(crate::memory::marked(DEEPEST).into());
         }
         crate::room::items(items.len())?;
-        crate::room::work(items.measured().0)?;
+        crate::room::charge(items.len(), crate::room::MADE)?;
+        crate::room::charge(items.measured().0, crate::room::COPIED)?;
         let mut items = items;
         for value in items.make_mut().values_mut() {
             *value = Self::kind(item, value.clone(), rules, depth + 1, decode)?;
@@ -311,7 +312,8 @@ impl Rule {
         let known = kind.map_or(0, |kind| items.checked(kind));
         if known < items.len() {
             crate::room::items(items.len() - known)?;
-            crate::room::work(items.measured().0)?;
+            crate::room::charge(items.len() - known, crate::room::MADE)?;
+            crate::room::charge(items.measured().0, crate::room::COPIED)?;
         }
         let check = |v: &Val| Self::kind(item, v.clone(), rules, depth + 1, decode);
         let checked = items[known..]

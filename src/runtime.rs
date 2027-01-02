@@ -775,7 +775,9 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
             v.append_text(&mut result, LIMIT)?;
         }
     }
-    Ok(Val::Str(Text::joined(result.text())))
+    let joined = Text::joined(result.text());
+    crate::room::charge(joined.as_bytes().len(), crate::room::COPIED)?;
+    Ok(Val::Str(joined))
 }
 /// A checked conversion to a declared type. `hidden T` checks `T` and covers
 /// the result, so only this spelling converts a hidden value.

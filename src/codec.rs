@@ -148,6 +148,8 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         ("toJson", _) => {
             let mut out = String::new();
             encode(value, &mut out, 0, false)?;
+            // Known only once written; the depth and size limits hold it.
+            room::charge(out.len(), room::READ)?;
             match args {
                 [] | [Val::Bool(false)] => Ok(Val::Str(out.into())),
                 [Val::Bool(true)] => Ok(Val::Str(indented(&out)?.into())),
@@ -156,7 +158,10 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         }
         // Every malformed or over-limit input is one catchable code, so hostile
         // input never ends the program.
-        ("parseJson", Val::Str(s)) => parse(s).ok_or_else(refused),
+        ("parseJson", Val::Str(s)) => {
+            room::charge(s.len(), room::READ)?;
+            parse(s).ok_or_else(refused)
+        }
         ("toBase64Url", Val::Str(s)) => to_base64(s.as_bytes()),
         ("fromBase64Url", Val::Str(s)) => {
             room::room(s.len() * 2)?;
