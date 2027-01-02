@@ -162,7 +162,7 @@
    "id": "A-13",
    "kind": "gap",
    "what": "SILENT: text grows past 100 million characters with no Limit error; one value is capped at 2 GB",
-   "decision": "with the security reviewer; a value is capped at 2 GB",
+   "decision": "answered by the security reviewer: no hole, one value is capped at 2 GB and --memory holds",
    "files": [
     "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › multiplication rejects oversized output and a small product still works",
     "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › repeat rejects oversized output and a small repeat still works",
@@ -778,7 +778,7 @@
   {
    "id": "A-44",
    "kind": "on purpose",
-   "what": "kscript/markdown leaves a javascript: link as its source text. C# writes a link to #",
+   "what": "kscript/markdown leaves a javascript: link as its source text. C# writes a link to #. On purpose by the design owner; the security reviewer may overrule",
    "decision": "ruled by the design owner: plans/sample-decisions.md:24",
    "files": [
     "samples/scripts/tests/language/safe-markdown.test.kscript::Markdown from visitors › a javascript: link goes nowhere",
@@ -2071,9 +2071,9 @@
   },
   {
    "id": "A-157",
-   "kind": "on purpose",
+   "kind": "worked around",
    "what": "So a refused result is tested with a typed `let` and its own catch",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:81",
+   "decision": "being fixed (#997, #1009)",
    "files": [
     "samples/scripts/tests/language/joined-types.test.kscript",
     "samples/scripts/tests/language/mail-routing.test.kscript"
@@ -2130,7 +2130,7 @@
    "id": "A-159",
    "kind": "on purpose",
    "what": "`==` on a struct with a hidden field stops with KS_HIDDEN",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:82",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:81",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::a key saved as pem reads back as the same key"
    ],
@@ -2146,7 +2146,7 @@
    "id": "A-160",
    "kind": "on purpose",
    "what": "`crypto.jwk` gives its keys as crv, kty, x, y; C# as kty, crv, x, y",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:83",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:82",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::a key prints as its thumbprint and never its secret"
    ],
@@ -2162,7 +2162,7 @@
    "id": "A-161",
    "kind": "on purpose",
    "what": "kscript/crypto throws CryptoService where C# threw Type or Argument",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:84",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:83",
    "files": [
     "samples/scripts/tests/language/signing-keys.test.kscript::text that is not a private key is refused",
     "samples/scripts/tests/language/signing-keys.test.kscript::a certificate request names the domains"

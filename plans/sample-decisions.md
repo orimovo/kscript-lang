@@ -1,6 +1,6 @@
 # Differences from the C# samples that are on purpose
 
-The design owner ruled each of these on purpose on 1 and 2 January 2027. A row of [the gap files](../tests/samples/gaps/a.json) that had no deciding line of its own cites its line here. A starred line stays only because it is hard to do, and is a limit rather than a design.
+The design owner ruled each of these on purpose on 1 and 2 January 2027. A row of [the gap files](../tests/samples/gaps/a.json) that had no deciding line of its own cites its line here. A starred line stays only because it is hard to do, and is a limit rather than a design. A row may come back if people trip on it in numbers, starred ones first.
 
 ## The language samples
 
@@ -21,7 +21,7 @@ The design owner ruled each of these on purpose on 1 and 2 January 2027. A row o
 | A-30 | No kscript.json setting names another entry function; the C# app.main_function is not read |
 | A-41 | Money is a 64-bit count of minor units: an amount of 1e28 is KS_OVERFLOW |
 | A-43 | A checked text keeps no text as it was given: nothing like .group(.., raw) |
-| A-44 | kscript/markdown leaves a javascript: link as its source text. C# writes a link to # |
+| A-44 | kscript/markdown leaves a javascript: link as its source text. C# writes a link to #. On purpose by the design owner; the security reviewer may overrule |
 | A-45 | Text such as PT1H30M is not a duration |
 | A-48 | parseJson refuses a whole number past int (KS_TYPE), so JSON cannot carry a big number in |
 | A-49 | A number too big to keep is MathError (or KS_OVERFLOW for an int), not Limit |
@@ -78,7 +78,6 @@ The design owner ruled each of these on purpose on 1 and 2 January 2027. A row o
 | A-145 | A parameter, loop variable or callback parameter cannot be changed (KS_IMMUTABLE): copy it to a var |
 | A-146 | A method that changes `this` cannot be called on a new value such as `B()->bump()` |
 | A-147 | A struct has no unary minus: a method `negated` |
-| A-157 | So a refused result is tested with a typed `let` and its own catch |
 | A-159 | `==` on a struct with a hidden field stops with KS_HIDDEN |
 | A-160 | `crypto.jwk` gives its keys as crv, kty, x, y; C# as kty, crv, x, y |
 | A-161 | kscript/crypto throws CryptoService where C# threw Type or Argument |
@@ -133,3 +132,6 @@ The design owner ruled each of these on purpose on 1 and 2 January 2027. A row o
 | C-26 | Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first |
 | C-27 | A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui` |
 | C-28 | A file page, index.html, is a route of an entry script |
+| C-42 | `kscript worker` needs an entry script, so kscript.json names signup.kscript as `main`, and the package kscript/worker with the service right. The original needs neither. `--stop-when-empty` is `worker once` |
+| C-43 | The C# shop keeps its database in memory. With `--service local` it stays, so a second run stops on the unique sku |
+| C-44 | A taken unique value is `Validation`, where C# throws `UniqueViolation` |

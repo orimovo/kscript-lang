@@ -318,13 +318,17 @@ def gaps(differences):
     return of
 
 
+ON_PURPOSE = "same result, native spelling or on purpose"
+
+
 def state_of(path, converted, differences):
-    if any(item["kind"] == "gap" for item in differences.get(path, [])):
+    # A file written around something counts as the row it is written around.
+    if any(item["kind"] in ("gap", "worked around") for item in differences.get(path, [])):
         return "gap"
     if not converted:
         return "not yet converted"
     on_purpose = any(item["kind"] == "on purpose" for item in differences.get(path, []))
-    return "different on purpose" if on_purpose else "same"
+    return ON_PURPOSE if on_purpose else "same"
 
 
 def kept_mistake(path, sample):
@@ -382,7 +386,7 @@ def inventory(root=ROOT):
         f"{sum(not s['passes'] and not kept_mistake(p, s) for p, s in samples.items())} |",
         f"| Test files, and their tests that C# passes | {len(tests)}, {cases.count('passed')} of {len(cases)} |",
         *[f"| {name.capitalize()} | {states.get(name, 0)} |"
-          for name in ("same", "different on purpose", "gap", "not yet converted")],
+          for name in ("same", ON_PURPOSE, "gap", "not yet converted")],
         "",
         "## Differences",
         "",
