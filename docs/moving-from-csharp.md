@@ -2,16 +2,31 @@
 
 These forms look as they did in the C# KScript and mean something else here. Each is on purpose, and for most nothing says so when the program is checked or runs. [The samples](../examples/samples/README.md) record every other difference.
 
-| You wrote | Native does | Write instead |
-| --- | --- | --- |
-| `catch NotFound { return fallback }` with a `null` fallback, to pass the failure on | Recovers with `null`: a handler that returns has handled it | `throw` in the handler |
-| `"07" in ids`, where `ids` is a `list<any>` of numbers | `false`: text never becomes a number to be compared. `contains`, `indexOf` and `countOf` do the same | `"07"->toInt() in ids` |
-| `for i in 3..=1` | Nothing: a range goes up | `for i in 3..=1 by -1` |
-| `return value` in the block of a `match` arm | Leaves the function | End the block with the value |
-| A field with a default, left out of parsed data or a `map` | Stops with `KS_FIELD`: data is never filled ([records](language.md#literals-take-defaults)) | Give the field in the data, or build the record with a literal |
-| A relative path of a file, such as `"data.txt"` | Is read from the project or the granted folder, not from the script's folder ([security](security.md)) | The path from there |
-| Printing or looping over a `set<T>` | The items are sorted, not in the order they were added ([sets](native-types.md#sets)) | A `list<T>` where the order matters |
-| `->captures` of a match | Starts with the whole match, so item `n` is group `n` | `->captures->skip(1)` |
+| Row | You wrote | Native does | Write instead |
+| --- | --- | --- | --- |
+| A-1 | `catch NotFound { return fallback }` with a `null` fallback, to pass the failure on | Recovers with `null`: a handler that returns has handled it | `throw` in the handler |
+| A-2 | `"07" in ids`, where `ids` is a `list<any>` of numbers | `false`: text never becomes a number to be compared. `contains`, `indexOf` and `countOf` do the same | `"07"->toInt() in ids` |
+| A-3 | `for i in 3..=1` | Nothing: a range goes up | `for i in 3..=1 by -1` |
+| A-4 | `return value` in the block of a `match` arm | Leaves the function | End the block with the value |
+| A-81 | A field with a default, left out of parsed data or a `map` | Stops with `KS_FIELD`: data is never filled ([records](language.md#literals-take-defaults)) | Give the field in the data, or build the record with a literal |
+| A-7 | A relative path of a file, such as `"data.txt"` | Is read from the project or the granted folder, not from the script's folder ([security](security.md)) | The path from there |
+| A-9 | Printing or looping over a `set<T>` | The items are sorted, not in the order they were added ([sets](native-types.md#sets)) | A `list<T>` where the order matters |
+| A-11 | `->captures` of a match | Starts with the whole match, so item `n` is group `n` | `->captures->skip(1)` |
+| C-43 | A database under `--service local`, to start empty on each run | Keeps what an earlier run stored: C#'s in-memory database forgot between runs, native's does not | Delete what you need gone at the start of the script |
+| A-14 | `->type()` of a struct, list, set or union | Gives `map` or `list`, not the name of the type; a union has none | Test the value with `match` |
+| A-24 | `i18n.longDuration(1h30m, "en")` | Writes `1 hour, 30 minutes`, with a comma | Nothing: compare against the new text |
+| A-44 | A `javascript:` link in Markdown | Stays as its source text, where C# wrote a link to `#` | Nothing: no link is made |
+| A-160 | The keys of `crypto.jwk`, written out | Come as `crv`, `kty`, `x`, `y` | Compare the values by key, not the text |
+| A-79 | The path of a failed field, such as `err.errors[0].path` | Is `owner.id`, where C# gave `$.owner.id`: a comparison turns false | Compare without `$.` |
+| B-52 | `echo` of a list | Prints it in brackets | `->join(', ')` |
+| C-5 | A log line, read from the output | Is on standard error | Read `run.errors` in a test |
+| C-13 | Markdown marks in a description of `kscript/invoice` | Prints the marks | Write the text without marks |
+| C-16 | `'a\nb'` | Keeps `\n` as two characters | `"a\nb"` |
+| C-19 | A program that kept files in its folder | Uses another folder name, so what C# kept is not found | Move the files once |
+| C-20 | A float that is whole, such as `30.0`, shown to a person | Shows `30.0`, not `30` | Format it with `kscript/i18n` |
+| C-21 | A large number in a document table | Is written as it is, `12400` | `i18n.number` of `kscript/i18n` |
+| C-33 | A price that is a `float` | Prints `12.0`, not `12` | Money, or format it |
+| P-2 | Money, printed | Prints as `GBP12.50` and `-GBP12.50`, without a space | Nothing: compare against the new text |
 
 ## Not there yet
 
@@ -19,7 +34,7 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 
 | Row | Today |
 | --- | --- |
-| A-7 | A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT), so how native takes a relative path is not observed here |
+| A-7 | A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT) |
 | A-32 | No trace level, and a test cannot set the level of the log: entries() keeps every level |
 | A-33 | combinations(2) of 1,500 items passes the step limit of a test before find looks at it; there is no lazy combinations |
 | A-34 | No typed graph: `as graph(of:, edge:, directed)` converts nothing and `->type()` does not name the types; an edge is not filled from its record type |
@@ -55,6 +70,3 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 | C-15 | The abstract of a document is plain text: it takes no maths |
 | C-24 | `hidden={false}` leaves the space before it: native writes `<ol >` where C# writes `<ol>`. A browser reads both alike |
 | C-40 | A job has no `unique_for`, `unique_by`, `retry_on` or `fail_on`, `failed` gets a reason and not the error, and kscript.json names no queues and how long failures are kept. Tries and waits belong to the queue. The receipt is tried 5 times where C# tried it 3 times, as one queue holds both mail jobs, and a worker runs the mail job before the high one |
-| C-42 | `kscript worker` needs an entry script, so kscript.json names signup.kscript as `main`, and the package kscript/worker with the service right. The original needs neither. The C# flag that stops an empty worker is `worker once` |
-| C-43 | The C# shop keeps its database in memory. With `--service local` it stays, so a second run stops on the unique sku |
-| C-44 | A taken unique value is `Validation`, where C# throws `UniqueViolation` |

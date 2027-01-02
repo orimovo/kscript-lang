@@ -40,7 +40,8 @@
     "samples/programs/ledger/main.kscript",
     "samples/programs/tests/ledger.test.kscript"
    ],
-   "prints": "money"
+   "prints": "money",
+   "silent": true
   },
   {
    "id": "R-1",
