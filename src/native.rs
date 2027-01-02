@@ -1729,8 +1729,9 @@ fn instruction(
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
-        Reproof(k) => format!(
-            "{{let after=s.pop()?;let before=s.pop()?;refinement::reproof(&s.rules,{k},&before,after)}}"
+        Reproof(k, n) => format!(
+            "{{let mut keys=Vec::new();for _ in 0..{n}{{keys.push(s.pop()?)}}keys.reverse();\
+             let after=s.pop()?;let before=s.pop()?;refinement::reproof(&s.rules,{k},&before,after,&keys)}}"
         ),
         Refine(k, nullable, choice) => {
             format!(
