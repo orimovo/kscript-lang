@@ -701,6 +701,7 @@ pub(super) fn interface(
     optional: Vec<String>,
 ) -> Refinement {
     Refinement {
+        structural: false,
         sealed: false,
         export: false,
         optional,

@@ -41,7 +41,7 @@ impl<'a> Context<'a> {
         let Some(decl) = self.declarations.get(id) else {
             return false;
         };
-        if self.program.rules[id].fields.contains_key("#of") {
+        if decl.structural || self.program.rules[id].fields.contains_key("#of") {
             return false;
         }
         let owner = self.owner_of(id);

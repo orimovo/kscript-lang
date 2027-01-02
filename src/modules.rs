@@ -6319,6 +6319,7 @@ fn lower_component(
         .collect();
     let record = |suffix: &str, base: &str, members: Vec<(String, String)>, optional: bool| {
         S::Type(Refinement {
+            structural: false,
             sealed: false,
             export: false,
             optional: if optional {
@@ -6989,6 +6990,7 @@ pub(crate) fn block_type(
         return None;
     }
     let mut record = Refinement {
+        structural: false,
         sealed: false,
         export,
         members: vec![],
@@ -7189,6 +7191,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         return None;
     }
     Some(syntax::Refinement {
+        structural: false,
         sealed: false,
         export,
         members,

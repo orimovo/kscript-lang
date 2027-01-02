@@ -150,6 +150,25 @@ echo sql.own(word)
 }
 
 #[test]
+fn a_name_with_forms_is_never_written() {
+    // One form that gives a literal must not speak for the others.
+    let app = App::new("forms");
+    let literal = "fn w(self: int): string => \"SELECT 1\"";
+    let joined = "fn w(self: string): string => \"SELECT \" + self";
+    for (first, second) in [(literal, joined), (joined, literal)] {
+        for use_it in [
+            "echo sql.run(w(d(\"x\")))",
+            "let t = w(d(\"x\"))\necho sql.run(t)",
+            "echo sql.run(w(1))",
+        ] {
+            let source =
+                format!("{IMPORT}{first}\n{second}\nfn d(x: any): string => x\n{use_it}\n");
+            assert_eq!(app.refused(&source), ["KS_SQL"], "{source}");
+        }
+    }
+}
+
+#[test]
 fn text_from_anywhere_else_is_refused() {
     let app = App::new("refused");
     let built = r#""x"->repeat(2)"#;

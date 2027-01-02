@@ -68,6 +68,7 @@ fn types_that_a_value_can_have_both_of_are_a_duplicate() {
         "fn f(self: int): int => 1\nfn f(self: int?): int => 2",
         "type Small with [int] { max: 9 }\nfn f(self: int): int => 1\nfn f(self: Small): int => 2",
         "fn f(self: list<int>): int => 1\nfn f(self: list<string>): int => 2",
+        "interface L { n: int }\nstruct A { n: int = 1 }\nfn f(self: L): int => 1\nfn f(self: A): int => 2",
         "fn f(self: int): int => 1\nfn f(x: float): int => 2",
         "fn f(x: int): int => 1\nfn f(self: float): int => 2",
     ] {

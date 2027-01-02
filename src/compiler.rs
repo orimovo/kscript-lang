@@ -793,6 +793,7 @@ fn compose(
 // Signature rules have no source declaration. This stands in wherever a
 // rule ID is looked up as one.
 static SIGNATURE: Refinement = Refinement {
+    structural: false,
     export: false,
     sealed: false,
     members: Vec::new(),
@@ -2253,7 +2254,22 @@ impl<'a> Context<'a> {
             let receiver = (!name.contains(['.', '#']))
                 .then(|| self.form_receiver(owner, function))
                 .flatten();
-            let again = match names.get(name) {
+            // A name with forms is not in `names`, so that no lookup can take
+            // one form for all of them without a word.
+            let again = match names.get(name).copied() {
+                None if self.has_forms(owner, name) => match receiver {
+                    Some(receiver) => {
+                        let had = self.form(owner, name, &receiver).flatten().is_some();
+                        self.forms.push(forms::Form {
+                            file: owner,
+                            name,
+                            receiver,
+                            id,
+                        });
+                        had
+                    }
+                    None => true,
+                },
                 None => {
                     names.insert(name, id);
                     if let Some(receiver) = receiver {
@@ -2262,7 +2278,7 @@ impl<'a> Context<'a> {
                     false
                 }
                 // Another form of it, for a receiver that no form has yet.
-                Some(&one) => match (receiver, first.get(name)) {
+                Some(one) => match (receiver, first.get(name)) {
                     (Some(receiver), Some(taken)) => {
                         let form = |receiver, id| forms::Form {
                             file: owner,
@@ -2270,11 +2286,10 @@ impl<'a> Context<'a> {
                             receiver,
                             id,
                         };
-                        if !self.has_forms(owner, name) {
-                            self.forms.push(form(taken.clone(), one));
-                        }
-                        let had = self.form(owner, name, &receiver).flatten().is_some();
+                        let had = *taken == receiver;
+                        self.forms.push(form(taken.clone(), one));
                         self.forms.push(form(receiver, id));
+                        names.remove(name);
                         had
                     }
                     _ => true,
@@ -5600,7 +5615,9 @@ impl Compiler<'_, '_> {
                 return Ok("string".into());
             };
             let at = (*start, *start + label.len());
-            let id = self.cx.names[owner]["docblock"];
+            let Some(&id) = self.cx.names[owner].get("docblock") else {
+                return Err(err("KS_TYPE", at, "A docblock has one function"));
+            };
             self.check_access(owner, id, at)?;
             let result = block_result(self.cx.functions[id - 1].1).ok_or_else(|| {
                 err(
