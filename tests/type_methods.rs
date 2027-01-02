@@ -111,6 +111,7 @@ fn what_a_type_block_refuses() {
         ),
         ("fn a(): int => 1\n    max: 2", "KS_SYNTAX", "rules first"),
         ("shout: 1", "KS_SYNTAX", "rules and then methods"),
+        ("fn a(): string;", "KS_SYNTAX", "rules and then methods"),
         ("fn a(): int => this", "KS_TYPE", ""),
         (
             "fn a(): int => 1\n}\nfn a(self: T): int => 2\nfn z() {",
@@ -162,7 +163,19 @@ fn completion_offers_the_methods_of_an_imported_type() {
 }
 
 #[test]
-fn a_value_that_lost_its_type_is_warned_of_and_says_why_it_fails() {
+fn a_value_that_lost_its_type_says_why_the_method_fails() {
+    let main = "import \"./steps.kscript\" as steps\nlet job: steps.Step = \"go\"\nlet many = [job]\necho many[0]->shout()\n";
+    let project = Program::new(main).file("steps.kscript", STEPS);
+    let failed = project.invoke("run", &[], 3);
+    assert_eq!(failed["code"], "KS_METHOD", "{failed}");
+    let said = failed["message"].as_str().unwrap();
+    assert!(said.contains("`shout` of `Step`"), "{failed}");
+}
+
+/// A build with the editor tools reports every warning.
+#[cfg(feature = "lsp")]
+#[test]
+fn check_warns_of_a_value_that_lost_its_type() {
     let main = "import \"./steps.kscript\" as steps\nlet job: steps.Step = \"go\"\nlet many = [job]\necho many[0]->shout()\n";
     let project = Program::new(main).file("steps.kscript", STEPS);
     let warned = project.invoke("check", &[], 0)["diagnostics"][0].take();
@@ -170,14 +183,7 @@ fn a_value_that_lost_its_type_is_warned_of_and_says_why_it_fails() {
     assert_eq!(warned["severity"], "warning", "{warned}");
     assert_eq!(warned["span"]["line"], 4, "{warned}");
     let failed = project.invoke("run", &[], 3);
-    assert_eq!(failed["code"], "KS_METHOD", "{failed}");
     assert_eq!(failed["message"], warned["message"], "{failed}");
-    assert!(
-        warned["message"]
-            .as_str()
-            .unwrap()
-            .contains("`shout` of `Step`")
-    );
     // A name that a built-in has is no sign of a lost type.
     let built_in = main.replace("->shout()", "->upper()");
     let quiet = Program::new(&built_in).file("steps.kscript", STEPS);
