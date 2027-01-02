@@ -1,5 +1,5 @@
-// expect check: error KS_OPERATOR at 4:13: Unsupported list + int
-// expect run: KS_OPERATOR at 4:13: Unsupported list + int
+// expect check: error KS_OPERATOR at 4:13: Unsupported list + int. Use ->push(item) or ->prepend(item)
+// expect run: KS_OPERATOR at 4:13: Unsupported list + int. Use ->push(item) or ->prepend(item)
 
 let total = [1, 2] + 3
 echo total

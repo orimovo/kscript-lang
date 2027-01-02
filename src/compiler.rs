@@ -387,6 +387,64 @@ pub(crate) fn docblock_result<'a>(
     }
 }
 
+/// In a program with a handler, a value of the run that does not fit its type
+/// or rule raises a failure that the handler can take, as a typed boundary
+/// does. A value that is written in the program was already refused by `check`.
+/// Without a handler the instructions stay as they were.
+fn catch_refusals(program: &mut Program) {
+    let handles = |b: &Body| b.ops.iter().any(|op| matches!(op, Op::Guard(..)));
+    if !program.bodies.iter().any(handles) {
+        return;
+    }
+    let Program {
+        bodies, strings, ..
+    } = program;
+    for body in bodies {
+        // The check of a list or a record that a method has just changed in
+        // place stays as it is: it may be the only holder of the value. What
+        // the method adds is checked before it (`runtime::refused_addition`).
+        for at in 0..body.ops.len() {
+            let after = crate::vm::follows_update(&body.ops, at, strings);
+            let op = &mut body.ops[at];
+            let Some(ty) = checked(*op, strings).filter(|_| !after) else {
+                continue;
+            };
+            let found = strings.iter().position(|held| **held == *ty);
+            *op = Op::Boundary(found.unwrap_or_else(|| {
+                strings.push(ty.into());
+                strings.len() - 1
+            }));
+        }
+    }
+}
+
+/// The key of the boundary that checks as `op` does, if it is a check.
+fn checked(op: Op, strings: &[std::rc::Rc<str>]) -> Option<String> {
+    match op {
+        Op::Refine(id, nullable, false) => {
+            Some(format!("*#{id}{}", if nullable { "?" } else { "" }))
+        }
+        Op::Cast(k) => Some(format!("${}", strings[k])),
+        _ => None,
+    }
+}
+
+/// The currencies of two written amounts that differ. One side may be written
+/// as text, which is read as money beside an amount.
+fn two_currencies(a: &Expr, b: &Expr) -> Option<(String, String)> {
+    if !matches!(a.kind, E::Money(_)) && !matches!(b.kind, E::Money(_)) {
+        return None;
+    }
+    let currency = |e: &Expr| match &e.kind {
+        E::Money(s) | E::Str(s) => match Val::literal(s) {
+            Ok(Val::Money(currency, _)) => Some((*currency).to_owned()),
+            _ => None,
+        },
+        _ => None,
+    };
+    currency(a).zip(currency(b)).filter(|(a, b)| a != b)
+}
+
 fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
     Some(match &e.kind {
         E::Int(i) => Ok(Val::Int(*i)),
@@ -471,6 +529,7 @@ impl Compiled {
             diag["operator"] = json!(sides.operator);
         }
         // The receiver was untyped, so only running found the missing method.
+        // Where the warning of that call says more, so does the failure.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
                 .program
@@ -479,6 +538,13 @@ impl Compiled {
                 .and_then(|b| b.ops.get(f.pc))
         {
             diag["method"] = json!(updates::short(&self.program.strings[name as usize]));
+            if let Some(note) = self.notes.iter().find(|note| {
+                note["code"] == TYPE_LOST
+                    && note["start"] == diag["start"]
+                    && note["file"] == diag["file"]
+            }) {
+                diag["message"] = note["message"].clone();
+            }
         }
         // Faults inside a package name the application's own call into it.
         if !self.own[f.body]
@@ -490,6 +556,9 @@ impl Compiled {
         diag
     }
 }
+
+/// The warning of a method that only a value with a written type finds.
+const TYPE_LOST: &str = "KS_TYPE_LOST";
 
 const REBUILD: &str = "Assign into a plain list or map, or rebuild the value";
 
@@ -589,6 +658,8 @@ struct Filling {
 }
 
 struct Context<'a> {
+    /// The program is the plan of one builder (`compile_builder`).
+    plans: bool,
     modules: &'a [Module],
     entry: Option<usize>,
     blocks: Vec<Blocks<'a>>,
@@ -1084,6 +1155,7 @@ impl<'a> Context<'a> {
 
     fn new(modules: &'a [Module], first: usize, every: bool) -> Result<Self> {
         let mut cx = Self {
+            plans: false,
             modules,
             entry: None,
             functions: vec![],
@@ -1754,7 +1826,11 @@ impl<'a> Context<'a> {
         match self.names[module].get(key.as_str()) {
             Some(method) if self.self_only.contains(method) => None,
             Some(&method) => Some((module, method)),
-            None => stamp,
+            // A type made on a type has its methods, wherever it goes itself.
+            None => stamp.or_else(|| {
+                let made_on = rule_id(self.program.rules[id].fields.get("#of")?)?;
+                self.method_of(module, made_on, name)
+            }),
         }
     }
     /// A `Book.Field` value is any visible field. A hidden one is only named
@@ -3271,6 +3347,10 @@ fn compile_with_root(
         own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
+    // The guard of a deployment plan is no handler of the program's own.
+    if !cx.plans {
+        catch_refusals(&mut cx.program);
+    }
     cx.program.link_checks();
     let compiled = Compiled {
         entry: cx.entry,
@@ -3654,6 +3734,15 @@ impl Compiler<'_, '_> {
         let i = self.cx.program.slots.len();
         self.cx.program.slots.push(slots);
         i
+    }
+    /// Make the checks from `from` on say which field they refuse.
+    fn name_field(&mut self, from: usize, field: &str) {
+        for at in from..self.body.ops.len() {
+            if let Some(ty) = checked(self.body.ops[at], &self.cx.program.strings) {
+                let key = self.key(&format!("{ty}@{field}"));
+                self.body.ops[at] = Op::Boundary(key);
+            }
+        }
     }
     fn key(&mut self, text: &str) -> usize {
         if let Some(i) = self.cx.strings.get(text) {
@@ -4736,9 +4825,16 @@ impl Compiler<'_, '_> {
                             }
                         }
                     };
+                    // Where the whole value is a `+`, nothing jumps to the
+                    // `Store` after it. A `?:`, `??` or `catch` does.
+                    let sum =
+                        op == "+=" || matches!(&value.kind, E::Binary(_, plus, _) if plus == "+");
                     let value = (op == "=").then_some(value);
                     let model = if op == "=" { self.model.take() } else { None };
                     self.assign_binding(name, &b, &actual, value, model)?;
+                    if sum {
+                        self.append_in_place(&b);
+                    }
                 }
                 S::Return(v) => {
                     self.place = v.as_ref().map(|v| (updates::node(v), false));
@@ -4827,6 +4923,21 @@ impl Compiler<'_, '_> {
             }
         }
         Ok(())
+    }
+    /// A `var` of text that is given what it holds and more, as by `s += x`,
+    /// grows where it stands. Only for a value that is a `+` as a whole. `Append` does the same as the two ops it takes
+    /// the place of, whatever the left side of the `+` was.
+    fn append_in_place(&mut self, b: &Binding) {
+        let ops = &self.body.ops;
+        let [.., Op::Binary(key), Op::Store(slot)] = ops[..] else {
+            return;
+        };
+        if b.kind == "string" && slot == b.slot && &*self.cx.program.strings[key] == "+" {
+            let at = ops.len() - 2;
+            self.body.ops.truncate(at + 1);
+            self.spans.truncate(at + 1);
+            self.body.ops[at] = Op::Append(slot);
+        }
     }
     fn loop_end(
         &mut self,
@@ -4923,7 +5034,57 @@ impl Compiler<'_, '_> {
         }
     }
 
+    /// A set and a list are compared as two sets: the list, which is on the
+    /// stack under or over the set, is made one. Two lists stay in order.
+    fn as_sets(&mut self, left: String, right: String, at: Span) -> Result<(String, String)> {
+        let set = |cx: &Context, kind: &str| {
+            let id = rule_id(kind.trim_end_matches('?'))?;
+            cx.set_item(id).map(|item| (id, item.to_owned()))
+        };
+        let (on_left, on_right) = (set(self.cx, &left), set(self.cx, &right));
+        let ((id, item), list, under) = match (on_left, on_right) {
+            (Some(found), None) => (found, right.clone(), false),
+            (None, Some(found)) => (found, left.clone(), true),
+            _ => return Ok((left, right)),
+        };
+        let listed = self.cx.underlying(&list);
+        let listed = listed.trim_end_matches('?');
+        if receiver(listed) != "list" {
+            return Ok((left, right));
+        }
+        if let Some(given) = listed.strip_suffix("[]")
+            && arms::never_equal(given, &item)
+        {
+            let message = format!("A set of {item} is never equal to a list of {given}");
+            return Err(err("KS_TYPE", at, &message));
+        }
+        let held = match under {
+            true => {
+                let slot = self.declare("#set", right.clone(), false)?;
+                self.emit(Op::Store(slot));
+                Some(slot)
+            }
+            false => None,
+        };
+        // `>` leaves a list whose items the set does not take as it is.
+        let key = self.key(&format!(">#{id}"));
+        let pc = self.emit(Op::Boundary(key));
+        self.spans[pc] = at;
+        if let Some(slot) = held {
+            self.emit(Op::Load(slot));
+        }
+        Ok((left, right))
+    }
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
+        // A set joins by `->union`, so that nothing says which repeats go.
+        let set = |kind: &str| {
+            let id = rule_id(kind.trim_end_matches('?'));
+            id.is_some_and(|id| self.cx.set_item(id).is_some())
+        };
+        let other = |kind: &str| matches!(kind, "string" | "any");
+        if op == "+" && (set(left) || set(right)) && !other(left) && !other(right) {
+            return Err(err("KS_OPERATOR", self.at, "A set takes ->union(items)"));
+        }
         let l = self.cx.underlying(left);
         let r = self.cx.underlying(right);
         let (left, right) = (l.as_ref(), r.as_ref());
@@ -4980,6 +5141,15 @@ impl Compiler<'_, '_> {
             ("money", "+", "string") => "money",
             ("duration", "+", "string") => "duration",
             ("string", "+", _) | (_, "+", "string") => "string",
+            (a, "+", b) if receiver(a) == "list" && receiver(b) == "list" => {
+                return self.joined(a, b);
+            }
+            (a, "+", b) if receiver(a) == "list" || receiver(b) == "list" => {
+                let item = if receiver(a) == "list" { b } else { a };
+                let message =
+                    format!("Unsupported list + {item}. Use ->push(item) or ->prepend(item)");
+                return Err(err("KS_OPERATOR", self.at, &message));
+            }
             ("int", "+" | "-" | "*" | "%", "int") => "int",
             ("int", "**", "int") => "any",
             ("float" | "int", "+" | "-" | "*" | "/" | "%" | "**", "float" | "int") => "float",
@@ -5005,6 +5175,24 @@ impl Compiler<'_, '_> {
             }
         };
         Ok(t.into())
+    }
+    /// What `left + right` of two lists holds. It keeps an item type only when
+    /// both have the very same one, whose checks both have passed. Otherwise
+    /// it is any list, which a typed place checks again.
+    fn joined(&self, left: &str, right: &str) -> Result<String> {
+        let (left, right) = (left.trim_end_matches('?'), right.trim_end_matches('?'));
+        let family = |kind: &str| {
+            let item = self.cx.underlying(kind.strip_suffix("[]")?).into_owned();
+            (item != "any").then_some(item)
+        };
+        match (family(left), family(right)) {
+            (Some(a), Some(b)) if a != b => {
+                let message = format!("A list of {a} does not take a list of {b}");
+                Err(err("KS_TYPE", self.at, &message))
+            }
+            _ if left == right && left.ends_with("[]") => Ok(left.to_owned()),
+            _ => Ok("list".into()),
+        }
     }
     // Check map literals in source order, while their field expressions
     // still have types and spans. Only nonliteral maps need a whole-map check.
@@ -5209,7 +5397,9 @@ impl Compiler<'_, '_> {
             self.emit(Op::String(k));
             if let Some(kind) = kind {
                 let actual = self.expr_for(item, &kind)?;
+                let from = self.body.ops.len();
                 self.cast(&actual, &kind, Some(item))?;
+                self.name_field(from, key);
             } else {
                 let kind = ids.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned());
                 self.with_ids(item, kind.as_deref().unwrap_or("any"))?;
@@ -6223,6 +6413,18 @@ impl Compiler<'_, '_> {
                 "bool"
             }
             E::Binary(a, op, b) => {
+                if matches!(op.as_str(), "+" | "-" | "/")
+                    && let Some((first, second)) = two_currencies(a, b)
+                {
+                    let done = match op.as_str() {
+                        "-" => "subtracted",
+                        "/" => "divided",
+                        _ => "added",
+                    };
+                    let message =
+                        format!("`{first}` and `{second}` cannot be {done}; convert one first");
+                    return Err(err("KS_CURRENCY", span(e), &message));
+                }
                 let l = self.expr(a)?;
                 if let Some(kind) = self.struct_operator(&l, op, a, b)? {
                     return Ok(kind);
@@ -6242,6 +6444,10 @@ impl Compiler<'_, '_> {
                     self.expr(b)?
                 };
                 self.always_fails(e)?;
+                let (l, r) = match matches!(op.as_str(), "==" | "!=" | "===" | "!==") {
+                    true => self.as_sets(l, r, span(e))?,
+                    false => (l, r),
+                };
                 return self.binary(&l, op, &r);
             }
             E::Ternary(cond, a, b) => {
@@ -6600,6 +6806,26 @@ impl Compiler<'_, '_> {
                         if owner != self.module {
                             self.cx.check_grants(self.module, owner, self.at)?;
                         }
+                        // The editor goes from the call to the method.
+                        #[cfg(feature = "lsp")]
+                        if let Some(types) = &mut self.expression_types
+                            && types.deferred.len() < 8192
+                        {
+                            let alias = self.cx.modules[self.module]
+                                .imports
+                                .iter()
+                                .find_map(|(alias, &id)| (id == owner).then_some(alias.as_str()));
+                            let export = &self.cx.functions[method - 1].1.name;
+                            let alias = match alias {
+                                _ if owner == self.module => Some(""),
+                                found => found,
+                            };
+                            if let Some(alias) = alias.filter(|a| a.len() + export.len() <= 512) {
+                                types
+                                    .deferred
+                                    .insert(span(e), (alias.into(), export.clone()));
+                            }
+                        }
                         self.direct = true;
                         return self.bind_call(owner, method, args, Some((&t, v)));
                     }
@@ -6673,6 +6899,10 @@ impl Compiler<'_, '_> {
                         return Ok(result);
                     }
                     None => {}
+                }
+                // Before the built-ins, which answer for a name they have.
+                if receiver(&base) == "any" {
+                    self.note_type_lost(name);
                 }
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, &mark)?
@@ -7993,6 +8223,10 @@ impl Compiler<'_, '_> {
                     self.guard_frame(&arg.value)?;
                 }
                 checks |= self.checks_since(from);
+                // A refused argument of a constructor names its field.
+                if self.cx.constructs(owner, id).is_some() {
+                    self.name_field(from, &p.name);
+                }
             }
             if read.contains(&p.name) {
                 self.keep(&p.name, &mut kept)?;

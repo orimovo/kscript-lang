@@ -43,7 +43,22 @@ pub fn said(code: &str) -> &'static str {
 /// Whether `caught` makes a value of this failure.
 #[allow(dead_code)]
 pub fn known(code: &str, null: bool) -> bool {
-    mistake(code, null).is_some() || code == STOPPED && crate::meter::tidy::pending()
+    mistake(code, null).is_some()
+        || any_catch(code)
+        || code == STOPPED && crate::meter::tidy::pending()
+}
+
+/// A value that does not fit its type, or two amounts of different
+/// currencies. The data of a run causes it, so any `catch` that takes `Type`
+/// does, without a name. One text, so that the list takes no pointers.
+const VALUES: &str = " CIDR CURRENCY DATE DATETIME DAYS DECIMAL DURATION DURATION_PRECISION \
+    EMAIL ENUM HANDLE HEX IP IP_VERSION MAC MONEY MONEY_PRECISION NUMBER PORT REFINEMENT REGEX \
+    SEMVER SEMVER_RANGE SLUG UUID UUID_VARIANT UUID_VERSION ";
+
+/// Whether a handler that names no mistake takes this one too.
+pub fn any_catch(code: &str) -> bool {
+    let name = code.strip_prefix("KS_");
+    name.is_some_and(|name| VALUES.split(' ').any(|value| value == name))
 }
 
 /// The code of a run that Ctrl+C stopped.
@@ -65,19 +80,37 @@ fn made(fields: Vec<(&str, Val)>, mark: u32) -> Val {
 #[cold]
 #[inline(never)]
 pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
-    let (kind, said) = match code {
-        // No name catches it, so only a `finally` takes it on the way out.
-        STOPPED if crate::meter::tidy::take() => ("#stop", "Stopped with Ctrl+C"),
-        _ => mistake(code, null)?,
+    let value = if any_catch(code) {
+        let said = crate::values::currency_said().filter(|_| code == "KS_CURRENCY");
+        let said = said.unwrap_or("Invalid value type");
+        let entry = made(vec![("code", text(code)), ("path", text(""))], 0);
+        made(
+            vec![
+                ("type", text("Type")),
+                ("message", text(said)),
+                ("code", text(code)),
+                (
+                    "errors",
+                    Val::List(Shared::new([entry].into_iter().collect())),
+                ),
+            ],
+            OUTSIDE,
+        )
+    } else {
+        let (kind, said) = match code {
+            // No name catches it, so only a `finally` takes it on the way out.
+            STOPPED if crate::meter::tidy::take() => ("#stop", "Stopped with Ctrl+C"),
+            _ => mistake(code, null)?,
+        };
+        made(
+            vec![
+                ("type", text(kind)),
+                ("message", text(said)),
+                ("code", text(code)),
+            ],
+            MISTAKE,
+        )
     };
-    let value = made(
-        vec![
-            ("type", text(kind)),
-            ("message", text(said)),
-            ("code", text(code)),
-        ],
-        MISTAKE,
-    );
     runtime::first(&value, places.into_iter());
     Some(value)
 }
@@ -123,6 +156,19 @@ pub fn came(places: &[Place], table: &str) -> Val {
     });
     first.push(("calls", Val::List(Shared::new(calls.collect()))));
     made(first, 0)
+}
+
+/// Whether `code` says that a value did not fit its type or rule.
+pub fn unfit(code: &str) -> bool {
+    code == "KS_TYPE" || any_catch(code)
+}
+
+/// Marks `value` as one that the runtime made, so that it keeps its code.
+pub fn keeps_code(value: Val) -> Val {
+    match value {
+        Val::Map(fields) => Val::Map(fields.with_mark(OUTSIDE)),
+        other => other,
+    }
 }
 
 /// Whether only a `catch` that names it takes this value.

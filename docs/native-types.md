@@ -24,7 +24,7 @@ echo work.domain
 
 ## Sets
 
-`set<T>` is a list that holds each item once, in order. `T` is text, a whole number, a `bool`, a type of one of those, or a struct of such values, `float`, `money`, `duration`, lists and other structs; a struct with a `hidden` field or a function is refused. Structs are kept in the order of their fields, taken by name. A form field and a parameter of `main` can be a set, sent or typed as a list is. Two sets of the same items are equal. `->add`, `->union`, `->intersect` and `->difference` give a set back. Every other list method and `in` work as on a list. `->push`, `->insert` and writing by index are refused.
+`set<T>` is a list that holds each item once, in order. `T` is text, a whole number, a `bool`, a type of one of those, or a struct of such values, `float`, `money`, `duration`, lists and other structs; a struct with a `hidden` field or a function is refused. Structs are kept in the order of their fields, taken by name. A form field and a parameter of `main` can be a set, sent or typed as a list is. Two sets of the same items are equal, and `==` between a set and a list compares them as sets, so order and repeats in the list do not count. `->add`, `->union`, `->intersect` and `->difference` give a set back. Every other list method and `in` work as on a list. `->push`, `->insert` and writing by index are refused. A list that comes as `any` is not turned into a set, so it stays unequal. Give it a list type first.
 
 ```kscript
 var tags: set<string> = ["b", "a", "b"]
@@ -477,6 +477,35 @@ echo read({price: "GBP0.00", lines: ["a"], wait: "2s", tiny: "5"}) // price KS_R
 - A `float` bound and a list length are written to JSON Schema. JSON Schema has no keyword for a bound of `money` or `duration`, so none is written.
 
 A named bound, from a `const`, stays a whole number. A list type cannot be a parameter of `main`.
+
+### Methods of a type
+
+A `type` block may hold methods after its rules. `this` is the value, typed as the declared type, and a method goes wherever the type is imported (decided 1 January 2027).
+
+```kscript
+type Step with [string] {
+    pattern: /^[a-z]+$/
+
+    fn shout(): string => this->upper()
+}
+type Long with [Step] {
+    min: 3
+
+    fn whisper(): string => this->shout()->lower()
+}
+
+let step: Long = "walk"
+echo step->shout()   // WALK
+echo step->whisper() // walk
+```
+
+- Every base a `type` is made on takes methods.
+- A method of the type wins over a built-in one of the base with the same name. The other built-in methods keep working.
+- A type made on another type has its methods, and may declare one of the same name, which then wins for it.
+- A method writes `this` as the methods of a struct do: only on a `var` of the type, and the new value keeps every rule of the type.
+- A hidden type has no methods: a call on a hidden value is `KS_HIDDEN`.
+- A method does not take the name of a rule, such as `min` or `check`. One file does not declare both a method and a function with `self` of the same type and name.
+- The methods belong to the declared type. A value whose type is not written, such as an item of a list written in place, is its base and has none of them: write the type, as in `list<Step>`. `kscript check` warns of such a call with `KS_TYPE_LOST` where the name is a method of a type. A type's own method is chosen by the type the compiler sees; where it sees none, the built-in of that name runs, and `check` warns. A value that has been through `any`, such as parsed data, has none.
 
 ## Representation experiments
 

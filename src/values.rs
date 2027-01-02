@@ -465,6 +465,9 @@ enum Storage {
     Shared(Rc<str>),
     Static(&'static str),
     Joined(Joined),
+    /// Text that a `var` appends to, with room to grow. A second holder makes
+    /// the next append copy it, so no holder sees a change.
+    Grown(Rc<String>),
 }
 
 // Long VM literals already have an interned allocation. Keep short values
@@ -522,6 +525,7 @@ impl Text {
             Storage::Shared(s) => s.as_bytes(),
             Storage::Static(s) => s.as_bytes(),
             Storage::Joined(s) => &s.0,
+            Storage::Grown(s) => s.as_bytes(),
         }
     }
 
@@ -531,6 +535,33 @@ impl Text {
 
     // These read the stored bytes. Through `str` a short text would have its
     // UTF-8 checked first.
+
+    /// Whether both are one buffer, so that what is appended to one was
+    /// appended to the text that the other read.
+    fn is(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Storage::Inline(..), Storage::Inline(..)) => self == other,
+            _ => std::ptr::eq(self.as_bytes(), other.as_bytes()),
+        }
+    }
+
+    /// This text with `more` at its end, in place where nothing else holds it.
+    fn push(&mut self, more: &str) -> Result<(), &'static str> {
+        // A shared one is copied below, where the budget is asked first.
+        if let Storage::Grown(text) = &mut self.0
+            && let Some(text) = Rc::get_mut(text)
+        {
+            return append(text, more);
+        }
+        let mut text = String::new();
+        append(&mut text, self)?;
+        append(&mut text, more)?;
+        *self = match text.len() <= INLINE {
+            true => text.into(),
+            false => Self(Storage::Grown(Rc::new(text))),
+        };
+        Ok(())
+    }
 
     pub(crate) fn len(&self) -> usize {
         self.as_bytes().len()
@@ -616,6 +647,7 @@ impl std::ops::Deref for Text {
             Storage::Shared(s) => s,
             Storage::Static(s) => s,
             Storage::Joined(s) => std::str::from_utf8(&s.0).expect("whole UTF-8 fragments"),
+            Storage::Grown(s) => s,
         }
     }
 }
@@ -666,6 +698,21 @@ type ValueResult = Result<Val, String>;
 use Val::*;
 
 pub(crate) const LIMIT: &str = "KS_VALUE_LIMIT";
+
+/// `local = held + more`, where `held` was read from `local` before `more` was
+/// worked out. Where the local still holds that very text, it grows in place:
+/// the same result, charged the same, without a copy of all of it.
+pub fn grow(local: &mut Val, held: Val, more: Val) -> Result<(), String> {
+    match (local, held, more) {
+        (Val::Str(text), Val::Str(held), Val::Str(more)) if text.is(&held) => {
+            room::work(held.len() + more.len())?;
+            drop(held);
+            text.push(&more)?;
+        }
+        (local, held, more) => *local = held.arithmetic("+", more)?,
+    }
+    Ok(())
+}
 pub(crate) const SECRET: &str = "KS_HIDDEN";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
@@ -682,9 +729,26 @@ const UNITS: &[(&str, i64)] = &[
     ("ms", 1),
 ];
 
+thread_local! {
+    /// What the last `KS_CURRENCY` of this thread was about. The code has two
+    /// causes, and a caught failure says which.
+    static CURRENCY: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// The sentence names nothing of the data: a code can be a part of a secret.
+#[cold]
+fn currency(said: &'static str) -> String {
+    CURRENCY.set(Some(said));
+    "KS_CURRENCY".into()
+}
+
+pub(crate) fn currency_said() -> Option<&'static str> {
+    CURRENCY.take()
+}
+
 // Never guess the precision of an unknown currency.
 fn digits(code: &str) -> Result<u32, String> {
-    crate::currencies::decimals(code).ok_or_else(|| "KS_CURRENCY".into())
+    crate::currencies::decimals(code).ok_or_else(|| currency("This is not a currency code"))
 }
 
 // Convert decimal text to an integer ratio without floating point.
@@ -1634,6 +1698,18 @@ impl Val {
             (a @ Native(Domain::Date(_) | Domain::DateTime(_)), _, b)
             | (a @ Duration(_), _, b @ Native(_)) => crate::domain::time_arithmetic(&a, op, &b)
                 .unwrap_or_else(|| Err("KS_OPERATOR".into())),
+            // The items of the left, then those of the right, as a new list.
+            (List(a), "+", List(b)) => {
+                let length = a.len().saturating_add(b.len());
+                room::items(length)?;
+                room::work(length.saturating_mul(size_of::<Val>()))?;
+                let joined = Shared::new(a.iter().chain(b.iter()).cloned().collect::<Vec<_>>());
+                // The items of the left stay first, so what they were checked
+                // for stays known and only those of the right are checked.
+                let (kind, known) = a.checked_items();
+                joined.set_checked(kind, known.min(a.len()));
+                Ok(List(joined))
+            }
             (Bool(a), "and" | "&&", Bool(b)) => Ok(Bool(a && b)),
             (Bool(a), "or" | "||", Bool(b)) => Ok(Bool(a || b)),
             // A reversed range is empty, as in a for loop.
@@ -1677,7 +1753,7 @@ impl Val {
             }
             (Money(c, a), _, Money(d, b)) => {
                 if c != d {
-                    return Err("KS_CURRENCY".into());
+                    return Err(currency("These amounts have different currencies"));
                 }
                 match op {
                     "+" => Ok(Money(c, a.checked_add(b).ok_or(OVERFLOW)?)),

@@ -72,7 +72,7 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | A float always prints a decimal point. `floor`, `ceil` and `round` return `int` | `6 / 2` prints `3.0`. `7.5->floor()` is the `int` 7 |
 | `.length` is the size of text, a list or a map, even when the map stores a key named `length`. Read that key with `m["length"]`. A declared record or class field named `length` is still read as the field. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `{length: "x"}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
 | `in`, `not in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
-| `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
+| `+` joins text with text, and a list with a list. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"`. `[1] + [2]` is `[1, 2]`; `[1] + 2` is `KS_OPERATOR`, so write `->push(2)` |
 | [Text added to a typed value](native-types.md#text-beside-a-typed-value) is read as that type, or joins a path | `GBP9.50 + "GBP 0.50"` is `GBP10.00` |
 | `**` binds tighter than a minus before it, as in maths | `-2 ** 2` is `-4`, `(-2) ** 2` is `4` |
 | A minus written directly before a number belongs to it before `->` or `.`. ⚠️ With a space it is the operator | `-5->abs()` is `5`, `- 5->abs()` is `-5`, `-x->abs()` is `-(x->abs())` |
@@ -164,7 +164,7 @@ This prints `no: ten`, `no: 12` and `21`.
 | A direct call, a method call, a declared function that is passed on, a `let f = fn…` that is called, a callback of a list method | The same: whoever called, or called the list method, catches it (decided 1 January 2027) |
 | A `fn` without a written result type and without one from the place it is written in | There is nothing to check |
 | A record written in the `return` with a mistake that can be seen | An error while compiling |
-| A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one, and a wrong one stays fatal |
+| A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one. A refused one is caught the same way, and `errors` holds the first, with the field as `path` (1 January 2027) |
 
 Tests: [typed_readers.rs](../tests/typed_readers.rs), on the VM and as a program.
 
@@ -1475,7 +1475,7 @@ for i in 3..0 by -1 { echo i }
 for i in 0..=6 by 3 { echo i }
 ```
 
-A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is a nonzero integer literal, and the sign chooses the direction.
+A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is any whole number, and its sign chooses the direction. A written 0 is refused by `check`; a step of 0 that comes with the run is an `Argument` failure that can be caught.
 
 #### A loop over something that comes in parts
 
@@ -1844,6 +1844,8 @@ The output is `1`. The function-level handler returns its value.
 | A `throw` of text, or of a value with text `type` and `message` | Any |
 | `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch) | Any, as `Type` |
 | [A file that is missing, taken or refused, and a program that ran too long](errors.md#catch-what-goes-wrong-outside): `KS_FILE_MISSING`, `KS_EXISTS`, `KS_NOT_EMPTY`, `KS_IO`, `KS_FILE_CHANGED`, `KS_PROCESS_TIMEOUT` | Any, as `FileNotFound`, `FileExists`, `IO`, `Conflict` or `Timeout` |
+| What the data of a run can cause is catchable (1 January 2027). A value that does not fit its type at a binding, a parameter, a result, a constructor, a list or `->set`: `KS_TYPE`, `KS_REFINEMENT`, `KS_ENUM`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_HANDLE`, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_DATE`, `KS_DAYS`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_NUMBER`, `KS_DECIMAL` | Any that takes `Type`, a [`fail` hook](blocks.md#handlers-by-kind) included. `errors` is as at a [typed boundary](#catchable-typed-boundary). A constructor call checks its arguments one by one: it reports the first refused one, with the field as `path`. No value is in it. A method that changes a value in place checks what it adds first. A rule of the whole value, such as a longest or shortest length or a rule across fields, that such a method breaks stays fatal: the method may hold the only copy of the value. A written value that does not fit fails `check` |
+| Amounts of two currencies, or a code in the data that is no currency: `KS_CURRENCY`. The message says which, and names no code | As above. Two written amounts of different currencies fail `check` |
 | [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
 | Calls nested more than 1,000 deep, a value nested too deeply to check, a pattern with too much work: `KS_RESOURCE_LIMIT` | Only one that names `Limit`. The same code from any other limit is fatal |
 
@@ -1851,9 +1853,9 @@ Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the p
 
 | Area | Fatal codes |
 | --- | --- |
-| Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
+| Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_DATE`, `KS_DAYS`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
+| Values | `KS_TYPE` for a value of the wrong kind that no typed place checks, such as a wrong argument of a method, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_USAGE` for a flag that a service cannot have, `KS_PROGRAM`, `KS_START`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
