@@ -125,3 +125,71 @@ export fn requiredRun(self: A, x: int): string => \"\"
         "A file with a block cannot give one name several forms"
     );
 }
+
+#[test]
+fn an_interface_and_a_built_in_type_are_apart() {
+    Program::new(
+        r#"interface Date { day: int }
+struct Day { day: int }
+fn next(self: Date): string => "ours {self.day + 1}"
+fn next(self: date): string => "theirs {self}"
+let native: date = "2027-01-02"
+let ours: Date = Day(day: 4)
+echo native->next()
+echo ours->next()
+echo next(Day(day: 7))
+echo next(native)"#,
+    )
+    .prints("theirs 2027-01-02\nours 5\nours 8\ntheirs 2027-01-02");
+}
+
+#[test]
+fn optional_receivers_of_two_types_are_apart() {
+    Program::new(
+        r#"interface Date { day: int }
+struct Day { day: int }
+fn shown(self: Date?): string => self == null ? "no Date" : "Date {self.day}"
+fn shown(self: date?): string => self == null ? "no date" : "date {self}"
+let a: date? = null
+let b: date = "2027-01-02"
+let c: Date? = Day(day: 4)
+echo shown(a)
+echo shown(b)
+echo shown(c)
+echo shown(Day(day: 5))"#,
+    )
+    .prints("no date\ndate 2027-01-02\nDate 4\nDate 5");
+    Program::new(
+        "fn f(self: int?): string => 'i'\nfn f(self: float): string => 'f'\nlet n: int? = 1\necho f(n)\necho f(1.5)",
+    )
+    .prints("i\nf");
+}
+
+#[test]
+fn a_bare_null_does_not_say_which_form() {
+    refused(
+        "fn f(self: int?): int => 1\nfn f(self: date?): int => 2\necho f(null)",
+        "KS_TYPE",
+        "null does not say which form of f to call, of int?, date?. Give the value its type",
+        "null",
+    );
+}
+
+#[test]
+fn forms_that_one_value_could_reach_both_of_stay_a_duplicate() {
+    for source in [
+        "fn f(self: int): int => 1\nfn f(self: int?): int => 2",
+        "interface L { n: int }\ninterface M { m: int }\nfn f(self: L): int => 1\nfn f(self: M): int => 2",
+        "interface L { n: int }\nstruct A { n: int = 1 }\nfn f(self: A?): int => 1\nfn f(self: L): int => 2",
+        "interface L { n: int }\nfn f(self: L): int => 1\nfn f(self: L?): int => 2",
+    ] {
+        let failed = Program::new(source).invoke("check", &[], 1);
+        assert_eq!(failed["code"], "KS_DUPLICATE", "{source}: {failed}");
+    }
+    let source = "struct B { m: int = 1 }\ninterface L { n: int }\nfn f(self: B): int => 1\nfn f(self: L): int => 2";
+    let failed = Program::new(source).invoke("check", &[], 1);
+    assert_eq!(
+        failed["message"],
+        "A struct and an interface cannot each have a form of one name yet"
+    );
+}

@@ -2227,6 +2227,8 @@ impl<'a> Context<'a> {
     }
 }
 
+const TAKEN: &str = "Duplicate or reserved function";
+
 // Validate the dependencies even while a local editor buffer is incomplete.
 pub(crate) fn signatures(graph: &[Module]) -> Result<()> {
     let mut cx = Context::new(graph, 1, false)?;
@@ -2261,7 +2263,9 @@ impl<'a> Context<'a> {
             let again = match names.get(name).copied() {
                 None if self.has_forms(owner, name) => match receiver {
                     Some(receiver) => {
-                        let had = self.form(owner, name, &receiver).flatten().is_some();
+                        let mine = |f: &&forms::Form| f.file == owner && f.name == name;
+                        let mut taken = self.forms.iter().filter(mine);
+                        let had = taken.find_map(|f| forms::clash(&f.receiver, &receiver));
                         self.forms.push(forms::Form {
                             file: owner,
                             name,
@@ -2270,14 +2274,14 @@ impl<'a> Context<'a> {
                         });
                         had
                     }
-                    None => true,
+                    None => Some(TAKEN),
                 },
                 None => {
                     names.insert(name, id);
                     if let Some(receiver) = receiver {
                         first.insert(name, receiver);
                     }
-                    false
+                    None
                 }
                 // Another form of it, for a receiver that no form has yet.
                 Some(one) => match (receiver, first.get(name)) {
@@ -2288,22 +2292,24 @@ impl<'a> Context<'a> {
                             receiver,
                             id,
                         };
-                        let had = *taken == receiver;
+                        let had = forms::clash(taken, &receiver);
                         self.forms.push(form(taken.clone(), one));
                         self.forms.push(form(receiver, id));
                         names.remove(name);
                         had
                     }
-                    _ => true,
+                    _ => Some(TAKEN),
                 },
             };
-            if again
-                || module.imports.contains_key(name)
+            if let Some(text) = again {
+                return Err(err("KS_DUPLICATE", at, text));
+            }
+            if module.imports.contains_key(name)
                 || self.constants[owner].contains_key(name)
                 || name == "assert"
                 || crate::syntax::money_literal(name)
             {
-                return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
+                return Err(err("KS_DUPLICATE", at, TAKEN));
             }
             let checked = self.check_header(owner, name, function, at);
             self.keep(checked.map_err(|e| in_module(module, e)))?;
