@@ -7324,7 +7324,7 @@ impl Compiler<'_, '_> {
                         Self::not_among(
                             "KS_LABEL",
                             "Unknown argument label",
-                            (label, (range.0, range.0 + label.len())),
+                            (label, range),
                             f.params.iter().map(|p| p.name.as_str()),
                         )
                     })?

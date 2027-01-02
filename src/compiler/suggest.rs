@@ -162,6 +162,8 @@ impl Compiler<'_, '_> {
             return err(code, at, text);
         };
         let mut error = err(code, at, &format!("{text}. Did you mean {near}?"));
+        // The place of the mistake can be wider than the name that is wrong.
+        error["replace"] = json!([at.0, at.0 + name.len()]);
         error["fix"] = json!(near);
         error
     }
