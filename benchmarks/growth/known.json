@@ -41,13 +41,6 @@
       "native": 1.75
     }
   },
-  "string.append": {
-    "why": "Text and bytes are immutable runs, so each step copies what is there",
-    "order": {
-      "fast": 1.96,
-      "native": 1.97
-    }
-  },
   "string.append text": {
     "why": "Text and bytes are immutable runs, so each step copies what is there",
     "order": {

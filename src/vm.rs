@@ -105,6 +105,8 @@ pub enum Op {
     NotSql,
     /// Whether the value on top is a struct of the type of this rule.
     IsStruct(usize),
+    /// `Binary("+")` of the text a local held and another, into that local.
+    Append(usize),
     /// Below so many keys: a struct before and after a write along them. The
     /// second gets back the marks the first had on that path.
     Reproof(u32, u32),
@@ -1185,6 +1187,17 @@ impl Program {
                     }
                 }
                 Load(i) => locals[f.base + i].clone(),
+                Append(i) => {
+                    let (more, held) = (pop!(), pop!());
+                    let null = matches!(held, Val::Null) || matches!(more, Val::Null);
+                    let Err(code) = crate::values::grow(&mut locals[f.base + i], held, more) else {
+                        continue;
+                    };
+                    // What stands for a failed `+` is what the local is given.
+                    let instead: Val = failed!(code, null);
+                    locals[f.base + i] = instead;
+                    continue;
+                }
                 Store(i) => {
                     locals[f.base + i] = pop!();
                     continue;

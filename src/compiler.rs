@@ -4824,9 +4824,16 @@ impl Compiler<'_, '_> {
                             }
                         }
                     };
+                    // Where the whole value is a `+`, nothing jumps to the
+                    // `Store` after it. A `?:`, `??` or `catch` does.
+                    let sum =
+                        op == "+=" || matches!(&value.kind, E::Binary(_, plus, _) if plus == "+");
                     let value = (op == "=").then_some(value);
                     let model = if op == "=" { self.model.take() } else { None };
                     self.assign_binding(name, &b, &actual, value, model)?;
+                    if sum {
+                        self.append_in_place(&b);
+                    }
                 }
                 S::Return(v) => {
                     self.place = v.as_ref().map(|v| (updates::node(v), false));
@@ -4915,6 +4922,21 @@ impl Compiler<'_, '_> {
             }
         }
         Ok(())
+    }
+    /// A `var` of text that is given what it holds and more, as by `s += x`,
+    /// grows where it stands. Only for a value that is a `+` as a whole. `Append` does the same as the two ops it takes
+    /// the place of, whatever the left side of the `+` was.
+    fn append_in_place(&mut self, b: &Binding) {
+        let ops = &self.body.ops;
+        let [.., Op::Binary(key), Op::Store(slot)] = ops[..] else {
+            return;
+        };
+        if b.kind == "string" && slot == b.slot && &*self.cx.program.strings[key] == "+" {
+            let at = ops.len() - 2;
+            self.body.ops.truncate(at + 1);
+            self.spans.truncate(at + 1);
+            self.body.ops[at] = Op::Append(slot);
+        }
     }
     fn loop_end(
         &mut self,
