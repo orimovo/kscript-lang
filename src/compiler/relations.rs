@@ -91,6 +91,17 @@ pub(crate) fn column(name: &str) -> String {
     text
 }
 
+/// Which value a copy of a model's rule is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Copy {
+    /// Written in code, or a record that code gives.
+    Opened,
+    /// A result that nothing vouches for.
+    Held,
+    /// A result of a package with the right to read rows.
+    Row,
+}
+
 impl Context<'_> {
     /// The generic record's ID and the model it names, when a field of this
     /// kind is a relation of the library `owner`.
@@ -159,21 +170,31 @@ impl Context<'_> {
     /// code writes: at every depth it takes a model with a hidden field, and
     /// marks it with that model's shape.
     pub(super) fn opened(&mut self, id: usize) -> usize {
-        self.copied(id, true)
+        self.copied(id, Copy::Opened)
+    }
+
+    /// `opened`, for what a package with the right to read rows returns: a
+    /// row may hold its `private set` fields as the table has them.
+    pub(super) fn row(&mut self, id: usize) -> usize {
+        self.copied(id, Copy::Row)
     }
 
     /// The same for the result of a function whose library has not the right
     /// to read rows: each hidden field has to hold a hidden value already.
     pub(super) fn held(&mut self, id: usize) -> usize {
-        self.copied(id, false)
+        self.copied(id, Copy::Held)
     }
 
-    fn copied(&mut self, id: usize, opened: bool) -> usize {
-        if !self.reaches_sealed(id, &mut HashSet::new()) {
+    fn copied(&mut self, id: usize, kind: Copy) -> usize {
+        if !self.reaches_marked(id, kind == Copy::Row, &mut HashSet::new()) {
             return id;
         }
-        // The two kinds of copy are told apart by the key.
-        let key = |id: usize| if opened { id } else { !id };
+        // The kinds of copy are told apart by the key.
+        let key = |id: usize| match kind {
+            Copy::Opened => id,
+            Copy::Held => !id,
+            Copy::Row => id | 1 << (usize::BITS - 2),
+        };
         if let Some(&(_, copy)) = self.opened.iter().find(|(from, _)| *from == key(id)) {
             return copy;
         }
@@ -183,29 +204,40 @@ impl Context<'_> {
         self.opened.push((key(id), copy));
         self.opened.push((key(copy), copy));
         let mut rule = self.program.rules[id].clone();
-        let word = if opened { "open" } else { "held" };
+        let word = match kind {
+            Copy::Held => "held",
+            _ => "open",
+        };
+        let set = rule.text.iter().any(|entry| entry.starts_with("set "));
         for entry in &mut rule.text {
             if let Some(field) = entry.strip_prefix("sealed ") {
                 *entry = format!("{word} {field}");
             }
         }
-        for kind in rule.fields.values_mut() {
-            if let Some((start, end, held)) = named_rule(kind) {
-                let to = self.copied(held, opened);
-                kind.replace_range(start..end, &to.to_string());
+        if set && kind == Copy::Row {
+            rule.text.push("#row".into());
+        }
+        for field in rule.fields.values_mut() {
+            if let Some((start, end, held)) = named_rule(field) {
+                let to = self.copied(held, kind);
+                field.replace_range(start..end, &to.to_string());
             }
         }
         self.program.rules[copy] = rule;
         copy
     }
 
-    fn reaches_sealed(&self, id: usize, seen: &mut HashSet<usize>) -> bool {
+    /// Whether the rule `id` holds a model with a hidden field at any depth,
+    /// or for a row one with a `private set` field.
+    fn reaches_marked(&self, id: usize, row: bool, seen: &mut HashSet<usize>) -> bool {
         seen.insert(id)
             && (self.takes_no_data(id)
                 || self.program.rules.get(id).is_some_and(|rule| {
-                    rule.fields.values().any(|kind| {
-                        named_rule(kind).is_some_and(|(.., held)| self.reaches_sealed(held, seen))
-                    })
+                    row && rule.text.iter().any(|entry| entry.starts_with("set "))
+                        || rule.fields.values().any(|kind| {
+                            named_rule(kind)
+                                .is_some_and(|(.., held)| self.reaches_marked(held, row, seen))
+                        })
                 }))
     }
 

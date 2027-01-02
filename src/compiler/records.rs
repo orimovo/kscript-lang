@@ -269,12 +269,36 @@ impl Compiler<'_, '_> {
             if filled.contains(name) {
                 return Err(filled_error(name, at));
             }
+            // Naming a private field is writing or asking for it.
+            if self
+                .cx
+                .private_field(record, name)
+                .filter(|&(module, _)| module != self.module)
+                .map(|(_, set)| set)
+                .is_some_and(|set| {
+                    // Reading it is allowed, and a filter that names its
+                    // fields cannot be told from a write.
+                    set && partial
+                })
+            {
+                let text = format!(
+                    "{name} is private set, so only its own file writes it. To filter by it, write .{name} == value"
+                );
+                return Err(err("KS_PRIVATE", at, &text));
+            } else if self
+                .cx
+                .private_field(record, name)
+                .is_some_and(|(module, _)| module != self.module)
+            {
+                return Err(private_error(at));
+            }
             let key = self.key(name);
             self.emit(Op::String(key));
             self.field_value(value, &if partial { plain(&kind) } else { kind })?;
         }
         if !partial {
-            for (name, from, default) in self.left_out(record, &written, true) {
+            let creating = view == View::New;
+            for (name, from, default) in self.left_out(record, &written, true, creating) {
                 if filled.contains(name) {
                     continue;
                 }
@@ -288,7 +312,14 @@ impl Compiler<'_, '_> {
             let view = self.cx.view(record, view);
             let mut needed = self.cx.program.rules[view].fields.keys();
             if let Some(missing) = needed.find(|name| !written.contains(name)) {
-                let text = format!("Missing required field {missing}");
+                let mut text = format!("Missing required field {missing}");
+                if self
+                    .cx
+                    .private_field(record, missing)
+                    .is_some_and(|(module, _)| module != self.module)
+                {
+                    text += ". It is private set and has no default, so only its own file creates this record";
+                }
                 return Err(err("KS_FIELD", whole, &text));
             }
         }
@@ -564,7 +595,7 @@ impl Compiler<'_, '_> {
         let lacking = rule.fields.iter().filter(lacks);
         let mut lacking: Vec<_> = lacking.map(|(n, k)| (n.clone(), k.clone())).collect();
         let written = rule.fields.keys().filter(|name| has(name)).collect();
-        let defaults = self.left_out(record, &written, true);
+        let defaults = self.left_out(record, &written, true, false);
         let filled = |name: &String| defaults.iter().find(|(n, ..)| *n == name).copied();
         lacking.retain(|(name, _)| filled(name).is_some() || !rule.optional.contains(name));
         let missing =

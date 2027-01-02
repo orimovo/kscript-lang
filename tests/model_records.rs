@@ -281,7 +281,6 @@ fn only_a_record_is_a_record() {
 fn a_model_takes_no_private_field_from_a_struct() {
     let p = Project::new();
     for (mark, field) in [
-        ("private set int = 0", "balance"),
         ("private string = \"s\"", "secret"),
         ("private string?", "optional"),
     ] {

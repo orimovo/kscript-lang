@@ -471,10 +471,34 @@ impl Compiled {
             )
         })
     }
+    /// What to say of a plain map that stands where a model with a
+    /// `private set` field is wanted.
+    #[cfg(feature = "host")]
+    fn unmarked(&self, f: &Fault) -> Option<String> {
+        let id = match *self.program.bodies.get(f.body)?.ops.get(f.pc)? {
+            Op::Refine(id, ..) => id,
+            Op::Boundary(k) => rule_id(self.program.strings.get(k)?.trim_end_matches('?'))?,
+            _ => return None,
+        };
+        let rule = self.program.rules.get(id)?;
+        if !rule.text.iter().any(|t| t == "#model") {
+            return None;
+        }
+        let field = rule.text.iter().find_map(|t| t.strip_prefix("set "))?;
+        Some(format!(
+            "A plain value names {field}, which is private set: only a value that is already the record carries it. To change it in the record's own file, write value.{field} = .., as ->set gives a plain map"
+        ))
+    }
     pub fn diagnostic(&self, f: Fault) -> Value {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], text!("Execution failed"));
         diag["file"] = json!(path);
+        #[cfg(feature = "host")]
+        if f.code == "KS_PRIVATE"
+            && let Some(message) = self.unmarked(&f)
+        {
+            diag["message"] = json!(message);
+        }
         #[cfg(feature = "host")]
         if f.code == "KS_HIDDEN"
             && let Some(message) = self.unbelieved(&f)
@@ -1229,9 +1253,13 @@ impl<'a> Context<'a> {
                     let library = exposure::library(&modules[owner], &decl.name);
                     if library.is_some_and(|library| modules[library].keeps_records()) {
                         // Refused here, before a program can keep one.
-                        let marked = rule.fields.iter().find(|f| rule.private(f.0).is_some());
+                        let marked = rule.fields.iter().find(|f| rule.private(f.0) == Some(true));
                         if let Some((name, _)) = marked {
                             return Err(private_column(at, name));
+                        }
+                        // Its refusals say how a model's field is written.
+                        if rule.fields.keys().any(|f| rule.private(f).is_some()) {
+                            rule.text.push("#model".into());
                         }
                         // A private field has a lock of its own.
                         let hidden = rule
@@ -2417,9 +2445,9 @@ fn taken_name(module: &Module, function: &Function, stmt: &Stmt) -> Value {
 #[inline(never)]
 fn private_column(at: Span, name: &str) -> Value {
     let text = [
-        "A model cannot take the private or private set field ",
+        "A model cannot take the private field ",
         name,
-        " from a struct. Write the field on the model without a mark",
+        " from a struct. Mark it private set there, or hidden on the model",
     ];
     err("KS_PRIVATE", at, &text.concat())
 }
@@ -5211,7 +5239,7 @@ impl Compiler<'_, '_> {
         // One the compiler made has fields and no key spans, and stays as it is.
         let record = interface.or(held);
         if let Some(id) = record.filter(|_| items.len() == spans.len()) {
-            for (key, from, default) in self.left_out(id, &keys, interface.is_some()) {
+            for (key, from, default) in self.left_out(id, &keys, interface.is_some(), false) {
                 let k = self.key(key);
                 self.emit(Op::String(k));
                 let kind = self.cx.program.rules[id].fields[key].clone();
@@ -8173,7 +8201,7 @@ impl Compiler<'_, '_> {
                     false
                 };
                 let checked = match reads {
-                    true => self.cx.opened(id),
+                    true => self.cx.row(id),
                     false => self.cx.held(id),
                 };
                 self.body.ops[at] = Op::Refine(checked, null, choice);

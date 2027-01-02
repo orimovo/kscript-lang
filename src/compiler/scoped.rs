@@ -124,6 +124,7 @@ pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
             ));
         };
         members.push(Child {
+            set_privately: false,
             name: name.clone(),
             property: Some((field.value.start, kind.clone())),
             method: None,
@@ -730,7 +731,7 @@ impl Compiler<'_, '_> {
             .and_then(|name| self.cx.lookup(self.module, name))
             .ok_or_else(|| err("KS_TYPE", self.at, text!("Expected a model type")))?;
         // What a record of this model takes for a field it leaves out.
-        let defaults = self.left_out(id, &HashSet::new(), true);
+        let defaults = self.left_out(id, &HashSet::new(), true, false);
         let mut told = HashSet::new();
         for t in self.cx.traits(id, self.at)? {
             let (module, decl) = (self.cx.owner_of(t), self.cx.declarations[t]);

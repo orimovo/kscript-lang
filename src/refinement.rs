@@ -764,7 +764,11 @@ impl Rule {
             // already checked, may carry a private field.
             let (mark, own) = self.mark();
             let marked = mark != 0 && items.proof() == mark;
-            let trusted = own || self.vouched(items);
+            // A row read by a package with that right brings its
+            // `private set` fields; a plain private one is never taken.
+            let row = self.text.iter().any(|entry| entry == "#row")
+                && !items.keys().any(|key| self.private(key) == Some(true));
+            let trusted = own || self.vouched(items) || row;
             let supplied = mark != 0 && items.keys().any(|key| self.private(key).is_some());
             // Refused before any other check, so supplying one is always
             // reported as that.

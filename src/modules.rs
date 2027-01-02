@@ -7091,6 +7091,9 @@ pub(crate) fn block_type(
         {
             record.members.push((child.name.clone(), ty.clone()));
             record.spans.push((*start, start + ty.len()));
+            if child.set_privately {
+                record.private.push((child.name.clone(), true));
+            }
         }
     }
     for child in children.iter().filter(|c| c.name == "#with") {
