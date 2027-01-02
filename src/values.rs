@@ -2844,8 +2844,71 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
     }
 }
 
+/// Values with no equality of their own kind: no typed, native or hidden one.
+fn plain(value: &Val) -> bool {
+    match value {
+        Null | Bool(_) | Int(_) | Float(_) | Str(_) => true,
+        List(items) => room::walk() && items.iter().all(plain),
+        Map(items) => room::walk() && items.iter().all(|(_, v)| plain(v)),
+        _ => false,
+    }
+}
+
+/// The entries by key, for a comparison that their order is no part of.
+fn by_key(map: &Entries) -> Vec<(&str, Key<'_>)> {
+    let mut all: Vec<_> = map.iter().map(|(k, v)| (k.as_str(), Key(v))).collect();
+    all.sort_unstable_by_key(|&(k, _)| k);
+    all
+}
+
+/// A plain value in an order whose equals are the equals of `==`.
+#[derive(Clone, Copy)]
+struct Key<'a>(&'a Val);
+
+impl Ord for Key<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        fn rank(value: &Val) -> u8 {
+            match value {
+                Null => 0,
+                Bool(_) => 1,
+                Int(_) | Float(_) => 2,
+                Str(_) => 3,
+                List(_) => 4,
+                _ => 5,
+            }
+        }
+        match (self.0, other.0) {
+            (Bool(a), Bool(b)) => a.cmp(b),
+            (Str(a), Str(b)) => a.cmp(b),
+            // A walk that ran out of time fails the run afterwards.
+            (List(a), List(b)) if room::walk() => a.iter().map(Key).cmp(b.iter().map(Key)),
+            // The order of the keys is no part of a map.
+            (Map(a), Map(b)) if room::walk() => (a.proof(), a.len())
+                .cmp(&(b.proof(), b.len()))
+                .then_with(|| by_key(a).cmp(&by_key(b))),
+            (a, b) => a.compare(b).unwrap_or_else(|| rank(a).cmp(&rank(b))),
+        }
+    }
+}
+
+impl PartialOrd for Key<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Key<'_> {}
+
 // Keep the first representative. Common's stable sort also preserves the
 // original order of ties. Unlike the set operations, unique uses ===.
+// The counts that a value holds for the collector are no part of its order.
+#[allow(clippy::mutable_key_type)]
 fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     let mut count = usize::MAX;
     let other: &[Val] = match (name, args) {
@@ -2859,21 +2922,19 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     };
     let mut groups: Vec<(&Val, usize)> = Vec::new();
     let extra = if name == "union" { other } else { &[] };
-    // Whole numbers or texts alone have one order that agrees with both
-    // equalities, so they are looked up. Anything else is compared in turn.
+    // Plain data has an order that agrees with `==`, so it is looked up.
+    // Anything else is compared in turn. `unique` asks `===`, which tells 1
+    // from 1.0, so it looks up whole numbers or texts alone.
     let all = || xs.iter().chain(other);
-    let ordered = all().all(|v| matches!(v, Int(_))) || all().all(|v| matches!(v, Str(_)));
-    fn key(v: &Val) -> (i64, &str) {
-        match v {
-            Int(n) => (*n, ""),
-            Str(s) => (0, s),
-            _ => (0, ""),
-        }
-    }
+    let ordered = all().all(|v| matches!(v, Int(_)))
+        || all().all(|v| matches!(v, Str(_)))
+        || name != "unique" && all().all(plain);
     let all = xs.len() + other.len();
     room::room(all * 2 * size_of::<Val>())?;
     let size = xs.iter().chain(other).map(room::heft).sum::<usize>();
-    if !ordered {
+    if ordered {
+        room::work(size)?;
+    } else {
         // Each is compared with every group.
         let long = if size > MAX_BYTES { size / 16 } else { 0 };
         room::work((long + all).saturating_mul(all))?;
@@ -2882,7 +2943,7 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     for item in xs.iter().chain(extra) {
         let found = if ordered {
             let next = groups.len();
-            Some(*places.entry(key(item)).or_insert(next)).filter(|at| *at < next)
+            Some(*places.entry(Key(item)).or_insert(next)).filter(|at| *at < next)
         } else {
             groups.iter().position(|(key, _)| {
                 if name == "unique" {
@@ -2908,7 +2969,7 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             // A group that `other` holds too has its count set to 0, so no
             // second set is built.
             for item in other.iter().filter(|_| ordered) {
-                if let Some(&at) = places.get(&key(item)) {
+                if let Some(&at) = places.get(&Key(item)) {
                     groups[at].1 = 0;
                 }
             }
