@@ -240,3 +240,76 @@ fn g(v: string): C => C(back: null)",
         assert!(found.to_string().contains("object"), "{structs}: {found}");
     }
 }
+
+/// Two structs with the same fields are two structs: each keeps its own rules.
+#[test]
+fn structs_with_the_same_fields_stay_apart() {
+    const TWO: &str = r#"struct Bb { s: string
+    json s read fb
+    fn who(): string => "b" }
+struct A { s: string
+    rule s != "9"
+    json s read fa
+    fn who(): string => "a" }
+fn fb(v: string): Bb => Bb(s: v)
+fn fa(v: string): A => A(s: v)
+"#;
+    Program::new(&format!(
+        "{TWO}echo [A(s: \"1\"), Bb(s: \"2\")]->map(fn(z) => z->who())"
+    ))
+    .prints("[a, b]");
+    let (failed, _) = Program::new(&format!(
+        "{TWO}echo Bb(s: \"9\")->toJson()\necho A(s: \"9\")"
+    ))
+    .stops("KS_REFINEMENT");
+    assert_eq!(failed["calls"][0]["span"]["line"], 11, "{failed}");
+}
+
+/// A write whose name or content comes from data is data: the struct takes it
+/// only through its reader.
+#[test]
+fn a_write_from_data_does_not_keep_the_struct() {
+    program(
+        r#"fn kept(v: any): string {
+    let x: Big = v catch Type => return "Type"
+    return x.digits
+}
+let b = Big(digits: "1")
+echo kept(b->merge(raw('{"digits":"1.5"}'->parseJson())))
+echo kept(b->set(raw("digits"), "1.5"))
+var m: any = b
+m[raw("digits")] = "1.5"
+echo kept(m)
+echo kept(b->set("digits", "2"))
+echo kept(b->merge({digits: raw("3")}))"#,
+    )
+    .prints("Type\nType\nType\n2\n3");
+}
+
+#[test]
+fn a_written_text_goes_to_the_reader_and_a_refused_reader_has_a_place() {
+    program(
+        r#"let b: Big = "5"
+echo b->toJson()
+let s = "6"
+let c: Big = s
+echo c.digits
+fn f(): Big => "7"
+echo f().digits
+let many: list<Big> = ["8"]
+echo many[0].digits"#,
+    )
+    .prints("\"5\"\n6\n7\n8");
+    let failed = Program::new(
+        "struct B { s: string
+    json s read f }
+fn f(v: string): B {
+    echo v
+    return B(s: v)
+}
+",
+    )
+    .invoke("check", &[], 1);
+    assert_eq!(failed["code"], "KS_CHECK", "{failed}");
+    assert_eq!(failed["span"]["line"], 2, "{failed}");
+}

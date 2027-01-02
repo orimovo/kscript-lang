@@ -986,7 +986,7 @@ fn fromText(value: string): Big {
 | Question | Answer |
 | --- | --- |
 | Writing | The struct is written as the field's value alone, wherever a struct is written as JSON. The field is one of this struct, not `hidden` or `private` (`KS_FIELD`) |
-| Reading | ⚠️ Data reaches this struct only through the reader. A text goes to the function, and a whole number goes as its digits. An object, a list, a `bool`, a `float` or `null` (unless the place takes `null`) is `Type`. A struct that the program writes, `Big(digits: "1")`, is built as any struct is |
+| Reading | ⚠️ Data reaches this struct only through the reader. A text goes to the function, and a whole number goes as its digits. An object, a list, a `bool`, a `float` or `null` (unless the place takes `null`) is `Type`. A struct that the program writes, `Big(digits: "1")` or a map written where a `Big` is asked for, is built as any struct is. A map that reaches it another way, such as through a generic function, is data. So is a struct after a write whose name or map comes from data: `->set(key, value)`, `->merge(data)`, `m[key] = value` |
 | The function | `fn(value: string): Big` of the same file (`KS_TYPE`). It uses its argument alone, as a `check:` function does (`KS_CHECK`), and its steps are paid. What it gives is checked as any value of the struct |
 | A failure | Whatever the function throws is `Type` where the value was read |
 | Schema | The schema of the struct is the schema of the field |

@@ -189,7 +189,7 @@ impl Context<'_> {
                 let (Some(seen), Some(body)) = (seen.get_mut(body), bodies.get(body)) else {
                     return Err(self.check_error(
                         id,
-                        hook.tidy,
+                        hook,
                         text!("A tidy or check could not be followed"),
                     ));
                 };
@@ -224,7 +224,7 @@ impl Context<'_> {
                         Some(_) => "The function that json reads with uses its argument alone",
                         None => message,
                     };
-                    return Err(self.check_error(id, hook.tidy, message));
+                    return Err(self.check_error(id, hook, message));
                 }
             }
         }
@@ -232,8 +232,11 @@ impl Context<'_> {
     }
 
     /// At the `tidy:` or `check:` of the type, in the file that declares it.
-    fn check_error(&self, id: usize, tidy: bool, message: &str) -> Value {
-        let named = self.declarations.get(id).and_then(|d| named_by(d, tidy));
+    fn check_error(&self, id: usize, hook: &crate::refinement::Hook, message: &str) -> Value {
+        let named = self.declarations.get(id).and_then(|d| match hook.reads {
+            Some(_) => d.reader.as_ref().map(|reader| &reader.function),
+            None => named_by(d, hook.tidy),
+        });
         let Some(named) = named else {
             return err("KS_CHECK", (0, 0), message);
         };

@@ -1557,6 +1557,10 @@ impl<'a> Context<'a> {
         choice: bool,
     ) -> std::result::Result<Option<Val>, String> {
         let rules = &self.program.rules;
+        let reads = rules[id].hooks.iter().any(|hook| hook.reads.is_some());
+        if reads && matches!(value, Val::Str(_) | Val::Int(_)) {
+            return Ok(None);
+        }
         if !self.runs_code(id) {
             // A constant is what the program writes.
             return built(&rules[id])
@@ -4062,7 +4066,10 @@ impl Compiler<'_, '_> {
                 // As the type it is made on, which reads text.
                 || (base == "string"
                     && matches!(rule.base, "handle" | "email" | "uuid" | "money" | "duration"))
-                || (text_native(base) && rule.base == "string");
+                || (text_native(base) && rule.base == "string")
+                // A text or a whole number goes to a struct's reader.
+                || (matches!(base, "string" | "int")
+                    && rule.hooks.iter().any(|hook| hook.reads.is_some()));
             if !compatible {
                 // An exported block of another file is a function that builds it.
                 let message = match base {
@@ -5095,19 +5102,22 @@ impl Compiler<'_, '_> {
     /// The copy of a rule with a reader that checks a struct which the
     /// program writes, so that it takes the map of its fields.
     fn built_rule(&mut self, id: usize) -> usize {
-        let twin = built(&self.cx.program.rules[id]);
-        let rules = &mut self.cx.program.rules;
-        let found = rules.iter().position(|r| {
-            r.base == "map"
-                && r.numbers == twin.numbers
-                && r.fields == twin.fields
-                && r.hooks.iter().any(|hook| hook.reads.is_some() && hook.tidy)
+        // Looked up by the rule that it was made from: two structs may have
+        // the same fields.
+        let rules = &self.cx.program.rules;
+        let mut twins = self.cx.twins.iter();
+        let found = twins.find(|&&(twin, of)| {
+            let mut hooks = rules[twin].hooks.iter();
+            of == id && hooks.any(|hook| hook.reads.is_some() && hook.tidy)
         });
-        found.unwrap_or_else(|| {
-            rules.push(twin);
-            self.cx.twins.push((rules.len() - 1, id));
-            rules.len() - 1
-        })
+        if let Some(&(twin, _)) = found {
+            return twin;
+        }
+        let twin = built(&rules[id]);
+        let rules = &mut self.cx.program.rules;
+        rules.push(twin);
+        self.cx.twins.push((rules.len() - 1, id));
+        rules.len() - 1
     }
     fn own_rule(&mut self, id: usize) -> usize {
         let mut twin = self.cx.program.rules[id].clone();
