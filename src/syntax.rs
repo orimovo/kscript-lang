@@ -1227,10 +1227,13 @@ pub(crate) fn path_pattern(path: &str) -> bool {
 /// The `view` state in which the next text may be markup.
 const MARKUP: u8 = 5;
 
+/// How the message of letters after a number ends.
+const NOT_A_UNIT: &str = "is not a unit. Units are ms, s, m, h, d and w";
+
 /// Mistakes in one token, after which the next can still be read.
 const UNREADABLE: [&str; 4] = [
     "Unexpected character",
-    "Unknown number suffix",
+    NOT_A_UNIT,
     "Expected duration unit",
     "Expected handle name",
 ];
@@ -1489,8 +1492,11 @@ impl<'a> Lexer<'a> {
                     Some('{') if c == '"' => {
                         self.interpolation(level + 1)?;
                     }
-                    Some('\n' | '\r') | None => {
-                        return Err(self.token(start).error("Unterminated string"));
+                    end @ (Some('\n' | '\r') | None) => {
+                        // The text ends with its line, not on the next one.
+                        let end = self.pos - usize::from(end.is_some());
+                        let text = "Unterminated string";
+                        return Err(diagnostic_at("KS_SYNTAX", text, start, end));
                     }
                     _ => {}
                 }
@@ -1502,6 +1508,13 @@ impl<'a> Lexer<'a> {
             }
         } else if c.is_ascii_digit() {
             self.number();
+            let second = self.rest().strip_prefix('.');
+            if self.token(start).text.contains('.')
+                && second.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                self.take(|c| c.is_ascii_digit() || c == '.');
+                return Err(self.token(start).error("A number has one decimal point"));
+            }
             if self.rest().starts_with(['e', 'E']) {
                 let checkpoint = self.pos;
                 self.pos += 1;
@@ -1518,7 +1531,8 @@ impl<'a> Lexer<'a> {
                 let suffix = self.pos;
                 self.take(|x| x.is_ascii_alphabetic());
                 if !matches!(self.token(suffix).text, "ms" | "s" | "m" | "h" | "d" | "w") {
-                    return Err(self.token(suffix).error("Unknown number suffix"));
+                    let text = format!("`{}` {NOT_A_UNIT}", self.token(suffix).text);
+                    return Err(self.token(start).error(&text));
                 }
                 if !self.digit() {
                     break;
@@ -1945,7 +1959,8 @@ impl<'a> Parser<'a> {
                     let from = e["start"].as_u64().unwrap_or_default() as usize;
                     // A bad character or number ends where the lexer stopped.
                     // Anything else is text that is still open.
-                    let ends = UNREADABLE.iter().any(|m| e["message"] == *m);
+                    let text = e["message"].as_str().unwrap_or_default();
+                    let ends = UNREADABLE.iter().any(|m| text.ends_with(m));
                     faults.push(e);
                     if ends {
                         lexer.token(from)
@@ -2167,6 +2182,7 @@ impl<'a> Parser<'a> {
     fn recover(&mut self, from: usize, top: bool, e: Value) {
         let failed = self.at;
         let source = self.source;
+        let e = at_unfinished_line(e, &self.tokens, source);
         let column = |t: Token<'_>| t.start - source[..t.start].rfind('\n').map_or(0, |n| n + 1);
         let deepest = column(self.tokens[from]);
         let faults = self.faults.as_mut().expect("checked by the caller");
@@ -2523,7 +2539,7 @@ impl<'a> Parser<'a> {
                 self.bodyless_ok = false;
                 let mut method = method?;
                 if seen.contains(&method.name) {
-                    return Err(token.error("Duplicate declaration member"));
+                    return Err(self.twice(keyword, &method.name, token.start));
                 }
                 seen.push(method.name.clone());
                 if std::mem::take(&mut self.bodyless) {
@@ -2627,7 +2643,7 @@ impl<'a> Parser<'a> {
             } else {
                 let field = self.name()?;
                 if seen.contains(&field) {
-                    return Err(token.error("Duplicate declaration member"));
+                    return Err(self.twice(keyword, &field, token.start));
                 }
                 seen.push(field.clone());
                 let marked = self.take("?");
@@ -3189,9 +3205,56 @@ impl<'a> Parser<'a> {
             kind: E::Map(fields, keys),
         }))))
     }
+    /// A member whose name the declaration at `keyword` already has, at the
+    /// name that is written at or after `from`.
+    fn twice(&self, keyword: Token, name: &str, from: usize) -> Value {
+        let mut named = self.tokens.iter().enumerate().filter(|(i, t)| {
+            t.start >= keyword.start
+                && t.text == name
+                && (t.newline || matches!(self.tokens[i - 1].text, "fn" | "{" | ","))
+        });
+        let first = named.clone().next().map(|(_, t)| t.start);
+        let again = named.find(|(_, t)| t.start >= from).map(|(_, t)| *t);
+        let mut text = "Duplicate declaration member".to_owned();
+        if let Some(first) = first.filter(|&first| first < from) {
+            let line = line_of(self.source, first);
+            text = format!("{text}: {name} is first declared at line {line}");
+        }
+        match again {
+            Some(token) => token.error(&text),
+            None => diagnostic_at("KS_SYNTAX", &text, from, from + name.len()),
+        }
+    }
+    /// The `{` that stands here and is the last of its line. A condition or a
+    /// value missing before it reads it as the start of a map.
+    fn opening(&self) -> Option<Token<'a>> {
+        let next = self.tokens.get(self.at + 1)?;
+        (self.text() == "{" && next.newline).then(|| self.peek())
+    }
     fn statement(&mut self, top: bool) -> Result<Stmt> {
         self.enter()?;
         let start = self.peek().start;
+        // A statement word of another language, followed by what it would take.
+        if let word @ ("foreach" | "print" | "switch") = self.text()
+            && let Some(next) = self.tokens.get(self.at + 1)
+            && !next.newline
+            // What would be printed, walked or matched: a name or a value,
+            // and no operator on the word as a variable.
+            && !matches!(next.text, "as" | "in" | "is")
+            && (next.word() || next.text.starts_with(['"', '\'', '{']) || next.text.starts_with(|c: char| c.is_ascii_digit()))
+            && !self.aliased(word)
+        {
+            let (message, ours) = match word {
+                "foreach" => ("Write for: for x in items { }", "for"),
+                "print" => ("Write echo to print: echo value", "echo"),
+                _ => (
+                    "Write match: match x { 1 => 'one', any => 'other' }",
+                    "match",
+                ),
+            };
+            return Err(self.foreign(message, ours));
+        }
+        let word = self.peek();
         let kind = match self.text() {
             "let" if self.ahead(2) == "=" && self.ahead(3) == "fn" && self.ahead(4) == "(" => {
                 self.bump();
@@ -3213,7 +3276,11 @@ impl<'a> Parser<'a> {
             }
             "try" => {
                 self.bump();
-                self.try_body()?
+                self.try_body().map_err(|error| match &error["message"] {
+                    // Nothing is there to change, so it is the `try`.
+                    message if message == "Expected catch or finally" => moved(error, word),
+                    _ => error,
+                })?
             }
             "throw" if self.ahead(1) == "if" => {
                 self.bump();
@@ -3255,8 +3322,11 @@ impl<'a> Parser<'a> {
                 let mut branches = vec![];
                 let mut no = vec![];
                 loop {
-                    let test = self.condition()?;
-                    branches.push((test, self.control_body()?));
+                    let brace = self.opening();
+                    let branch = self
+                        .condition()
+                        .and_then(|test| Ok((test, self.control_body()?)));
+                    branches.push(branch.map_err(|error| at_brace(error, brace))?);
                     if self.text() == "else" {
                         self.own_line();
                     }
@@ -3277,7 +3347,12 @@ impl<'a> Parser<'a> {
             }
             "while" => {
                 self.bump();
-                S::While(self.condition()?, self.control_body()?)
+                let brace = self.opening();
+                let test = self
+                    .condition()
+                    .and_then(|test| Ok((test, self.control_body()?)));
+                let (test, body) = test.map_err(|error| at_brace(error, brace))?;
+                S::While(test, body)
             }
             "for" => {
                 self.bump();
@@ -3288,19 +3363,21 @@ impl<'a> Parser<'a> {
                     None
                 };
                 self.need("in")?;
-                let items = self.condition()?;
+                let brace = self.opening();
+                let items = self.condition().map_err(|error| at_brace(error, brace))?;
                 let step = if self.text() == "by" && !self.peek().newline {
                     self.bump();
                     Some(self.condition()?)
                 } else {
                     None
                 };
+                let body = self.control_body();
                 S::For(Box::new(ForLoop {
                     name,
                     value,
                     items,
                     step,
-                    body: self.control_body()?,
+                    body: body.map_err(|error| at_brace(error, brace))?,
                 }))
             }
             "break" => {
@@ -5024,7 +5101,11 @@ impl<'a> Parser<'a> {
             {
                 vec![self.statement(false)?]
             } else {
-                self.returned_expression()?
+                // `=> {` with statements after it reads as a map: the arrow
+                // is what to change.
+                let arrow = self.opening().map(|_| self.tokens[self.at - 1]);
+                self.returned_expression()
+                    .map_err(|error| at_brace(error, arrow))?
             }
         } else if std::mem::take(&mut self.bodyless_ok) && !lambda && self.text() != "{" {
             self.bodyless = true;
@@ -5366,7 +5447,7 @@ impl<'a> Parser<'a> {
     // their stack frames stay small.
     fn match_expression(&mut self) -> Result<E> {
         let alone = std::mem::take(&mut self.alone);
-        self.bump();
+        let word = self.bump();
         let input = self.condition()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
@@ -5378,8 +5459,10 @@ impl<'a> Parser<'a> {
                 return Err(error);
             }
             self.tokens[self.at].statement = true;
+            let arm = self.peek();
             let pattern = self.arm_patterns()?;
-            self.need("=>")?;
+            // The arm is what is wrong, and not the match around it.
+            self.need("=>").map_err(|error| moved(error, arm))?;
             cases.push((pattern, self.arm_body(alone)?));
             self.take(",");
         }
@@ -5391,7 +5474,7 @@ impl<'a> Parser<'a> {
             fallback = Some(((word.start, word.end), Box::new(self.arm_body(alone)?)));
             self.take(",");
         } else if cases.is_empty() {
-            let mut error = self.peek().error("Add an `any` arm");
+            let mut error = word.error("Add an `any` arm");
             error["expected"] = json!("any");
             return Err(error);
         }
@@ -6645,7 +6728,105 @@ pub(crate) fn assertion_error(start: usize, end: usize) -> Value {
 pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>> {
     let mut parser = Parser::new(source, 0, 0)?;
     parser.allow_assert = allow_assert;
-    parser.statements(true)
+    parser
+        .statements(true)
+        .map_err(|error| at_unfinished_line(error, &parser.tokens, source))
+}
+
+/// Where `word` is first written as a whole word, from `start` to the end of
+/// that line or of `end`, whichever is further.
+pub(crate) fn word_in(
+    source: &str,
+    start: usize,
+    end: usize,
+    word: &str,
+) -> Option<(usize, usize)> {
+    let rest = source.get(start..)?;
+    let line = rest.find('\n').unwrap_or(rest.len());
+    let region = rest.get(..end.saturating_sub(start).max(line).min(rest.len()))?;
+    let inside = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    region.match_indices(word).find_map(|(at, _)| {
+        let whole = !inside(region[..at].chars().next_back())
+            && !inside(region[at + word.len()..].chars().next());
+        whole.then_some((start + at, start + at + word.len()))
+    })
+}
+
+/// The quoted path of the import at `start`, or all of it.
+pub(crate) fn written_path(source: &str, start: usize, end: usize) -> (usize, usize) {
+    let text = source.get(start..end).unwrap_or_default();
+    let found = || {
+        let from = text.find(['"', '\''])?;
+        let quote = &text[from..from + 1];
+        let to = from + 1 + text[from + 1..].find(quote)?;
+        Some((start + from, start + to + 1))
+    };
+    found().unwrap_or((start, end))
+}
+
+/// The line of `at`, from 1.
+pub(crate) fn line_of(source: &str, at: usize) -> usize {
+    let before = source.as_bytes().get(..at).unwrap_or_default();
+    before.iter().filter(|&&b| b == b'\n').count() + 1
+}
+
+/// `error` at `token` instead.
+fn moved(mut error: Value, token: Token) -> Value {
+    if error["code"] == "KS_SYNTAX" {
+        error["start"] = json!(token.start);
+        error["end"] = json!(token.end);
+    }
+    error
+}
+
+/// `error` at the brace that a missing condition or value read as a map.
+fn at_brace(error: Value, brace: Option<Token>) -> Value {
+    match brace {
+        Some(brace) => moved(error, brace),
+        None => error,
+    }
+}
+
+/// A line that stops after an operator or an open bracket is where the mistake
+/// is, not the word that the next line happens to start with.
+fn at_unfinished_line(mut error: Value, tokens: &[Token], source: &str) -> Value {
+    const GOES_ON: [&str; 30] = [
+        "+", "-", "*", "/", "%", "=", "==", "!=", "<", ">", "<=", ">=", "&&", "||", "??", "?", ":",
+        ",", ".", "?.", "->", "?->", "=>", "..", "and", "or", "not", "(", "[", "{",
+    ];
+    if error["code"] != "KS_SYNTAX" {
+        return error;
+    }
+    let Some(start) = error["start"].as_u64().map(|at| at as usize) else {
+        return error;
+    };
+    let before = tokens.partition_point(|token| token.end <= start);
+    let Some(last) = tokens[..before]
+        .iter()
+        .rfind(|token| !token.text.is_empty())
+    else {
+        return error;
+    };
+    let later = source
+        .get(last.end..start)
+        .is_some_and(|gap| gap.contains('\n'));
+    // An open bracket is unfinished only where nothing follows it but its end.
+    let open = matches!(last.text, "(" | "[" | "{");
+    let closes = source
+        .get(start..)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([')', ']', '}']));
+    // At the end of the file, nothing else can be where something is missing.
+    // A closing brace goes on a line of its own, so it stays where it was.
+    let ended = error["message"] != "Expected }"
+        && source
+            .get(start..)
+            .is_some_and(|rest| rest.trim().is_empty());
+    if later && (ended || GOES_ON.contains(&last.text) && (!open || closes)) {
+        // On the last word of that line, where C# KScript reports it too.
+        error["start"] = json!(last.start);
+        error["end"] = json!(last.end);
+    }
+    error
 }
 
 /// The statements from the byte `from` on, as if they stood after `earlier`.

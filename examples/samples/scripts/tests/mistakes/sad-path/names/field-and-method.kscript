@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 8:3: Duplicate declaration member
-// expect run: KS_SYNTAX at 8:3: Duplicate declaration member
+// expect check: error KS_SYNTAX at 8:6: Duplicate declaration member: scheduled is first declared at line 5
+// expect run: KS_SYNTAX at 8:6: Duplicate declaration member: scheduled is first declared at line 5
 
 struct Job {
   scheduled: bool = true

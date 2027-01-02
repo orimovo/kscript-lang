@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 6:3: Duplicate declaration member
-// expect run: KS_SYNTAX at 6:3: Duplicate declaration member
+// expect check: error KS_SYNTAX at 6:3: Duplicate declaration member: x is first declared at line 5
+// expect run: KS_SYNTAX at 6:3: Duplicate declaration member: x is first declared at line 5
 
 struct Point {
   x: int
