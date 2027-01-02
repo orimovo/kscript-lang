@@ -1820,16 +1820,6 @@ impl Val {
                 Ok(Map(xs))
             }
             (v, "#data", []) => Ok(v),
-            // Before a write that data names: a name, or each key of a map,
-            // is one of the struct's fields.
-            (v, "#named", [List(fields)]) => {
-                let field = |name: &str| fields.iter().any(|f| matches!(f, Str(f) if &**f == name));
-                match &v {
-                    Str(name) if !field(name) => Err("KS_FIELD".into()),
-                    Map(map) if !map.keys().all(|key| field(key)) => Err("KS_FIELD".into()),
-                    _ => Ok(v),
-                }
-            }
             (Hidden(_), _, _) => Err(SECRET.into()),
             (_, "#sortBy" | "#best", [keys, _]) if keys.holds_hidden() => Err(covered().into()),
             (v @ List(_), "#items", []) => Ok(v),

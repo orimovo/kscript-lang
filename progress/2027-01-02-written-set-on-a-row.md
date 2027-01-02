@@ -8,9 +8,9 @@ Changed:
 
 - A name written in the call is a field (`KS_FIELD` at `check`), in a chain too. A value of a known wrong type is refused at `check`.
 - An untyped value for a written name is checked before the write. A `try` or a `catch Type` takes the failure.
-- A computed name, or a map from elsewhere, that names no field stops the run with `KS_FIELD` before the write.
+- A computed name, or a map from elsewhere, that names no field is refused with `KS_FIELD` before the write. A `try` or a `catch Type` takes it.
 - Gap B-4 is closed. The two wrong-on-purpose samples are now refused by `check`, with other words than C# (B-15).
 
-Open: no `catch` takes the computed-name failure. A computed name with a value of the wrong type is refused where the row is next checked, not at the write. A constant as the name is checked when it runs. Rules between fields are not checked at the write.
+Open: a computed name with a value of the wrong type is refused where the row is next checked, not at the write. A constant as the name is checked when it runs. Rules between fields are not checked at the write.
 
 Check: `cargo test --locked --features host --test it -- field_writes model_visibility`.

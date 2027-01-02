@@ -244,7 +244,10 @@ var q = Q()
 echo put(q, 11).n
 try { q = q->set("n", raw(12)) } catch e { echo e.type }
 try { q = q->merge({n: raw("x")}) } catch e { echo e.type }
-echo q.n"#,
+try { q = q->set(raw("nope"), 1) } catch e { echo e.code }
+try { q->merge(raw({nope: 1})) } catch e { echo e.code }
+let kept: Q = q->set(raw("nope"), 1) catch Type => q
+echo "{q.n} {kept.n}""#,
     )
-    .prints("2\nType\nType\n1");
+    .prints("2\nType\nType\nKS_FIELD\nKS_FIELD\n1 1");
 }

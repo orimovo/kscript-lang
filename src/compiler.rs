@@ -5114,7 +5114,8 @@ impl Compiler<'_, '_> {
         };
         let Some(entries) = entries else {
             let rule = &self.cx.program.rules[id];
-            let fields: Vec<String> = rule.fields.keys().map(ToString::to_string).collect();
+            let fields: Vec<&str> = rule.fields.keys().map(|field| &**field).collect();
+            let fields = fields.join("\n");
             let given = match args {
                 [map] => self.expr(&map.value)?,
                 [key, value] => {
@@ -5174,15 +5175,11 @@ impl Compiler<'_, '_> {
         self.written = Some((updates::node(call), t.to_owned()));
         "map".into()
     }
-    /// Refuse a computed name that is no field, before the write.
-    fn named_field(&mut self, fields: &[String]) {
-        for field in fields {
-            let field = self.key(field);
-            self.emit(Op::String(field));
-        }
-        self.emit(Op::List(fields.len()));
-        let named = self.key("#named");
-        self.emit(Op::Method(named as u32, 1));
+    /// Refuse a computed name that is no field, before the write, so that a
+    /// `catch` takes it and the value stays as it was.
+    fn named_field(&mut self, fields: &str) {
+        let key = self.key(&format!("]{fields}"));
+        self.emit(Op::Boundary(key));
     }
     // Naming a private field by a literal key is naming it. A `private set`
     // field is read by anyone.
