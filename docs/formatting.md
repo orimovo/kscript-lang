@@ -199,6 +199,7 @@ There is no separate lint command: `kscript check` of the developer command warn
 | `KS_BAD_JSON` | A ` ```json ` block that is not JSON. An error when the fence line [names a type](language.md#a-block-read-as-a-type) |
 | `KS_BAD_YAML` | A ` ```yaml ` block that indents an entry with a tab, opens a bracket that is never closed, has a second `: ` in plain text or repeats a key of one map. Nothing else of YAML is checked, and a block with quotes or block text is mostly left alone |
 | `KS_BANNED` | An import or a function that `check.ban` of `kscript.json` names. See [bans](#bans-of-your-own) |
+| `KS_TYPE_LOST` | A method of a [`type` block](native-types.md#methods-of-a-type) called on a value whose type is not known, such as an item of an untyped list. Give the value its type |
 | `KS_KEPT_OLD` | `let top = stack->pop()` where the answer holds the changed stack and nothing reads it |
 | `KS_MINUS` | A minus written into a number that `->` or `**` follows, as in `-5->abs()` or `-2 ** 2`. Write `(-5)->abs()` or `-(5->abs())` |
 | `KS_KEY` | `m.nme` where `m` is a `let` that holds a map written in the program with no such key |

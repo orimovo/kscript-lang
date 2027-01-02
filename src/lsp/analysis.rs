@@ -643,6 +643,12 @@ impl<'a> Analysis<'a> {
                 }
                 _ => continue,
             };
+            // A method of a `type` block writes only its own name, and goes
+            // with the type.
+            let method = match &s.kind {
+                S::Fn(f) => type_method(tree, &f.name),
+                _ => None,
+            };
             // A nested struct writes only the last part of `Outer.Name`. Its
             // constructor is the same symbol, so a rename reaches both.
             let nested = nested_name(&s.kind);
@@ -652,7 +658,7 @@ impl<'a> Analysis<'a> {
                 }
                 continue;
             }
-            let written = nested.unwrap_or(name);
+            let written = method.map_or_else(|| nested.unwrap_or(name), |(_, method)| method);
             let Some((offset, _)) = syntax::editor_tokens(&self.source[span.clone()])
                 .filter(|(_, token)| !comment(token) && *token != "export")
                 .nth(1)
@@ -677,7 +683,7 @@ impl<'a> Analysis<'a> {
                 self.symbols[id].name.clone_from(name);
             }
             if let S::Fn(f) = &s.kind {
-                self.symbols[id].exported = f.export;
+                self.symbols[id].exported = method.map_or(f.export, |(ty, _)| ty.export);
                 self.symbols[id].scope_child =
                     block.is_some_and(|block| compiler::scope_child(block, f));
                 self.functions.insert(f.name.clone(), id);
@@ -1756,8 +1762,13 @@ impl<'a> Analysis<'a> {
     /// How another file writes a symbol after the import's alias.
     pub(super) fn outside_names(&self, id: usize) -> Vec<String> {
         let name = &self.symbols[id].name;
+        // Importers call a method of a `type` block by `#Type.method`.
+        let method = self
+            .functions
+            .iter()
+            .find_map(|(key, &at)| (at == id && key.starts_with('#')).then(|| key.clone()));
         self.component_of(id).map_or_else(
-            || vec![name.clone()],
+            || vec![method.unwrap_or_else(|| name.clone())],
             |ty| {
                 let card = &self.symbols[ty].name;
                 vec![format!("{card}.{name}"), format!("{card}.Action.{name}")]
@@ -2506,4 +2517,16 @@ pub(super) fn fence_references(text: &str) -> Vec<FenceRef<'_>> {
         }
     }
     found
+}
+
+/// The type and the name of a function that is a method of a `type` block.
+fn type_method<'a>(
+    tree: &'a [Stmt],
+    function: &'a str,
+) -> Option<(&'a syntax::Refinement, &'a str)> {
+    let (ty, method) = function.strip_prefix('#')?.split_once('.')?;
+    tree.iter().find_map(|s| match &s.kind {
+        S::Type(t) if t.name == ty && t.base != "interface" => Some((t, method)),
+        _ => None,
+    })
 }
