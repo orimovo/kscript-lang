@@ -147,6 +147,14 @@ fn plain(value: &Val) -> Value {
         Val::Bool(b) => json!(b),
         Val::Int(n) => json!(n),
         Val::Float(n) => json!(n),
+        // A default can be `[]` or `{}`.
+        Val::List(items) => items.iter().map(plain).collect(),
+        Val::Map(entries) => Value::Object(
+            entries
+                .iter()
+                .map(|(key, value)| (key.to_string(), plain(value)))
+                .collect(),
+        ),
         other => other.checked_text().map_or(Value::Null, |text| json!(text)),
     }
 }

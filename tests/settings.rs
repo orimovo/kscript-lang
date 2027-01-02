@@ -170,6 +170,24 @@ echo settings.environment()
 for each in settings.sources(App) { echo each }"#;
 
 #[test]
+fn a_default_that_is_a_list_or_a_map_is_used_when_nothing_supplies_one() {
+    let project = Project::new(
+        "collections",
+        r#"settings App {
+    rates: map = {}
+    tags: list<string> = []
+}
+echo App.rates
+echo App.tags"#,
+    );
+    let values = ["{}", "[]"];
+    assert_eq!(project.runs(&[]), values);
+    for built in project.built(&[]) {
+        assert_eq!(printed(&project.command(built).output().unwrap()), values);
+    }
+}
+
+#[test]
 fn the_nearest_source_of_a_value_wins() {
     let project = Project::new("order", APP);
     let runs = |args: &[&str]| {
