@@ -353,7 +353,7 @@ impl Compiler<'_, '_> {
         if self.cx.resolve(c.owner, &reply.params[1].ty) != "string"
             || self.cx.resolve(c.owner, made) != wanted
         {
-            return Err(err("KS_SIGNATURE", page.at, "Invalid block hook"));
+            return Err(err("KS_SIGNATURE", page.at, text!("Invalid block hook")));
         }
         Ok(Some(hook))
     }

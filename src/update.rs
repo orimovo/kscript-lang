@@ -289,7 +289,7 @@ fn lines(reply: &Value, developer: bool) -> Vec<String> {
 fn failure() -> Value {
     diagnostic(
         "KS_UPDATE",
-        "Update failed. Use a managed KScript installation and check the installer output.",
+        text!("Update failed. Use a managed KScript installation and check the installer output."),
     )
 }
 
@@ -308,9 +308,9 @@ fn bootstrap(
         e
     };
     if value(named::NO_DOWNLOADS).is_some() {
-        return Err(stopped(
-            "KSCRIPT_NO_DOWNLOADS is set. To update anyway, unset it and run kscript update again",
-        ));
+        return Err(stopped(text!(
+            "KSCRIPT_NO_DOWNLOADS is set. To update anyway, unset it and run kscript update again"
+        )));
     }
     let given = named::for_update(cfg!(windows), value).map_err(stopped)?;
     let profile = if cfg!(feature = "ide") { "dev" } else { "prod" };
@@ -377,7 +377,7 @@ impl Computer for Alone {
     fn choose(&self, version: &str) -> Result<()> {
         let mut e = diagnostic(
             "KS_UPDATE",
-            "This KScript keeps one version and never goes down",
+            text!("This KScript keeps one version and never goes down"),
         );
         e["version"] = json!(version);
         e["help"] = json!("Uninstall it, then run that release's installer from its release page.");
@@ -444,7 +444,7 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
         .ok_or_else(|| {
             diagnostic(
                 "KS_UPDATE",
-                "The release lines on main cannot be read. Nothing changed.",
+                text!("The release lines on main cannot be read. Nothing changed."),
             )
         })
         .map_err(unknown)?;

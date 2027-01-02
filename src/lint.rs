@@ -23,6 +23,9 @@ mod lookalike;
 #[path = "lint/mask.rs"]
 mod mask;
 #[cfg(feature = "lsp")]
+#[path = "lint/missing_key.rs"]
+mod missing_key;
+#[cfg(feature = "lsp")]
 #[path = "lint/uncaught.rs"]
 mod uncaught;
 #[cfg(feature = "lsp")]
@@ -31,7 +34,7 @@ mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 27] = [
+pub(crate) const RULES: [(&str, bool); 28] = [
     ("KS_ALLOW", false),
     ("KS_BAD_BLOCK", false),
     ("KS_BAD_CSV", false),
@@ -48,6 +51,7 @@ pub(crate) const RULES: [(&str, bool); 27] = [
     ("KS_ERROR_NAME", false),
     ("KS_EXPERIMENTAL", false),
     ("KS_KEPT_OLD", false),
+    ("KS_KEY", false),
     ("KS_MASK", false),
     ("KS_MINUS", false),
     ("KS_NAMING", false),
@@ -243,6 +247,7 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
         found.extend(uncaught::warnings(graph));
     }
     found.extend(mask::warnings(graph));
+    found.extend(missing_key::warnings(graph));
     let file = entry.path.to_string_lossy();
     for warning in &mut found {
         if warning.get("file").is_none() {

@@ -119,7 +119,7 @@ throw Validation "Many" { errors: all }"#,
 fn only_the_failure_that_ends_a_run_is_told() {
     for end in [
         "throw Validation \"new\"",
-        "echo [1][5]",
+        "echo [1][4 + 1]",
         "throw Other \"new\" { errors: [{path: \"a\", code: \"b\"}] }",
     ] {
         let source = format!(
