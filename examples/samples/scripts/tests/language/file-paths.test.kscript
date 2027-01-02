@@ -83,7 +83,7 @@ fn testAMinusWrittenOntoANumberIsPartOfIt() {
 fn testAMinusBeforeAVariableOrASpaceNegatesTheResult() {
     let change = -5
     assert(-change->abs() == -5)
-    assert(-5->abs() == -5)
+    assert(- 5->abs() == -5)
     assert(-(5 ** 2) == -25)
     assert((-5) ** 2 == 25)
 }

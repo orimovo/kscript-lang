@@ -10,6 +10,11 @@ PRELUDE = """
 struct Row { id: int, name: string, even: bool }
 type Word with [string] { pattern: '[a-z0-9]+' }
 error Odd { at: int }
+type Few with [list<int>] { max: 100000000 }
+struct Holder { tags: set<int>
+    n: int = 0
+}
+fn counted(s: set<int>): int => s.length
 fn texts(n: int): list<string> {
     var xs = []
     for i in 0..n { xs[i] = "item{i}" }
@@ -89,6 +94,17 @@ CASES = {
     "list.sortBy/1": once(INTS, "xs->sortBy(fn(x) => 0 - x)"),
     "list.sortBy/2": once(ROWS, "xs->sortBy(.name, descending)"),
     "list.sortBy list key": once(ROWS, "xs->sortBy(fn(x) => [x.name, x.name])"),
+    # Adding checks what is added, not what was there (tests/checked_once.rs).
+    # Each key sorts after the one before: one that goes in the middle also
+    # moves the items after it.
+    "set.add": loop("var s: set<int> = []", "s->add(i)", "s.length"),
+    "set.add text": loop("var s: set<string> = []", 's->add("k{1000000 + i}")', "s.length"),
+    "set.add present": loop("var s: set<int> = []\nfor i in 0..n { s->add(i) }", "s->add(0)", "s.length"),
+    "list.push email": loop("var l: list<email> = []", 'l->push("a{i}@b.co")', "l.length"),
+    "set param": loop("var s: set<int> = []\nfor i in 0..n { s->add(i) }", "t += counted(s)"),
+    "struct.set beside a set": loop("var s: set<int> = []\nfor i in 0..n { s->add(i) }\nvar h = Holder(tags: s)",
+                                    'h->set("n", i)', "h.n"),
+    "list.push sized": loop("var l: Few = [0]", "l->push(i)", "l.length"),
     "list.max/0": once(INTS, "xs->max()"),
     "list.max/1": once(ROWS, "xs->max(.name)"),
     "list.min/0": once(INTS, "xs->min()"),

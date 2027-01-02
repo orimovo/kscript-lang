@@ -1,0 +1,5 @@
+var seen = 0
+for word in ['fig', 'kiwi'] {
+  seen = seen + 1
+}
+echo seen

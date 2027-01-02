@@ -105,7 +105,7 @@
   },
   {
    "id": "B-5",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "`check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses",
    "decision": "on purpose, ruled by the design owner: .name is a function value (language.md:129) and the parameters of main are the arguments of the command",
    "example": "let x = .name\necho x",
@@ -155,7 +155,7 @@
   },
   {
    "id": "B-7",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Spellings that C# refuses are part of native: `let`, `var`, a trailing comma, `string?` as a field type, `$name` and `{name}` as plain text in quotes, and arithmetic as a statement of its own",
    "decision": "on purpose, ruled by the design owner: native spellings (language.md:935, :1493, :2621); `total + 1` alone is still open",
    "example": "echo [1, 2,]",
@@ -216,7 +216,8 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/optional-on-type.kscript › the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path/syntax/unbraced-interp.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › the run stops with the same mistake"
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › the run stops with the same mistake",
+    "samples/scripts/tests/mistakes/trailing-commas.kscript"
    ]
   },
   {
@@ -288,7 +289,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/names/used-before-declared.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below. Move its line above this one]"
+     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below; move it above this line]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/break-with-body.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -397,7 +398,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/power-negative.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got []"
+     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got [warning KS_MINUS at 6:6: The minus belongs to the number; write `(-2)**…` or `-(2**…)`]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/wrap-mod.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -416,7 +417,7 @@
   },
   {
    "id": "B-10",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing",
    "decision": "on purpose, ruled by the design owner: language.md:2517; methods inside a type are R-6",
    "example": "type Coin with [string] { factory: value->upper() }",
@@ -450,7 +451,7 @@
   },
   {
    "id": "B-11",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A value has no neighbours (`.ahead`, `.behind`): the files read a field the struct does not have",
    "decision": "on purpose, ruled by the design owner: language.md:2517",
    "example": "echo button.ahead",
@@ -468,7 +469,7 @@
   },
   {
    "id": "B-12",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "There are no `extend` blocks and no planned statements such as `render`",
    "decision": "on purpose, ruled by the design owner: language.md:2517; render is a library matter",
    "example": "extend string { fn shout() => this->upper() }",
@@ -497,7 +498,7 @@
   },
   {
    "id": "B-13",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "Native refuses, at check and at run, what C# only warned about or ran",
    "example": "let name = 'Joan'\necho name - 1",
    "fails": {
@@ -964,7 +965,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/names/used-before-declared.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below. Move its line above this one]"
+     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below; move it above this line]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/break-with-body.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -1080,7 +1081,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/power-negative.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got []"
+     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got [warning KS_MINUS at 6:6: The minus belongs to the number; write `(-2)**…` or `-(2**…)`]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/print.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
@@ -1337,12 +1338,13 @@
     "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/flag-true.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript"
+    "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript",
+    "samples/scripts/tests/mistakes/trailing-commas.kscript"
    ]
   },
   {
    "id": "B-21",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "`common` has no `by:` and no `least`: the file declares a function with the same parameters",
    "example": "echo [1, 2]->common(1, least)",
    "files": [
@@ -1354,78 +1356,88 @@
     "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/flag-true.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript"
-   ]
+    "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript",
+    "samples/scripts/tests/mistakes/trailing-commas.kscript",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:92"
   },
   {
    "id": "B-22",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `.field` shorthand for the loop item or `this`: `row.idd`, `this.txt`",
    "example": "for row in rows { echo .idd }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript",
     "samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:93"
   },
   {
    "id": "B-23",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Padding is `padStart` of kscript/collections",
    "example": "echo 'a'->padStart(3)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/builtin-too-few.kscript",
     "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:94"
   },
   {
    "id": "B-24",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There are no known folders (Downloads): `io.app` names the app's own folders",
    "example": "echo io.app(downlods)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:95"
   },
   {
    "id": "B-25",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A type does not extend another: it meets a contract where it is used",
    "example": "let s: Summary = Note(title: 'a')",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/extends-missing-method.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:96"
   },
   {
    "id": "B-26",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A union of words or `Type.fields` is a declared `enum`",
    "example": "enum State { draft, live }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:97"
   },
   {
    "id": "B-27",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "An imported file may not run statements at its top level: the files of an import cycle declare `main`",
    "example": "// in an imported file\necho 1",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript",
     "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:98"
   },
   {
    "id": "B-28",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "There is no `->each`: a `for` loop",
    "example": "[1]->each(fn(x) { echo x })",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript"
-   ]
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:99"
   },
   {
    "id": "B-29",
@@ -1479,9 +1491,9 @@
   },
   {
    "id": "B-18",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "There is no `extra:` on a struct: every value of it is refused, so the file proves nothing about a wrong one",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:90",
    "example": "struct Repo(extra: drop) { name: string }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript"
@@ -1489,9 +1501,9 @@
   },
   {
    "id": "B-19",
-   "kind": "gap",
+   "kind": "on purpose",
    "what": "A function value has no `->call`, with any number of arguments, so the file proves nothing about their number",
-   "decision": "",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:91",
    "example": "let f = fn(a) => a\necho f->call(1)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript"
@@ -1509,7 +1521,7 @@
   },
   {
    "id": "B-37",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Refused at the same place, but for the spelling of something native does not have (`variants:`, `.ahead`, a const as a `pattern:`): the file proves nothing about its mistake (as B-10, B-11, B-36)",
    "example": "type Coin with [string] { variants: [Heads] }",
    "files": [
@@ -1517,13 +1529,804 @@
     "samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript",
     "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:104"
+  },
+  {
+   "id": "B-30",
+   "kind": "worked around",
+   "what": "`->lines()` of a text that ends in a line break gives an empty last line, and `test.output` keeps the last line break: both are trimmed first",
+   "example": "echo \"a\\n\"->lines().length",
+   "files": [
+    "samples/scripts/tests/scripts.test.kscript",
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: `lines()` is a gap, a last line break makes no extra item; `test.output` keeps its newline on purpose"
+  },
+  {
+   "id": "B-31",
+   "kind": "on purpose",
+   "what": "There is no `|>` pipe: the function is called",
+   "example": "echo title |> str.slugify()",
+   "files": [
+    "samples/scripts/imports.kscript",
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, no `|>` (AGENTS.md); plans/sample-decisions.md:100"
+  },
+  {
+   "id": "B-32",
+   "kind": "on purpose",
+   "what": "A file is imported once, not also a second time for one of its names: `KS_DUPLICATE_IMPORT`",
+   "example": "import \"./a.kscript\" as a\nimport \"./a.kscript\" { f }",
+   "files": [
+    "samples/scripts/imports.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, if the message names the first import; plans/sample-decisions.md:101"
+  },
+  {
+   "id": "B-33",
+   "kind": "on purpose",
+   "what": "There is no `expect_error(contains:)`: `try`, `catch` and asserts on the error",
+   "example": "expect_error(contains: 'empty') { }",
+   "files": [
+    "samples/scripts/tests/scripts.test.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:102"
+  },
+  {
+   "id": "B-34",
+   "kind": "on purpose",
+   "what": "A `date` does not read a timestamp such as `2026-11-20T10:00:00Z` from data: `KS_DATE`",
+   "example": "let d: date = '2026-11-20T10:00:00Z'->toDate()",
+   "fails": {
+    "samples/scripts/tests/types.test.kscript::Repo › maps the saved response": {
+     "code": "KS_DATE",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/types.test.kscript::Repo › maps the saved response"
+   ],
+   "decision": "ruled by the design owner: on purpose, a date is a day and that text a moment (native-types.md:119)"
+  },
+  {
+   "id": "B-35",
+   "kind": "on purpose",
+   "what": "A field with a default is required in data from outside, so one problem more is reported than on C#",
+   "decision": "documented: types.md, data from outside may not leave it out; plans/sample-decisions.md:103",
+   "example": "struct R { topics: list<string> = [] }",
+   "fails": {
+    "samples/scripts/tests/types.test.kscript::Repo › reports every problem": {
+     "code": "KS_ASSERT",
+     "value": "6"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/types.test.kscript::Repo › reports every problem"
    ]
+  },
+  {
+   "id": "B-40",
+   "kind": "gap",
+   "what": "`put` on a full store of kscript/cache takes time with its size: it reads and sorts every key. Goal: 500 new keys on a full store in 104,000 steps (about twice what they cost with room); today 4,168,528 at 256 entries. The store also holds at most 256 entries (C#: 10,000), texts only, takes the time and the life of each, and has no lazy `remember`",
+   "decision": "ruled a fault by the design owner: kscript/cache is to repair the full store, the cost of a put must not grow with the entries; 256 entries, texts and explicit time are on purpose",
+   "example": "full->remember('new', 'x', now, 1h)",
+   "instead": [
+    [
+     "steps: 104000",
+     "steps: 8400000"
+    ]
+   ],
+   "files": [
+    "samples/scripts/tests/performance/cache.test.kscript::The memory cache › keeping new keys once the store is full"
+   ]
+  },
+  {
+   "id": "B-41",
+   "kind": "on purpose",
+   "what": "No `**=` and no `??=`",
+   "example": "count **= 1",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-108 and A-142; plans/sample-decisions.md:105"
+  },
+  {
+   "id": "B-42",
+   "kind": "on purpose",
+   "what": "Comparisons do not chain",
+   "example": "0 <= score < 100",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-106; the message should name `and`; plans/sample-decisions.md:106"
+  },
+  {
+   "id": "B-43",
+   "kind": "on purpose",
+   "what": "A range with a step is written only in a `for` loop, not as a value",
+   "example": "let steps = 0..10 by 5",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-73; plans/sample-decisions.md:107"
+  },
+  {
+   "id": "B-44",
+   "kind": "on purpose",
+   "what": "Values of two types cannot be compared, also by `===`: one is typed `any`",
+   "example": "42 === '42'",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, two types that can never be equal; plans/sample-decisions.md:108"
+  },
+  {
+   "id": "B-45",
+   "kind": "on purpose",
+   "what": "`/=` of a whole number gives a float that it cannot hold: `divFloor`",
+   "example": "var n = 6\nn /= 2",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-63; the message should name divFloor; plans/sample-decisions.md:109"
+  },
+  {
+   "id": "B-46",
+   "kind": "on purpose",
+   "what": "`?.` of a key that a map does not have stops with KS_KEY: `->get`",
+   "example": "map?.missing ?? 0",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, `?.` is about a null receiver, a missing key is read with ->get, as A-103; plans/sample-decisions.md:110"
+  },
+  {
+   "id": "B-47",
+   "kind": "on purpose",
+   "what": "There is no `try each`: a function and `catch`",
+   "example": "try each 'abc' |> f, _ => -1",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-51 and A-150; plans/sample-decisions.md:111"
+  },
+  {
+   "id": "B-48",
+   "kind": "on purpose",
+   "what": "A number is `int` or `float`, not `number`",
+   "example": "total->type()",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:112"
+  },
+  {
+   "id": "B-49",
+   "kind": "on purpose",
+   "what": "There is no `->!` negation and no `guard`: `not` and `if not`",
+   "example": "[1]->!isEmpty()",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose (AGENTS.md); plans/sample-decisions.md:113"
+  },
+  {
+   "id": "B-50",
+   "kind": "on purpose",
+   "what": "`test.within` has no limit on the bytes allocated a run (`budget(allocates:)`); its `memory:` bounds what is held, so no limit on allocation is checked",
+   "example": "budget(runs: 2000, allocates: 700) { }",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript",
+    "samples/scripts/tests/performance/graphs.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter; plans/sample-decisions.md:114"
+  },
+  {
+   "id": "P-1",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript",
+    "samples/scripts/tests/performance/cache.test.kscript",
+    "samples/scripts/tests/performance/graphs.test.kscript"
+   ]
+  },
+  {
+   "id": "B-51",
+   "kind": "gap",
+   "what": "`->lines()` of a text that ends in a line break gives an empty last line, so a test that reads a script's lines sees one more",
+   "decision": "gap, ruled by the design owner: a line break at the very end makes no extra item",
+   "example": "echo \"a\\n\"->lines().length",
+   "fails": {
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma": {
+     "code": "KS_ASSERT",
+     "value": "[\"ADA\", \"12, 18\", \"\"]"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma"
+   ]
+  },
+  {
+   "id": "B-52",
+   "kind": "on purpose",
+   "what": "`echo` of a list prints it in brackets, where C# prints its items with commas: `->join(', ')`",
+   "example": "echo [12, 18]",
+   "files": [
+    "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:115"
+  },
+  {
+   "id": "B-53",
+   "kind": "on purpose",
+   "what": "There is no `as` cast: `->toInt()`",
+   "example": "let size = '12' as int",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:116"
+  },
+  {
+   "id": "R-11",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript",
+    "samples/scripts/tests/performance/types/box.kscript"
+   ]
+  },
+  {
+   "id": "R-14",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ]
+  },
+  {
+   "id": "B-54",
+   "kind": "on purpose",
+   "what": "`->highlight()` is `md.highlight(code, language)` of kscript/markdown, which gives a whole `<pre><code>` block",
+   "example": "md.highlight('fn a()', 'kscript')",
+   "files": [
+    "samples/scripts/tests/highlight.test.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:117"
+  },
+  {
+   "id": "B-55",
+   "kind": "gap",
+   "what": "kscript/markdown highlights few tokens, with its own classes (`keyword`, `string`, `number`, `comment`): no functions, types, variables, operators, interpolation or HTML attributes; an unknown language is not refused, and its name is matched by case",
+   "example": "md.highlight('x', 'klingon')",
+   "fails": {
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › keywords, functions, types, variables and operators each get a class": {
+     "code": "KS_ASSERT",
+     "value": "\"<pre><code class=\\\"language-kscript\\\"><span class=\\\"keyword\\\">fn</span> add(a: int) =&gt; $a + <span class=\\\"number\\\">1</span></code></pre>\""
+    },
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › a comment is one span, and its text is escaped": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › the braces of a value in double quotes are hl-expr": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::other languages › a page has its tags, attributes and { values } coloured": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::other languages › languages VS Code knows work by name": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::other languages › text is only escaped": {
+     "code": "KS_ASSERT",
+     "value": "\"<pre><code class=\\\"language-text\\\">&lt;b&gt;</code></pre>\""
+    },
+    "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/highlight.test.kscript::the same code twice › gives the same HTML, whatever the case of the language": {
+     "code": "KS_ASSERT",
+     "value": "\"<pre><code>$total = $price * 2</code></pre>\""
+    }
+   },
+   "files": [
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › keywords, functions, types, variables and operators each get a class",
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › a comment is one span, and its text is escaped",
+    "samples/scripts/tests/highlight.test.kscript::highlighting .kscript › the braces of a value in double quotes are hl-expr",
+    "samples/scripts/tests/highlight.test.kscript::other languages › a page has its tags, attributes and { values } coloured",
+    "samples/scripts/tests/highlight.test.kscript::other languages › languages VS Code knows work by name",
+    "samples/scripts/tests/highlight.test.kscript::other languages › text is only escaped",
+    "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are",
+    "samples/scripts/tests/highlight.test.kscript::the same code twice › gives the same HTML, whatever the case of the language"
+   ]
+  },
+  {
+   "id": "B-57",
+   "kind": "on purpose",
+   "what": "A service image must be pinned by SHA-256: `redis:7` is refused",
+   "example": "setup->service(name: 'cache', image: 'redis:7')",
+   "files": [
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › a provider called from a test adds to the setup the test holds"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:118"
+  },
+  {
+   "id": "B-58",
+   "kind": "on purpose",
+   "what": "A setup is a value: another variable that holds it does not see a change",
+   "decision": "on purpose: values stay values (language.md, Methods on their own line); plans/sample-decisions.md:119",
+   "example": "var same = setup\nsame->run(kind: 'site', port: 8080)",
+   "fails": {
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › every variable holding the setup sees the change": {
+     "code": "KS_ASSERT",
+     "value": "0"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › every variable holding the setup sees the change"
+   ]
+  },
+  {
+   "id": "B-59",
+   "kind": "on purpose",
+   "what": "A provider takes the setup and gives it back; `Setup` has no `root:`",
+   "example": "setup = Cache()->provide(setup)",
+   "files": [
+    "samples/scripts/tests/run/setup-handle.test.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:120"
+  },
+  {
+   "id": "B-62",
+   "kind": "on purpose",
+   "what": "Text that reads as true or false, or as a number, is not converted where a parameter asks for a bool or a number",
+   "example": "[3, 1, 3]->common('1')",
+   "fails": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false › text that reads as true or false is converted": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    },
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number › text that reads as a number is converted": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false › text that reads as true or false is converted",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number › text that reads as a number is converted"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:122"
+  },
+  {
+   "id": "B-63",
+   "kind": "gap",
+   "what": "A callback block that is empty, or never returns a value, is accepted by check and run",
+   "example": "echo ['fig']->map(fn(word) {\n  let shouted = word->upper()\n})",
+   "fails": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › an empty block gives nothing for by: to use": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › a block that never returns gives nothing for map to use": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › an empty block gives nothing for by: to use",
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A function takes a function › a block that never returns gives nothing for map to use"
+   ]
+  },
+  {
+   "id": "B-64",
+   "kind": "gap",
+   "what": "`not header` with `from: json` is accepted and does nothing",
+   "example": "formats.convert('[1]', from: json, not header)",
+   "fails": {
+    "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction › `not header` goes with from: csv": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/convert.test.kscript::options that go with the other direction › `not header` goes with from: csv"
+   ]
+  },
+  {
+   "id": "B-65",
+   "kind": "gap",
+   "what": "The retired `->json()` and `->to_csv()` are unknown methods with no word of `->convert`",
+   "example": "echo '[1]'->json()",
+   "fails": {
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->json() says to use ->convert(from: json)": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->to_csv() says to use ->convert(to: csv)": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->json() says to use ->convert(from: json)",
+    "samples/scripts/tests/mistakes/convert.test.kscript::the old one-method-per-format spellings › ->to_csv() says to use ->convert(to: csv)"
+   ]
+  },
+  {
+   "id": "B-66",
+   "kind": "on purpose",
+   "what": "There is no `csv` type and no `->cells()`, `->rows()` or `->column()`: the scripts keep that spelling and are refused for it, which proves nothing",
+   "example": "prices->cells(column: 'cost')",
+   "fails": {
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::csv text is not a file › @read takes a path, not csv text": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a header name that is not there lists the headers": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a name needs a header line": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a row past the last": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows of different lengths under a header say to use not header": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › one of each pair: row or rows, column or columns": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and columns together, or one row and every column, make no sense": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a bare row needs a value, and kscript check points to rows": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and column are now cells": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false › header: false runs, and kscript check asks for not header": {
+     "code": "KS_ASSERT",
+     "value": "\"\""
+    },
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes › the path and the quoted text": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::csv text is not a file › @read takes a path, not csv text",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a header name that is not there lists the headers",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a name needs a header line",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a row past the last",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows of different lengths under a header say to use not header",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › one of each pair: row or rows, column or columns",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and columns together, or one row and every column, make no sense",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › a bare row needs a value, and kscript check points to rows",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Mistakes reading cells › rows and column are now cells",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false › header: false runs, and kscript check asks for not header",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes › the path and the quoted text"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:123"
+  },
+  {
+   "id": "B-67",
+   "kind": "gap",
+   "what": "A grid or a text has no `->shapes()`: kscript/mask finds drawn shapes only",
+   "example": "field->shapes(square, of: '#')",
+   "fails": {
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › a grid needs of:, as its cells can hold anything": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › repeated is for a mask": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › kscript check reports the missing of: with a fix": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › a grid needs of:, as its cells can hold anything",
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › repeated is for a mask",
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › kscript check reports the missing of: with a fix"
+   ]
+  },
+  {
+   "id": "B-68",
+   "kind": "gap",
+   "what": "A `null` symbol of a mask has no word of `any`: it is refused as `Expected a scalar cell`",
+   "example": "mask.define(\"Tree\", layout, {\".\": null})",
+   "fails": {
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols › null was renamed to any, and the run says so": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    },
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes › with the words the editor shows": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::A mask's symbols › null was renamed to any, and the run says so",
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript::kscript check reports the same mistakes › with the words the editor shows"
+   ]
+  },
+  {
+   "id": "B-69",
+   "kind": "gap",
+   "what": "`check` says nothing of a wrong argument to `common` or `union`, nor of a callback with no value: only the run stops",
+   "example": "echo ['fig']->union(3)",
+   "decision": "gap, ruled by the design owner: check finds what follows from a known type",
+   "fails": {
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run › every mistake above is an error in the editor and in kscript check": {
+     "code": "KS_ASSERT",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript::kscript check says the same as the run › every mistake above is an error in the editor and in kscript check"
+   ]
+  },
+  {
+   "id": "B-60",
+   "kind": "on purpose",
+   "what": "A mistake that native refuses when it checks cannot stand in a test file: each is a script of its own, which the test asks about with `test.cli` or `test.run`; there is no `expect_error`",
+   "example": "let found = report(\"check\", \"count-word\")",
+   "files": [
+    "samples/scripts/tests/mistakes/argument-kinds.test.kscript",
+    "samples/scripts/tests/mistakes/convert.test.kscript",
+    "samples/scripts/tests/mistakes/csv-values.test.kscript",
+    "samples/scripts/tests/mistakes/grid-shapes.test.kscript",
+    "samples/scripts/tests/mistakes/text-arguments.test.kscript"
+   ],
+   "decision": "ruled by the design owner: plans/sample-decisions.md:121"
   }
  ],
  "added": [
   {
    "file": "samples/scripts/tests/mistakes/sad-path/types/private-access-account.kscript",
    "why": "private-access.kscript imports the type from it: on native a private field belongs to the file that declares it, so only a second file can be refused (B-29)"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-flag.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-map.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-map-lines.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-number.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-function.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/least-text.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-text.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-word.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-list.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-map.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-function.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/count-block.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/by-function.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/by-map.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/by-number.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/map-text.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/by-empty.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/map-no-return.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/each-no-return.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/union-text.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/union-number.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/argument-kinds/union-map.kscript",
+   "why": "argument-kinds.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/json-method.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/to-csv-method.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/no-direction.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/header-json.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/read-list.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/convert/csv-of-text.kscript",
+   "why": "convert.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/read-text.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/broken.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/no-column.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/name-no-header.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/row-past.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/ragged.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/row-and-rows.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/column-and-columns.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/rows-columns.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/row-columns.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/bare-row.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/old-rows.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/old-column.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/csv-values/header-false.kscript",
+   "why": "csv-values.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/grid-shapes/no-of.kscript",
+   "why": "grid-shapes.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/grid-shapes/repeated.kscript",
+   "why": "grid-shapes.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/label-text.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/label-made.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original"
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/label-number.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/label-bool.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/score.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original",
+   "wrong": true
+  },
+  {
+   "file": "samples/scripts/tests/mistakes/text-arguments/tree-null.kscript",
+   "why": "text-arguments.test.kscript checks or runs it: one script of the original"
   }
  ]
 }

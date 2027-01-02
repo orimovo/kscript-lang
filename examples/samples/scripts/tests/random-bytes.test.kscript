@@ -1,0 +1,7 @@
+import "kscript/random" as random
+
+/// generate a 128-bit hex key
+fn testGenerateA128BitHexKey() {
+  let key = random.hexToken(16)
+  assert(key.length == 32)
+}

@@ -71,6 +71,7 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
     let mut found = broken_json(entry);
     found.extend(broken_tables(entry));
     found.extend(broken_blocks(graph));
+    found.extend(signed_literals(entry));
     if !source.contains('\'') && !source.contains("//") {
         return found;
     }
@@ -111,6 +112,62 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
         }
     }
     found
+}
+
+/// A minus written into a number that a method or `**` follows reads as if it
+/// applied to the result.
+fn signed_literals(entry: &Module) -> Vec<Value> {
+    let mut found = vec![];
+    let source: &str = &entry.source;
+    if !source.contains('-') {
+        return found;
+    }
+    visit(&entry.stmts, &mut |item| {
+        let Item::Expr(expr) = item else { return };
+        let method = matches!(expr.kind, E::Method(..));
+        let sign = matches!(&expr.kind, E::Unary(op, _) if op == "-");
+        if !method && !sign {
+            return;
+        }
+        let Some((number, follows)) = source.get(expr.start..).and_then(signed) else {
+            return;
+        };
+        // `-2 ** 2` is a sign over the power, `-5->abs()` a number with a method.
+        if method != (follows == "->") {
+            return;
+        }
+        found.push(json!({
+            "code":"KS_MINUS","severity":"warning",
+            "message":format!(
+                "The minus belongs to the number; write `(-{number}){follows}…` or `-({number}{follows}…)`"
+            ),
+            "start":expr.start,"end":expr.start + 1 + number.len()
+        }));
+    });
+    found
+}
+
+/// The number and what follows it, where text starts with a minus written
+/// directly before a number and then `->` or `**`.
+fn signed(text: &str) -> Option<(&str, &'static str)> {
+    let rest = text.strip_prefix('-')?;
+    if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    // The digits of a fraction.
+    if let Some(after) = rest[end..].strip_prefix('.')
+        && after.starts_with(|c: char| c.is_ascii_digit())
+    {
+        end += 1 + after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+    }
+    let next = rest[end..].trim_start();
+    let follows = ["->", "**"].into_iter().find(|op| next.starts_with(op))?;
+    Some((&rest[..end], follows))
 }
 
 /// A ```` ```json ```` block that is not JSON. A library block of that name

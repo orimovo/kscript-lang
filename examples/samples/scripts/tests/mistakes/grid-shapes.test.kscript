@@ -1,0 +1,46 @@
+// Every script under grid-shapes/ holds one piece of the original file: native refuses
+// a mistake when it checks, so no test file can hold them together. Each test
+// asks kscript about its own script.
+import "kscript/test" as test
+
+fn report(command: string, name: string): list<map> {
+  let done = test.cli([command, "grid-shapes/{name}.kscript", "--json"])
+  let found: map = done.output->parseJson() catch Type => {}
+  return found->get('diagnostics', found->get('result', {})->get('diagnostics', []))
+}
+
+/// The first error a run of the script stops with.
+fn stops(name: string): map {
+  let errors = report("run", name)->filter(fn(problem) => problem->get('severity', 'error') == 'error')
+  return errors->first() ?? {}
+}
+
+/// What kscript check says of the scripts.
+fn said(names: list<string>): list<string> {
+  var all: list<string> = []
+  for name in names {
+    for problem in report("check", name) {
+      all->push(problem->get('message', ''))
+    }
+  }
+  return all
+}
+
+/// Shapes in a grid › a grid needs of:, as its cells can hold anything
+fn testAGridNeedsOfAsItsCellsCanHoldAnything0() {
+  let stopped0 = stops("no-of")
+  assert(stopped0->get('message', '')->contains("Say which cells of the grid make the shape: ->shapes(square, of: '#')."))
+}
+
+/// Shapes in a grid › repeated is for a mask
+fn testRepeatedIsForAMask1() {
+  let stopped0 = stops("repeated")
+  assert(stopped0->get('message', '')->contains("repeated is for a mask: ->shapes(Checker, repeated)."))
+}
+
+/// Shapes in a grid › kscript check reports the missing of: with a fix
+fn testKscriptCheckReportsTheMissingOfWithAFix2() {
+  let messages0 = said(["no-of", "repeated"])
+  assert(messages0->contains("Say which cells of the grid make the rectangle: ->shapes(rectangle, of: '#'). A grid's cells can hold anything, so there's no default."))
+  assert(messages0->contains("repeated is for a mask: ->shapes(Checker, repeated)."))
+}

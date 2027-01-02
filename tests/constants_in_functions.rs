@@ -173,3 +173,109 @@ fn a_constant_names_only_what_is_above_it_and_is_never_changed() {
         );
     }
 }
+
+#[test]
+fn a_constant_built_once_is_never_changed_by_a_copy() {
+    // The same value is read in a loop, by two functions, in a callback and in
+    // a recursion. A copy that changes leaves it as it was.
+    let program = Program::new(
+        r#"const xs = [1, 2]
+const tree = {left: [xs], right: xs}
+fn change(n: int): int {
+    var copy = tree
+    copy.left[0][0] = 100 + n
+    copy.right[0] = n
+    var mine = xs
+    mine->push(n)
+    return copy.left[0][0] + mine->sum()
+}
+fn read(): string => "{xs} {tree}"
+fn deep(n: int): int => n == 0 ? xs->sum() : deep(n - 1) + xs[0]
+var total = 0
+for i in 0..3 { total += change(i) }
+echo total
+echo read()
+echo deep(3)
+echo [1, 2]->map(fn(i) => xs[i - 1] * 10)
+echo read()
+"#,
+    );
+    let expected = "315\n[1, 2] {left: [[1, 2]], right: [1, 2]}\n6\n[10, 20]\n[1, 2] {left: [[1, 2]], right: [1, 2]}";
+    program.prints(expected);
+    // Only the developer command builds without Rust.
+    if !cfg!(feature = "fast-build") {
+        return;
+    }
+    let fast = program.0.join("fast.exe");
+    program.invoke("build", &["--out", fast.to_str().unwrap(), "--fast"], 0);
+    let output = std::process::Command::new(fast).output().unwrap();
+    assert_eq!(
+        output.stdout,
+        format!("{expected}\n").as_bytes(),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn a_copy_of_a_constant_changes_alone_in_methods_and_in_tasks() {
+    Program::new(
+        r#"const NAMES = ["a", "b"]
+struct Team { base: list<string>
+    fn grown(name: string): string {
+        var list = NAMES
+        list->push(name)
+        return "{this.base} {list} {NAMES}"
+    }
+}
+fn add(name: string): list<string> {
+    var list = NAMES
+    list->push(name)
+    return list
+}
+fn own(): list<string> => NAMES
+var first = NAMES
+first->push("z")
+echo first
+echo Team(base: NAMES)->grown("c")
+echo parallel { one: add("d"), two: add("e"), three: own() }
+echo add("f")
+echo NAMES
+echo own()
+"#,
+    )
+    .prints(
+        "[a, b, z]\n[a, b] [a, b, c] [a, b]\n{one: [a, b, d], two: [a, b, e], three: [a, b]}\n[a, b, f]\n[a, b]\n[a, b]",
+    );
+}
+
+#[test]
+fn a_chain_of_constants_that_double_is_made_once_each() {
+    // Each names the one above twice. Built again on every name, 22 lines took
+    // many seconds; made once each they take no time, and a longer chain meets
+    // the limit of one value at once.
+    let chain = |lines: usize| {
+        let mut source = String::from("const a0 = [1]\n");
+        for i in 1..lines {
+            source += &format!("const a{i} = [a{0}, a{0}]\n", i - 1);
+        }
+        source + &format!("fn f() {{ echo a{}.length }}\nf()\n", lines - 1)
+    };
+    let started = std::time::Instant::now();
+    Program::new(&chain(22)).prints("2");
+    let failed = Program::new(&chain(60)).invoke("run", &["--memory", "64MB"], 3);
+    assert_eq!(failed["code"], "KS_VALUE_LIMIT", "{failed}");
+    assert!(started.elapsed().as_secs() < 120);
+}
+
+#[test]
+fn an_exported_constant_of_a_name_is_held_to_its_type_unused() {
+    let program = Program::new("import \"./lib.kscript\" as lib\necho 1");
+    for source in [
+        "type Small with [int] { max: 5 }\nconst big = 99\nexport const s: Small = big\n",
+        "type Small with [int] { max: 5 }\nconst big = 99\nconst same = big\nexport const s: Small = same\n",
+    ] {
+        std::fs::write(program.0.join("lib.kscript"), source).unwrap();
+        let failed = program.invoke("check", &[], 1);
+        assert_eq!(failed["code"], "KS_REFINEMENT", "{failed}");
+    }
+}

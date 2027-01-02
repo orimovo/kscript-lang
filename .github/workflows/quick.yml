@@ -33,6 +33,8 @@ jobs:
           save-if: false
       - run: cargo fmt --all --check
       - run: python3 -B tools/check.py
+      - name: Show what native makes of each sample
+        run: python3 -B tools/samples.py inventory >> "$GITHUB_STEP_SUMMARY"
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   tests:

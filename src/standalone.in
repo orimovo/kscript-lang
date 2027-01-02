@@ -9,6 +9,7 @@ static RULES: std::sync::OnceLock<Vec<refinement::Rule>> = std::sync::OnceLock::
 struct State {
     methods: runtime::MethodScope,
     thrown: Option<Val>,
+    constants: Vec<Option<Val>>,
     rules: &'static [refinement::Rule],
     locals: Vec<Val>,
     stack: Vec<Val>,
@@ -45,6 +46,7 @@ impl State {
         State {
             methods: runtime::MethodScope::default(),
             thrown: None,
+            constants: Vec::new(),
             rules: RULES.get_or_init(rules), locals, stack: Vec::with_capacity(32),
             output: runtime::Output::held(), depth: 0, remaining: step_budget(), next_check: State::next_check(step_budget()), location: (0, 0), null: (usize::MAX, 0),
             floor: runtime::stack().saturating_sub(memory::stack())

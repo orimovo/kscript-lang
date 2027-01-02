@@ -183,6 +183,7 @@ jobs:
     with:
       os: '["ubuntu-24.04"]'
       ref: ${{ inputs.candidate || github.sha }}
+      release: ${{ inputs.candidate != '' }}
 
   # The one check the ruleset and the queue wait for. No other workflow may
   # report this name (tools/check.py).

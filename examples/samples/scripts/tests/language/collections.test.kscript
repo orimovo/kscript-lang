@@ -4,10 +4,12 @@ import "kscript/test" as test
 /// Collections and equality › membership, counting and removal agree on numeric text
 fn testMembershipCountingAndRemovalAgreeOnNumericText() {
     let values: list<any> = ["1", 2, 1, "2"]
+    // Text never becomes a number to be compared, on purpose: C# counted "1" as
+    // 1, so it expected 0, 2 and [2, "2"] below.
     assert(values->contains(1) == true)
-    assert(values->indexOf(1) == 0)
-    assert(values->countOf(1) == 2)
-    assert(values->remove(1) == [2, "2"])
+    assert(values->indexOf(1) == 2)
+    assert(values->countOf(1) == 1)
+    assert(values->remove(1) == ["1", 2, "2"])
     test.length(values, 4)
 }
 
