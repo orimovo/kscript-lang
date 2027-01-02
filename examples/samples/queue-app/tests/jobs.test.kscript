@@ -1,0 +1,34 @@
+import "kscript/job" as job
+import "kscript/queue" as queue
+import "../jobs/send-welcome.kscript" { SendWelcome }
+import "../jobs/orders.kscript" { ChargeCard, ShipOrder, Mail, High, Default }
+
+/// jobs › signing up queues a welcome email
+fn testWelcome() {
+  SendWelcome()->dispatch(user_id: 7, email: 'joan@example.com')
+  let seen = job.fake()->collect(Mail())
+  assert(seen->count(SendWelcome()) == 1)
+  assert(seen->pushed(SendWelcome())[0].email == 'joan@example.com')
+  assert(seen.dispatched[0].queue == 'mail')
+}
+
+/// jobs › an order runs as a chain
+fn testChain() {
+  job.chain([ChargeCard()->prepare(order_id: 1, amount: 5.0), ShipOrder()->prepare(order_id: 1)])->send()
+  let seen = job.fake()->collect(High())
+  assert(seen.dispatched.length == 2)
+  var ran = 0
+  for charge in seen->pushed(ChargeCard()) { if ChargeCard()->handle(charge) { ran += 1 } }
+  for order in seen->pushed(ShipOrder()) { if ShipOrder()->handle(order) { ran += 1 } }
+  assert(ran == 2)
+}
+
+/// jobs › a job checks its fields
+fn testFields() {
+  // Written as a literal, the amount is refused when the file is checked.
+  let nothing = 10.0 - '10'->toInt()
+  // A rule that a call breaks stops the program, so the fields are read as data.
+  let fields: map = {order_id: 1, amount: nothing}
+  let item: ChargeCard? = fields catch Type => null
+  assert(item == null)
+}

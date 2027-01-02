@@ -201,9 +201,9 @@
   },
   {
    "id": "C-17",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A callback takes one value and a `for` over a list gives no index: `row at y` and `map(fn(r, i))` are loops over indexes",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:129",
    "files": [
     "samples/life-lab/lib/life.kscript",
     "samples/life-lab/desktop.kscript"
@@ -212,9 +212,9 @@
   },
   {
    "id": "C-18",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:130",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -222,9 +222,9 @@
   },
   {
    "id": "C-19",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:131",
    "files": [
     "samples/storage/notes.kscript"
    ],
@@ -232,9 +232,9 @@
   },
   {
    "id": "C-20",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A number with a default of 30.0 shows as 30.0 in the question, and in the board's title as `random 30.0%`, where C# shows 30",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:132",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -300,18 +300,18 @@
   },
   {
    "id": "C-26",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:133",
    "files": [
     "samples/components/tests/recipe-card.test.kscript::recipe card › on a page it draws its html render, and Method shows the steps"
    ]
   },
   {
    "id": "C-27",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui`",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:134",
    "files": [
     "samples/components/print.kscript",
     "samples/components/book.kscript",
@@ -322,11 +322,149 @@
   },
   {
    "id": "C-28",
-   "kind": "worked around",
+   "kind": "on purpose",
    "what": "A file page, index.html, is a route of an entry script",
-   "decision": "sent to the design owner",
+   "decision": "sent to the design owner; plans/sample-decisions.md:135",
    "files": [
     "samples/components/main.kscript"
+   ]
+  },
+  {
+   "id": "C-29",
+   "kind": "on purpose",
+   "what": "Two models that name each other cannot stand in two files, which may not import each other: both are in product.kscript",
+   "decision": "docs/packages.md:195, ruled by the design owner: models that name each other stay in one file",
+   "files": [
+    "samples/data/models/product.kscript",
+    "samples/data/models/order.kscript"
+   ],
+   "example": "// a.kscript\nimport \"./b.kscript\" { B }\nexport struct A { b: B? = null }\n// b.kscript\nimport \"./a.kscript\" { A }\nexport struct B { a: A? = null }\n"
+  },
+  {
+   "id": "C-30",
+   "kind": "worked around",
+   "what": "An exported model of a module is a constant: an empty list or a bare enum member as a default is KS_CONST. The tags are optional and the member is written in full",
+   "decision": "a fault of kscript-lang, ruled by the design owner",
+   "files": [
+    "samples/data/models/product.kscript"
+   ],
+   "example": "// m.kscript, imported by another file\nimport \"kscript/orm\" as orm\nexport enum S { open }\nexport orm Book { id: orm.Id, tags: list<string> = [], state: S = open }\n"
+  },
+  {
+   "id": "C-31",
+   "kind": "worked around",
+   "what": "`sum` of a field that a model takes from an interface is `Unknown field of this model`: the shop adds the stock in a loop",
+   "decision": "a fault of kscript-lang, ruled by the design owner",
+   "files": [
+    "samples/data/shop.kscript"
+   ],
+   "example": "import \"kscript/orm\" as orm\ninterface Stocked { stock: int = 0 }\norm Book with [Stocked] { id: orm.Id }\necho Book->sum(.stock)\n"
+  },
+  {
+   "id": "C-32",
+   "kind": "worked around",
+   "what": "kscript/orm has no upsert, cursor_paginate, with_count or mixin scope: a lookup and a write, `after` with one row more, `counts`, and functions with `self: Product.Query`. A transaction is a function with `->atomic()`",
+   "decision": "ruled by the design owner: upsert, withCount and cursor paginate are missing in kscript/orm, a mixin scope is a function on purpose",
+   "files": [
+    "samples/data/models/product.kscript",
+    "samples/data/shop.kscript",
+    "samples/data/tests/product.test.kscript"
+   ]
+  },
+  {
+   "id": "C-33",
+   "kind": "on purpose",
+   "what": "A price is a float, as the field has no `number` type, and prints 12.0 where C# prints 12",
+   "decision": "docs/native-types.md:119, ruled by the design owner: a float prints as a float",
+   "files": [
+    "samples/data/models/product.kscript",
+    "samples/data/shop.kscript"
+   ]
+  },
+  {
+   "id": "C-36",
+   "kind": "on purpose",
+   "what": "There is no `fake_queue()` that catches a dispatch and runs it: a test reads what was queued with `job.fake()->collect` and calls each handler",
+   "decision": "docs/testing.md:191, ruled by the design owner",
+   "files": [
+    "samples/queue-app/tests/jobs.test.kscript"
+   ]
+  },
+  {
+   "id": "C-37",
+   "kind": "on purpose",
+   "what": "`test.fails` around a call into kscript/job is KS_GRANT, as every package in the chain needs the right and kscript/test has none: the test catches the refusal itself",
+   "decision": "docs/security.md:65, agreed by the security reviewer",
+   "files": [
+    "samples/queue-app/tests/jobs.test.kscript"
+   ]
+  },
+  {
+   "id": "C-38",
+   "kind": "worked around",
+   "what": "A rule that a call's argument breaks stops the program, and a literal is refused at `check`: the job's fields are read as data with `catch Type`",
+   "decision": "ruled by the design owner: catchable where the value is not a constant, built in #1009",
+   "files": [
+    "samples/queue-app/tests/jobs.test.kscript"
+   ],
+   "example": "type N with [int] { min: 1 }\nfn take(n: N) {}\nfn main() {\n let zero = 1 - 1\n try { take(zero) } catch Type => echo 'no'\n}\n"
+  },
+  {
+   "id": "C-39",
+   "kind": "on purpose",
+   "what": "A queue or job of another file is called: `Mail()`, `ChargeCard()->prepare(..)`",
+   "decision": "docs/blocks.md:1, ruled by the design owner",
+   "files": [
+    "samples/queue-app/jobs/send-welcome.kscript",
+    "samples/queue-app/signup.kscript",
+    "samples/queue-app/tests/jobs.test.kscript"
+   ]
+  },
+  {
+   "id": "C-40",
+   "kind": "gap",
+   "what": "A job has no `unique_for`, `unique_by`, `retry_on` or `fail_on`, `failed` gets a reason and not the error, and kscript.json names no queues and how long failures are kept. Tries and waits belong to the queue. The receipt is tried 5 times where C# tried it 3 times, as one queue holds both mail jobs, and a worker runs the mail job before the high one",
+   "decision": "ruled by the design owner: missing in kscript/job",
+   "files": [
+    "samples/queue-app/jobs/orders.kscript",
+    "samples/queue-app/jobs/send-welcome.kscript"
+   ]
+  },
+  {
+   "id": "C-41",
+   "kind": "on purpose",
+   "what": "`dispatch` gives the number of the job and no more, so signup.kscript prints less, and a number is formatted with kscript/i18n",
+   "decision": "docs/queues.md:1, ruled by the design owner",
+   "files": [
+    "samples/queue-app/signup.kscript",
+    "samples/queue-app/jobs/orders.kscript"
+   ]
+  },
+  {
+   "id": "C-42",
+   "kind": "worked around",
+   "what": "`kscript worker` needs an entry script, so kscript.json names signup.kscript as `main`, and the package kscript/worker with the service right. The original needs neither. `--stop-when-empty` is `worker once`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/queue-app/signup.kscript"
+   ]
+  },
+  {
+   "id": "C-43",
+   "kind": "worked around",
+   "what": "The C# shop keeps its database in memory. With `--service local` it stays, so a second run stops on the unique sku",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/data/shop.kscript"
+   ]
+  },
+  {
+   "id": "C-44",
+   "kind": "worked around",
+   "what": "A taken unique value is `Validation`, where C# throws `UniqueViolation`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/data/tests/product.test.kscript"
    ]
   }
  ],

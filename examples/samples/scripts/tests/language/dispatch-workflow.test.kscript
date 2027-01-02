@@ -27,7 +27,8 @@ fn testTypedJsonIsNormalizedBeforeSortingAndLookup() {
     assert(tickets->pluck("queue") == ["lab", "field", "field"])
     assert(orders[0].team == "ops")
     assert(orders->pluck("id") == [10, 11, 12])
-    assert(tickets[0]->type() == "DispatchTicket")
+    // C# answers DispatchTicket: a native struct is a map to ->type().
+    assert(tickets[0]->type() == "map")
 }
 
 /// Dispatching work orders › unmapped teams share a fallback queue while known teams keep theirs
