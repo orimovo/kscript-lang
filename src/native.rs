@@ -1805,9 +1805,13 @@ fn instruction(
         _ => {
             let stmt = match op {
                 Store(i) => format!("*local_mut(&mut s.locals,base,{i})=s.pop()?;"),
-                SetPath(i, n) => format!(
-                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=local_mut(&mut s.locals,base,{i}).set_path(&s.stack[at..],v,&mut cost);if done.is_err(){{let null=local_mut(&mut s.locals,base,{i}).null_on(&s.stack[at..]);s.null(null);}}s.stack.truncate(at);s.charge(cost)?;done?;}}"
-                ),
+                SetPath(i, n) => {
+                    let written = n & crate::values::WRITTEN != 0;
+                    let n = n & !crate::values::WRITTEN;
+                    format!(
+                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=local_mut(&mut s.locals,base,{i}).set_path(&s.stack[at..],v,&mut cost,{written});if done.is_err(){{let null=local_mut(&mut s.locals,base,{i}).null_on(&s.stack[at..]);s.null(null);}}s.stack.truncate(at);s.charge(cost)?;done?;}}"
+                )
+                }
                 Clear(start, end) => {
                     format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")
                 }

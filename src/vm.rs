@@ -446,7 +446,7 @@ pub(crate) fn destination(next: &[Op]) -> Option<(usize, usize)> {
     };
     match *next.first()? {
         Op::Store(slot) => Some((slot, 0)),
-        Op::SetPath(slot, keys) => Some((slot as usize, keys as usize)),
+        Op::SetPath(slot, keys) => Some((slot as usize, (keys & !crate::values::WRITTEN) as usize)),
         _ => None,
     }
 }
@@ -1188,9 +1188,12 @@ impl Program {
                 }
                 SetPath(i, n) => {
                     let value = pop!();
+                    let written = n & crate::values::WRITTEN != 0;
+                    let n = n & !crate::values::WRITTEN;
                     let at = stack.len().checked_sub(n as usize).ok_or("KS_STACK")?;
                     let mut cost = 0;
-                    let done = locals[f.base + i as usize].set_path(&stack[at..], value, &mut cost);
+                    let local = &mut locals[f.base + i as usize];
+                    let done = local.set_path(&stack[at..], value, &mut cost, written);
                     let null = done.is_err() && locals[f.base + i as usize].null_on(&stack[at..]);
                     stack.truncate(at);
                     charge!(cost);

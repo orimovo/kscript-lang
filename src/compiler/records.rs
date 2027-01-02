@@ -428,10 +428,15 @@ impl Compiler<'_, '_> {
             return Err(err("KS_TYPE", span(value), "Expected one record"));
         }
         let mut actual = actual;
-        if view == self.cx.view(record, View::Fresh)
-            && form == View::New
-            && self.fill_new(record, view, &actual, span(value))?
-        {
+        let fresh = view == self.cx.view(record, View::Fresh);
+        let mut view = view;
+        // A struct that names no hidden or private field is the author's list
+        // of what is written, so the record may come from it.
+        if self.refuse_sealed(record, &actual, span(value))? {
+            view = self.cx.opened(view);
+        }
+        let expected = format!("#{view}");
+        if fresh && form == View::New && self.fill_new(record, view, &actual, span(value))? {
             actual = "map".into();
         }
         let before = self.body.ops.len();
@@ -443,6 +448,104 @@ impl Compiler<'_, '_> {
         self.spans.pop();
         let (at, empty) = (span(value), false);
         self.check(Check { view, empty, at }, place)
+    }
+
+    /// A struct of another type never becomes a model with a hidden field:
+    /// the model's own value is read from the library or written in code.
+    pub(super) fn other_shape(&self, actual: &str, expected: &str, at: Span) -> Result<()> {
+        let Some(record) = rule_id(expected.trim_end_matches('?')) else {
+            return Ok(());
+        };
+        let rules = &self.cx.program.rules;
+        let closed = self.cx.takes_no_data(record);
+        let shaped = closed
+            && rule_id(actual.trim_end_matches('?')).is_some_and(|id| {
+                let given = &rules[id];
+                given.base == "map"
+                    && !given.fields.is_empty()
+                    && !self.same_model(actual.trim_end_matches('?'), record)
+            });
+        if !shaped {
+            return Ok(());
+        }
+        let model = &self.cx.declarations[record].name;
+        let text = format!(
+            "A value of another type cannot become a {model}, which has a hidden field. Write its fields, as in {{name: value.name}}"
+        );
+        Err(err("KS_HIDDEN", at, &text))
+    }
+
+    /// Who chooses the field of a write, code or data, is decided where it is
+    /// written. A name in quotes or of a constant and a written `{...}` are
+    /// code. Anything else is data: it takes a model's mark off the value, and
+    /// does not compile on a value typed as the model.
+    pub(super) fn chosen_fields(&mut self, base: &str, method: &str, args: &[Arg]) -> Result<()> {
+        let written = args
+            .first()
+            .is_some_and(|arg| match (method, &arg.value.kind) {
+                ("merge", kind) => matches!(kind, E::Map(..)),
+                (_, E::Str(_)) => true,
+                _ => self.inline_constant(&arg.value).is_some(),
+            });
+        if written {
+            return Ok(());
+        }
+        let model = rule_id(base.trim_end_matches('?')).filter(|&id| self.cx.closed(id));
+        if let Some(record) = model.filter(|_| method != "remove") {
+            let model = &self.cx.declarations[record].name;
+            let text = format!(
+                "{model} has a hidden field, so {method} names its fields in code, as in set(\"name\", value)"
+            );
+            let at = args.first().map_or((0, 0), |arg| (arg.start, arg.end));
+            return Err(err("KS_HIDDEN", at, &text));
+        }
+        let data = self.key("#data");
+        self.emit(Op::Method(data as u32, 0));
+        Ok(())
+    }
+
+    /// Another struct's value, which may be data, names no hidden or private
+    /// field of the model. Says whether `actual` is nothing but such structs.
+    fn refuse_sealed(&self, record: usize, actual: &str, at: Span) -> Result<bool> {
+        let mut shaped = true;
+        for part in actual.trim_end_matches('?').split('|') {
+            let part = part.trim_end_matches('?');
+            let id = rule_id(part).filter(|_| !self.same_model(part, record));
+            let Some(given) = id.map(|id| &self.cx.program.rules[id]) else {
+                shaped = false;
+                continue;
+            };
+            if given.base == UNION {
+                for kind in given.fields.values() {
+                    shaped &= self.refuse_sealed(record, kind, at)?;
+                }
+            } else if given.base == "map" && !given.fields.is_empty() {
+                for name in given.fields.keys() {
+                    self.sealed_field(record, name, at)?;
+                }
+            } else {
+                shaped = false;
+            }
+        }
+        Ok(shaped)
+    }
+
+    /// A record of another shape cannot reach this field of the model.
+    fn sealed_field(&self, record: usize, name: &str, at: Span) -> Result<()> {
+        let fields = &self.cx.program.rules[record].fields;
+        let Some(kind) = fields.get(name) else {
+            return Ok(());
+        };
+        let (code, mark) = match self.cx.private_field(record, name) {
+            Some(_) => ("KS_PRIVATE", "private"),
+            None if is_hidden(kind) => ("KS_HIDDEN", "hidden"),
+            None => return Ok(()),
+        };
+        let model = &self.cx.declarations[record].name;
+        let text = format!(
+            "{name} is {mark} in {model}. A record of another shape cannot filter on it or write it. Name it at the call, as in {name}: value"
+        );
+        Err(err(code, at, &text))
     }
 
     /// With another struct's value on the stack for `Self.New`, put the default
@@ -617,12 +720,13 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_FIELD", at, &text));
             };
             // Another struct's value may be data, which never sets a private
-            // field, not even in the file that declares it.
+            // or hidden field, not even in the file that declares it.
             let private = self.cx.private_field(given, name);
-            if private.is_some_and(|(module, set)| !set && module != self.module)
-                || given != record && self.cx.private_field(record, name).is_some()
-            {
+            if private.is_some_and(|(module, set)| !set && module != self.module) {
                 return Err(private_error(at));
+            }
+            if given != record {
+                self.sealed_field(record, name, at)?;
             }
             let left_out = self.cx.program.rules[given].optional.contains(name);
             empty &= left_out;
