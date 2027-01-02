@@ -1550,7 +1550,8 @@
    "example": "echo title |> str.slugify()",
    "files": [
     "samples/scripts/imports.kscript",
-    "samples/scripts/tests/performance/syntax.test.kscript"
+    "samples/scripts/tests/performance/syntax.test.kscript",
+    "samples/scripts/tour.kscript"
    ],
    "decision": "ruled by the design owner: on purpose, no `|>` (AGENTS.md); plans/sample-decisions.md:100"
   },
@@ -2115,7 +2116,7 @@
   {
    "id": "B-72",
    "kind": "worked around",
-   "what": "A loop steps with `by`, a list in a `for` gives no position, and a `match` arm has no guard",
+   "what": "A loop steps with `by`, a list in a `for` gives no position, and a `match` arm has no guard. A sort with a comparator is `sortBy`, and `->round(2)` is `round` of kscript/math",
    "example": "for i in 0..100 by 5 { echo i }",
    "files": [
     "samples/scripts/tour.kscript"
