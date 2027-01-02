@@ -1027,7 +1027,7 @@ fn shout(self: string): string => self->upper() + "!"
 echo "hi"->shout()
 ```
 
-One name can have a function for each of several receivers, as `clamp` for `int` and for `float` (decided 2 January 2027). Each has `self` first. A receiver is `int`, `float`, `string`, `bool`, `date`, `datetime`, `duration`, `money`, `bytes`, `ip`, a struct or an interface, or one of these with `?`. No value may reach two of them: an interface and a built-in type are apart, and so are `date?` and `Date?` of an interface. `T` beside `T?`, two interfaces, a struct and an interface, a type beside the one it is made on, and a list are `KS_DUPLICATE`. A value that is not null picks the form of its type, else the one of its type with `?`; a struct also picks the interface's form. A bare `null` is `KS_TYPE`, as it names no form. The type of the receiver, or of the first value of a plain call, as `check` knows it, chooses the function. Nothing is chosen at run time, so a value of no known type is `KS_TYPE`, and the name alone is no value. An item read by its place, as `xs[0]`, has no known type yet, also from a list of a written type: bind it to a typed name first, or loop with `for`. A file that declares a `block` has one function of each name, else `KS_DUPLICATE`: a block finds its hooks by name.
+One name can have a function for each of several receivers, as `clamp` for `int` and for `float` (decided 2 January 2027). Each has `self` first. A receiver is `int`, `float`, `string`, `bool`, `date`, `datetime`, `duration`, `money`, `bytes`, `ip`, a struct or an interface, or one of these with `?`. No value may reach two of them: an interface and a built-in type are apart, and so are `date?` and `Date?` of an interface. `T` beside `T?`, two interfaces, a struct and an interface, a type beside the one it is made on, and a list are `KS_DUPLICATE`. A value that is not null picks the form of its type, else the one of its type with `?`; in a plain call, as `shown(s)`, a struct also picks the interface's form; `s->shown()` is `KS_METHOD`, as with one function. A bare `null` is `KS_TYPE`, as it names no form. The type of the receiver, or of the first value of a plain call, as `check` knows it, chooses the function. Nothing is chosen at run time, so a value of no known type is `KS_TYPE`, and the name alone is no value. An item read by its place, as `xs[0]`, has no known type yet, also from a list of a written type: bind it to a typed name first, or loop with `for`. A file that declares a `block` has one function of each name, else `KS_DUPLICATE`: a block finds its hooks by name.
 
 ```kscript
 fn doubled(self: int): int => self * 2
@@ -1820,7 +1820,7 @@ The output is `1`. The function-level handler returns its value.
 | [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
 | Calls nested more than 1,000 deep, a value nested too deeply to check, a pattern with too much work: `KS_RESOURCE_LIMIT` | Only one that names `Limit`. The same code from any other limit is fatal |
 
-Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. [Ctrl+C](#ctrlc) is no failure: it runs `finally` and no `catch`. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. [Ctrl+C](#ctrlc) is no failure: it runs `finally` and no `catch`. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / (1 - 1)) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / (1 - 1)) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
@@ -1913,6 +1913,37 @@ fn describe(n: int): string {
 }
 echo describe(9)
 ```
+
+`kscript check` refuses an operation on constants that fails every time it runs, with the code that running it gives: a division or remainder by zero, a number out of range, two currencies, and a missing index or key. It refuses only what surely runs when its function or file does (decided 2 January 2027): nothing is said of the body of an `if`, a `match` or a loop, the right side of `and`, `or` or `??`, a ternary arm, a callback, what follows a statement that can return or throw, the inside of a `try`, or what a `catch` that takes the failure guards, as in `echo 10 / 0 catch Math => 0.5`. A `let` is no constant.
+
+It warns (`KS_KEY`) where a `let` holds a map written in the program and `.name` reads a key that is not there, and names the nearest key (decided 2 January 2027). Nothing is said under `catch Key`, of a key that the file asks about with `in` or `has`, or of a name that the file declares twice.
+
+### What `check` tells
+
+The rule: `check` reports every failure that follows from what is written, without running the program or following values. The editor shows the same at the same places, and an error has the code that running it would give. A constant here is a literal of a native type, the name of a constant, or a list, map or struct of constants. Decided 1 January 2027. Refusing a program that compiled before is noted in the release.
+
+| Rule | What `check` tells | Kind | State |
+| --- | --- | --- | --- |
+| A1 | An unknown field, method or operator, or indexing, on a known type | Error | Planned |
+| A2 | A wrong type of argument to a built-in method | Error | Planned |
+| A3 | `==`, `!=`, `in`, `contains`, `indexOf` or `countOf` between known types that are never equal | Error | Planned |
+| A4 | A field read on a caught error whose type the `catch` names | Error | Planned |
+| A5 | `->set("name", v)` or `x.name = v` of a field that the declared shape does not have | Error | Planned |
+| A6 | A call without a required parameter | Error | Planned |
+| B1 | An operation on constants that always fails | Error | Done |
+| B2 | A range with a step of 0 | Error | Done |
+| C1 | A missing `.key` of a `let` map | Warning | Done |
+| C2 | A range of constants that is empty, naming `by` | Warning | Planned |
+| C4 | `\n`, `\t` or `\r` in single quotes | Warning | Planned |
+| C5 | `total + 1` alone on a line, with `+=` as the fix | Warning | Planned |
+| C6 | `catch` of an error name that no file has | Warning | Planned |
+| C7 | `@param` that names no parameter | Warning | Planned |
+| T | A list literal of one type of item is a `list<T>`, in `var` as in `let` | Type | Planned |
+| F1 | No fix is offered that `check` would refuse | Message | Planned |
+| F2 | A name given to a call that takes none says how to write the call | Message | Planned |
+| F3 | An unknown name of an argument gives the nearest parameter and the list | Message | Planned |
+| F4 | A call of a variable that hides a function says so | Message | Planned |
+| F6 | A syntax error at the end of an unfinished line | Message | Planned |
 
 A declared function can read a top-level `const` whose value is a constant: a boolean, number or text, a fenced block with no interpolation, a duration, money or handle literal, or an enum member, as `limit` shows. Other top-level bindings stay private to the script body, and a function that reads one is `KS_NAME`, which says why and points at it.
 

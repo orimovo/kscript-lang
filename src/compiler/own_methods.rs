@@ -447,8 +447,9 @@ impl Compiler<'_, '_> {
         let outer = self.cx.pick_copies;
         let copies = outer.max(1).saturating_mul(types.len() + 1);
         if outer > 0 && copies > MOST_COPIES {
-            let message =
-                "Calls on values with no written type are nested too deep. Give the value a type";
+            let message = text!(
+                "Calls on values with no written type are nested too deep. Give the value a type"
+            );
             return Err(err("KS_LIMIT", self.at, message));
         }
         self.cx.pick_copies = copies;

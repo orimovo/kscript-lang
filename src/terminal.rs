@@ -266,7 +266,7 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         "lib" if value["updated"].is_array() => updated(value),
         "lib" if value["package"].is_string() => {
             let candidate = match value["prerelease"] == true {
-                true => "  (there is no stable version yet)",
+                true => text!("  (there is no stable version yet)"),
                 false => "",
             };
             println!(

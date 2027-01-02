@@ -227,7 +227,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_TYPE",
                 self.at,
-                "This method needs a receiver with a declared model",
+                text!("This method needs a receiver with a declared model"),
             ));
         };
         if let Some(held) = holding(ty, &format!("#{record}")) {
@@ -339,14 +339,14 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ENUM",
                 (at, at + word.len()),
-                "Unknown field of this model",
+                text!("Unknown field of this model"),
             ));
         }
         if let Some(&(word, at)) = words.get(1) {
             return Err(err(
                 "KS_RELATION",
                 (at, at + word.len()),
-                "This verb takes one level. Name only the first word",
+                text!("This verb takes one level. Name only the first word"),
             ));
         }
         let key = self.key(word);
@@ -408,7 +408,9 @@ impl Compiler<'_, '_> {
             .map(|rule| rule.variants.clone());
         if kind != "null" {
             let Some(members) = members else {
-                let text = "A column is a field word or a value of an enum of this model's fields, not text. For a sort chosen by the visitor declare an enum of the fields you allow";
+                let text = text!(
+                    "A column is a field word or a value of an enum of this model's fields, not text. For a sort chosen by the visitor declare an enum of the fields you allow"
+                );
                 return Err(err("KS_TYPE", at, text));
             };
             for member in &members {
@@ -489,7 +491,7 @@ impl Compiler<'_, '_> {
         for &(word, start) in &words {
             let at = (start, start + word.len());
             let Some(kind) = self.cx.program.rules[model].fields.get(word).cloned() else {
-                return Err(err("KS_ENUM", at, "Unknown field of this model"));
+                return Err(err("KS_ENUM", at, text!("Unknown field of this model")));
             };
             let module = &self.cx.modules[self.cx.owner_of(model)];
             let library = exposure::library(module, &self.cx.declarations[model].name);
@@ -498,7 +500,11 @@ impl Compiler<'_, '_> {
                 Some((library, target))
             });
             let Some((library, target)) = held else {
-                return Err(err("KS_RELATION", at, "This field is not a relation"));
+                return Err(err(
+                    "KS_RELATION",
+                    at,
+                    text!("This field is not a relation"),
+                ));
             };
             #[cfg(feature = "lsp")]
             if let Some(types) = &mut self.expression_types {
@@ -586,7 +592,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ARGUMENT",
                 span(value),
-                "Write the fields in place, as in [.title]",
+                text!("Write the fields in place, as in [.title]"),
             ));
         };
         let expected = format!("#{fields}");
@@ -625,7 +631,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_ARGUMENT",
                     (arg.start, arg.end),
-                    "Field name is also a parameter",
+                    text!("Field name is also a parameter"),
                 ));
             }
             return Ok(None);
@@ -665,6 +671,6 @@ fn unwritten_path(value: &Expr) -> Value {
     err(
         "KS_ARGUMENT",
         span(value),
-        "Write the relations in place, as in [.books.notes]",
+        text!("Write the relations in place, as in [.books.notes]"),
     )
 }

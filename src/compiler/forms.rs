@@ -26,10 +26,10 @@ pub(super) fn clash(a: &str, b: &str) -> Option<&'static str> {
     let interface = |r: &str| r.starts_with('~');
     let declared = |r: &str| r.starts_with(['~', '#']);
     if a == b || interface(a) && interface(b) {
-        return Some("Duplicate or reserved function");
+        return Some(text!("Duplicate or reserved function"));
     }
     (interface(a) && declared(b) || interface(b) && declared(a))
-        .then_some("A struct and an interface cannot each have a form of one name yet")
+        .then(|| text!("A struct and an interface cannot each have a form of one name yet"))
 }
 
 /// What the editor knows a form by, beside its name.

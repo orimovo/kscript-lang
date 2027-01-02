@@ -202,6 +202,7 @@ There is no separate lint command: `kscript check` of the developer command warn
 | `KS_TYPE_LOST` | A method of a [`type` block](native-types.md#methods-of-a-type) called on a value whose type is not known, such as an item of an untyped list. Give the value its type |
 | `KS_KEPT_OLD` | `let top = stack->pop()` where the answer holds the changed stack and nothing reads it |
 | `KS_MINUS` | A minus written into a number that `->` or `**` follows, as in `-5->abs()` or `-2 ** 2`. Write `(-5)->abs()` or `-(5->abs())` |
+| `KS_KEY` | `m.nme` where `m` is a `let` that holds a map written in the program with no such key |
 | `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
 | `KS_CATCH` | A lowercase `catch` word that looks like an error name |

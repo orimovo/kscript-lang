@@ -39,7 +39,13 @@ impl Compiler<'_, '_> {
                 let at = (arg.start, arg.end);
                 return Err(err("KS_LABEL", at, "The mapping is the one argument"));
             }
-            [] => return Err(err("KS_MISSING", at, "Expected the name of a JSON mapping")),
+            [] => {
+                return Err(err(
+                    "KS_MISSING",
+                    at,
+                    text!("Expected the name of a JSON mapping"),
+                ));
+            }
             [_, second, ..] => {
                 let at = (second.start, second.end);
                 return Err(err("KS_ARGUMENT", at, "reads takes one mapping"));
@@ -65,7 +71,7 @@ impl Compiler<'_, '_> {
                 };
                 let lists = || params.iter().filter(|p| item_rule(&kind(p)).is_some());
                 hint = match (one, lists().next()) {
-                    (_, Some(_)) => Some("The mapping is for another type"),
+                    (_, Some(_)) => Some(text!("The mapping is for another type")),
                     (Some(_), _) => {
                         Some("One value is read with the mapping without brackets: reads(Name)")
                     }
@@ -98,13 +104,17 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     span(arg),
-                    "Expected the name of a JSON mapping",
+                    text!("Expected the name of a JSON mapping"),
                 ));
             }
         };
         match self.cx.program.rules[id].fields.get("#json") {
             Some(target) if body.trim_end_matches('?') == target => Ok(Some(format!("#{id}"))),
-            _ => Err(err("KS_TYPE", span(arg), "The mapping is for another type")),
+            _ => Err(err(
+                "KS_TYPE",
+                span(arg),
+                text!("The mapping is for another type"),
+            )),
         }
     }
 
