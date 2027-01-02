@@ -2306,6 +2306,20 @@ impl<'a> Context<'a> {
             let checked = self.check_header(owner, name, function, at);
             self.keep(checked.map_err(|e| in_module(module, e)))?;
         }
+        // A block finds its hooks by name. Of a name with forms it would find
+        // none, and a `required` one would no longer be asked for.
+        if (names.contains_key("block") || self.has_forms(owner, "block"))
+            && let Some(form) = self.forms.last().filter(|f| f.file == owner)
+        {
+            let at = module
+                .stmts
+                .iter()
+                .rfind(|s| matches!(&s.kind, S::Fn(f) if f.name == form.name))
+                .map_or((0, 0), |s| (s.start, s.end));
+            let text = "A file with a block cannot give one name several forms";
+            let error = err("KS_DUPLICATE", at, text);
+            self.keep(Err(in_module(module, error)))?;
+        }
         self.kept()?;
         Ok(names)
     }

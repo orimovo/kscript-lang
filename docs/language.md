@@ -1027,7 +1027,7 @@ fn shout(self: string): string => self->upper() + "!"
 echo "hi"->shout()
 ```
 
-One name can have a function for each of several receivers, as `clamp` for `int` and for `float` (decided 2 January 2027). Each has `self` first, and no value can be of two of their types: `int`, `float`, `string`, `bool`, `date`, `datetime`, `duration`, `money`, `bytes`, `ip` and structs. Anything else, such as an interface, a list or a type beside the one it is made on, is `KS_DUPLICATE`. The type of the receiver, or of the first value of a plain call, as `check` knows it, chooses the function. Nothing is chosen at run time, so a value of no known type is `KS_TYPE`, and the name alone is no value.
+One name can have a function for each of several receivers, as `clamp` for `int` and for `float` (decided 2 January 2027). Each has `self` first, and no value can be of two of their types: `int`, `float`, `string`, `bool`, `date`, `datetime`, `duration`, `money`, `bytes`, `ip` and structs. Anything else, such as an interface, a list or a type beside the one it is made on, is `KS_DUPLICATE`. The type of the receiver, or of the first value of a plain call, as `check` knows it, chooses the function. Nothing is chosen at run time, so a value of no known type is `KS_TYPE`, and the name alone is no value. A file that declares a `block` has one function of each name, else `KS_DUPLICATE`: a block finds its hooks by name.
 
 ```kscript
 fn doubled(self: int): int => self * 2

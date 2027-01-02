@@ -107,3 +107,21 @@ echo \"s\"->twice()",
         assert_eq!(failed["code"], code, "{main}: {failed}");
     }
 }
+
+#[test]
+fn a_file_with_a_block_has_one_function_of_a_name() {
+    let lib = "struct State { n: int }
+struct A { n: int = 0 }
+export fn block(): State => {n: 0}
+export fn requiredRun(self: State, x: int): string => \"\"
+export fn requiredRun(self: A, x: int): string => \"\"
+";
+    let program = Program::new("import \"./lib.kscript\" as lib\necho 1");
+    std::fs::write(program.0.join("lib.kscript"), lib).unwrap();
+    let failed = program.invoke("check", &[], 1);
+    assert_eq!(failed["code"], "KS_DUPLICATE", "{failed}");
+    assert_eq!(
+        failed["message"],
+        "A file with a block cannot give one name several forms"
+    );
+}
