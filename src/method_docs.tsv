@@ -57,7 +57,7 @@ chars	0		The characters as a list	echo "ab"->chars()	[a, b]
 utf8Bytes	0		The bytes of the text in UTF-8	echo "hi"->utf8Bytes()	[104, 105]
 utf8Text	0		The bytes read as UTF-8 text, or null	echo [104, 105]->utf8Text()	hi
 toBytes	0		The text as bytes	echo "hi"->toBytes().length	2
-lines	0		The text cut into lines	echo "a\nb"->lines()	[a, b]
+lines	0		The text cut into lines. A line break at the very end makes no extra line	echo "a\nb"->lines()	[a, b]
 blocks	0		The text cut at empty lines	echo "a\n\nb"->blocks()	[a, b]
 grid	0		Rows of characters of drawn text	echo "ab\ncd"->grid()	[[a, b], [c, d]]
 squish	0		Trimmed, with each run of spaces as one	echo "  a   b "->squish()	a b

@@ -31,7 +31,7 @@ mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 25] = [
+pub(crate) const RULES: [(&str, bool); 26] = [
     ("KS_ALLOW", false),
     ("KS_BAD_BLOCK", false),
     ("KS_BAD_CSV", false),
@@ -39,6 +39,7 @@ pub(crate) const RULES: [(&str, bool); 25] = [
     ("KS_BAD_YAML", false),
     ("KS_BANNED", false),
     ("KS_CATCH", false),
+    ("KS_CATCH_UNKNOWN", false),
     ("KS_COMMENT_DIVIDE", false),
     ("KS_DEAD_CODE", false),
     ("KS_DEPRECATED", false),
