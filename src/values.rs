@@ -2320,8 +2320,16 @@ fn cost(receiver: &Val, name: &str, args: &[Val]) -> Result<(), &'static str> {
             let all = args
                 .iter()
                 .fold(xs.len(), |n, v| n.saturating_add(items(v)));
+            // What a part of a list copies is the part.
+            let count = |at: usize| match args.get(at) {
+                Some(Int(n)) => usize::try_from(*n).unwrap_or(0).min(xs.len()),
+                _ => xs.len(),
+            };
             match name {
                 "get" | "first" | "last" => Ok(()),
+                "slice" => room::charge(count(1).saturating_sub(count(0)), room::LOOKED),
+                "take" => room::charge(count(0), room::LOOKED),
+                "skip" => room::charge(xs.len() - count(0).min(xs.len()), room::LOOKED),
                 "unique" | "common" | "union" | "intersect" | "difference" | "window" => {
                     room::charge(all, room::MADE)
                 }
