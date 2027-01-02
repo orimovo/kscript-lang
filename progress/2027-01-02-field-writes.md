@@ -6,6 +6,6 @@ A write costs a copy of the containers on its way and a check of the whole struc
 
 After review: a write in a loop or a `try` drops what was proved of the fields; a struct writes its own private fields (the new `Reproof` instruction gives back the mark a write takes off, only for the very type whose names were checked); a path does not go through `any`; a field assignment on a model's row is allowed and documented.
 
-Open: `->set` on a row checks neither the field's name nor its type, on main and here, so the assignment is the stricter of the two until the one write path. A method whose loop writes `this` under a null test refuses a nullable use with `KS_IMMUTABLE` instead of `KS_NULLABLE`, which a whole assignment does on main too.
+Open: `->set` takes its own path until the one write path (B-4). A method whose loop writes `this` under a null test refuses a nullable use with `KS_IMMUTABLE` instead of `KS_NULLABLE`, which a whole assignment does on main too.
 
 Not done here: `->set` and `->merge` keep their own path; the one path for every write is the next change.
