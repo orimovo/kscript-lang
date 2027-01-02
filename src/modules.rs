@@ -7066,6 +7066,11 @@ pub(crate) fn block_type(
     let mut field = record.clone();
     field.name += ".Field";
     field.base = "enum".into();
+    // Only the names are kept. A type made of another, as `set<string>` is,
+    // would read as the payload of a variant.
+    for (_, kind) in &mut field.members {
+        *kind = "string".into();
+    }
     field.spans.clear();
     field.rules.clear();
     let stmt = |kind| Stmt {
