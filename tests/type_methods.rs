@@ -219,6 +219,13 @@ let many = [step]
 echo step->reverse()
 echo many[0]->reverse()
 echo many[0]->indexOf("a")
+let untyped: any = step
+echo untyped->reverse()
+fn turned(value: any): any => value->reverse()
+echo turned(step)
+let typed: Step = untyped
+echo typed->reverse()
+echo many[0]->upper()
 "#;
     let found = Program::new(main).invoke("check", &[], 0)["diagnostics"].take();
     let lines: Vec<_> = found
@@ -228,9 +235,11 @@ echo many[0]->indexOf("a")
         .filter(|d| d["code"] == "KS_TYPE_LOST")
         .map(|d| d["span"]["line"].as_u64().unwrap())
         .collect();
-    assert_eq!(lines, [8, 9], "{found}");
+    assert_eq!(lines, [8, 9, 11, 12], "{found}");
     assert!(
-        found.to_string().contains("the built-in reverse runs"),
+        found
+            .to_string()
+            .contains("`Step` has its own `reverse`. The type of this value is not known"),
         "{found}"
     );
 }

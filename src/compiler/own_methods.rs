@@ -343,13 +343,14 @@ impl Compiler<'_, '_> {
         }
         let Some(of) = of else { return };
         // A built-in of the name answers in its place, and nothing else says so.
-        let then = match built_in("any", name) || crate::domain::methods().any(|m| m.1 == name) {
-            true => format!("the built-in {name} runs, not `{name}` of `{of}`"),
-            false => format!("`{name}` of `{of}` {sure} be found"),
+        let message = match built_in("any", name) || crate::domain::methods().any(|m| m.1 == name) {
+            true => format!(
+                "`{of}` has its own `{name}`. The type of this value is not known here, so the built-in `{name}` runs; give the value its type to call `{of}`'s"
+            ),
+            false => format!(
+                "The type of this value is not known here, so `{name}` of `{of}` {sure} be found. Give the value its type, as in let value: {of} = .."
+            ),
         };
-        let message = format!(
-            "The type of this value is not known here, so {then}. Give the value its type, as in let value: {of} = .."
-        );
         let mut note = err(TYPE_LOST, self.at, &message);
         note["severity"] = "warning".into();
         note["file"] = json!(module.path.to_string_lossy());
