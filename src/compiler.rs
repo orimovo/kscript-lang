@@ -3228,8 +3228,8 @@ struct Compiler<'a, 'b> {
     direct: bool,
     /// The type of the list literal that was compiled last.
     listed: Option<String>,
-    /// Whether the method being compiled is called on a `var`.
-    on_var: bool,
+    /// The `var` that the method being compiled is called on.
+    on_var: Option<String>,
     assigned: Vec<usize>,
     // Record literals already held to their type: module, span and rule, in
     // order. A literal compiled for a second type keeps the last one.
@@ -3320,7 +3320,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             late_result: None,
             direct: false,
             listed: None,
-            on_var: false,
+            on_var: None,
             assigned: vec![],
             expanding: 0,
             next: None,
@@ -5403,15 +5403,31 @@ impl Compiler<'_, '_> {
         }
         Some(entry)
     }
-    /// Whether a function `name` of this file or of an import has `kind` as
-    /// the type of its `self`.
+    /// Whether a function `name` asks for a `self` of the list type `kind`,
+    /// and none takes a plain list. One that does keeps the call, as it did
+    /// before the literal had a type: a library that adds a method for
+    /// `list<int>` must not take over a call of the program's own.
     fn asks_for(&self, name: &str, kind: &str) -> bool {
         let imports = self.cx.modules[self.module].imports.values().copied();
-        std::iter::once(self.module).chain(imports).any(|owner| {
+        let mut asked = false;
+        for owner in std::iter::once(self.module).chain(imports) {
             let id = self.cx.names[owner].get(name);
-            let first = id.and_then(|&id| self.cx.functions[id - 1].1.params.first());
-            first.is_some_and(|p| p.name == "self" && p.ty == kind)
-        })
+            let Some(function) = id.map(|&id| self.cx.functions[id - 1].1) else {
+                continue;
+            };
+            let reached = owner == self.module || function.export;
+            let Some(first) = function.params.first() else {
+                continue;
+            };
+            if !reached || first.name != "self" {
+                continue;
+            }
+            if first.ty == "any[]" || accepts_receiver(&first.ty, "list") {
+                return false;
+            }
+            asked |= first.ty == kind;
+        }
+        asked
     }
 
     /// The type of `value`, where it is a written list of one type of item or
@@ -6263,8 +6279,10 @@ impl Compiler<'_, '_> {
                         t = listed;
                     }
                 }
-                self.on_var = matches!(&v.kind, E::Name(name)
-                    if self.find(name).is_ok_and(|b| b.mutable));
+                self.on_var = match &v.kind {
+                    E::Name(name) if self.find(name).is_ok_and(|b| b.mutable) => Some(name.clone()),
+                    _ => None,
+                };
                 // These three pass null through, and keep `?` in their result.
                 if !matches!(name.as_str(), "reveal" | "hide" | "isHidden") {
                     present(&t, span(v))?;

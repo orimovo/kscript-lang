@@ -33,7 +33,7 @@ fn a_var_says_which_list_it_is() {
     let message = failed["message"].as_str().unwrap();
     assert_eq!(
         message,
-        "This list has no written type; write `var l: list<int> = ..`"
+        "l has no written item type, and f takes list<int>. If that is what it holds, write `var l: list<int> = ..`"
     );
     Program::new(&with("var l: list<int> = [1]\necho l->f(by: 2)")).prints("2");
     // It can still be given a list of another type.
@@ -46,6 +46,31 @@ fn a_list_of_two_types_or_of_none_has_no_item_type() {
         let failed = Program::new(&with(source)).invoke("check", &[], 1);
         assert_eq!(failed["code"], "KS_LABEL", "{source}: {failed}");
     }
+}
+
+#[test]
+fn a_method_for_a_plain_list_keeps_the_call() {
+    // A library that adds a method for `list<int>` takes no call over.
+    let typed = "export fn f(self: list<int>, by: int = 1): string => \"EXP\"\n";
+    let plain = "export fn f(self: list, by: int = 1): string => \"GEN\"\n";
+    let calls = "echo [1]->f()\nlet l = [1]\necho l->f()\nconst C = [1]\necho C->f()";
+    let prints = |main: &str, expected: &str| {
+        let program = Program::new(main);
+        std::fs::write(program.0.join("e.kscript"), typed).unwrap();
+        std::fs::write(program.0.join("g.kscript"), plain).unwrap();
+        program.prints(expected);
+    };
+    for own in [
+        "fn f(self: list, by: int = 1): string => \"OWN\"",
+        "fn f<T>(self: list<T>, by: int = 1): string => \"OWN\"",
+    ] {
+        let main = format!("import \"./e.kscript\" as e\n{own}\n{calls}");
+        prints(&main, "OWN\nOWN\nOWN");
+    }
+    let both = format!("import \"./e.kscript\" as e\nimport \"./g.kscript\" as g\n{calls}");
+    prints(&both, "GEN\nGEN\nGEN");
+    let only = format!("import \"./e.kscript\" as e\n{calls}");
+    prints(&only, "EXP\nEXP\nEXP");
 }
 
 #[test]

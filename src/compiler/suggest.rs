@@ -269,15 +269,17 @@ impl Compiler<'_, '_> {
     }
 
     /// A function of this file takes a list of one type as `self`, and the
-    /// receiver is a list of no written type, as a `var` of `[1]` is.
+    /// receiver is a `var` with no written type.
     pub(super) fn unwritten_list(&self, base: &str, name: &str, at: Span) -> Option<Value> {
-        let typed = base == "list" && self.on_var;
-        let id = *self.cx.names[self.module].get(name).filter(|_| typed)?;
+        let var = self.on_var.as_deref().filter(|_| base == "list")?;
+        let id = *self.cx.names[self.module].get(name)?;
         let first = self.cx.functions[id - 1].1.params.first()?;
         let item = first.ty.strip_suffix("[]")?;
         (first.name == "self" && item != "any").then(|| {
             let shown = self.cx.spell_kind(&first.ty);
-            let text = format!("This list has no written type; write `var l: {shown} = ..`");
+            let text = format!(
+                "{var} has no written item type, and {name} takes {shown}. If that is what it holds, write `var {var}: {shown} = ..`"
+            );
             err("KS_TYPE", at, &text)
         })
     }
