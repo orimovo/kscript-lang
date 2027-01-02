@@ -14,6 +14,12 @@ pub(super) struct Hoisted {
     function: Function,
 }
 
+/// The scalar literal that `name` comes to, of those above.
+fn scalar_of<'a>(scalars: &[(&str, &'a Expr)], name: &str) -> Option<&'a Expr> {
+    let found = scalars.iter().rev().find(|(of, _)| *of == name);
+    found.map(|&(_, value)| value)
+}
+
 impl<'a> Context<'a> {
     /// A constant may name imported ones and those written above it, so no
     /// circle can be made.
@@ -43,7 +49,7 @@ impl<'a> Context<'a> {
         }
         // The scalar literal that each constant so far comes to, through any
         // number of names. A constant names only what is above it.
-        let mut scalars: HashMap<&str, Option<&Expr>> = HashMap::new();
+        let mut scalars: Vec<(&str, &Expr)> = vec![];
         for (index, stmt) in module.stmts.iter().enumerate() {
             let (name, ty, value, export, required) = match &stmt.kind {
                 S::Constant { name, ty, value } => (name, ty, value, true, true),
@@ -57,11 +63,13 @@ impl<'a> Context<'a> {
             };
             let key = name.as_str();
             let scalar = match &value.kind {
-                E::Name(named) => scalars.get(named.as_str()).copied().flatten(),
+                E::Name(named) => scalar_of(&scalars, named),
                 E::List(_) | E::Map(..) | E::Call(..) | E::Property(..) => None,
                 _ => Some(value),
             };
-            scalars.insert(key, scalar);
+            if let Some(scalar) = scalar {
+                scalars.push((key, scalar));
+            }
             // A scalar literal is copied to where it is read.
             if self.constants[owner].contains_key(key)
                 || self.local_constants[owner].contains_key(key)
@@ -79,7 +87,7 @@ impl<'a> Context<'a> {
             }
             // A typed name of a scalar is held to its type now, used or not.
             if let (Some(ty), E::Name(named)) = (ty, &value.kind)
-                && let Some(written) = scalars.get(named.as_str()).copied().flatten()
+                && let Some(written) = scalar_of(&scalars, named)
             {
                 self.check_constant(owner, Some(ty), written)
                     .map_err(|mut e| {
@@ -186,6 +194,7 @@ impl<'a> Context<'a> {
                 self.exported_values.insert(key);
             }
             let declared = constant.function.result.as_deref();
+            let mut written = None;
             let kind = match declared {
                 Some(declared) => Some(self.resolve(constant.module, declared)),
                 // Read as the top of the script reads it. What is wrong with
@@ -194,6 +203,7 @@ impl<'a> Context<'a> {
                     let (deferred, closures) = (self.deferred.len(), self.closures.len());
                     let mut compiler = Compiler::blank(self, constant.module, None);
                     let kind = compiler.expr(&constant.value).ok();
+                    written = compiler.written_value(&constant.value);
                     self.deferred.truncate(deferred);
                     self.closures.truncate(closures);
                     kind
@@ -201,11 +211,8 @@ impl<'a> Context<'a> {
             };
             self.hoisted
                 .insert(key, (id, kind.unwrap_or_else(|| "any".into())));
-            if declared.is_none() {
-                let compiler = Compiler::blank(self, constant.module, None);
-                if let Some(value) = compiler.written_value(&constant.value) {
-                    self.written_values.insert(id, value);
-                }
+            if let Some(value) = written {
+                self.written_values.push((id, value));
             }
         }
     }
@@ -269,8 +276,7 @@ impl Compiler<'_, '_> {
     /// An operation on constants that fails every time is told now, with the
     /// code that running it would give.
     pub(super) fn always_fails(&self, e: &Expr) -> Result<()> {
-        let at = (self.module, e.start, e.end);
-        let Some(held) = self.cx.sure.get(&at) else {
+        let Some(&held) = self.cx.sure.get(&super::sure::place(self.module, e)) else {
             return Ok(());
         };
         let found = match &e.kind {
@@ -284,27 +290,26 @@ impl Compiler<'_, '_> {
                 .and_then(|(of, key)| of.index(&key).err()),
             _ => None,
         };
-        let said = match found.as_deref() {
-            Some("KS_DIV_ZERO") => "This divides by zero every time it runs",
-            Some("KS_OVERFLOW") => "This number is out of range every time it runs",
-            Some("KS_CURRENCY") if self.text_operand(e) => {
-                "This text is not an amount of the same currency"
+        let code = found.as_deref().unwrap_or_default();
+        // What it says, and the name that a `catch` takes it by.
+        let (said, taken) = match code {
+            "KS_DIV_ZERO" => ("This divides by zero every time it runs", "Math"),
+            "KS_OVERFLOW" => ("This number is out of range every time it runs", "Math"),
+            "KS_CURRENCY" if self.text_operand(e) => {
+                ("This text is not an amount of the same currency", "")
             }
-            Some("KS_CURRENCY") => "These amounts have different currencies",
-            Some("KS_INDEX") => "This index is outside the list every time it runs",
-            Some("KS_KEY") => "The map has no such key, so this fails every time it runs",
+            "KS_CURRENCY" => ("These amounts have different currencies", ""),
+            "KS_INDEX" => ("This index is outside the list every time it runs", "Index"),
+            "KS_KEY" => (
+                "The map has no such key, so this fails every time it runs",
+                "Key",
+            ),
             _ => return Ok(()),
         };
-        let taken = match found.as_deref() {
-            Some("KS_DIV_ZERO" | "KS_OVERFLOW") => "Math",
-            Some("KS_INDEX") => "Index",
-            Some("KS_KEY") => "Key",
-            _ => "",
-        };
-        if held & super::sure::flag(taken) != 0 {
+        if held & usize::from(super::sure::flag(taken)) != 0 {
             return Ok(());
         }
-        Err(err(found.as_deref().unwrap_or_default(), span(e), said))
+        Err(err(code, span(e), said))
     }
 
     fn text_operand(&self, e: &Expr) -> bool {
@@ -346,7 +351,11 @@ impl Compiler<'_, '_> {
                 let outer = usize::from(self.function.is_none());
                 let local = self.scopes.iter().skip(outer).any(|s| s.contains_key(name));
                 let (id, _) = self.cx.hoisted.get(&(self.module, name.as_str()))?;
-                (!local).then(|| self.cx.written_values.get(id).cloned())?
+                let found = self.cx.written_values.binary_search_by_key(id, |v| v.0);
+                found
+                    .ok()
+                    .filter(|_| !local)
+                    .map(|at| self.cx.written_values[at].1.clone())
             }
             _ => None,
         }

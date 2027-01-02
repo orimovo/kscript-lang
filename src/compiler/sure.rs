@@ -1,13 +1,20 @@
 //! The operations that surely run when their function or file does. `check`
 //! refuses one of those that fails every time, and says nothing of any other.
 //! Only what is listed here is followed, so what it does not know is not told.
+use crate::maps::HashMap;
 use crate::syntax::{E, Expr, S, Stmt};
-use std::collections::HashMap;
 
 /// An operation by its span, with the failures that a `catch` around it takes:
 /// a flag for each that a constant operation can have. A `catch` can name
 /// thousands, and a list of them for each operation would fill the memory.
-pub(super) type Sure = HashMap<(usize, usize, usize), u8>;
+/// It has the types of another map of the compiler, so that it adds no code of
+/// its own to the command.
+pub(super) type Sure = HashMap<(usize, usize), usize>;
+
+/// Where the operation `e` of a file stands in the map.
+pub(super) fn place(module: usize, e: &Expr) -> (usize, usize) {
+    (e.start << 16 | module, e.end)
+}
 
 const NAMED: [&str; 3] = ["Math", "Index", "Key"];
 
@@ -101,8 +108,7 @@ impl Walk<'_> {
     }
 
     fn note(&mut self, e: &Expr) {
-        let at = (self.module, e.start, e.end);
-        self.found.insert(at, self.held);
+        self.found.insert(place(self.module, e), self.held.into());
     }
 
     fn expr(&mut self, e: &Expr) {
@@ -141,13 +147,7 @@ impl Walk<'_> {
                     self.expr(value);
                 }
             }
-            E::Method(receiver, _, args, _) => {
-                self.expr(receiver);
-                for arg in args {
-                    self.expr(&arg.value);
-                }
-            }
-            E::Call(target, args) => {
+            E::Method(target, _, args, _) | E::Call(target, args) => {
                 self.expr(target);
                 for arg in args {
                     self.expr(&arg.value);

@@ -616,7 +616,7 @@ struct Context<'a> {
     /// The constants that a hidden function makes: its number and type.
     hoisted: HashMap<(usize, &'a str), (usize, String)>,
     /// The value of each of those that is written with no type, by function.
-    written_values: HashMap<usize, Val>,
+    written_values: Vec<(usize, Val)>,
     /// The operations that surely run, by module and span.
     sure: sure::Sure,
     /// Those of them that an importing file may read.
