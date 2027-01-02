@@ -58,6 +58,9 @@ fn what_can_work_or_is_not_known_is_not_told() {
         "let m = {name: \"a\"}\necho m.nme catch Key => 1",
         "let m = {name: \"a\"}\ntry {\n    echo m.nme\n} catch Key {\n    echo 1\n}",
         "let m = {name: \"a\"}\nif \"nme\" in m {\n    echo m.nme\n}",
+        "let m = {name: \"a\"}\nif m->has(\"nme\") {\n    echo m.nme\n}",
+        "let m = {name: \"a\"}\necho m.nme catch Key | Index => 0",
+        "let m = {name: \"a\"}\ntry {\n    echo m.nme\n} catch Key | Index {\n    echo 1\n}",
         "var m = {name: \"a\"}\nm.nme = 2\necho m.nme",
         // The name is declared twice, so which map is read is not looked at.
         "let m = {name: \"a\"}\nfn f(m: any) { echo m.nme }\nf({nme: 1})",

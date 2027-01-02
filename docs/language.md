@@ -1905,9 +1905,9 @@ fn describe(n: int): string {
 echo describe(9)
 ```
 
-`kscript check` refuses an operation on constants that fails every time it runs, with the code that running it gives: a division or remainder by zero, a number out of range, two currencies, and a missing index or key. This holds inside `try` and `catch` too (decided 1 January 2027). A `let` is no constant, and nothing is said of a part that may never run, such as the right side of `and` or the body of a callback.
+`kscript check` refuses an operation on constants that fails every time it runs, with the code that running it gives: a division or remainder by zero, a number out of range, two currencies, and a missing index or key. It refuses only what surely runs when its function or file does (decided 2 January 2027): nothing is said of the body of an `if`, a `match` or a loop, the right side of `and`, `or` or `??`, a ternary arm, a callback, what follows a statement that can return or throw, the inside of a `try`, or what a `catch` that takes the failure guards, as in `echo 10 / 0 catch Math => 0.5`. A `let` is no constant.
 
-It warns (`KS_KEY`) where a `let` holds a map written in the program and `.name` reads a key that is not there, and names the nearest key (decided 2 January 2027). Nothing is said under `catch Key`, of a key that the file asks about with `in`, or of a name that the file declares twice.
+It warns (`KS_KEY`) where a `let` holds a map written in the program and `.name` reads a key that is not there, and names the nearest key (decided 2 January 2027). Nothing is said under `catch Key`, of a key that the file asks about with `in` or `has`, or of a name that the file declares twice.
 
 ### What `check` tells
 

@@ -8,6 +8,11 @@ use crate::syntax::{E, S};
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// Whether a `catch` of `names`, such as `Key | Index`, takes a missing key.
+fn takes_key(names: &str) -> bool {
+    names.split('|').any(|name| name.trim() == "Key")
+}
+
 pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
     let Some(entry) = graph.first() else {
         return vec![];
@@ -50,7 +55,10 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
                 for catch in catches {
                     *declared.entry(catch.name.as_str()).or_default() += 1;
                 }
-                if catches.iter().any(|c| c.kind.as_deref() == Some("Key")) {
+                if catches
+                    .iter()
+                    .any(|c| c.kind.as_deref().is_some_and(takes_key))
+                {
                     handled.extend(body.iter().map(|s| (s.start, s.end)));
                 }
             }
@@ -62,11 +70,18 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
             }
         }
         Item::Expr(e) => match &e.kind {
-            E::Catch(tried, Some(kind), _) if kind == "Key" => {
+            E::Catch(tried, Some(kind), _) if takes_key(kind) => {
                 handled.push((tried.start, tried.end));
             }
             E::Binary(key, op, map) if op == "in" => {
                 if let (E::Str(key), E::Name(map)) = (&key.kind, &map.kind) {
+                    asked.push((map.as_str(), key.as_str()));
+                }
+            }
+            E::Method(map, method, args, _) if method == "has" => {
+                if let (E::Name(map), Some(E::Str(key))) =
+                    (&map.kind, args.first().map(|a| &a.value.kind))
+                {
                     asked.push((map.as_str(), key.as_str()));
                 }
             }

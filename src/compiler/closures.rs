@@ -264,9 +264,6 @@ impl Compiler<'_, '_> {
             lambda_work: self.lambda_work,
             lambda_depth: self.lambda_depth + 1,
             at: self.at,
-            // A callback may never be called, so nothing is said of what its
-            // body would always do.
-            unsure: 1,
             // A function value is compiled once, so no check carries into it:
             // `blank` starts with no facts.
             ..Compiler::blank(self.cx, self.module, None)

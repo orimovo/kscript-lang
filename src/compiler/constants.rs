@@ -269,9 +269,10 @@ impl Compiler<'_, '_> {
     /// An operation on constants that fails every time is told now, with the
     /// code that running it would give.
     pub(super) fn always_fails(&self, e: &Expr) -> Result<()> {
-        if self.unsure > 0 {
+        let at = (self.module, e.start, e.end);
+        let Some(held) = self.cx.sure.get(&at) else {
             return Ok(());
-        }
+        };
         let found = match &e.kind {
             E::Binary(a, op, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => self
                 .written_value(a)
@@ -294,6 +295,15 @@ impl Compiler<'_, '_> {
             Some("KS_KEY") => "The map has no such key, so this fails every time it runs",
             _ => return Ok(()),
         };
+        let taken = match found.as_deref() {
+            Some("KS_DIV_ZERO" | "KS_OVERFLOW") => "Math",
+            Some("KS_INDEX") => "Index",
+            Some("KS_KEY") => "Key",
+            _ => "",
+        };
+        if held.iter().any(|name| name == taken) {
+            return Ok(());
+        }
         Err(err(found.as_deref().unwrap_or_default(), span(e), said))
     }
 
