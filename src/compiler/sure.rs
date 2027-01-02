@@ -4,19 +4,31 @@
 use crate::syntax::{E, Expr, S, Stmt};
 use std::collections::HashMap;
 
-/// An operation by its span, with the failures that a `catch` around it names.
-pub(super) type Sure = HashMap<(usize, usize, usize), Vec<String>>;
+/// An operation by its span, with the failures that a `catch` around it takes:
+/// a flag for each that a constant operation can have. A `catch` can name
+/// thousands, and a list of them for each operation would fill the memory.
+pub(super) type Sure = HashMap<(usize, usize, usize), u8>;
+
+const NAMED: [&str; 3] = ["Math", "Index", "Key"];
+
+/// The flag of a failure that a `catch` takes by `name`.
+pub(super) fn flag(name: &str) -> u8 {
+    NAMED
+        .iter()
+        .position(|named| *named == name)
+        .map_or(0, |at| 1 << at)
+}
 
 struct Walk<'a> {
     module: usize,
-    held: Vec<String>,
+    held: u8,
     found: &'a mut Sure,
 }
 
 pub(super) fn operations(module: usize, stmts: &[Stmt], found: &mut Sure) {
     let mut walk = Walk {
         module,
-        held: vec![],
+        held: 0,
         found,
     };
     walk.block(stmts);
@@ -90,7 +102,7 @@ impl Walk<'_> {
 
     fn note(&mut self, e: &Expr) {
         let at = (self.module, e.start, e.end);
-        self.found.insert(at, self.held.clone());
+        self.found.insert(at, self.held);
     }
 
     fn expr(&mut self, e: &Expr) {
@@ -112,13 +124,12 @@ impl Walk<'_> {
             E::Ternary(test, ..) => self.expr(test),
             E::Match(subject, ..) => self.expr(subject),
             E::Catch(tried, kind, _) => {
-                let before = self.held.len();
-                if let Some(kind) = kind {
-                    let names = kind.split('|').map(|name| name.trim().to_owned());
-                    self.held.extend(names);
+                let before = self.held;
+                for name in kind.iter().flat_map(|kind| kind.split('|')) {
+                    self.held |= flag(name.trim());
                 }
                 self.expr(tried);
-                self.held.truncate(before);
+                self.held = before;
             }
             E::List(items) | E::Interpolate(items) => {
                 for item in items {

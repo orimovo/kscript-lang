@@ -318,6 +318,17 @@ fn an_operation_on_constants_that_always_fails_is_told_by_check() {
 }
 
 #[test]
+fn a_catch_of_many_names_over_many_operations_is_checked_in_little_memory() {
+    // A list of the names for each operation took gigabytes.
+    let sums = vec!["1+2"; 4000].join(", ");
+    let names: Vec<_> = (0..4000).map(|i| format!("E{i}")).collect();
+    let source = format!("echo ([{sums}].length) catch {} => 1", names.join(" | "));
+    let started = std::time::Instant::now();
+    Program::new(&source).invoke("check", &[], 0);
+    assert!(started.elapsed().as_secs() < 20);
+}
+
+#[test]
 fn what_may_never_run_is_not_judged() {
     for source in [
         "const M = {a: 1}\nif \"b\" in M { echo M[\"b\"] }",

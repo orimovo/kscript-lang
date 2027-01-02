@@ -301,7 +301,7 @@ impl Compiler<'_, '_> {
             Some("KS_KEY") => "Key",
             _ => "",
         };
-        if held.iter().any(|name| name == taken) {
+        if held & super::sure::flag(taken) != 0 {
             return Ok(());
         }
         Err(err(found.as_deref().unwrap_or_default(), span(e), said))
