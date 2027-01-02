@@ -772,11 +772,17 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
             _ => false,
         };
         if !appended {
+            // A list is written out item by item, not only copied.
+            if let Val::List(items) = v {
+                crate::room::charge(items.len(), crate::room::MADE)?;
+            }
+            let before = result.text().len();
             v.append_text(&mut result, LIMIT)?;
+            crate::room::charge(result.text().len() - before, crate::room::READ)?;
         }
     }
     let joined = Text::joined(result.text());
-    crate::room::charge(joined.as_bytes().len(), crate::room::COPIED)?;
+    crate::room::copied(joined.as_bytes().len())?;
     Ok(Val::Str(joined))
 }
 /// A checked conversion to a declared type. `hidden T` checks `T` and covers

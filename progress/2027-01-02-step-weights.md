@@ -8,14 +8,27 @@ Step budgets of tests that moved, each to about twice what the test now takes:
 
 | Test | Took on main | Takes now | Old budget | New budget |
 | --- | ---: | ---: | ---: | ---: |
-| `planner.test.kscript`, stays quick joining many machines | 81,969 | 174,316 | 170,000 | 350,000 |
-| `warehouse.test.kscript`, stays quick spreading a spill over a big floor | 1,948,241 | 9,500,000 | 3,800,000 | 19,000,000 |
+| `planner.test.kscript`, stays quick joining many machines | 81,969 | 338,671 | 170,000 | 700,000 |
+| `warehouse.test.kscript`, stays quick spreading a spill over a big floor | 1,948,241 | 9,722,656 | 3,800,000 | 19,000,000 |
 
 No default limit was raised, and no sample trips one.
 
+`large_values::work_on_a_large_value_counts_as_steps` compares 8 MB texts 2,000 times, not 1,000: a comparison is now a step for each 512 bytes.
+
+Measured in `kscript-libraries`, on Linux, main and this change:
+
+| Test | Main | This change | Limit |
+| --- | ---: | ---: | ---: |
+| `kscript/markdown`, `testAPageThatExtrasChangeWithoutAddingStaysInAReply` | 36.5 million | 42.0 million | 50,000,000, the default |
+| `kscript/cache`, 500 new keys on a full store of 32 | 145,873 | 214,843 | `tests/cache_cost.py` |
+| the same on a full store of 256 | 181,883 | 751,952 | `tests/cache_cost.py`, 500,000: too low now |
+
+The cache budget is raised in `kscript-libraries`. Its repair of the full scan on a put will bring the count down.
+
 Not done:
 
-- `KS_STEP_LIMIT` from one large value does not yet name the operation and its size (Fable's first condition), with no size where the value is hidden (Maren's).
+- A run that ends out of steps names joining and comparing text, with counts, when that took 10,000,000 of them. One built-in on one large value does not name itself.
+- The weights are not yet confirmed on the CI machine or in a built program.
 - `window`, `split` and the like count their input, not the items they make. A typed list counts its items, not the fields inside them. A regular expression is counted after a match as before. A long map key costs nothing. Typed decoding of requests and forms is as before.
 - Work that is not yet settled when a program ends is not added to its count.
 

@@ -148,13 +148,40 @@ fn widen(text: &mut String, more: usize) -> Result<(), &'static str> {
 }
 
 /// A step stands for about 100 ns of work (docs/security.md). These are how
-/// much of each kind of work that is: bytes of text copied or searched, bytes
-/// read and changed, items looked at or copied, and items made, hashed or
-/// checked.
-pub const COPIED: usize = 128;
+/// much of each kind of work that is: bytes of text walked, or searched the
+/// hard way, bytes read and changed, items looked at or copied, and items
+/// made, hashed or checked.
+pub const WALKED_BYTES: usize = 128;
+pub const HARD: usize = 64;
 pub const READ: usize = 16;
 pub const LOOKED: usize = 8;
 pub const MADE: usize = 1;
+
+/// Text that is only copied or compared: a step for each 512 bytes, and for
+/// each 128 of what one operation takes above 16 MiB, which no cache holds.
+const NEAR: usize = 16 << 20;
+
+pub fn copied(bytes: usize) -> Result<(), &'static str> {
+    let steps = bytes.min(NEAR) / 512 + bytes.saturating_sub(NEAR) / 128;
+    if steps == 0 {
+        return Ok(());
+    }
+    let (spent, times) = TEXT.get();
+    TEXT.set((spent.saturating_add(steps), times + 1));
+    count(steps)
+}
+
+/// What to say of a run that ended out of steps after text took many of them.
+/// Counts alone, nothing of a value.
+#[allow(dead_code)] // Only a host names it.
+pub fn text_took() -> Option<String> {
+    let (steps, times) = TEXT.get();
+    (steps >= 10_000_000).then(|| {
+        format!(
+            "Out of steps. Joining and comparing text took {steps} of them, in {times} operations. To build a long text in a loop, collect the parts in a list and join them once"
+        )
+    })
+}
 
 /// Counts `units` of one kind of work, rounded down: the instruction itself
 /// covers the rest. Say it before the work, so that work over the budget is not
@@ -199,6 +226,8 @@ fn count(steps: usize) -> Result<(), &'static str> {
 thread_local! {
     /// The lists and maps that walks went into since the last look.
     static WALKED: Cell<usize> = const { Cell::new(0) };
+    /// The steps that copied text took, and in how many operations.
+    static TEXT: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
     static LATE: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
@@ -233,6 +262,7 @@ fn look_again() -> bool {
 pub fn settle() {
     LATE.set(None);
     WALKED.set(0);
+    TEXT.set((0, 0));
 }
 
 /// Why a walk stopped before its end.

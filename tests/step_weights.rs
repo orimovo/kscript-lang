@@ -58,3 +58,27 @@ fn finding_a_value_where_it_stands_costs_nothing_more() {
         "500500",
     );
 }
+
+#[test]
+fn a_search_costs_by_the_bytes_it_may_compare() {
+    // 10 searches of 1,000 texts of 100,000 bytes: near 7,000,000 steps.
+    costs(
+        "let s = \"a\"->repeat(100000)\nlet xs = (0..1000)->map(fn(i) => s + \"x\")\nlet w = s + \"y\"\nvar n = 0\nfor i in 0..10 { if xs->contains(w) { n += 1 } }\necho n",
+        "1000000",
+        "10000000",
+        "0",
+    );
+}
+
+#[test]
+fn a_run_that_joining_text_used_up_says_so() {
+    let source = "let s = \"a\"->repeat(1048576)\nfor i in 0..100000 { let r = s + \"b\" }";
+    let failed = Program::new(source).invoke("run", &["--steps", "11000000"], 3);
+    assert_eq!(failed["code"], "KS_STEP_LIMIT", "{failed}");
+    let said = failed["message"].as_str().unwrap();
+    assert!(
+        said.starts_with("Out of steps. Joining and comparing text took "),
+        "{said}"
+    );
+    assert!(said.ends_with("join them once"), "{said}");
+}

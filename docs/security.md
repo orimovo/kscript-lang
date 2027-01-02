@@ -649,10 +649,15 @@ A step is one instruction, and one more for each of these that an instruction do
 
 | Work | One step for each |
 | --- | --- |
-| Bytes of text copied or searched: `+`, interpolation, comparing, `contains`, `.length`, `text[i]` | 128 bytes |
-| Bytes of text read and changed, and JSON read or written: `upper`, `replace`, `split`, `parseJson`, `toJson` | 16 bytes |
-| Items of a list looked at or copied: `contains`, `push` onto a copy, `slice`, `reverse`, the comparisons of a sort, a copy of a map | 8 items |
-| Items made or checked: `chars`, a range, a loop over text or map keys, `unique` and the set operations, a typed list | 1 item |
+| Bytes of text only copied or compared: `+`, `+=`, interpolation, `join`, `repeat`, `==`, and the bytes a list search may compare | 512 bytes, and 128 for what one operation takes above 16 MiB |
+| Bytes of text walked or searched: `.length`, `text[i]`, `indexOf` | 128 bytes |
+| Bytes of text searched the hard way or walked twice: `contains`, `countOf`, `slice`, `reverse` | 64 bytes |
+| Bytes of text read and changed, and JSON or numbers written or read: `upper`, `replace`, `split`, `parseJson`, `toJson` | 16 bytes |
+| Items of a list looked at or copied: `contains`, `push` onto a copy, `slice`, the comparisons of a sort | 8 items |
+| Items of the windows of `window` | 4 items |
+| Items made, hashed or checked: `chars`, a range, a loop over text or map keys, `flatten`, `chunk`, `zip`, the set operations, a typed list, a number written as text, the entries of a copied map | 1 item |
+
+To build a long text in a loop, collect the parts in a list and join them once: `+=` copies the whole text each time. A run that ends out of steps after joining and comparing text took 10,000,000 of them says so, with their count and nothing of the text.
 
 Comparing every item with every other, as `unique` does for values that are not all whole numbers or texts, counts each comparison. Finding a value where it stands, as `list[i]` and `map->get(key)` do, costs nothing more. A person's own run has no limit.
 

@@ -65,7 +65,7 @@ pub fn shown(value: &Val, args: &[Val]) -> Result<Val, String> {
     let mut out = String::new();
     match args {
         [Val::List(names)] => selected(value, names, &mut out, 0)?,
-        _ => encode(value, &mut out, 0, true)?,
+        _ => encode(value, &mut out, 0, true, &mut 0)?,
     }
     Ok(Val::Str(out.into()))
 }
@@ -114,11 +114,11 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
                 }
                 quote(key, out)?;
                 out.push(':');
-                encode(item, out, depth + 1, false)?;
+                encode(item, out, depth + 1, false, &mut 0)?;
             }
             out.push('}');
         }
-        other => encode(other, out, depth, false)?,
+        other => encode(other, out, depth, false, &mut 0)?,
     }
     Ok(())
 }
@@ -147,9 +147,9 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         }
         ("toJson", _) => {
             let mut out = String::new();
-            encode(value, &mut out, 0, false)?;
-            // Known only once written; the depth and size limits hold it.
-            room::charge(out.len(), room::READ)?;
+            let mut paid = 0;
+            encode(value, &mut out, 0, false, &mut paid)?;
+            room::charge(out.len() - paid, room::READ)?;
             match args {
                 [] | [Val::Bool(false)] => Ok(Val::Str(out.into())),
                 [Val::Bool(true)] => Ok(Val::Str(indented(&out)?.into())),
@@ -373,7 +373,15 @@ fn indented(json: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<(), String> {
+/// `paid` is how much of `out` is counted in steps: what is written is counted
+/// as it goes, as its length is not known before.
+fn encode(
+    value: &Val,
+    out: &mut String,
+    depth: usize,
+    shown: bool,
+    paid: &mut usize,
+) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err("KS_VALUE_LIMIT".into());
     }
@@ -383,6 +391,10 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
     };
     // Asked before every value: shared subtrees cannot expand without bound.
     room::fit(out, 64)?;
+    if out.len() >= *paid + (64 << 10) {
+        room::charge(out.len() - *paid, room::READ)?;
+        *paid = out.len();
+    }
     match value {
         Val::Null => out.push_str("null"),
         Val::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -399,7 +411,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
                     Some(item @ Val::Hidden(_)) if !shown || item.is_private() => {
                         out.push_str("null")
                     }
-                    Some(item) => encode(item, out, depth + 1, shown)?,
+                    Some(item) => encode(item, out, depth + 1, shown, paid)?,
                     None => out.push_str("null"),
                 }
             }
@@ -417,11 +429,11 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
                 }
                 quote(key, out)?;
                 out.push(':');
-                encode(item, out, depth + 1, shown)?;
+                encode(item, out, depth + 1, shown, paid)?;
             }
             out.push('}');
         }
-        Val::Hidden(v) if shown && !value.is_private() => encode(v, out, depth + 1, shown)?,
+        Val::Hidden(v) if shown && !value.is_private() => encode(v, out, depth + 1, shown, paid)?,
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         // A function has no data form.
         Val::Function(_) => return Err("KS_TYPE".into()),

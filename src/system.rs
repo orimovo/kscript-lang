@@ -480,6 +480,10 @@ pub(crate) fn told(
         "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", named, "lease"),
         _ => {}
     }
+    let said = match code {
+        "KS_STEP_LIMIT" => crate::room::text_took().or(said),
+        _ => said,
+    };
     if crate::runtime::logged() {
         crate::runtime::fatal(code, places);
         return None;
@@ -488,7 +492,9 @@ pub(crate) fn told(
         let late = |until| Instant::now() >= until;
         let flag = match code {
             "KS_TIMEOUT" if host.until.is_some_and(late) => "--deadline",
-            "KS_STEP_LIMIT" if host.steps.is_some() => "--steps",
+            "KS_STEP_LIMIT" if host.steps.is_some() && crate::room::text_took().is_none() => {
+                "--steps"
+            }
             _ => return said,
         };
         Some(format!(
