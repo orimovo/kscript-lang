@@ -207,7 +207,7 @@
    "id": "C-17",
    "kind": "on purpose",
    "what": "A callback takes one value and a `for` over a list gives no index: `row at y` and `map(fn(r, i))` are loops over indexes",
-   "decision": "sent to the design owner; plans/sample-decisions.md:131",
+   "decision": "sent to the design owner; plans/sample-decisions.md:132",
    "files": [
     "samples/life-lab/lib/life.kscript",
     "samples/life-lab/desktop.kscript"
@@ -218,7 +218,7 @@
    "id": "C-18",
    "kind": "on purpose",
    "what": "A word more than `main` takes stops the script with KS_USAGE and exit code 2, where C# ignores it",
-   "decision": "sent to the design owner; plans/sample-decisions.md:132",
+   "decision": "sent to the design owner; plans/sample-decisions.md:133",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -228,7 +228,7 @@
    "id": "C-19",
    "kind": "on purpose",
    "what": "The folders of the program are kscript/notes and not Notes or notes, so notes that the C# app kept are not found. The original's name is in its kscript.json, which is not converted yet",
-   "decision": "sent to the design owner; plans/sample-decisions.md:133",
+   "decision": "sent to the design owner; plans/sample-decisions.md:134",
    "files": [
     "samples/storage/notes.kscript"
    ],
@@ -239,7 +239,7 @@
    "id": "C-20",
    "kind": "on purpose",
    "what": "A number with a default of 30.0 shows as 30.0 in the question, and in the board's title as `random 30.0%`, where C# shows 30",
-   "decision": "sent to the design owner; plans/sample-decisions.md:134",
+   "decision": "sent to the design owner; plans/sample-decisions.md:135",
    "files": [
     "samples/life-lab/life.kscript"
    ],
@@ -310,7 +310,7 @@
    "id": "C-26",
    "kind": "on purpose",
    "what": "Two buttons with one text: `press` needs `inside:`, where C# `click` takes the first",
-   "decision": "sent to the design owner; plans/sample-decisions.md:135",
+   "decision": "sent to the design owner; plans/sample-decisions.md:136",
    "files": [
     "samples/components/tests/recipe-card.test.kscript::recipe card › on a page it draws its html render, and Method shows the steps"
    ]
@@ -319,7 +319,7 @@
    "id": "C-27",
    "kind": "on purpose",
    "what": "A component written on its own does not draw itself, and a document has no block: a script calls `.terminal`, `.document` or `.ui`",
-   "decision": "sent to the design owner; plans/sample-decisions.md:136",
+   "decision": "sent to the design owner; plans/sample-decisions.md:137",
    "files": [
     "samples/components/print.kscript",
     "samples/components/book.kscript",
@@ -332,7 +332,7 @@
    "id": "C-28",
    "kind": "on purpose",
    "what": "A file page, index.html, is a route of an entry script",
-   "decision": "sent to the design owner; plans/sample-decisions.md:137",
+   "decision": "sent to the design owner; plans/sample-decisions.md:138",
    "files": [
     "samples/components/main.kscript"
    ]
@@ -454,7 +454,7 @@
    "id": "C-42",
    "kind": "on purpose",
    "what": "`kscript worker` needs an entry script, so kscript.json names signup.kscript as `main`, and the package kscript/worker with the service right. The original needs neither. `--stop-when-empty` is `worker once`",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:138",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:139",
    "files": [
     "samples/queue-app/signup.kscript"
    ]
@@ -463,7 +463,7 @@
    "id": "C-43",
    "kind": "on purpose",
    "what": "The C# shop keeps its database in memory. With `--service local` it stays, so a second run stops on the unique sku",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:139",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:140",
    "files": [
     "samples/data/shop.kscript"
    ],
@@ -473,7 +473,7 @@
    "id": "C-44",
    "kind": "on purpose",
    "what": "A taken unique value is `Validation`, where C# throws `UniqueViolation`",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:140",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:141",
    "files": [
     "samples/data/tests/product.test.kscript"
    ]

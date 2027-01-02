@@ -123,6 +123,7 @@ The design owner ruled each of these on purpose on 1 and 2 January 2027. A row o
 | B-60 | A mistake that native refuses when it checks cannot stand in a test file: each is a script of its own, which the test asks about with `test.cli` or `test.run`; there is no `expect_error` |
 | B-62 | Text that reads as true or false, or as a number, is not converted where a parameter asks for a bool or a number |
 | B-66 | There is no `csv` type and no `->cells()`, `->rows()` or `->column()`: the scripts keep that spelling and are refused for it, which proves nothing |
+| B-40 | A store of kscript/cache holds at most 256 entries (C#: 10,000) and texts only, takes the time and the life of each, and has no lazy `remember` |
 
 ## The data, queue, storage and document samples
 
