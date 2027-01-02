@@ -14,6 +14,27 @@ pub(super) struct Hoisted {
     function: Function,
 }
 
+/// The scalar literal that the constant `name` of the file comes to, through
+/// any number of names.
+fn scalar_of<'a>(module: &'a Module, name: &str) -> Option<&'a Expr> {
+    let value = module.stmts.iter().find_map(|s| match &s.kind {
+        S::Constant { name: n, value, .. } if n == name => Some(value),
+        S::Bind {
+            mode,
+            name: n,
+            value,
+            ..
+        } if mode == "const" && n == name => Some(value),
+        _ => None,
+    })?;
+    match &value.kind {
+        // A constant names only what is above it, so this ends.
+        E::Name(next) if next != name => scalar_of(module, next),
+        E::List(_) | E::Map(..) | E::Call(..) | E::Name(_) | E::Property(..) => None,
+        _ => Some(value),
+    }
+}
+
 impl<'a> Context<'a> {
     /// A constant may name imported ones and those written above it, so no
     /// circle can be made.
@@ -67,6 +88,17 @@ impl<'a> Context<'a> {
                 self.check_constant(owner, ty.as_deref(), value)
                     .map_err(|e| in_declaration(module, index, e))?;
                 continue;
+            }
+            // A typed name of a scalar is held to its type now, used or not.
+            if let (Some(ty), E::Name(named)) = (ty, &value.kind)
+                && let Some(written) = scalar_of(module, named)
+            {
+                self.check_constant(owner, Some(ty), written)
+                    .map_err(|mut e| {
+                        e["start"] = crate::json::json!(value.start);
+                        e["end"] = crate::json::json!(value.end);
+                        in_declaration(module, index, e)
+                    })?;
             }
             let at = (value.start, value.end);
             made.push(Hoisted {
@@ -230,7 +262,11 @@ impl Compiler<'_, '_> {
 
     pub(super) fn read_constant(&mut self, (id, kind): (usize, String)) -> String {
         let layout = self.layout(vec![]);
+        // Built on the first read of a run, and that value is read after.
+        let cached = self.emit(Op::Cached(id as u32, 0));
         self.emit(Op::Call(id as u32, layout as u32));
+        self.emit(Op::Keep(id as u32));
+        self.patch(cached);
         kind
     }
 }

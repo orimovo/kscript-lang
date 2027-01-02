@@ -1065,22 +1065,28 @@ impl Val {
             if inner == "any" {
                 return Ok(List(items));
             }
-            if let Some(kind) = TYPES.iter().position(|t| *t == inner) {
-                let kind = kind as u32 + 1;
-                if items[items.checked(kind)..].iter().all(|v| v.ty() == inner) {
+            let kind = builtin_kind(inner);
+            let known = kind.map_or(0, |kind| items.checked(kind));
+            if items[known..].iter().all(|v| v.ty() == inner) {
+                if let Some(kind) = kind {
                     items.set_checked(kind, items.len());
-                    return Ok(List(items));
                 }
+                return Ok(List(items));
             }
             room::items(items.len())?;
-            let checked = items
+            let checked = items[known..]
                 .iter()
                 .map(|v| {
                     crate::memory::check()?;
                     v.clone().coerce(inner)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            return Ok(List(Shared::new(checked)));
+            let mut items = items;
+            replace_tail(&mut items, known, checked);
+            if let Some(kind) = kind {
+                items.set_checked(kind, items.len());
+            }
+            return Ok(List(items));
         }
         if let Some(inner) = crate::refinement::entry(ty) {
             let Map(items) = self else {
@@ -1964,6 +1970,13 @@ impl Val {
             }
             (Str(s), _, _) => text_method(s, name, args),
             (Bytes(b), _, _) => bytes_method(&b, name, args),
+            // What was checked of the items holds in a longer copy too.
+            (List(xs), "push", _) => list_method(&xs, name, args).inspect(|made| {
+                if let List(made) = made {
+                    let (kind, checked) = xs.checked_items();
+                    made.set_checked(kind, checked.min(xs.len()));
+                }
+            }),
             (List(xs), _, _) => list_method(&xs, name, args),
             // An error stays the one it is, and a struct while no new field joins it.
             (Map(xs), "set" | "merge" | "remove" | "sortKeys", _) if xs.shape() != 0 => {
@@ -2080,6 +2093,38 @@ fn rendered(sum: usize) -> Result<usize, String> {
 fn at_index(index: i64, len: usize) -> Option<usize> {
     let at = if index < 0 { index + len as i64 } else { index };
     usize::try_from(at).ok().filter(|at| *at < len)
+}
+
+/// The mark of a list whose first items are known to be values of the built-in
+/// type `name`. A rule marks its lists from 64 on.
+pub(crate) fn builtin_kind(name: &str) -> Option<u32> {
+    const MORE: [&str; 9] = [
+        "int", "float", "string", "bool", "email", "money", "handle", "uuid", "duration",
+    ];
+    let more = || Some(MORE.iter().position(|t| *t == name)? as u32 + 40);
+    TYPES
+        .iter()
+        .position(|t| *t == name)
+        .map(|at| at as u32 + 1)
+        .or_else(more)
+}
+
+/// Puts `checked` in the place of the items from `known` on. The list is copied
+/// only when it is shared, and its size follows from what changed.
+pub(crate) fn replace_tail(items: &mut Shared<Vec<Val>>, known: usize, checked: Vec<Val>) {
+    // The size follows from what changed, or is measured again later.
+    let mut size = Some(items.measured()).filter(|(size, _)| *size != 0);
+    for (old, new) in items[known..].iter().zip(&checked) {
+        size = size.and_then(|(size, height)| {
+            let (gone, (added, levels)) = (old.measure(1).ok()?.0, new.measure(1).ok()?);
+            Some((size - gone + added, height.max(levels + 1)))
+        });
+    }
+    let (size, height) = size
+        .filter(|(size, _)| *size <= crate::room::MOST)
+        .unwrap_or_default();
+    items.make_mut().splice(known.., checked).for_each(drop);
+    items.set_measured(size, height);
 }
 
 fn update_list(
