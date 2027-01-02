@@ -1729,6 +1729,9 @@ fn instruction(
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
+        Reproof(k) => format!(
+            "{{let after=s.pop()?;let before=s.pop()?;refinement::reproof(&s.rules,{k},&before,after)}}"
+        ),
         Refine(k, nullable, choice) => {
             format!(
                 "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"

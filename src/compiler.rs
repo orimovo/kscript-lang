@@ -4253,21 +4253,78 @@ impl Compiler<'_, '_> {
             _ => kind.to_owned(),
         }
     }
-    /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`.
+    /// The struct that a write under a binding of this type rebuilds: one with
+    /// fields, and no model, as a row is not changed in memory.
+    fn rebuilt(&self, kind: &str) -> Option<usize> {
+        let id = rule_id(kind)?;
+        let rule = &self.cx.program.rules[id];
+        (rule.base == "map" && !rule.fields.is_empty() && self.cx.model_id(id).is_none())
+            .then_some(id)
+    }
+    /// The type of the field or item that `path` leads to from a struct. Every
+    /// step is a declared field, or an item of a list or a map.
+    fn field_path_kind(&self, root: &str, path: &[Expr]) -> Result<String> {
+        let mut kind = root.to_owned();
+        for key in path {
+            present(&kind, self.at)?;
+            // What `any` holds has rules that no check here knows.
+            if kind.trim_end_matches('?') == "any" {
+                return Err(err(
+                    "KS_TYPE",
+                    self.at,
+                    "This write goes through a value of type any. Take it out, change it and write it back",
+                ));
+            }
+            if let Some(id) = rule_id(&kind)
+                && self.cx.program.rules[id].base == "map"
+            {
+                let E::Str(name) = &key.kind else {
+                    return Err(err(
+                        "KS_TYPE",
+                        span(key),
+                        "A struct's field is written by its name",
+                    ));
+                };
+                self.private_key(&kind, name, true, span(key))?;
+                let rule = &self.cx.program.rules[id];
+                let Some(field) = rule.fields.get(name.as_str()) else {
+                    return Err(err("KS_FIELD", span(key), &format!("Unknown field {name}")));
+                };
+                kind = field.to_string();
+                if rule.optional.contains(name.as_str()) && !kind.ends_with('?') {
+                    kind.push('?');
+                }
+            } else {
+                kind = match within(&kind) {
+                    Some(item) => item.to_owned(),
+                    None if matches!(kind.as_str(), "any" | "list" | "map") => "any".to_owned(),
+                    None => return Err(err("KS_TYPE", self.at, REBUILD)),
+                };
+            }
+        }
+        Ok(self.item_kind(&kind))
+    }
+    /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`. Into
+    /// a struct it is `SetPath` on a copy, which is checked as a new value of
+    /// the struct and only then stored, so that a refused write changes nothing.
     fn assign_path(&mut self, b: &Binding, path: &[Expr], op: &str, value: &Expr) -> Result<()> {
         // Declared shapes keep their invariants by being rebuilt, never patched.
         let kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
         present(&kind, self.at)?;
         // A union names no single item type: `int | list<string>` is not a list
         // of `int | list`, so no index write can be checked against it.
+        let rebuilt = b.model.is_none().then(|| self.rebuilt(&kind)).flatten();
         if let Some(first) = path.first()
             && let E::Str(name) = &first.kind
         {
             self.private_key(&kind, name, true, span(first))?;
         }
-        let kind = self
-            .path_kind(b, path.len())
-            .ok_or_else(|| err("KS_TYPE", self.at, REBUILD))?;
+        let kind = match rebuilt {
+            Some(_) => self.field_path_kind(&kind, path)?,
+            None => self
+                .path_kind(b, path.len())
+                .ok_or_else(|| err("KS_TYPE", self.at, REBUILD))?,
+        };
         let mut temps = vec![];
         for key in path {
             self.operand(key, true)?;
@@ -4316,7 +4373,26 @@ impl Compiler<'_, '_> {
             matches!(key.kind, E::Str(_)) || self.inline_constant(key).is_some()
         });
         let mark = if written { crate::values::WRITTEN } else { 0 };
-        self.emit(Op::SetPath(b.slot as u32, path.len() as u32 | mark));
+        let Some(id) = rebuilt else {
+            self.emit(Op::SetPath(b.slot as u32, path.len() as u32 | mark));
+            return Ok(());
+        };
+        // Copied after the right side, which may itself have changed the value.
+        let copy = self.slot()?;
+        self.emit(Op::Load(b.slot));
+        self.emit(Op::Store(copy));
+        self.emit(Op::SetPath(copy as u32, path.len() as u32 | mark));
+        // The checks of the struct know its own value by its mark, which the
+        // write took away.
+        self.emit(Op::Load(b.slot));
+        self.emit(Op::Load(copy));
+        self.emit(Op::Reproof(id));
+        self.emit(Op::Refine(id, false, false));
+        self.emit(Op::Store(b.slot));
+        self.emit(Op::Clear(copy as u32, copy as u32 + 1));
+        // What was known of its fields is not.
+        self.facts
+            .retain(|(slot, path)| *slot != b.slot || path.is_empty());
         Ok(())
     }
     /// Whether a test in the reviewed kscript/http can only be false in the

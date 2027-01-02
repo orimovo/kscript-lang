@@ -181,10 +181,10 @@ fn every_other_call_is_refused() {
         let first = &found["diagnostics"][0];
         assert_eq!(first["code"], "KS_IMMUTABLE", "{body}: {found}");
     }
-    // A method that does not change `this` still has no way to.
-    let plain = "struct D { n: int\n fn f() { this.n = 1 } }\n";
-    let found = check("field", plain);
-    assert_eq!(found["diagnostics"][0]["code"], "KS_TYPE", "{found}");
+    // A method that writes a field changes `this`, so it needs a `var` too.
+    let written = "struct D { n: int = 0\n fn f() { this.n = 1 } }\nlet d = D()\nd->f()\n";
+    let found = check("field", written);
+    assert_eq!(found["diagnostics"][0]["code"], "KS_IMMUTABLE", "{found}");
 }
 
 #[test]
