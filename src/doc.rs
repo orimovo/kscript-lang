@@ -910,6 +910,51 @@ fn only_called(source: &str, name: &str) -> bool {
         })
 }
 
+/// `@param name` of a parameter that the function does not have. It is read as
+/// text elsewhere, so this is a warning.
+fn unknown_params(source: &str, entry: &Entry, found: &mut Vec<Value>) {
+    // A line of an example in ``` is not a tag.
+    let mut fenced = false;
+    for (at, line) in &entry.lines {
+        let text = line.trim_start();
+        fenced ^= text.starts_with("```");
+        let Some(rest) = text.strip_prefix("@param ").filter(|_| !fenced) else {
+            continue;
+        };
+        // As other languages write it: `{type} name`, `[name]` and `name?`.
+        let mut rest = rest.trim_start();
+        if rest.starts_with('{')
+            && let Some((_, after)) = rest.split_once('}')
+        {
+            rest = after;
+        }
+        let name = rest.split_whitespace().next().unwrap_or_default();
+        let name = name.trim_end_matches(':').trim_matches('`');
+        let name = name.strip_prefix('[').unwrap_or(name);
+        let name = name.split([']', '=', '?']).next().unwrap_or_default();
+        if name.is_empty() || entry.params.iter().any(|p| p == name) {
+            continue;
+        }
+        let has = match entry.params.is_empty() {
+            true => "none".into(),
+            false => entry.params.join(", "),
+        };
+        let said = format!(
+            "{} has no parameter {name}. Its parameters: {has}",
+            entry.name
+        );
+        // The offset of a line can be that of the space after the slashes.
+        let start = at
+            + source
+                .get(*at..)
+                .and_then(|rest| rest.find('@'))
+                .unwrap_or(0);
+        let mut warning = error("KS_DOC", &said, start, start + text.trim_end().len());
+        warning["severity"] = json!("warning");
+        found.push(warning);
+    }
+}
+
 #[cfg(feature = "lsp")]
 /// Deprecation and experimental use sites, and thrown types missing from
 /// `@throws`, in the entry module. Only qualified imports, local names and
@@ -918,11 +963,15 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
     let Some(entry) = graph.first() else {
         return vec![];
     };
+    let mut named = Vec::new();
     // (module, name) -> (flag, use)
     let mut flagged: BTreeMap<(usize, String), (&'static str, Option<String>, bool)> =
         BTreeMap::new();
     for (index, module) in graph.iter().enumerate() {
         for e in entries(&module.source, module.own_statements()) {
+            if index == 0 && e.takes_arguments() {
+                unknown_params(&module.source, &e, &mut named);
+            }
             let method = e.params.first().is_some_and(|p| p == "self");
             if let Some(a) = attr(&e, "deprecated") {
                 let target = a.args.first().map(|x| x.1.clone());
@@ -932,7 +981,7 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
             }
         }
     }
-    let mut found = Vec::new();
+    let mut found = named;
     // `through` is a call as `alias.old(…)`, as the program was parsed.
     let mut report = |span: (usize, usize), key: &(usize, String), rewrite: bool, through: bool| {
         let (code, target, method) = &flagged[key];

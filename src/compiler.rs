@@ -6495,6 +6495,7 @@ impl Compiler<'_, '_> {
                 {
                     return self.struct_sum(&t, &item, e);
                 }
+                self.gives_back(&base, name, args)?;
                 if matches!(name.as_str(), "map" | "filter" | "count" | "sortBy")
                     && matches!(receiver(&base), "list" | "any")
                 {
@@ -7358,6 +7359,45 @@ impl Compiler<'_, '_> {
         Err(err("KS_TYPE", self.at, &text))
     }
 
+    /// A `fn` block written at a call of a built-in that uses what it gives has
+    /// to give a value on every path. Where the receiver has no known type the
+    /// call may be a method of the program's own, which can take a block for
+    /// what it does, so that is only a warning. A named function, or one held in
+    /// a variable, is not judged here.
+    fn gives_back(&mut self, base: &str, name: &str, args: &[Arg]) -> Result<()> {
+        let list = matches!(receiver(base), "list" | "any");
+        let block = match name {
+            "map" | "filter" | "count" | "countOf" | "indexOf" | "split" | "sortBy" | "max"
+            | "min"
+                if list =>
+            {
+                args.first()
+            }
+            "replace" if matches!(receiver(base), "string" | "any") => args.get(1),
+            _ => None,
+        };
+        let Some((arg, E::Fn(function))) = block.map(|a| (a, &a.value.kind)) else {
+            return Ok(());
+        };
+        let Some(at) = ends_without(&function.body) else {
+            return Ok(());
+        };
+        let at = if at == (0, 0) { span(&arg.value) } else { at };
+        let text = format!(
+            "This callback gives nothing back; {name} needs a value for each item. To do something for each item, use for"
+        );
+        if receiver(base) != "any" {
+            return Err(err("KS_RETURN", at, &text));
+        }
+        let mut note = err("KS_RETURN", at, &text);
+        note["severity"] = "warning".into();
+        note["file"] = json!(self.cx.modules[self.module].path.to_string_lossy());
+        if !self.cx.notes.contains(&note) {
+            self.cx.notes.push(note);
+        }
+        Ok(())
+    }
+
     fn bind_call(
         &mut self,
         owner: usize,
@@ -8054,6 +8094,61 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 }
+/// Where a function block can end without a value: a `return` with none, or
+/// the last statement of a path that just stops. `None` where every path gives a
+/// value, throws or never ends.
+fn ends_without(stmts: &[Stmt]) -> Option<Span> {
+    use crate::naming::{Item, visit};
+    // A function written inside the block answers for itself.
+    let mut inside: Vec<Span> = vec![];
+    let mut bare = None;
+    let mut valued = false;
+    visit(stmts, &mut |item| match item {
+        Item::Function(f) => inside.extend(f.body.iter().map(|s| (s.start, s.end))),
+        Item::Stmt(s) if !inside.iter().any(|at| at.0 <= s.start && s.end <= at.1) => {
+            match s.kind {
+                S::Return(None) => bare = bare.or(Some((s.start, s.end))),
+                S::Return(Some(_)) => valued = true,
+                _ => {}
+            }
+        }
+        _ => {}
+    });
+    if bare.is_some() {
+        return bare.filter(|_| valued).or_else(|| whole(stmts));
+    }
+    let endless = matches!(stmts.last().map(|s| &s.kind), Some(S::While(test, body))
+        if matches!(test.kind, E::Bool(true)) && !breaks(body));
+    if returns(stmts) || endless {
+        return None;
+    }
+    match stmts.last() {
+        Some(last) if valued => Some((last.start, last.end)),
+        _ => whole(stmts),
+    }
+}
+
+/// Whether `break` can leave the loop that has these statements. One in a loop
+/// inside it leaves that loop.
+fn breaks(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        S::Break => true,
+        S::If(branches, no) => branches.iter().any(|(_, yes)| breaks(yes)) || breaks(no),
+        S::Try(body, catches, cleanup) => {
+            breaks(body) || breaks(cleanup) || catches.iter().any(|c| breaks(&c.body))
+        }
+        _ => crate::naming::arm_blocks(s).into_iter().any(breaks),
+    })
+}
+
+/// All of a block, and nothing where it is empty.
+fn whole(stmts: &[Stmt]) -> Option<Span> {
+    Some(match (stmts.first(), stmts.last()) {
+        (Some(first), Some(last)) => (first.start, last.end),
+        _ => (0, 0),
+    })
+}
+
 fn returns(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| match &s.kind {
         S::Return(_)

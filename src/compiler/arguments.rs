@@ -157,6 +157,20 @@ impl Compiler<'_, '_> {
         // The first argument can be a pattern, which decides the rest.
         let first = |cx: &mut Self, value: &Expr| -> Result<(Option<String>, Option<Given>)> {
             let kind = cx.operand(value, required(0))?;
+            // A value of one of these types is never what these take: a list,
+            // or for `common` a count.
+            let wanted = match name {
+                "union" | "difference" | "intersect" => Some(("a list", "int")),
+                "common" => Some(("a count", "")),
+                _ => None,
+            };
+            if let Some((wanted, also)) = wanted
+                && receiver(base) == "list"
+                && (matches!(kind.as_str(), "float" | "bool" | "string" | "map") || kind == also)
+            {
+                let text = format!("{name} takes {wanted}, and this is {kind}");
+                return Err(err("KS_ARGUMENT", span(value), &text));
+            }
             if name == "replace" && matches!(receiver(base), "string" | "any") {
                 let function = args
                     .get(1)
