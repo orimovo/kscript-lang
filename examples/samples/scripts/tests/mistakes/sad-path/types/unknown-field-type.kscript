@@ -1,4 +1,4 @@
-// expect check: error KS_TYPE at 4:1: Unknown or private type
+// expect check: error KS_TYPE at 5:10: Unknown or private type
 // expect run: ok
 
 struct Repo {

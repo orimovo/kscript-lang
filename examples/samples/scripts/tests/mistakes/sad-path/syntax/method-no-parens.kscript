@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 6:1: Expected (
-// expect run: KS_SYNTAX at 6:1: Expected (
+// expect check: error KS_SYNTAX at 5:12: Expected (
+// expect run: KS_SYNTAX at 5:12: Expected (
 
 let name = 'abc'
 echo name->upper

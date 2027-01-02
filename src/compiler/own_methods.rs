@@ -466,6 +466,7 @@ impl Compiler<'_, '_> {
         } else {
             let holder = "#receiver";
             let binding = Binding {
+                listed: None,
                 task: false,
                 written: false,
                 slot: held,

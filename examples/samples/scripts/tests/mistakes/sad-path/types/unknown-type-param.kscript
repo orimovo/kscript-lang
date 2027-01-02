@@ -1,5 +1,5 @@
-// expect check: error KS_TYPE at 4:9: Unknown or private type
-// expect run: KS_TYPE at 4:9: Unknown or private type
+// expect check: error KS_TYPE at 4:15: Unknown or private type
+// expect run: KS_TYPE at 4:15: Unknown or private type
 
 fn show(repo: Repoo) => repo
 echo show({})

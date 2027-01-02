@@ -82,8 +82,9 @@ fn files_cannot_lend_each_other_test_status() {
     let source = format!("{import}\nlib.verify()");
     project.write("entry.kscript", &source);
     let err = project.invoke("check", "entry.kscript", "KS_TEST_ONLY");
-    assert_eq!(err["start"], 0);
-    assert_eq!(err["end"], import.len());
+    // At the quoted path.
+    assert_eq!(err["start"], "import ".len());
+    assert_eq!(err["end"], import.find(" as ").unwrap());
     project.write("entry.test.kscript", &source);
     project.invoke("run", "entry.test.kscript", "");
     // A case-insensitive file system opens a test module under another
@@ -92,7 +93,7 @@ fn files_cannot_lend_each_other_test_status() {
     let import = "import './plain.Test.kscript' as lib";
     project.write("entry.kscript", &format!("{import}\necho lib.value()"));
     let err = project.invoke("check", "entry.kscript", "KS_TEST_ONLY");
-    assert_eq!(err["end"], import.len());
+    assert_eq!(err["end"], import.find(" as ").unwrap());
     // Some file systems also fold characters outside ASCII. Where such a
     // spelling opens the test module, production refuses it as well.
     project.write("fold.test.kscript", "export fn value(): int => 1");

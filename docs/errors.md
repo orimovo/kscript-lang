@@ -286,6 +286,25 @@ echo count == 0 ? 0.0 : 30 / count
 echo totals->first() ?? 0
 ```
 
+## Where a message points
+
+A message of `check` points at the smallest piece of text that you have to change, and at its start. When nothing is there to change because something is missing, it points at the word that opened what is unfinished. The editor underlines the same text, and `--json` gives it in `span`.
+
+| Mistake | The message points at |
+| --- | --- |
+| A type that nothing declares | The name of the type |
+| An import that cannot be used | The quoted path. For a cycle, the message also names the other file and its line |
+| A name that is declared twice | The second name. The message gives the line of the first |
+| A member that an import does not have | The member |
+| `foreach`, `print` or `switch` | That word. The message says `for`, `echo` or `match` |
+| `if`, `while` or `for` with nothing before `{` | The `{` |
+| A `match` with no arms | `match` |
+| An arm without `=>` | The arm |
+| A number or a text that cannot be read | Its start. The mark of an unclosed text ends with its line |
+| `try` without `catch` or `finally` | `try` |
+| A body or an argument that does not follow `=>` or `=` | The `=>` or the `=` |
+| A function that can end without a value | Its name. The message gives the line where a path ends |
+
 ## Uncaught errors
 
 An uncaught `throw` ends the program with `KS_THROW` and exit code 3, a mistake with its own code. The person who runs it sees the message, the line, and what called it.

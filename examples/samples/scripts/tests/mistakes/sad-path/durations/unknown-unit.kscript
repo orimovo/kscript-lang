@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 4:10: Unknown number suffix
-// expect run: KS_SYNTAX at 4:10: Unknown number suffix
+// expect check: error KS_SYNTAX at 4:9: `q` is not a unit. Units are ms, s, m, h, d and w
+// expect run: KS_SYNTAX at 4:9: `q` is not a unit. Units are ms, s, m, h, d and w
 
 let d = 5q
 echo d
