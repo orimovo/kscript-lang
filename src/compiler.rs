@@ -6447,7 +6447,9 @@ impl Compiler<'_, '_> {
                 if !self.dropped.contains_key(&updates::node(e)) {
                     self.untyped_library_method(&base, name)?;
                 }
-                self.note_type_lost(&base, name);
+                if receiver(&base) == "any" {
+                    self.note_type_lost(name);
+                }
                 let given = self.builtin_args(&base, name, args)?;
                 let arity = given.count;
                 if let Some(kind) = given.kind {

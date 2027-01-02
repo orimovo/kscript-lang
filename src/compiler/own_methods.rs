@@ -317,36 +317,26 @@ impl Context<'_> {
 }
 
 impl Compiler<'_, '_> {
-    /// Say where a value of no known type is asked for a method that only a
-    /// `type` block declares: a method of a type is found through the type the
+    /// Say where a value of no known type is asked for a method of a declared
+    /// type that no pick covers: such a method is found through the type the
     /// receiver has where it is written.
-    pub(super) fn note_type_lost(&mut self, base: &str, name: &str) {
+    #[cold]
+    #[inline(never)]
+    pub(super) fn note_type_lost(&mut self, name: &str) {
         let module = &self.cx.modules[self.module];
-        if receiver(base) != "any"
-            || built_in("any", name)
-            || crate::domain::methods().any(|m| m.1 == name)
-            || self.module != 0 && !module.is_local()
-        {
+        let built = crate::domain::methods().any(|m| m.1 == name);
+        if built || built_in("any", name) || self.module != 0 && !module.is_local() {
             return;
         }
-        let mut types: Vec<&str> = (0..self.cx.declarations.len())
-            .filter(|&id| {
-                let decl = self.cx.declarations[id];
-                !decl.name.is_empty()
-                    && !matches!(decl.base.as_str(), "interface" | "enum")
-                    && self.cx.names[self.cx.owner_of(id)]
-                        .contains_key(format!("#{}.{name}", decl.name).as_str())
-            })
-            .map(|id| self.cx.declarations[id].name.as_str())
-            .collect();
-        crate::maps::sort(&mut types);
-        types.dedup();
-        let Some(&first) = types.first() else {
+        // A method is a function named `#Type.method`.
+        let Some(of) = self.cx.functions.iter().find_map(|(_, f)| {
+            let (of, method) = f.name.strip_prefix('#')?.split_once('.')?;
+            (method == name).then_some(of)
+        }) else {
             return;
         };
-        let of = types.join("` or `");
         let message = format!(
-            "The type of this value is not known here, so `{name}` of `{of}` cannot be found. Give the value its type, as in let value: {first} = .."
+            "The type of this value is not known here, so `{name}` of `{of}` cannot be found. Give the value its type, as in let value: {of} = .."
         );
         let mut note = err(TYPE_LOST, self.at, &message);
         note["severity"] = "warning".into();
