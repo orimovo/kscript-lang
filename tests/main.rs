@@ -6,6 +6,8 @@ mod date_sums;
 mod error_origins;
 mod fence_indent;
 mod generic_graph_blocks;
+mod inline_types_at_the_end;
+mod parser_rulings;
 mod scratch_folder;
 mod support;
 

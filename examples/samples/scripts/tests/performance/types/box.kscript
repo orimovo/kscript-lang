@@ -1,0 +1,5 @@
+export struct Box {
+  size: int
+  fn grown(by: int): Box => Box(size: this.size + by)
+  fn plus(other: Box): Box => Box(size: this.size + other.size)
+}

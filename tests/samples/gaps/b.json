@@ -216,7 +216,8 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/types/optional-on-type.kscript › the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path/syntax/unbraced-interp.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › the run stops with the same mistake"
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/unbraced-interp.kscript › the run stops with the same mistake",
+    "samples/scripts/tests/mistakes/trailing-commas.kscript"
    ]
   },
   {
@@ -397,7 +398,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/power-negative.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got []"
+     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got [warning KS_MINUS at 6:6: The minus belongs to the number; write `(-2)**…` or `-(2**…)`]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/wrap-mod.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -1080,7 +1081,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/power-negative.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got []"
+     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got [warning KS_MINUS at 6:6: The minus belongs to the number; write `(-2)**…` or `-(2**…)`]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/print.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
@@ -1337,7 +1338,8 @@
     "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/flag-true.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript"
+    "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript",
+    "samples/scripts/tests/mistakes/trailing-commas.kscript"
    ]
   },
   {
@@ -1354,7 +1356,8 @@
     "samples/scripts/tests/mistakes/sad-path/flags/not-on-non-flag.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/flag-true.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/key-equals-arg.kscript",
-    "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript"
+    "samples/scripts/tests/mistakes/sad-path/syntax/yes-no.kscript",
+    "samples/scripts/tests/mistakes/trailing-commas.kscript"
    ]
   },
   {
@@ -1517,6 +1520,250 @@
     "samples/scripts/tests/mistakes/sad-path/neighbours/in-loop.kscript",
     "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript"
+   ]
+  },
+  {
+   "id": "B-30",
+   "kind": "worked around",
+   "what": "`->lines()` of a text that ends in a line break gives an empty last line, and `test.output` keeps the last line break: both are trimmed first",
+   "example": "echo \"a\\n\"->lines().length",
+   "files": [
+    "samples/scripts/tests/scripts.test.kscript",
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: `lines()` is a gap, a last line break makes no extra item; `test.output` keeps its newline on purpose"
+  },
+  {
+   "id": "B-31",
+   "kind": "worked around",
+   "what": "There is no `|>` pipe: the function is called",
+   "example": "echo title |> str.slugify()",
+   "files": [
+    "samples/scripts/imports.kscript",
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, no `|>` (AGENTS.md)"
+  },
+  {
+   "id": "B-32",
+   "kind": "worked around",
+   "what": "A file is imported once, not also a second time for one of its names: `KS_DUPLICATE_IMPORT`",
+   "example": "import \"./a.kscript\" as a\nimport \"./a.kscript\" { f }",
+   "files": [
+    "samples/scripts/imports.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, if the message names the first import"
+  },
+  {
+   "id": "B-33",
+   "kind": "worked around",
+   "what": "There is no `expect_error(contains:)`: `try`, `catch` and asserts on the error",
+   "example": "expect_error(contains: 'empty') { }",
+   "files": [
+    "samples/scripts/tests/scripts.test.kscript"
+   ]
+  },
+  {
+   "id": "B-34",
+   "kind": "gap",
+   "what": "A `date` does not read a timestamp such as `2026-11-20T10:00:00Z` from data: `KS_DATE`",
+   "example": "let d: date = '2026-11-20T10:00:00Z'->toDate()",
+   "fails": {
+    "samples/scripts/tests/types.test.kscript::Repo › maps the saved response": {
+     "code": "KS_DATE",
+     "value": "Execution failed"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/types.test.kscript::Repo › maps the saved response"
+   ],
+   "decision": "ruled by the design owner: on purpose, a date is a day and that text a moment (native-types.md:119)"
+  },
+  {
+   "id": "B-35",
+   "kind": "gap",
+   "what": "A field with a default is required in data from outside, so one problem more is reported than on C#",
+   "decision": "documented: types.md, data from outside may not leave it out",
+   "example": "struct R { topics: list<string> = [] }",
+   "fails": {
+    "samples/scripts/tests/types.test.kscript::Repo › reports every problem": {
+     "code": "KS_ASSERT",
+     "value": "6"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/types.test.kscript::Repo › reports every problem"
+   ]
+  },
+  {
+   "id": "B-40",
+   "kind": "gap",
+   "what": "`put` on a full store of kscript/cache takes time with its size: it reads and sorts every key. Goal: 500 new keys on a full store in 104,000 steps (about twice what they cost with room); today 4,168,528 at 256 entries. The store also holds at most 256 entries (C#: 10,000), texts only, takes the time and the life of each, and has no lazy `remember`",
+   "decision": "ruled by the design owner: 256 entries, texts and explicit time are on purpose; the cost of a full store is not ruled yet",
+   "example": "full->remember('new', 'x', now, 1h)",
+   "instead": [
+    [
+     "steps: 104000",
+     "steps: 8400000"
+    ]
+   ],
+   "files": [
+    "samples/scripts/tests/performance/cache.test.kscript::The memory cache › keeping new keys once the store is full"
+   ]
+  },
+  {
+   "id": "B-41",
+   "kind": "worked around",
+   "what": "No `**=` and no `??=`",
+   "example": "count **= 1",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-108 and A-142"
+  },
+  {
+   "id": "B-42",
+   "kind": "worked around",
+   "what": "Comparisons do not chain",
+   "example": "0 <= score < 100",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-106; the message should name `and`"
+  },
+  {
+   "id": "B-43",
+   "kind": "worked around",
+   "what": "A range with a step is written only in a `for` loop, not as a value",
+   "example": "let steps = 0..10 by 5",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-73"
+  },
+  {
+   "id": "B-44",
+   "kind": "worked around",
+   "what": "Values of two types cannot be compared, also by `===`: one is typed `any`",
+   "example": "42 === '42'",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, two types that can never be equal"
+  },
+  {
+   "id": "B-45",
+   "kind": "worked around",
+   "what": "`/=` of a whole number gives a float that it cannot hold: `divFloor`",
+   "example": "var n = 6\nn /= 2",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-63; the message should name divFloor"
+  },
+  {
+   "id": "B-46",
+   "kind": "worked around",
+   "what": "`?.` of a key that a map does not have stops with KS_KEY: `->get`",
+   "example": "map?.missing ?? 0",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, `?.` is about a null receiver, a missing key is read with ->get, as A-103"
+  },
+  {
+   "id": "B-47",
+   "kind": "worked around",
+   "what": "There is no `try each`: a function and `catch`",
+   "example": "try each 'abc' |> f, _ => -1",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, as A-51 and A-150"
+  },
+  {
+   "id": "B-48",
+   "kind": "worked around",
+   "what": "A number is `int` or `float`, not `number`",
+   "example": "total->type()",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ]
+  },
+  {
+   "id": "B-49",
+   "kind": "worked around",
+   "what": "There is no `->!` negation and no `guard`: `not` and `if not`",
+   "example": "[1]->!isEmpty()",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose (AGENTS.md)"
+  },
+  {
+   "id": "B-50",
+   "kind": "worked around",
+   "what": "`test.within` has no limit on the bytes allocated a run (`budget(allocates:)`); its `memory:` bounds what is held, so no limit on allocation is checked",
+   "example": "budget(runs: 2000, allocates: 700) { }",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript",
+    "samples/scripts/tests/performance/graphs.test.kscript"
+   ],
+   "decision": "ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter"
+  },
+  {
+   "id": "P-1",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript",
+    "samples/scripts/tests/performance/cache.test.kscript",
+    "samples/scripts/tests/performance/graphs.test.kscript"
+   ]
+  },
+  {
+   "id": "B-51",
+   "kind": "gap",
+   "what": "`->lines()` of a text that ends in a line break gives an empty last line, so a test that reads a script's lines sees one more",
+   "decision": "gap, ruled by the design owner: a line break at the very end makes no extra item",
+   "example": "echo \"a\\n\"->lines().length",
+   "fails": {
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma": {
+     "code": "KS_ASSERT",
+     "value": "[\"ADA\", \"12, 18\", \"\"]"
+    }
+   },
+   "files": [
+    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma"
+   ]
+  },
+  {
+   "id": "B-52",
+   "kind": "worked around",
+   "what": "`echo` of a list prints it in brackets, where C# prints its items with commas: `->join(', ')`",
+   "example": "echo [12, 18]",
+   "files": [
+    "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript"
+   ]
+  },
+  {
+   "id": "B-53",
+   "kind": "worked around",
+   "what": "There is no `as` cast: `->toInt()`",
+   "example": "let size = '12' as int",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
+   ]
+  },
+  {
+   "id": "R-11",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript",
+    "samples/scripts/tests/performance/types/box.kscript"
+   ]
+  },
+  {
+   "id": "R-14",
+   "files": [
+    "samples/scripts/tests/performance/syntax.test.kscript"
    ]
   }
  ],
