@@ -51,6 +51,8 @@ const TAKEN: [&str; 3] = ["database", "shared", "identity"];
 /// As the reader of these files has it.
 const LARGEST: u64 = 64 * 1024;
 const AUTH: &str = "kscript/auth";
+/// The packages that call the `crypto` of the service.
+const HASHES: [&str; 2] = ["kscript/crypto", "kscript/orm"];
 const ACCOUNTS: &str = "identity.sqlite";
 const OUTBOX: &str = "outbox";
 /// The site of the mails. `kscript serve` adds the port that it listens on.
@@ -1017,6 +1019,10 @@ fn prepare(
             json!(store)
         };
         settings.insert(name.into(), store);
+    }
+    // Keeps nothing. The database library hashes a hidden column through it.
+    if HASHES.iter().any(|package| packages.contains_key(*package)) {
+        settings.insert("crypto".into(), json!(true));
     }
     if packages.contains_key(AUTH) {
         folder.has(ACCOUNTS)?;
