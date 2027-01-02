@@ -118,6 +118,11 @@ pub enum Op {
     Mark,
     /// Where the failure came from that this handler took just now.
     Where,
+    /// Push the constant kept in this slot and go on at the destination, or
+    /// do nothing while there is none: the code that makes it follows.
+    Cached(u32, u32),
+    /// Keep the value on top as the constant of this slot. It stays there.
+    Keep(u32),
     Return,
     Halt,
     /// The first key of a `parallel` block, armed to join its entries.
@@ -882,6 +887,8 @@ impl Program {
         let _allowed = crate::room::allow(remaining, || Ok(()), || false);
         let mut ranges = Ranges::default();
         let mut literals: Vec<Option<Val>> = Vec::new();
+        // The list, map and struct constants that this run has made.
+        let mut constants: Vec<Option<Val>> = Vec::new();
         #[cfg(feature = "debug")]
         let observed = observer.is_some();
         #[cfg(not(feature = "debug"))]
@@ -1192,6 +1199,21 @@ impl Program {
                 }
                 Mark => Val::Int(pop!().mark()),
                 Where => runtime::came(frames.len(), &self.places),
+                Cached(slot, end) => {
+                    if let Some(Some(value)) = constants.get(slot as usize) {
+                        stack.push(value.clone());
+                        f.pc = end as usize;
+                    }
+                    continue;
+                }
+                Keep(slot) => {
+                    let slot = slot as usize;
+                    if constants.len() <= slot {
+                        constants.resize(slot + 1, None);
+                    }
+                    constants[slot] = stack.last().cloned();
+                    continue;
+                }
                 Join(n) => runtime::join(&mut stack, n)?,
                 Index => {
                     let idx = pop!();

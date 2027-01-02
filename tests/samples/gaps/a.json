@@ -79,22 +79,6 @@
    "example": "fn f(): string {\n let x = match 3 {\n  1 => \"one\"\n  any => {\n   if 3 > 2 { return \"big\" }\n   \"small\"\n  }\n }\n return \"x={x}\"\n}\nfn main() { echo f() }\n"
   },
   {
-   "id": "A-5",
-   "kind": "gap",
-   "what": "SILENT: `- 5->abs()` is 5, the minus joins the number across a space; C# gives -5",
-   "decision": "gap only for `- 5->abs()` with a space, ruled by the design owner: language.md:78",
-   "files": [
-    "samples/scripts/tests/language/file-paths.test.kscript::Negative numbers › a minus before a variable or a space negates the result"
-   ],
-   "example": "fn main() {\n echo - 5->abs()\n}\n",
-   "fails": {
-    "samples/scripts/tests/language/file-paths.test.kscript::Negative numbers › a minus before a variable or a space negates the result": {
-     "code": "KS_ASSERT",
-     "value": "5"
-    }
-   }
-  },
-  {
    "id": "A-6",
    "kind": "gap",
    "what": "SILENT: `for x in graph` gives the names of the struct's fields, `x in graph` and `graph->contains(x)` look at field names",
@@ -1222,27 +1206,12 @@
    "example": "fn main() { echo [1, 2,] }\n",
    "fails": {
     "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › one before the closing bracket on the same line is an error everywhere": {
-     "code": "KS_TEST_FILE",
-     "value": "Execution failed"
+     "code": "KS_ASSERT",
+     "value": "[]"
     },
     "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › the run stops on the same error before it starts": {
-     "code": "KS_TEST_FILE",
-     "value": "Execution failed"
-    }
-   }
-  },
-  {
-   "id": "A-61",
-   "kind": "gap",
-   "what": "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript is not converted (outside batch A); drop this row when it is",
-   "decision": "on purpose, ruled by the design owner",
-   "files": [
-    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma"
-   ],
-   "fails": {
-    "samples/scripts/tests/language/trailing-commas.test.kscript::Trailing commas › lists written one item per line may end with a comma": {
-     "code": "KS_TEST_FILE",
-     "value": "Execution failed"
+     "code": "KS_ASSERT",
+     "value": "0"
     }
    }
   },
@@ -1305,18 +1274,6 @@
     "samples/scripts/tests/language/types/key-batch.kscript"
    ],
    "example": "import \"./lib.kscript\" { P }\necho P(id: 1)\n"
-  },
-  {
-   "id": "A-66",
-   "kind": "worked around",
-   "what": "DEFECT: `throw if name {` and `throw if f(x) {` do not parse (Expected error fields); with brackets round the condition they do",
-   "decision": "",
-   "files": [
-    "samples/scripts/tests/language/guarded-errors.test.kscript",
-    "samples/scripts/tests/language/manifest-error-recovery.test.kscript",
-    "samples/scripts/tests/language/types/status-reader.kscript"
-   ],
-   "example": "fn f(off: bool) {\n    throw if off {\n        type: \"Network\",\n        message: \"d\"\n    }\n}\nf(false)\n"
   },
   {
    "id": "A-67",

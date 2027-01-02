@@ -75,7 +75,8 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | `+` joins text with text, and a list with a list. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"`. `[1] + [2]` is `[1, 2]`; `[1] + 2` is `KS_OPERATOR`, so write `->push(2)` |
 | [Text added to a typed value](native-types.md#text-beside-a-typed-value) is read as that type, or joins a path | `GBP9.50 + "GBP 0.50"` is `GBP10.00` |
 | `**` binds tighter than a minus before it, as in maths | `-2 ** 2` is `-4`, `(-2) ** 2` is `4` |
-| A minus before a number belongs to it before `->` or `.` | `-5->abs()` is `5`, `-x->abs()` is `-(x->abs())` |
+| A minus written directly before a number belongs to it before `->` or `.`. ⚠️ With a space it is the operator | `-5->abs()` is `5`, `- 5->abs()` is `-5`, `-x->abs()` is `-(x->abs())` |
+| `check` warns (`KS_MINUS`) where that reads as if the minus came last. With a value on its left a minus is always the operator, and a negative number as an argument, in a list or after `=` or an operator is that number | `-5->abs()` and `-2 ** 2` warn; `a - 5`, `a -5`, `3 - -5`, `[-5]` do not |
 | A missing map key fails with `KS_KEY` for `m.b` and `m["b"]`. `m->get("b")` returns null | A list position out of range stays `KS_INDEX` |
 | `take`, `skip` and `repeat` reject a negative count with `KS_ARGUMENT` | `[1, 2]->take(0)` is `[]` |
 | Core type names are those `kscript describe` lists. `text` and `number` are not aliases | Write `string`, and `float` or `int` |
@@ -1789,7 +1790,7 @@ fn reserve(count: Seats, available: int): int {
 }
 ```
 
-A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block.
+A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block. After `throw if` the condition is read as that of an `if`: the `{` that follows it opens the fields, also after a bare name or a call.
 
 ```kscript
 fn risky(): int { throw Custom "failed" }
@@ -1910,9 +1911,9 @@ A declared function can read a top-level `const` whose value is a constant: a bo
 
 Lists, maps, structs and sets are constants too, when every part is one: a value above, a list, map or struct of constants, an imported `export const`, or a constant written above it in the same file. A call, an operator, interpolation and a struct whose type runs a `check:` or `tidy:` are not. Such a constant has the same type inside a function as at the top, cannot be changed (`KS_IMMUTABLE`), and `var ys = xs` gives a copy that can.
 
-For now a number or text constant can also be read above its own line at the top, and a list, map or struct constant read there is `KS_NAME` "declared below". Any order will work once constants are held in a table.
+A number or text constant can also be read above its own line at the top, but a list, map or struct constant read there is `KS_NAME` "declared below". A typed list, map or struct constant is checked item by item where it is first read.
 
-⚠️ A function builds a list, map or struct constant again on each read. In a busy loop, read it once into a `let` or pass it as a parameter ([suggestion 11](../SUGGESTIONS.md#11-build-a-list-map-or-struct-constant-once)).
+A list, map or struct constant is made on its first read in a run, and every later read gets that value. It is as fast to read in a loop as a local.
 
 Decision, 1 January 2027: a constant is a value that is written out, so reading one runs nothing.
 
