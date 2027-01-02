@@ -420,6 +420,22 @@ fn declaration<'a>(
     })
 }
 
+/// The module that declares `rule` and its statements; the buffer's own where
+/// there is no graph.
+fn declared_in<'a>(
+    graph: Option<&'a [Module]>,
+    decls: &'a [Stmt],
+    rule: &Refinement,
+) -> (usize, &'a [Stmt]) {
+    let same = |s: &Stmt| matches!(&s.kind, S::Type(t) if std::ptr::eq(t, rule));
+    graph
+        .and_then(|g| {
+            let found = g.iter().position(|m| m.stmts.iter().any(same))?;
+            Some((found, g[found].stmts.as_slice()))
+        })
+        .unwrap_or((0, decls))
+}
+
 /// The `Name` of each nested struct `ty.Name`, where `ty` is written `Outer` or
 /// `alias.Outer`.
 fn nested_structs<'a>(decls: &'a [Stmt], graph: Option<&'a [Module]>, ty: &str) -> Vec<&'a str> {
@@ -2864,11 +2880,19 @@ fn complete_in(
                             }
                         }
                     }
-                    let prefix = format!("#{}.", rule.name);
-                    for f in functions(&tree, false) {
-                        if let Some(name) = f.name.strip_prefix(&prefix) {
-                            offer(name, parens)
+                    // The methods of the type, and of the types it is made on,
+                    // each where its type is declared.
+                    let mut made = Some(rule);
+                    for _ in 0..32 {
+                        let Some(current) = made else { break };
+                        let (owner, stmts) = declared_in(graph.as_deref(), &tree, current);
+                        let prefix = format!("#{}.", current.name);
+                        for f in functions(stmts, false) {
+                            if let Some(name) = f.name.strip_prefix(&prefix) {
+                                offer(name, parens)
+                            }
                         }
+                        made = declaration(&tree, graph.as_deref(), owner, &current.base);
                     }
                     // Methods of the interfaces it composes, nearest first.
                     #[cfg(feature = "lsp")]

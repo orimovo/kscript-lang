@@ -268,6 +268,29 @@ mod protocol {
     }
 
     #[test]
+    fn a_method_of_a_type_block_is_followed_and_renamed() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:step";
+        let text = "type Step with [string] {\n    /// Loud.\n    fn shout(): string => this->upper()\n}\nlet step: Step = 'go'\necho step->shout()\n";
+        assert_eq!(c.open(uri, text), json!([]));
+        let call = point(uri, 5, 12);
+        assert_eq!(
+            c.request("textDocument/definition", call.clone()),
+            json!({"uri":uri,"range":span(2,7,12)})
+        );
+        assert_eq!(
+            c.request("textDocument/hover", call.clone())["contents"]["value"],
+            "fn shout(): string\n\nLoud."
+        );
+        let mut rename = call;
+        rename["newName"] = json!("yell");
+        let edit = c.request("textDocument/rename", rename);
+        assert_eq!(edit["changes"][uri].as_array().unwrap().len(), 2, "{edit}");
+    }
+
+    #[test]
     fn contextual_declaration_words_are_keywords() {
         let Some(mut c) = Client::editor() else {
             return;
