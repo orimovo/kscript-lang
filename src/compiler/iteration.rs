@@ -271,6 +271,7 @@ impl Compiler<'_, '_> {
         self.scopes.last_mut().unwrap().insert(
             name.into(),
             Binding {
+                listed: None,
                 task: false,
                 written: false,
                 slot: counter,

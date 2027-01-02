@@ -268,6 +268,20 @@ impl Compiler<'_, '_> {
         error
     }
 
+    /// A function of this file takes a list of one type as `self`, and the
+    /// receiver is a list of no written type, as a `var` of `[1]` is.
+    pub(super) fn unwritten_list(&self, base: &str, name: &str, at: Span) -> Option<Value> {
+        let typed = base == "list" && self.on_var;
+        let id = *self.cx.names[self.module].get(name).filter(|_| typed)?;
+        let first = self.cx.functions[id - 1].1.params.first()?;
+        let item = first.ty.strip_suffix("[]")?;
+        (first.name == "self" && item != "any").then(|| {
+            let shown = self.cx.spell_kind(&first.ty);
+            let text = format!("This list has no written type; write `var l: {shown} = ..`");
+            err("KS_TYPE", at, &text)
+        })
+    }
+
     /// `value->name(..)` where the type has no such built-in.
     pub(super) fn unknown_method(&self, call: &Expr, t: &str, base: &str) -> Value {
         let E::Method(target, name, args, at) = &call.kind else {
@@ -323,6 +337,9 @@ impl Compiler<'_, '_> {
                     .map(str::to_owned)
             })
         };
+        if let Some(error) = self.unwritten_list(base, name, place) {
+            return error;
+        }
         let mut text = format!("{shown} has no method {name}");
         // Writing CSV is a method of a library, so no name alone says it.
         if better.is_none() && matches!(name.as_str(), "to_csv" | "toCsv" | "toCSV") {

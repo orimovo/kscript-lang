@@ -1647,6 +1647,8 @@ The output is `ab after 3: Issue missing`, then `cd`.
 
 `list<T>` is the list type: `list<int>`, `list<Book>`, `list<list<int>>`. The item is one type (no `|`, `?` or generics inside). `T[]` is `KS_RENAMED`; the editor offers the `list<T>` fix. A list of a declared type checks every element at each boundary.
 
+A list written in the program whose items are all of one of `int`, `float`, `string`, `bool` or `duration`, or are such lists themselves, is found by a method of your own that takes that list as `self`, as in `[1]->average(by: 2)` with `fn average(self: list<int>, by: int)`. That holds where the literal is used directly and where a `let` or a `const` holds it. A `var` says its type, as in `var l: list<int> = [1]`. Nothing else changes: the list goes wherever it did (decided 2 January 2027).
+
 A function declares type variables after its name. A bound after `:` limits the type and lets the body use its fields.
 
 ```kscript

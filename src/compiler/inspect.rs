@@ -222,6 +222,7 @@ impl Question<'_> {
             scope.insert(
                 local.name.clone(),
                 Binding {
+                    listed: None,
                     task: false,
                     written: false,
                     slot: slots.len(),

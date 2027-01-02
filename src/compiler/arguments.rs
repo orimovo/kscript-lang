@@ -176,6 +176,9 @@ impl Compiler<'_, '_> {
         let mut result = None;
         let Some((offset, flags)) = method_flags(base, name) else {
             if args.iter().any(|a| a.label.is_some()) {
+                if let Some(error) = self.unwritten_list(base, name, self.at) {
+                    return Err(error);
+                }
                 return Err(err(
                     "KS_LABEL",
                     self.at,
