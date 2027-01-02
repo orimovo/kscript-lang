@@ -194,6 +194,7 @@ impl<'a> Context<'a> {
                 self.exported_values.insert(key);
             }
             let declared = constant.function.result.as_deref();
+            let mut listed = None;
             let mut written = None;
             let kind = match declared {
                 Some(declared) => Some(self.resolve(constant.module, declared)),
@@ -203,6 +204,7 @@ impl<'a> Context<'a> {
                     let (deferred, closures) = (self.deferred.len(), self.closures.len());
                     let mut compiler = Compiler::blank(self, constant.module, None);
                     let kind = compiler.expr(&constant.value).ok();
+                    listed = compiler.listed.take();
                     written = compiler.written_value(&constant.value);
                     self.deferred.truncate(deferred);
                     self.closures.truncate(closures);
@@ -211,6 +213,9 @@ impl<'a> Context<'a> {
             };
             self.hoisted
                 .insert(key, (id, kind.unwrap_or_else(|| "any".into())));
+            if let Some(listed) = listed {
+                self.listed_constants.push((id, listed));
+            }
             if let Some(value) = written {
                 self.written_values.push((id, value));
             }
@@ -268,6 +273,8 @@ impl Compiler<'_, '_> {
         self.emit(Op::Call(id as u32, layout as u32));
         self.emit(Op::Keep(id as u32));
         self.patch(cached);
+        let listed = self.cx.listed_constants.iter().find(|(of, _)| *of == id);
+        self.listed = listed.map(|(_, listed)| listed.clone());
         kind
     }
 }

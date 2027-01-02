@@ -155,7 +155,7 @@ For another environment, such as staging, make another folder with its own `kscr
 
 | About `--service local` | Rule |
 | --- | --- |
-| Works with | `run`, `serve`, `worker`, `schedule` and `queue`. With `test`, each test file gets data of its own that is gone afterwards |
+| Works with | `run`, `serve`, `worker`, `schedule` and `queue`. With `test`, each test gets data of its own that is gone afterwards |
 | Program | Only the `kscript-services` beside `kscript`, and only when it is the one of the installed library release. Nothing is downloaded, and nothing in the project can replace it |
 | Data | Files in `.kscript/services` of the project folder. Only you can read it, and Git ignores it. Delete the folder to start again |
 | A queue of its own | `config({jobs: "mail"})` in a block of `environments.kscript` makes its `run`, `serve`, `worker`, `schedule` and `queue` use `mail.sqlite`. It is a name of up to 40 small letters, digits and hyphens, never a path or an address. `database`, `shared`, `identity` and names that start with `kscript-services` are taken. The environment is chosen as for [`run`](settings.md#choose-an-environment), and `kscript deploy --lock` comes first. `kscript queue` takes no `--env`: for another environment than the one that is chosen without it, set `KSCRIPT_ENV=mail`, with a `.env.mail` file or `mail` under `environments` in `kscript.json`. `--service FILE` and a deployment do not use the name, and `run`, `serve`, `worker`, `schedule` and `deploy` say so. The program and its settings for that queue are in `queue-mail` |

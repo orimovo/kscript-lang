@@ -12,7 +12,7 @@ The page was opened in two Chromium windows: join, message and leave. A case fai
 
 A join failed with `The room is busy`, and the socket closed before its welcome. The cases of a test file share one data folder, and the server of a case is stopped without warning when the case ends. A lock of the shared store that it then held stayed taken for its 5 seconds, and `rooms.join` of the next case waits 2. Without any load: a first case takes `shared.lock` in a socket event and ends while it holds it, and the next case gets no lock.
 
-C# gave each case a new app, so `kscript.json` now says `"test": {"data": "case"}`. With all 4 cores kept busy, 7 joins failed in 20 runs of the 15 cases before, and no case failed unexpectedly in 20 runs after. `kscript test` serves the source, so no built program was tried. `docs/testing.md` now says so beside `test.server`.
+C# gave each case a new app, so each case needs data of its own. `kscript.json` said so, until it became [the default](2027-01-02-test-data-per-case.md). With all 4 cores kept busy, 7 joins failed in 20 runs of the 15 cases before, and no case failed unexpectedly in 20 runs after. `kscript test` serves the source, so no built program was tried. `docs/testing.md` says what stays of this under `"data": "file"`.
 
 ## Leaving during the join
 
