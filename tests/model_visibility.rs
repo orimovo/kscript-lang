@@ -538,3 +538,37 @@ fn named(input: Named): string => Member->create(input)
         &["note:hidden name:a"],
     );
 }
+
+/// A row of a model takes a written write only for one of its fields, with a
+/// value of that field's type, so that `save` is never given another.
+#[test]
+fn a_written_write_of_a_row_takes_only_fields_at_their_types() {
+    for hidden in ["", ", token: hidden string?"] {
+        let p = Project::new();
+        p.put("orm.kscript", LIB);
+        let model = format!(
+            "orm Member {{ id: orm.Id, name: string{hidden} }}
+let row = Member->give({{id: 1, name: \"a\"}})
+"
+        );
+        for (body, code, offending) in [
+            ("row->set(\"name\", 5)", "KS_TYPE", "5"),
+            ("row->set(\"nope\", 1)", "KS_FIELD", "\"nope\""),
+            ("row->merge({name: 7})", "KS_TYPE", "7"),
+            ("row->merge({nope: 1})", "KS_FIELD", "nope"),
+            (
+                "row->set(\"name\", \"b\")->set(\"nope\", 1)",
+                "KS_FIELD",
+                "\"nope\"",
+            ),
+        ] {
+            p.refused(
+                &format!("{model}echo Member->save({body})"),
+                code,
+                offending,
+            );
+        }
+        let named = format!("{model}fn f(m: Member): Member => m->set(\"name\", 5)");
+        p.refused(&named, "KS_TYPE", "5");
+    }
+}

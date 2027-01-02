@@ -279,6 +279,14 @@
    "column": 20
   }
  ],
+ "samples/scripts/tests/mistakes/sad-path/calls/set-unknown-field.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/set-unknown-field.kscript",
+   "code": "KS_FIELD",
+   "line": 8,
+   "column": 8
+  }
+ ],
  "samples/scripts/tests/mistakes/sad-path/calls/string-min.kscript": [
   {
    "file": "samples/scripts/tests/mistakes/sad-path/calls/string-min.kscript",
@@ -380,6 +388,14 @@
    "file": "samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript",
    "code": "KS_FIELD",
    "line": 7,
+   "column": 22
+  }
+ ],
+ "samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript",
+   "code": "KS_FIELD",
+   "line": 8,
    "column": 22
   }
  ],

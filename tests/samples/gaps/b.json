@@ -71,39 +71,6 @@
    "decision": "gap, ruled by the design owner: a warning for a written map; an error in a catch that names the error type"
   },
   {
-   "id": "B-4",
-   "kind": "gap",
-   "what": "`->set` of a field that a struct does not declare is accepted and the field is dropped without a word. Ruled a fault, fix now (design)",
-   "example": "struct User { login: string }\nvar u = User(login: 'k')\nu->set('email', 'x')",
-   "fails": {
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/set-unknown-field.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_THROW",
-     "value": "expected error KS5010 at 8:4: User has no field 'email'. Its fields are: login., got []"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/set-unknown-field.kscript \u203a the run stops with the same mistake": {
-     "code": "KS_THROW",
-     "value": "expected Name at 8:4: User has no field 'email'. Its fields are: login., got ok"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/dot-members/set-in-method-unknown.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_THROW",
-     "value": "expected error KS5010 at 8:6: Note has no field 'txt'. Did you mean text?, got []"
-    },
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/dot-members/set-in-method-unknown.kscript \u203a the run stops with the same mistake": {
-     "code": "KS_THROW",
-     "value": "expected Name at 8:6: Note has no field 'txt'. Did you mean text?, got ok"
-    }
-   },
-   "files": [
-    "samples/scripts/tests/mistakes/sad-path/calls/set-unknown-field.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/set-unknown-field.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/set-unknown-field.kscript \u203a the run stops with the same mistake",
-    "samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/dot-members/set-in-method-unknown.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/dot-members/set-in-method-unknown.kscript \u203a the run stops with the same mistake"
-   ],
-   "decision": "fault, ruled by the design owner: fix now (language.md, Declared fields only)"
-  },
-  {
    "id": "B-5",
    "kind": "on purpose",
    "what": "`check` accepts `.name` with nothing to read it from, and `main` with two parameters, which only the run refuses",
@@ -799,6 +766,14 @@
    "what": "Native offers a fix for only a few mistakes, and its errors carry other or no replacement",
    "example": "echo greet(whom: 'x')",
    "fails": {
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/set-unknown-field.kscript \u203a the run stops with the same mistake": {
+     "code": "KS_THROW",
+     "value": "expected Name at 8:4: User has no field 'email'. Its fields are: login., got KS_FIELD at 8:8: User has no field email"
+    },
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/set-unknown-field.kscript \u203a kscript check reports each mistake where it is, in its words": {
+     "code": "KS_THROW",
+     "value": "expected error KS5010 at 8:4: User has no field 'email'. Its fields are: login., got [error KS_FIELD at 8:8: User has no field email]"
+    },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/bad-word-value.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
      "value": "\"\""
@@ -841,11 +816,11 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/dot-members/set-in-method-unknown.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected error KS5010 at 8:6: Note has no field 'txt'. Did you mean text?, got []"
+     "value": "expected error KS5010 at 8:6: Note has no field 'txt'. Did you mean text?, got [error KS_FIELD at 8:22: Note has no field txt]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/dot-members/set-in-method-unknown.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
-     "value": "expected Name at 8:6: Note has no field 'txt'. Did you mean text?, got ok"
+     "value": "expected Name at 8:6: Note has no field 'txt'. Did you mean text?, got KS_FIELD at 8:22: Note has no field txt"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/durations/bare-number.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
@@ -1189,6 +1164,8 @@
     }
    },
    "files": [
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/set-unknown-field.kscript \u203a the run stops with the same mistake",
+    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/set-unknown-field.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/bad-word-value.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/calls/empty-block-fn.kscript",
@@ -1202,7 +1179,6 @@
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/unknown-named-arg.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/unknown-named-arg-builtin.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/calls/wrong-type-arg.kscript \u203a kscript check reports each mistake where it is, in its words",
-    "samples/scripts/tests/mistakes/sad-path/dot-members/set-in-method-unknown.kscript",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/dot-members/set-in-method-unknown.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/dot-members/set-in-method-unknown.kscript \u203a the run stops with the same mistake",
     "samples/scripts/tests/mistakes/sad-path/durations/bare-number.kscript",

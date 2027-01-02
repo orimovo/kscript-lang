@@ -3181,6 +3181,8 @@ struct Compiler<'a, 'b> {
     // call and the model a method result keeps (F8).
     model: Option<queries::Model>,
     receiver_model: Option<queries::Model>,
+    /// The call that last wrote a field of a struct, and that struct.
+    written: Option<(usize, String)>,
     // Where library `Self` results are checked, so a boundary around those
     // calls can make the checks catchable.
     self_checks: Vec<usize>,
@@ -3281,6 +3283,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             scopes: vec![HashMap::new()],
             model: None,
             receiver_model: None,
+            written: None,
             self_checks: vec![],
             catching: false,
             result_model: None,
@@ -5070,6 +5073,117 @@ impl Compiler<'_, '_> {
         self.cx.nesting -= 1;
         Ok(())
     }
+    /// `->set` and `->merge` on a struct or a model's row, with the field
+    /// names written in the call: each is a field of it, and each value is
+    /// checked as the field's type before the method runs, so that a refused
+    /// one changes nothing. With a computed name or a map from elsewhere,
+    /// what the method gives is checked as the whole struct when it runs.
+    fn named_write(
+        &mut self,
+        call: &Expr,
+        t: &str,
+        base: &str,
+        name: &str,
+        args: &[Arg],
+    ) -> Result<Option<String>> {
+        let Some(id) = rule_id(t.trim_end_matches('?')).filter(|&id| {
+            let rule = &self.cx.program.rules[id];
+            rule.base == "map" && !rule.fields.is_empty()
+        }) else {
+            return Ok(None);
+        };
+        if !matches!(name, "set" | "merge") || args.iter().any(|a| a.label.is_some()) {
+            return Ok(None);
+        }
+        let entries = match (name, args) {
+            ("set", [key, value]) => match &key.value.kind {
+                E::Str(field) => Some(vec![(field.clone(), span(&key.value), &value.value)]),
+                _ => None,
+            },
+            ("merge", [map]) => match &map.value.kind {
+                E::Map(items, keys) if items.len() == keys.len() => Some(
+                    items
+                        .iter()
+                        .zip(keys)
+                        .map(|((field, value), &at)| (field.clone(), at, value))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            },
+            _ => return Ok(None),
+        };
+        let Some(entries) = entries else {
+            let rule = &self.cx.program.rules[id];
+            let fields: Vec<String> = rule.fields.keys().map(ToString::to_string).collect();
+            let given = match args {
+                [map] => self.expr(&map.value)?,
+                [key, value] => {
+                    let given = self.expr(&key.value)?;
+                    self.named_field(&fields);
+                    self.expr(&value.value)?;
+                    given
+                }
+                _ => return Ok(None),
+            };
+            if args.len() == 1 {
+                self.cast(&given, base, Some(&args[0].value))?;
+                self.named_field(&fields);
+            }
+            return Ok(Some(self.struct_write(call, t, name, args.len())));
+        };
+        let mut named = HashSet::new();
+        for (field, at, value) in &entries {
+            let rule = &self.cx.program.rules[id];
+            let Some(mut kind) = rule.fields.get(field.as_str()).cloned() else {
+                let message = format!("{} has no field {field}", rule.name);
+                return Err(err("KS_FIELD", *at, &message));
+            };
+            if rule.optional.contains(field.as_str()) && !kind.ends_with('?') {
+                kind.push('?');
+            }
+            if !named.insert(field) {
+                return Err(err("KS_DUPLICATE", *at, "Duplicate map key"));
+            }
+            self.private_key(t, field, true, *at)?;
+            let key = self.key(field);
+            self.emit(Op::String(key));
+            let actual = self.expr_for(value, &kind)?;
+            let before = self.body.ops.len();
+            self.cast(&actual, &kind, Some(value))?;
+            // A `try` or a `catch` around the write takes it, as it takes the
+            // check of the whole value.
+            if self.body.ops.len() > before {
+                let at = self.body.ops.len() - 1;
+                if self.catching || self.in_try() {
+                    self.catchable(at, &kind);
+                } else {
+                    self.self_checks.push(at);
+                }
+            }
+        }
+        if name == "merge" {
+            self.emit(Op::Map(entries.len()));
+        }
+        Ok(Some(self.struct_write(call, t, name, args.len())))
+    }
+    /// The write. It gives a map, as it did, and the next write in a row is
+    /// checked against the same struct.
+    fn struct_write(&mut self, call: &Expr, t: &str, name: &str, arity: usize) -> String {
+        let method = self.key(name);
+        self.emit(Op::Method(method as u32, arity as u32));
+        self.written = Some((updates::node(call), t.to_owned()));
+        "map".into()
+    }
+    /// Refuse a computed name that is no field, before the write.
+    fn named_field(&mut self, fields: &[String]) {
+        for field in fields {
+            let field = self.key(field);
+            self.emit(Op::String(field));
+        }
+        self.emit(Op::List(fields.len()));
+        let named = self.key("#named");
+        self.emit(Op::Method(named as u32, 1));
+    }
     // Naming a private field by a literal key is naming it. A `private set`
     // field is read by anyone.
     fn private_key(&self, kind: &str, name: &str, write: bool, at: Span) -> Result<()> {
@@ -6453,6 +6567,13 @@ impl Compiler<'_, '_> {
                 }
                 if matches!(name.as_str(), "set" | "merge" | "remove") {
                     self.chosen_fields(&t, name, args)?;
+                }
+                let of = match self.written.take() {
+                    Some((node, of)) if node == updates::node(v) => of,
+                    _ => t.clone(),
+                };
+                if let Some(kind) = self.named_write(e, &of, &base, name, args)? {
+                    return Ok(kind);
                 }
                 if matches!(name.as_str(), "get" | "set")
                     && let Some(key) = args.first()

@@ -956,6 +956,7 @@ echo "{tally.count} {tally.names}" // 11 [ann]
 | Cost | A write into a list or a map inside a struct copies that container, as `->set` does. Many writes into a large one are slow: collect into a `var` first |
 | Where | `this` in a method, which then changes `this` with every rule of the table above, or a `var`. Under a `let` it is `KS_IMMUTABLE` |
 | Values | Another binding that holds the same value does not change |
+| `->set`, `->merge` | On a value typed as a struct or a model, each name is a field and each value fits it. Written in the call, both are refused at `check` (`KS_FIELD`, `KS_TYPE`), so a row that `save` takes holds no other. A computed name that is no field stops the run with `KS_FIELD` before the write, and no `catch` takes it yet. Another value that does not fit is refused where the row is next checked, or before the write where its name is written |
 | A model's row | `m.name = v` on a `var` is `m->set("name", v)` with the name written in code: the row stays a row, and a hidden field may be named. Nothing reaches the table until it is saved (decided 2 January 2027) |
 | Not checked | These rules hold for a `var` of a struct, and for what it holds. An item of a list written in place, `var xs = [B()]`, and a struct held in a `var` typed `any` are written as plain maps: no rule of `B` runs. A `var` typed `list<B>` refuses `xs[0].used = 5` (`KS_TYPE`) |
 
@@ -2176,7 +2177,7 @@ A value stays a struct for these calls only where the code made it one:
 | Change | Still a struct |
 | --- | --- |
 | `box.size = 9`, `->set` of its own field, `->merge` of its own fields, `->remove` | Yes, while every field still passes. Else the built-in runs |
-| `->set` or `->merge` that adds a field | No, a plain map |
+| `->set` or `->merge` that adds a field, on a value with no written type | No, a plain map |
 | JSON, a cache, a queue or a session and back | No, until a written type reads it |
 | A plain map with the same fields | No, never |
 

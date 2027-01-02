@@ -192,3 +192,59 @@ var h = H()
     }
     Program::new(&format!("{SHAPES}h.a = 5\nh.m[\"c\"] = 3\necho h.a")).prints("5");
 }
+
+const WRITTEN: &str = r#"struct P { name: string, age: int = 0 }
+fn raw(v: any): any => v
+var p = P(name: "a")
+"#;
+
+#[test]
+fn a_written_set_or_merge_takes_only_fields_at_their_types() {
+    for (body, code) in [
+        ("echo p->set(\"age\", \"old\")", "KS_TYPE"),
+        ("echo p->set(\"nope\", 1)", "KS_FIELD"),
+        ("echo p->merge({age: \"9\"})", "KS_TYPE"),
+        ("echo p->merge({name: \"b\", nope: 1})", "KS_FIELD"),
+        ("echo p->merge({age: 1, age: 2})", "KS_DUPLICATE"),
+    ] {
+        let failed = Program::new(&format!("{WRITTEN}{body}\n")).invoke("check", &[], 1);
+        assert_eq!(failed["code"], code, "{body}: {failed}");
+    }
+}
+
+#[test]
+fn a_write_that_data_names_or_fills_is_checked_when_it_runs() {
+    Program::new(&format!(
+        "{WRITTEN}p = p->set(raw(\"age\"), 4)\np = p->merge(raw({{name: \"b\"}}))\necho p"
+    ))
+    .prints("{name: b, age: 4}");
+    for (body, code) in [
+        ("p = p->set(raw(\"nope\"), 1)", "KS_FIELD"),
+        ("p = p->merge(raw({nope: 1}))", "KS_FIELD"),
+        ("p = p->set(raw(\"age\"), \"old\")", "KS_TYPE"),
+        ("p = p->merge(raw({age: \"old\"}))", "KS_TYPE"),
+        ("p = p->set(\"age\", raw(\"old\"))", "KS_TYPE"),
+        ("p = p->merge({age: raw(\"old\")})", "KS_TYPE"),
+    ] {
+        Program::new(&format!("{WRITTEN}{body}\necho p")).stops(code);
+    }
+}
+
+#[test]
+fn a_value_that_a_written_write_refuses_is_caught() {
+    Program::new(
+        r#"type Small with [int] { max: 10 }
+struct Q { n: Small = 1 }
+fn raw(v: any): any => v
+fn put(q: Q, n: int): Q {
+    let next: Q = q->set("n", n) catch Type => Q(n: 2)
+    return next
+}
+var q = Q()
+echo put(q, 11).n
+try { q = q->set("n", raw(12)) } catch e { echo e.type }
+try { q = q->merge({n: raw("x")}) } catch e { echo e.type }
+echo q.n"#,
+    )
+    .prints("2\nType\nType\n1");
+}
