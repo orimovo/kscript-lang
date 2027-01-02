@@ -476,6 +476,7 @@
   {
    "id": "R-6",
    "files": [
+    "samples/types/accounts.kscript",
     "samples/types/dimensions.kscript"
    ]
   },
@@ -582,6 +583,37 @@
    "decision": "sent to the design owner",
    "files": [
     "samples/task-board/_components/task-board.kscript"
+   ]
+  },
+  {
+   "id": "A-70",
+   "files": [
+    "samples/types/accounts.kscript"
+   ]
+  },
+  {
+   "id": "A-136",
+   "files": [
+    "samples/types/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-45",
+   "kind": "gap",
+   "what": "The message of a caught rule failure is the fixed text `Invalid value type`. The field and its rule's words are in `err.errors`, and a rule without words of its own has only a code",
+   "decision": "the first half is S-3 and A-50; a message for every entry of `err.errors` joins them, ruled by the design owner",
+   "files": [
+    "samples/types/accounts.kscript"
+   ],
+   "example": "fn no(value: handle): bool => false\ntype U with [handle] { check: no else \"own words\" }\nstruct S { handle: U }\nfn report(err: map) {\n echo err.message\n return null\n}\nfn data(): map<string> {\n return {handle: '@abc'}\n}\nlet s: S? = data() catch Type => report(err)\n"
+  },
+  {
+   "id": "C-47",
+   "kind": "worked around",
+   "what": "A password is hashed with kscript/crypto and its service. The original needs neither. `kscript run --service local` does not offer it; a test run does",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/types/accounts.kscript"
    ]
   }
  ],
