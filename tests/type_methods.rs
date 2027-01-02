@@ -184,6 +184,22 @@ fn check_warns_of_a_value_that_lost_its_type() {
     assert_eq!(warned["span"]["line"], 4, "{warned}");
     let failed = project.invoke("run", &[], 3);
     assert_eq!(failed["message"], warned["message"], "{failed}");
+    // A struct's method is found when the call runs, so there is nothing to
+    // warn of, unless a type has the name too.
+    let other = "struct Z { n: int = 1\n fn foo(): int => 2 }\nlet x: any = Z()\necho x->foo()\n";
+    let found = Program::new(other).invoke("check", &[], 0)["diagnostics"].take();
+    assert!(!found.to_string().contains("KS_TYPE_LOST"), "{found}");
+    let both = format!("struct Z {{ fn shout(): int => 2 }}\n{main}");
+    let both = both.replacen("import \"./steps.kscript\" as steps\n", "", 1);
+    let both = format!("import \"./steps.kscript\" as steps\n{both}");
+    let project = Program::new(&both).file("steps.kscript", STEPS);
+    let found = project.invoke("check", &[], 0)["diagnostics"].take();
+    assert!(found.to_string().contains("may not be found"), "{found}");
+    // A line may allow it, as any warning.
+    let allowed = main.replace("echo many", "// kscript: allow KS_TYPE_LOST\necho many");
+    let project = Program::new(&allowed).file("steps.kscript", STEPS);
+    let found = project.invoke("check", &[], 0)["diagnostics"].take();
+    assert!(!found.to_string().contains("KS_TYPE_LOST"), "{found}");
     // A name that a built-in has is no sign of a lost type.
     let built_in = main.replace("->shout()", "->upper()");
     let quiet = Program::new(&built_in).file("steps.kscript", STEPS);

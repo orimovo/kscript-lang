@@ -419,14 +419,8 @@
    "id": "B-10",
    "kind": "on purpose",
    "what": "There is no `factory:`, `try each`, `value:` rule or method signature on a type, so these mistakes cannot be made. The files are refused for the spelling, which proves nothing",
-   "decision": "on purpose, ruled by the design owner: language.md:2517; methods inside a type are R-6",
+   "decision": "on purpose, ruled by the design owner: language.md:2517. A type block holds methods since R-6; a signature with no body and these rules stay refused",
    "example": "type Coin with [string] { factory: value->upper() }",
-   "fails": {
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/factories/signature-wrong-return.kscript \u203a kscript check reports each mistake where it is, in its words": {
-     "code": "KS_ASSERT",
-     "value": "2"
-    }
-   },
    "files": [
     "samples/scripts/tests/mistakes/sad-path/factories/factory-calls-itself.kscript",
     "samples/scripts/tests/mistakes/sad-path/factories/factory-dot-value.kscript",
@@ -437,7 +431,6 @@
     "samples/scripts/tests/mistakes/sad-path/factories/signature-not-written.kscript",
     "samples/scripts/tests/mistakes/sad-path/factories/signature-without-factory.kscript",
     "samples/scripts/tests/mistakes/sad-path/factories/signature-wrong-return.kscript",
-    "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/factories/signature-wrong-return.kscript \u203a kscript check reports each mistake where it is, in its words",
     "samples/scripts/tests/mistakes/sad-path/factories/try-each-empty.kscript",
     "samples/scripts/tests/mistakes/sad-path/factories/try-each-fallback-not-last.kscript",
     "samples/scripts/tests/mistakes/sad-path/factories/try-each-missing-pipe.kscript",

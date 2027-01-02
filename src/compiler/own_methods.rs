@@ -328,15 +328,23 @@ impl Compiler<'_, '_> {
         if built || built_in("any", name) || self.module != 0 && !module.is_local() {
             return;
         }
-        // A method is a function named `#Type.method`.
-        let Some(of) = self.cx.functions.iter().find_map(|(_, f)| {
-            let (of, method) = f.name.strip_prefix('#')?.split_once('.')?;
-            (method == name).then_some(of)
-        }) else {
-            return;
-        };
+        // A method is a function named `#Type.method`. A struct's is found
+        // when the call runs, so only one of a `type` block can be lost.
+        let (mut of, mut sure) = (None, "cannot");
+        for (_, f) in &self.cx.functions {
+            if let Some((owner, method)) = f.name.strip_prefix('#').and_then(|n| n.split_once('.'))
+                && method == name
+            {
+                let declared = self.cx.declarations.iter().find(|d| d.name == owner);
+                match declared.is_some_and(|d| d.base != "interface") {
+                    true => of = of.or(Some(owner)),
+                    false => sure = "may not",
+                }
+            }
+        }
+        let Some(of) = of else { return };
         let message = format!(
-            "The type of this value is not known here, so `{name}` of `{of}` cannot be found. Give the value its type, as in let value: {of} = .."
+            "The type of this value is not known here, so `{name}` of `{of}` {sure} be found. Give the value its type, as in let value: {of} = .."
         );
         let mut note = err(TYPE_LOST, self.at, &message);
         note["severity"] = "warning".into();
