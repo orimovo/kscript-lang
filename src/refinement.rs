@@ -300,10 +300,14 @@ impl Rule {
         // to a checked list checks what was added. Checking a value twice
         // changes nothing. Deeper lists have less nesting left, and data from
         // outside is always read in full.
-        let kind = rule_id(item)
-            .filter(|_| depth == 0 && !decode)
-            .and_then(|id| u32::try_from(id).ok()?.checked_mul(2)?.checked_add(64))
-            .map(|kind| kind + u32::from(item.ends_with('?')));
+        let kind = match rule_id(item) {
+            Some(id) => Some(id)
+                .filter(|_| depth == 0 && !decode)
+                .and_then(|id| u32::try_from(id).ok()?.checked_mul(2)?.checked_add(64))
+                .map(|kind| kind + u32::from(item.ends_with('?'))),
+            // A value of a built-in type is the same however deep it stands.
+            None => crate::values::builtin_kind(item).filter(|_| !decode),
+        };
         let known = kind.map_or(0, |kind| items.checked(kind));
         if known < items.len() {
             crate::room::items(items.len() - known)?;
@@ -318,19 +322,7 @@ impl Rule {
         if known == 0 {
             items = Shared::new(checked);
         } else if known < items.len() {
-            // The size follows from what changed, or is measured again later.
-            let mut known_size = Some(items.measured()).filter(|(size, _)| *size != 0);
-            for (old, new) in items[known..].iter().zip(&checked) {
-                known_size = known_size.and_then(|(size, height)| {
-                    let (gone, (added, levels)) = (old.measure(1).ok()?.0, new.measure(1).ok()?);
-                    Some((size - gone + added, height.max(levels + 1)))
-                });
-            }
-            let (size, height) = known_size
-                .filter(|(size, _)| *size <= crate::room::MOST)
-                .unwrap_or_default();
-            items.make_mut().splice(known.., checked).for_each(drop);
-            items.set_measured(size, height);
+            crate::values::replace_tail(&mut items, known, checked);
         }
         if let Some(kind) = kind {
             items.set_checked(kind, items.len());
@@ -699,7 +691,14 @@ impl Rule {
                 Val::List(_) => input,
                 _ => return Err("KS_TYPE".into()),
             };
-            return set(item, listed, rules, depth, decode);
+            // A set that was checked keeps a mark of its own. One of a
+            // declared type is trusted only where it stands alone, as a list.
+            let mark = (!decode && (depth == 0 || rule_id(item).is_none()))
+                .then(|| rules.iter().position(|rule| std::ptr::eq(rule, self)))
+                .flatten()
+                .and_then(|id| u32::try_from(id).ok())
+                .map(|id| id | 1 << 31);
+            return set(item, listed, mark, rules, depth, decode);
         }
         // A tagged enum's fields map each variant to the record of its payload.
         if self.base == "tagged" {
@@ -888,10 +887,22 @@ impl Rule {
 }
 
 #[inline(never)]
-fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Result<Val, String> {
+fn set(
+    item: &str,
+    input: Val,
+    mark: Option<u32>,
+    rules: &[Rule],
+    depth: usize,
+    decode: bool,
+) -> Result<Val, String> {
     let Val::List(items) = input else {
         return Err("KS_TYPE".into());
     };
+    // How many leading items are a set of this type already.
+    let known = mark.map_or(0, |mark| items.checked(mark)).min(items.len());
+    if known > 0 {
+        return grown(item, items, known, mark, rules, depth);
+    }
     crate::room::items(items.len())?;
     let mut checked = Vec::with_capacity(items.len());
     for v in items.iter() {
@@ -913,11 +924,63 @@ fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Re
     if places.len() == items.len() && places.iter().enumerate().all(|(i, &p)| i == p) {
         let same = items.iter().zip(&checked).all(|(a, b)| b.unchanged(a));
         if same {
-            return Ok(Val::List(items));
+            return Ok(Val::List(marked(items, mark)));
         }
     }
     let made = places.into_iter().map(|p| checked[p].clone()).collect();
-    Ok(Val::List(Shared::new(made)))
+    Ok(Val::List(marked(Shared::new(made), mark)))
+}
+
+fn marked(items: Shared<Vec<Val>>, mark: Option<u32>) -> Shared<Vec<Val>> {
+    if let Some(mark) = mark {
+        items.set_checked(mark, items.len());
+    }
+    items
+}
+
+/// A set that was added to: only the new items are checked, and each finds its
+/// place by halves, so nothing walks the items that were there.
+fn grown(
+    item: &str,
+    mut items: Shared<Vec<Val>>,
+    known: usize,
+    mark: Option<u32>,
+    rules: &[Rule],
+    depth: usize,
+) -> Result<Val, String> {
+    if known == items.len() {
+        return Ok(Val::List(items));
+    }
+    crate::room::items(items.len() - known)?;
+    let mut added = Vec::with_capacity(items.len() - known);
+    for v in &items[known..] {
+        added.push(Rule::kind(item, v.clone(), rules, depth + 1, false)?);
+    }
+    if !added.iter().all(orderable) {
+        return Err("KS_TYPE".into());
+    }
+    let mut size = Some(items.measured()).filter(|(size, _)| *size != 0);
+    for old in &items[known..] {
+        size = size.and_then(|(size, height)| Some((size - old.measure(1).ok()?.0 - 2, height)));
+    }
+    let list = items.make_mut();
+    list.truncate(known);
+    for value in added {
+        let found = list.binary_search_by(|held| order(held, &value));
+        // A walk that the deadline stopped compares nothing.
+        crate::room::late()?;
+        let Err(at) = found else { continue };
+        size = size.and_then(|(size, height)| {
+            let (added, levels) = value.measure(1).ok()?;
+            Some((size + added + 2, height.max(levels + 1)))
+        });
+        list.insert(at, value);
+    }
+    let (size, height) = size
+        .filter(|(size, _)| *size <= crate::room::MOST)
+        .unwrap_or_default();
+    items.set_measured(size, height);
+    Ok(Val::List(marked(items, mark)))
 }
 
 /// Whether a set can hold `value`: its parts all have an order. A value that
