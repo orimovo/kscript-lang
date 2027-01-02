@@ -1041,6 +1041,24 @@
    "files": [
     "samples/chat/controllers/chat.kscript"
    ]
+  },
+  {
+   "id": "C-96",
+   "kind": "worked around",
+   "what": "The page that asked for a sign-in is kept by the app in a cookie, where C# wrote `@redirect(@intended())`: `?next=` of a guard's `to:` would change the address of the sign-in page, which a case expects to be `/login`. Only a fixed path of the app is ever followed",
+   "decision": "Maren, Security Reviewer, cleared the row",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-97",
+   "kind": "worked around",
+   "what": "`createdAt` of a token is an int of milliseconds, where C# had a date and time: the component turns it into one",
+   "decision": "Maren, Security Reviewer, cleared the row",
+   "files": [
+    "samples/auth-app/_components/api-tokens.kscript"
+   ]
   }
  ],
  "added": [
