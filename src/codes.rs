@@ -346,7 +346,7 @@ pub fn render(error: &Value) -> String {
 /// `kscript explain CODE`: the registry text for one code.
 pub fn explain(code: &str) -> Result<Value, Value> {
     let entry = lookup(code).ok_or_else(|| {
-        json!({"code":"KS_CODE_UNKNOWN","message":"No such diagnostic code. Run 'kscript explain' with a KS_ code from an error."})
+        json!({"code":"KS_CODE_UNKNOWN","message":text!("No such diagnostic code. Run 'kscript explain' with a KS_ code from an error.")})
     })?;
     Ok(json!({"code":code,"title":entry.title,"why":entry.why,"help":entry.help}))
 }

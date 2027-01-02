@@ -80,7 +80,7 @@ impl Compiler<'_, '_> {
                 Err(err(
                     "KS_HIDDEN",
                     span(value),
-                    "A page cannot hold a hidden value",
+                    text!("A page cannot hold a hidden value"),
                 ))
             } else if plain {
                 Ok(actual)
@@ -88,13 +88,17 @@ impl Compiler<'_, '_> {
                 Err(err(
                     "KS_TYPE",
                     span(value),
-                    "A page sends back a value of a known type. Declare one, as in let ids: list<int> = [1]",
+                    text!(
+                        "A page sends back a value of a known type. Declare one, as in let ids: list<int> = [1]"
+                    ),
                 ))
             } else {
                 Err(err(
                     "KS_TYPE",
                     span(value),
-                    "A page sends back text, numbers, booleans and ids. Pass the id, and read the rest in the action",
+                    text!(
+                        "A page sends back text, numbers, booleans and ids. Pass the id, and read the rest in the action"
+                    ),
                 ))
             };
         }
@@ -136,7 +140,9 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     at,
-                    "k:page needs a view library that exports page(self: Page, head: Html, body: Html): Html",
+                    text!(
+                        "k:page needs a view library that exports page(self: Page, head: Html, body: Html): Html"
+                    ),
                 ));
             };
             return if actual == self.cx.checked_type(owner, page, self.at)? {
@@ -145,7 +151,7 @@ impl Compiler<'_, '_> {
                 Err(err(
                     "KS_TYPE",
                     at,
-                    "k:page takes a Page of the view library",
+                    text!("k:page takes a Page of the view library"),
                 ))
             };
         }
@@ -157,7 +163,7 @@ impl Compiler<'_, '_> {
                 Err(err(
                     "KS_SIGNATURE",
                     at,
-                    "on:submit needs fields(key: Key) to return the view library's Html",
+                    text!("on:submit needs fields(key: Key) to return the view library's Html"),
                 ))
             };
         }
@@ -177,7 +183,7 @@ impl Compiler<'_, '_> {
                 Err(err(
                     "KS_TYPE",
                     at,
-                    "Expected a typed value whose toJson gives a string",
+                    text!("Expected a typed value whose toJson gives a string"),
                 ))
             };
         }
@@ -185,7 +191,7 @@ impl Compiler<'_, '_> {
         // it. `Html?` shows nothing when null.
         if rule_id(&actual) == Some(sealed) {
             if !matches!(kind, Markup::Text) {
-                return Err(err("KS_TYPE", at, "Html belongs in element text"));
+                return Err(err("KS_TYPE", at, text!("Html belongs in element text")));
             }
             if actual.ends_with('?') {
                 let jump = self.emit(Op::KeepValue(0));
@@ -202,10 +208,14 @@ impl Compiler<'_, '_> {
         let base = self.cx.underlying(&actual);
         let number = matches!(&*base, "int" | "float");
         if matches!(kind, Markup::Number) && !number {
-            return Err(err("KS_TYPE", at, "Expected an int or a float here"));
+            return Err(err("KS_TYPE", at, text!("Expected an int or a float here")));
         }
         if matches!(kind, Markup::Css) && !number && base != "string" {
-            return Err(err("KS_TYPE", at, "Expected a number or a string here"));
+            return Err(err(
+                "KS_TYPE",
+                at,
+                text!("Expected a number or a string here"),
+            ));
         }
         let owner = *self.cx.modules[self.module]
             .imports
@@ -234,7 +244,10 @@ impl Compiler<'_, '_> {
             Markup::Css if !number && exports("tryCss") => {
                 // No property takes a `!`, also not a custom one, so the browser
                 // drops the whole declaration.
-                refused = Some(("!".into(), "An unsafe style value was left out".into()));
+                refused = Some((
+                    "!".into(),
+                    text!("An unsafe style value was left out").into(),
+                ));
                 ("tryCss", vec![])
             }
             Markup::Css if !number => ("escapeCss", vec![]),
@@ -245,7 +258,9 @@ impl Compiler<'_, '_> {
             err(
                 "KS_SIGNATURE",
                 at,
-                "A view library exports escapeValue(value: any), escapeUrl(value: any, attribute: string, next: string), escapePath(value: any) and, where a view needs them, escapeCss(value: any) and escapeAsset(value: any), each returning string",
+                text!(
+                    "A view library exports escapeValue(value: any), escapeUrl(value: any, attribute: string, next: string), escapePath(value: any) and, where a view needs them, escapeCss(value: any) and escapeAsset(value: any), each returning string"
+                ),
             )
         };
         let id = *self.cx.names[owner].get(name).ok_or_else(signature)?;
@@ -314,7 +329,7 @@ impl Compiler<'_, '_> {
                     E::Name(alias) => self.cx.modules[self.module].imports.get(alias.as_str()),
                     _ => None,
                 };
-                let unknown = || err("KS_IMPORT", span(callee), "Unknown import alias");
+                let unknown = || err("KS_IMPORT", span(callee), text!("Unknown import alias"));
                 (*alias.ok_or_else(unknown)?, name)
             }
             _ => return Err(err("KS_VIEW", span(callee), "Name a component")),

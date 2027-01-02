@@ -87,7 +87,7 @@ impl Context<'_> {
                     }
                     let Some(called) = reached(op) else { continue };
                     if called == id {
-                        return refuse("KS_CYCLE", "This default needs itself");
+                        return refuse("KS_CYCLE", text!("This default needs itself"));
                     }
                     if seen.insert(called) {
                         pending.push(called);
