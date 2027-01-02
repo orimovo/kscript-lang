@@ -33,11 +33,11 @@ fn nobody(id: int): Person {
 
 // Pages
 export fn list(min_age: string = '0'): web.Response {
-  let min = min_age->toInt() catch Type => 0
+  let min = min_age->toNumber() catch Type => 0.0
   let people = all()
     ->filter(fn(p) => p.age >= min)
     ->sortBy(fn(p) => p.name)
-  return routes.html(PeopleIndex(people: people, min: min))
+  return routes.html(PeopleIndex(people: people, min: min == min->floor() ? "{min->floor()}" : "{min}"))
     ->withHeader('Cache-Control', 'public, max-age=60')
 }
 
@@ -47,18 +47,24 @@ export fn page(id: int): web.Response {
 }
 
 // JSON API: a struct or list is sent as JSON
+// The C# sample's api group has `etag`: a client that already has the answer
+// gets 304 Not Modified.
+fn cached(text: string): web.Response {
+  return routes.json(text)->withHeader('Cache-Control', 'private, no-cache')
+}
+
 /// Says the API is up.
-export fn health() => {ok: true}
+export fn health(): web.Response => cached({ok: true}->toJson())
 
 /// Lists everyone, or only the people with a role.
-export fn index(query: PeopleQuery): list<Person> {
-  return all()->filter(fn(p) => query.role == null or p.role == query.role)
+export fn index(query: PeopleQuery): web.Response {
+  let found = all()->filter(fn(p) => query.role == null or p.role == query.role)
+  return cached(found->toJson())
 }
 
 /// One person. A client that already has this version gets 304 Not Modified.
 export fn show(id: int): web.Response {
-  return routes.json(nobody(id)->toJson())
-    ->withHeader('Cache-Control', 'private, no-cache')
+  return cached(nobody(id)->toJson())
 }
 
 /// Adds a person.
@@ -85,10 +91,15 @@ export fn store(input: NewPerson): web.Response {
 export fn update(id: int, request: http.Request): Person {
   let person = nobody(id)
   var changed: map = person->toJson()->parseJson()
-  let sent: map = request.body == '' ? {} : request.body->parseJson()
+  var sent: map = {}
+  if request.body != '' {
+    let data: any = request.body->parseJson() catch Type => throw BadRequest 'The body is not JSON.'
+    if data->type() != 'map' => throw Validation 'Send the fields to change.'
+    sent = data
+  }
   for key, value in sent { changed[key] = value }
   changed['id'] = person.id
-  let updated: Person = changed
+  let updated: Person = changed catch Type => throw Validation 'A field has the wrong type.'
   save(all()->map(fn(p) => p.id == person.id ? updated : p))
   return updated
 }

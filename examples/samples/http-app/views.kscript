@@ -28,7 +28,7 @@ export view Home() {
   ```
 }
 
-export view PeopleIndex(people: list<Person>, min: int) {
+export view PeopleIndex(people: list<Person>, min: string) {
   ```html
   <k:layout Layout(title: "People") />
   <h1>People aged {min} and over</h1>

@@ -21,3 +21,10 @@ fn testWrongToken() {
 fn testToken() {
   test.equal(add('Bearer made-up-token-for-this-test').status, 415)
 }
+
+/// api › wrong tokens are limited too
+fn testLimited() {
+  var status = 0
+  for _ in 0..61 { status = add('Bearer made-up-token-for-this-tesT').status }
+  test.equal(status, 429)
+}

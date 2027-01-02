@@ -7,11 +7,9 @@ import "./middleware/security.kscript" { jsonOnly }
 import "./middleware/auth.kscript" { signedIn }
 
 fn sendsJson(request: http.Request): bool => jsonOnly(request)
-fn allowed(request: http.Request): bool => signedIn(request)
 
 /// The C# sample's api group has a throttle. kscript/shared counts the calls, and
-/// needs the service. It runs after the guard, so it counts no wrong token: a
-/// long random token is what keeps those out.
+/// needs the service.
 fn limited(request: http.Request): bool {
   if not shared.take("api:{request.visitor}", limit: 60, per: 1m).allowed {
     throw TooManyRequests 'Try again in a minute.'
@@ -19,15 +17,18 @@ fn limited(request: http.Request): bool {
   return true
 }
 
+// A write is counted before its token is looked at, so wrong tokens are limited too.
+fn allowed(request: http.Request): bool => limited(request) and signedIn(request)
+
 // Every site may call this API, as corsOrigins of kscript.json says. That suits a
 // bearer token, and not cookies.
 routes {
   get("/health", people.health)->use(limited)
   resource("/people", people, only: [index, show])->use(limited)
   group("/people", use: allowed, failure: http.unauthorized) {
-    post("/", people.store)->use(limited)->use(sendsJson)
-    put("/:id", people.update)->use(limited)->use(sendsJson)
-    patch("/:id", people.update)->use(limited)->use(sendsJson)
-    delete("/:id", people.destroy)->use(limited)
+    post("/", people.store)->use(sendsJson)
+    put("/:id", people.update)->use(sendsJson)
+    patch("/:id", people.update)->use(sendsJson)
+    delete("/:id", people.destroy)
   }
 }

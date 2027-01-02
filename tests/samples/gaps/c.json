@@ -822,6 +822,15 @@
     "samples/chat/middleware/invited.kscript",
     "samples/chat/tests/chat.test.kscript"
    ]
+  },
+  {
+   "id": "C-74",
+   "kind": "worked around",
+   "what": "A PATCH is read back as a Person: a field that a person does not have is dropped, and a field of the wrong type is refused with 422, where C# stored both",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/controllers/people.kscript"
+   ]
   }
  ],
  "added": [
