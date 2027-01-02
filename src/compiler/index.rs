@@ -37,7 +37,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_ARGUMENT",
                     at,
-                    "Pass values as a map or as labels, not both",
+                    text!("Pass values as a map or as labels, not both"),
                 ));
             }
             let fields = extra
@@ -77,7 +77,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ROUTE_PARAM",
                 (a.start, a.end),
-                "Missing a path parameter",
+                text!("Missing a path parameter"),
             ));
         }
         Ok(Some(kept))

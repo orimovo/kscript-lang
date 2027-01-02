@@ -17,10 +17,10 @@ pub(super) fn members(p: &mut Parser<'_>, name: String, export: bool) -> Result<
         }
         let end = p.peek();
         if !end.newline && matches!(end.text, "<" | "?" | "[" | "." | "with") {
-            return Err(end.error("A union joins struct names only"));
+            return Err(end.error(text!("A union joins struct names only")));
         }
         if members.len() >= MOST {
-            return Err(at.error("Too many structs in a union"));
+            return Err(at.error(text!("Too many structs in a union")));
         }
         members.push((format!("#{ty}"), ty));
         if !p.take("|") {
@@ -28,7 +28,7 @@ pub(super) fn members(p: &mut Parser<'_>, name: String, export: bool) -> Result<
         }
     }
     if members.len() < 2 {
-        return Err(p.peek().error("Expected | and another struct"));
+        return Err(p.peek().error(text!("Expected | and another struct")));
     }
     Ok(Refinement {
         export,
