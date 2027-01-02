@@ -89,7 +89,7 @@ PAST = {}
 # its own README asks for, in the scratch copy. A grant of `listen` opens nothing
 # without `--listen`.
 GRANTED = {name: "service" for name in ("kscript/ai", "kscript/auth", "kscript/crypto", "kscript/database",
-                                        "kscript/job", "kscript/orm", "kscript/queue", "kscript/sql")}
+                                        "kscript/job", "kscript/orm", "kscript/queue", "kscript/shared", "kscript/sql")}
 GRANTED["kscript/routes"] = "listen"
 SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
@@ -271,7 +271,8 @@ def wrong_of(folder):
 
 def added_problems(kscript, work, added, env, wrong=()):
     """What is wrong with the files that have no original. Nothing of C# can be
-    compared with them, so each has to say why it is there and pass `check`."""
+    compared with them, so each has to say why it is there and pass `check`, a
+    test its own cases."""
     found = []
     for path, why in sorted(added.items()):
         file = work.parent / path
@@ -280,7 +281,14 @@ def added_problems(kscript, work, added, env, wrong=()):
         if not file.is_file():
             found.append(f"{path}: listed as added, and not there")
             continue
-        done = run([kscript, "check", file.name, "--json"], file.parent, env)
+        # A test of our own is run: `check` would not show that it holds.
+        if path.endswith(".test.kscript"):
+            # It can ask the app, which `rights_of` does not see from its imports.
+            service = ["--service", "local"] if needs_service(project_in(work, path)) else []
+            command = [kscript, "test", path, *service, "--json"]
+            done = run(command, work.parent, env)
+        else:
+            done = run([kscript, "check", file.name, "--json"], file.parent, env)
         if path in wrong:
             if done["code"] == 0:
                 found.append(f"{path}: added as faulty, and passes check")
