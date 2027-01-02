@@ -54,6 +54,7 @@ pub(crate) const RULES: [(&str, bool); 27] = [
     ("KS_NAMING", false),
     ("KS_NOT_CALLED", false),
     ("KS_PLAIN_BRACES", false),
+    ("KS_RETURN", false),
     ("KS_RETURN_TYPE", false),
     ("KS_SKIPPED", true),
     ("KS_THROWS", false),
