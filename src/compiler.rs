@@ -3183,6 +3183,8 @@ struct Compiler<'a, 'b> {
     receiver_model: Option<queries::Model>,
     /// The call that last wrote a field of a struct, and that struct.
     written: Option<(usize, String)>,
+    /// The writes of `x = x->set(..)`, which keeps what it gives as `x`.
+    assigned_back: Vec<usize>,
     // Where library `Self` results are checked, so a boundary around those
     // calls can make the checks catchable.
     self_checks: Vec<usize>,
@@ -3284,6 +3286,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             model: None,
             receiver_model: None,
             written: None,
+            assigned_back: Vec::new(),
             self_checks: vec![],
             catching: false,
             result_model: None,
@@ -4536,6 +4539,9 @@ impl Compiler<'_, '_> {
                         self.assign_path(&b, path, op, value)?;
                         continue;
                     }
+                    if op == "=" {
+                        self.note_assigned_back(name, value);
+                    }
                     let actual = if op == "=" {
                         self.place = Some((updates::node(value), false));
                         // Only what this value gives says which rows it holds.
@@ -5073,11 +5079,12 @@ impl Compiler<'_, '_> {
         self.cx.nesting -= 1;
         Ok(())
     }
-    /// `->set` and `->merge` on a struct or a model's row, with the field
-    /// names written in the call: each is a field of it, and each value is
-    /// checked as the field's type before the method runs, so that a refused
-    /// one changes nothing. With a computed name or a map from elsewhere,
-    /// what the method gives is checked as the whole struct when it runs.
+    /// `->set` and `->merge` on a model's row, and on a struct where the
+    /// write is on its own line or assigned back: each name written in the call is a field,
+    /// and each value is checked as the field's type before the method runs,
+    /// so that a refused one changes nothing. With a computed name or a map
+    /// from elsewhere, each name is checked when it runs. Elsewhere a struct
+    /// that gains a field is a plain map.
     fn named_write(
         &mut self,
         call: &Expr,
@@ -5092,7 +5099,16 @@ impl Compiler<'_, '_> {
         }) else {
             return Ok(None);
         };
-        if !matches!(name, "set" | "merge") || args.iter().any(|a| a.label.is_some()) {
+        // A write on its own line, or assigned back, is kept as the struct,
+        // which would drop a field that it does not have.
+        let node = updates::node(call);
+        // A block of settings is read over by data that may hold more.
+        let row = self.record_model(id).is_some_and(|(module, _)| {
+            let name = &self.cx.declarations[id].name;
+            !settings::is_settings(self.cx.modules, module, name)
+        });
+        let kept = row || self.dropped.contains_key(&node) || self.assigned_back.contains(&node);
+        if !kept || !matches!(name, "set" | "merge") || args.iter().any(|a| a.label.is_some()) {
             return Ok(None);
         }
         let entries = match (name, args) {
@@ -5180,6 +5196,20 @@ impl Compiler<'_, '_> {
     fn named_field(&mut self, fields: &str) {
         let key = self.key(&format!("]{fields}"));
         self.emit(Op::Boundary(key));
+    }
+    /// Notes each write of `name = name->set(..)->merge(..)`.
+    fn note_assigned_back(&mut self, name: &str, value: &Expr) {
+        let mut at = value;
+        let mut writes = Vec::new();
+        while let E::Method(inner, method, ..) = &at.kind
+            && matches!(method.as_str(), "set" | "merge")
+        {
+            writes.push(updates::node(at));
+            at = inner;
+        }
+        if matches!(&at.kind, E::Name(root) if root == name) {
+            self.assigned_back.append(&mut writes);
+        }
     }
     // Naming a private field by a literal key is naming it. A `private set`
     // field is read by anyone.

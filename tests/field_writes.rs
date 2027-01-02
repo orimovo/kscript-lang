@@ -201,11 +201,13 @@ var p = P(name: "a")
 #[test]
 fn a_written_set_or_merge_takes_only_fields_at_their_types() {
     for (body, code) in [
-        ("echo p->set(\"age\", \"old\")", "KS_TYPE"),
-        ("echo p->set(\"nope\", 1)", "KS_FIELD"),
-        ("echo p->merge({age: \"9\"})", "KS_TYPE"),
-        ("echo p->merge({name: \"b\", nope: 1})", "KS_FIELD"),
-        ("echo p->merge({age: 1, age: 2})", "KS_DUPLICATE"),
+        ("p->set(\"age\", \"old\")", "KS_TYPE"),
+        ("p->set(\"nope\", 1)", "KS_FIELD"),
+        ("p->merge({age: \"9\"})", "KS_TYPE"),
+        ("p->merge({name: \"b\", nope: 1})", "KS_FIELD"),
+        ("p->merge({age: 1, age: 2})", "KS_DUPLICATE"),
+        ("p = p->set(\"nope\", 1)", "KS_FIELD"),
+        ("p = p->set(\"age\", 2)->merge({nope: 1})", "KS_FIELD"),
     ] {
         let failed = Program::new(&format!("{WRITTEN}{body}\n")).invoke("check", &[], 1);
         assert_eq!(failed["code"], code, "{body}: {failed}");
@@ -219,8 +221,8 @@ fn a_write_that_data_names_or_fills_is_checked_when_it_runs() {
     ))
     .prints("{name: b, age: 4}");
     for (body, code) in [
-        ("p = p->set(raw(\"nope\"), 1)", "KS_FIELD"),
-        ("p = p->merge(raw({nope: 1}))", "KS_FIELD"),
+        ("p->set(raw(\"nope\"), 1)", "KS_FIELD"),
+        ("p->merge(raw({nope: 1}))", "KS_FIELD"),
         ("p = p->set(raw(\"age\"), \"old\")", "KS_TYPE"),
         ("p = p->merge(raw({age: \"old\"}))", "KS_TYPE"),
         ("p = p->set(\"age\", raw(\"old\"))", "KS_TYPE"),
@@ -242,12 +244,19 @@ fn put(q: Q, n: int): Q {
 }
 var q = Q()
 echo put(q, 11).n
-try { q = q->set("n", raw(12)) } catch e { echo e.type }
-try { q = q->merge({n: raw("x")}) } catch e { echo e.type }
-try { q = q->set(raw("nope"), 1) } catch e { echo e.code }
+try { q->set("n", raw(12)) } catch e { echo e.type }
+try { q->merge({n: raw("x")}) } catch e { echo e.type }
+try { q->set(raw("nope"), 1) } catch e { echo e.code }
 try { q->merge(raw({nope: 1})) } catch e { echo e.code }
-let kept: Q = q->set(raw("nope"), 1) catch Type => q
-echo "{q.n} {kept.n}""#,
+echo q.n"#,
     )
-    .prints("2\nType\nType\nKS_FIELD\nKS_FIELD\n1 1");
+    .prints("2\nType\nType\nKS_FIELD\nKS_FIELD\n1");
+}
+
+#[test]
+fn a_struct_that_gains_a_field_elsewhere_is_a_plain_map() {
+    Program::new(&format!(
+        "{WRITTEN}echo p->set(\"nope\", 1)->keys()\necho p->merge({{q: 1}})->keys()\necho p->set(raw(\"z\"), 1)->keys()"
+    ))
+    .prints("[name, age, nope]\n[name, age, q]\n[name, age, z]");
 }
