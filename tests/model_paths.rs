@@ -233,6 +233,29 @@ echo Taken->add(id: 1, bare: \"b\")",
     p.refused(both, "KS_FIELD", "{id: 1}");
 }
 
+// A library that takes no `Self` parameter still hears of another file's
+// fields, and never the default of a private one.
+#[test]
+fn another_files_private_default_is_not_told() {
+    let p = Project::new();
+    let columns = LIB
+        .lines()
+        .take_while(|line| !line.starts_with("fn inner"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    p.put("orm.kscript", &columns);
+    p.put(
+        "parts.kscript",
+        "export struct Base { code: private string = \"zz\" }\n",
+    );
+    p.parity(
+        "import './parts.kscript' as parts
+orm Taken with [parts.Base] { id: orm.Id }
+echo Taken.columns",
+        &["code=null/false id=null/false "],
+    );
+}
+
 const PEOPLE: &str = "orm Person(exposed) { id: orm.Id, name: string, code: hidden string }
 let row = {id: 1, name: \"a\", code: \"s\", extra: 2}
 ";

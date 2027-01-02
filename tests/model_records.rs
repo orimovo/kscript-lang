@@ -260,10 +260,10 @@ fn a_model_takes_no_private_field_from_a_struct() {
         ("private string = \"s\"", "secret"),
         ("private string?", "optional"),
     ] {
-        let account = format!("struct Account {{ {field}: {mark} }}\n");
-        p.put("account.kscript", &format!("export {account}"));
+        let holder = format!("struct Account {{ {field}: {mark} }}\n");
+        p.put("account.kscript", &format!("export {holder}"));
         let model = "orm Note with [Account] { id: orm.Id }";
-        let found = p.refused(&format!("{account}{model}\necho 1"), "KS_PRIVATE", model);
+        let found = p.refused(&format!("{holder}{model}\necho 1"), "KS_PRIVATE", model);
         assert!(
             found["message"].as_str().unwrap().contains(field),
             "{found}"
@@ -287,6 +287,74 @@ struct Card with [Account] { id: int = 1 }
 echo Card().balance",
         &["0"],
     );
+}
+
+/// A library that takes only whole records keeps none by this rule, so its
+/// models may still compose a private field.
+fn whole_records() -> Project {
+    let p = Project::new();
+    let lines = ORM.lines().filter(|line| !line.contains("Self.Partial"));
+    p.put("orm.kscript", &lines.collect::<Vec<_>>().join("\n"));
+    p
+}
+
+#[test]
+fn private_fields_stay_with_their_file() {
+    let p = whole_records();
+    let holder = "struct Account { balance: private set int = 0, secret?: private string }\n";
+    p.put("account.kscript", &format!("export {holder}"));
+    p.parity(
+        &format!(
+            "{holder}orm Note with [Account] {{ id: orm.Id }}
+fn raw(v: any): any => v
+let note: Note = {{id: 1, secret: \"s\"}}
+echo Note->add({{id: 1, balance: 3, secret: \"x\"}})
+echo Note->add(note)
+echo Note->add(raw({{id: 1, balance: 3, secret: \"x\"}})) catch Type => \"{{err.code}} {{err.errors->map(fn(e) => e.path)}}\""
+        ),
+        &[
+            "id:1 balance:3 secret:hidden x1",
+            "id:1 secret:hidden balance:0 x1",
+            "KS_PRIVATE [balance, secret]",
+        ],
+    );
+    let elsewhere =
+        "import './account.kscript' as account\norm Note with [account.Account] { id: orm.Id }\n";
+    let literal = format!("{elsewhere}echo Note->add({{id: 1, balance: 3, secret: \"x\"}})");
+    p.refused(&literal, "KS_PRIVATE", "balance");
+    let data = format!(
+        "{elsewhere}fn raw(v: any): any => v\nlet data = raw({{id: 1, balance: 3}})\necho Note->say(data)"
+    );
+    p.stops(&data, "KS_PRIVATE", "data");
+}
+
+/// A struct of a stranger's own could be filled from data, so its value says
+/// nothing about who may set the model's private field.
+#[test]
+fn another_structs_value_never_sets_a_private_field() {
+    let p = whole_records();
+    let holder = "struct Account { balance: private set int = 0, secret?: private string }\n";
+    p.put(
+        "account.kscript",
+        &format!("export {holder}export fn made(): Account => Account(balance: 7)\n"),
+    );
+    let elsewhere = "import './account.kscript' as account\norm Note with [account.Account] { id: orm.Id }\nfn raw(v: any): any => v\n";
+    let own =
+        format!("{holder}orm Note with [Account] {{ id: orm.Id }}\nfn raw(v: any): any => v\n");
+    let lookalikes = [
+        "struct Some { id: int = 1, balance?: int }\nlet some: Some = raw({balance: 3})",
+        "struct Some { id: int = 1, secret?: string }\nlet some: Some = raw({secret: \"x\"})",
+        "struct Some { id: int, balance: int }\nlet some = Some(id: 1, balance: 3)",
+        "struct Some<T> { id: int = 1, balance: T }\nlet some: Some<int> = raw({balance: 3})",
+    ];
+    for declared in [elsewhere, &own] {
+        for some in lookalikes {
+            let add = format!("{declared}{some}\necho Note->add(some)");
+            p.refused(&add, "KS_PRIVATE", "some");
+        }
+    }
+    let composed = format!("{elsewhere}let some = account.made()\necho Note->add(some)");
+    p.refused(&composed, "KS_PRIVATE", "some");
 }
 
 #[test]

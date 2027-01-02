@@ -7,9 +7,9 @@
 ## Checks
 
 - `tests/model_records.rs` `a_model_takes_no_private_field_from_a_struct`, with a struct of the same file, of another file and through a second struct.
+- A library that takes only a whole `Self`, as `kscript/mail` and `kscript/event` do, keeps no records by this rule. Its models may still compose a private field, and the tests of the rules for one run with such a library.
 - The tests of `model_records`, `model_filters`, `model_paths` and `model_visibility` pass. Their cases that gave a model a private field now use a hidden field, or expect the refusal.
 
 ## Not checked
 
 - macOS, Windows and musl.
-- The compiler still holds the rules for a private field of a record. No program reaches them until a model can declare one.
