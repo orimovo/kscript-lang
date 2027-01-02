@@ -1,6 +1,7 @@
-// A person's name: its longest length is limits.longestName of the shared
-// limits script, written here as its value.
+import "../../../lib/limits.kscript" { longestName }
+
+// A person's name, no longer than the shared limit.
 export type PersonName with [string] {
     min: 1,
-    max: 40
+    max: longestName
 }

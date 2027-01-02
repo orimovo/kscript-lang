@@ -1,0 +1,15 @@
+// The JSON API, under /api.
+import "kscript/routes" as routes
+import "kscript/auth" as auth
+import "../controllers/accounts.kscript" as accounts
+import "../controllers/notes.kscript" as notes
+
+routes {
+  // API tokens: POST an email and password for a token, then send it as
+  // Authorization: Bearer.
+  post("/tokens", accounts.issueToken)
+  get("/me", accounts.me)
+  // Notes work before signing up: a note belongs to its guest or user.
+  get("/notes", notes.index)
+  post("/notes", notes.store)
+}

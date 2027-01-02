@@ -1,0 +1,17 @@
+import "kscript/view" as view
+import "./status-message.kscript" { StatusMessage }
+
+/// The sign-in form. It posts to /login, which shows it again with the email and
+/// an error when they don't match an account.
+export view SignInForm(csrf: string, email: string = "", error: string = "") {
+  ```html
+  <k:if (error != "")><p class="error">{error}</p></k:if>
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf" value="{csrf}">
+    <p><label>Email<br><input type="email" name="email" value="{email}" required autocomplete="email"></label></p>
+    <p><label>Password<br><input type="password" name="password" required autocomplete="current-password"></label></p>
+    <p><label><input type="checkbox" name="remember"> Keep me signed in</label></p>
+    <p><button>Sign in</button></p>
+  </form>
+  ```
+}

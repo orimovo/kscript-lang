@@ -1,0 +1,16 @@
+import "kscript/http" as http
+import "kscript/settings" as settings
+import "kscript/crypto" as crypto
+
+export settings Api {
+  apiToken: hidden string = ""
+}
+
+/// Lets in only who sends the token of API_TOKEN. sameSecret compares in a time
+/// that does not tell how much of it was right, and wants 16 characters or more.
+export fn signedIn(request: http.Request): bool {
+  if Api.apiToken->reveal().length < 16 => return false
+  let sent = request->header('Authorization') ?? ''
+  if not sent->startsWith('Bearer ') => return false
+  return crypto.sameSecret(sent->after('Bearer '), Api.apiToken)
+}

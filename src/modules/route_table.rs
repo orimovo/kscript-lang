@@ -113,6 +113,12 @@ fn schema(types: &mut Types, at: usize, ty: &str, output: bool) -> Value {
         return json!({"type":"string","enum":members});
     }
     if !matches!(declared.base.as_str(), "interface" | "struct" | "map") {
+        // A rule may name a const. The compiler refuses one that it cannot.
+        let found = super::named_rules::named_values(graph, owner, declared, (0, 0));
+        let declared = match &found {
+            Ok(found) => &**found,
+            Err(_) => declared,
+        };
         types.inside.push(place);
         let mut base = schema(types, owner, &declared.base, output);
         types.inside.pop();
