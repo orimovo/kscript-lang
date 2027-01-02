@@ -219,6 +219,10 @@ fn a_written_set_or_merge_takes_only_fields_at_their_types() {
             "interface I { name: string }\nvar i: I = {name: \"a\"}\ni->set(\"nope\", 1)",
             "KS_FIELD",
         ),
+        (
+            "struct H { l: list<P> = [P(name: \"h\")] }\nvar h = H()\nlet i = 0\nh.l[i] = h.l[i]->set(\"nope\", 1)",
+            "KS_FIELD",
+        ),
         ("var r = parallel { a: 1 }\nr->set(\"a\", \"x\")", "KS_TYPE"),
         ("p = p->set(\"age\", 2)->merge({nope: 1})", "KS_FIELD"),
     ] {
@@ -284,8 +288,13 @@ r = r->set(raw("y"), 3)
 r->merge({ z: 4, a: 5 })
 echo r->keys()
 echo r.a
+r = raw({a: 6, parsed: 1})
+echo r->keys()
+var q = parallel { a: 1 }
+q->set("x", 2)
+echo q->keys()
 let m = r->set("w", 1)
 echo m->keys()"#,
     )
-    .prints("[a, x, y, z]\n5\n[a, x, y, z, w]");
+    .prints("[a, x, y, z]\n5\n[a]\n[a, x]\n[a, w]");
 }

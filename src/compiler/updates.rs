@@ -531,7 +531,7 @@ impl Compiler<'_, '_> {
             start: call.start,
             end: call.end,
         };
-        self.assign_path(&binding, &path, "=", &value)?;
+        self.assign_path(&binding, "", &path, "=", &value)?;
         self.release_keys(first);
         if let Some(drop) = self.dropped.get_mut(&node(call)) {
             drop.settled = true;
@@ -592,7 +592,7 @@ impl Compiler<'_, '_> {
             self.updating = None;
             stored?;
         } else {
-            self.assign_path(&binding, &path, "=", &rest)?;
+            self.assign_path(&binding, "", &path, "=", &rest)?;
         }
         self.release_keys(first);
         if let Some(drop) = self.dropped.get_mut(&node(call)) {

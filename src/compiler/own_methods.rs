@@ -387,7 +387,7 @@ impl Compiler<'_, '_> {
 
     /// The type that a declared list or map gives the item at `v`, though the
     /// item itself reads as `any`.
-    pub(super) fn path_type(&self, v: &Expr) -> Option<String> {
+    fn path_type(&self, v: &Expr) -> Option<String> {
         let (root, steps) = updates::target(v);
         let E::Name(name) = &root.kind else {
             return None;
