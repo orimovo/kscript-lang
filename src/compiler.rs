@@ -37,6 +37,7 @@ mod contracts;
 mod crossfield;
 mod entry;
 mod every;
+mod sure;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 pub use entry::hide_places;
@@ -630,6 +631,10 @@ struct Context<'a> {
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
     /// The constants that a hidden function makes: its number and type.
     hoisted: HashMap<(usize, &'a str), (usize, String)>,
+    /// The value of each of those that is written with no type, by function.
+    written_values: Vec<(usize, Val)>,
+    /// The operations that surely run, by module and span.
+    sure: sure::Sure,
     /// Those of them that an importing file may read.
     exported_values: std::collections::HashSet<(usize, &'a str)>,
     /// The constants of imported files that they do not export.
@@ -1079,6 +1084,8 @@ impl<'a> Context<'a> {
             local_constants: vec![HashMap::new(); modules.len()],
             private_constants: Default::default(),
             hoisted: Default::default(),
+            written_values: Default::default(),
+            sure: Default::default(),
             exported_values: Default::default(),
             written: Default::default(),
             databases: modules
@@ -1118,6 +1125,9 @@ impl<'a> Context<'a> {
             #[cfg(feature = "host")]
             settings: Default::default(),
         };
+        for (owner, module) in modules.iter().enumerate() {
+            sure::operations(owner, &module.stmts, &mut cx.sure);
+        }
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
         let mut rules = Vec::new();
@@ -5978,7 +5988,8 @@ impl Compiler<'_, '_> {
                 let r = self.assume(facts, |c| match record {
                     Some(record) => c.expr_for(b, &record),
                     None => c.expr(b),
-                })?;
+                });
+                let r = r?;
                 if op != "??" {
                     self.boolean(&r, b)?;
                     self.emit(Op::AssertBool);
@@ -6024,6 +6035,7 @@ impl Compiler<'_, '_> {
                 } else {
                     self.expr(b)?
                 };
+                self.always_fails(e)?;
                 return self.binary(&l, op, &r);
             }
             E::Ternary(cond, a, b) => {
@@ -6055,6 +6067,7 @@ impl Compiler<'_, '_> {
                     self.private_key(&t, name, false, span(key))?;
                 }
                 self.operand(key, true)?;
+                self.always_fails(e)?;
                 self.emit(Op::Index);
                 // `split` gives text, so an item is text too. An item of a list
                 // of a contract keeps it, so its methods can be called.
