@@ -911,13 +911,25 @@ fn only_called(source: &str, name: &str) -> bool {
 /// `@param name` of a parameter that the function does not have. It is read as
 /// text elsewhere, so this is a warning.
 fn unknown_params(source: &str, entry: &Entry, found: &mut Vec<Value>) {
+    // A line of an example in ``` is not a tag.
+    let mut fenced = false;
     for (at, line) in &entry.lines {
         let text = line.trim_start();
-        let Some(rest) = text.strip_prefix("@param ") else {
+        fenced ^= text.starts_with("```");
+        let Some(rest) = text.strip_prefix("@param ").filter(|_| !fenced) else {
             continue;
         };
+        // As other languages write it: `{type} name`, `[name]` and `name?`.
+        let mut rest = rest.trim_start();
+        if rest.starts_with('{')
+            && let Some((_, after)) = rest.split_once('}')
+        {
+            rest = after;
+        }
         let name = rest.split_whitespace().next().unwrap_or_default();
         let name = name.trim_end_matches(':').trim_matches('`');
+        let name = name.strip_prefix('[').unwrap_or(name);
+        let name = name.split([']', '=', '?']).next().unwrap_or_default();
         if name.is_empty() || entry.params.iter().any(|p| p == name) {
             continue;
         }

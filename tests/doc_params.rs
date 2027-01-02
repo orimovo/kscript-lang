@@ -41,6 +41,8 @@ fn a_param_that_it_has_is_not_told() {
         "/// @param who Who.\nfn greet(who: string) => who\necho greet(\"x\")",
         "/// @param `who`: Who.\nfn greet(who: string) => who\necho greet(\"x\")",
         "/// Write @param name in a comment.\nfn f() => 1\necho f()",
+        "/// ```\n/// @param x\n/// ```\nfn f() => 1\necho f()",
+        "/// @param a? x\n/// @param [b] x\n/// @param {list<int>} c x\n/// @param [d=1] x\nfn f(a: int, b: int, c: list<int>, d: int) => a\necho f(1, 2, [], 4)",
     ] {
         assert_eq!(told(source), [], "{source}");
     }
