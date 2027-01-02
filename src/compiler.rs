@@ -4535,12 +4535,12 @@ impl Compiler<'_, '_> {
                         ));
                     }
                     self.note_write(name);
+                    if op == "=" {
+                        self.note_assigned_back(name, path, value);
+                    }
                     if !path.is_empty() {
                         self.assign_path(&b, path, op, value)?;
                         continue;
-                    }
-                    if op == "=" {
-                        self.note_assigned_back(name, value);
                     }
                     let actual = if op == "=" {
                         self.place = Some((updates::node(value), false));
@@ -5131,7 +5131,13 @@ impl Compiler<'_, '_> {
             },
             _ => return Ok(None),
         };
+        // A shape that the compiler made, as of `parallel`, has no name and
+        // takes a new key wherever it goes.
+        let open = self.cx.program.rules[id].name.starts_with('{');
         let Some(entries) = entries else {
+            if open {
+                return Ok(None);
+            }
             let rule = &self.cx.program.rules[id];
             let fields: Vec<&str> = rule.fields.keys().map(|field| &**field).collect();
             let fields = fields.join("\n");
@@ -5155,6 +5161,15 @@ impl Compiler<'_, '_> {
         for (field, at, value) in &entries {
             let rule = &self.cx.program.rules[id];
             let Some(mut kind) = rule.fields.get(field.as_str()).cloned() else {
+                if open {
+                    if !named.insert(field) {
+                        return Err(err("KS_DUPLICATE", *at, "Duplicate map key"));
+                    }
+                    let key = self.key(field);
+                    self.emit(Op::String(key));
+                    self.expr(value)?;
+                    continue;
+                }
                 let message = format!("{} has no field {field}", rule.name);
                 return Err(err("KS_FIELD", *at, &message));
             };
@@ -5200,8 +5215,9 @@ impl Compiler<'_, '_> {
         let key = self.key(&format!("]{fields}"));
         self.emit(Op::Boundary(key));
     }
-    /// Notes each write of `name = name->set(..)->merge(..)`.
-    fn note_assigned_back(&mut self, name: &str, value: &Expr) {
+    /// Notes each write of `x = x->set(..)->merge(..)`, where `x` is the
+    /// binding or a field or item under it.
+    fn note_assigned_back(&mut self, name: &str, path: &[Expr], value: &Expr) {
         let mut at = value;
         let mut writes = Vec::new();
         while let E::Method(inner, method, ..) = &at.kind
@@ -5210,7 +5226,7 @@ impl Compiler<'_, '_> {
             writes.push(updates::node(at));
             at = inner;
         }
-        if matches!(&at.kind, E::Name(root) if root == name) {
+        if updates::reads(at, name, path) {
             self.assigned_back.append(&mut writes);
         }
     }
@@ -6600,6 +6616,13 @@ impl Compiler<'_, '_> {
                 }
                 let of = match self.written.take() {
                     Some((node, of)) if node == updates::node(v) => of,
+                    // A write that is stored back into a declared item goes to
+                    // that type, though the item itself reads as `any`.
+                    _ if rule_id(t.trim_end_matches('?')).is_none()
+                        && self.assigned_back.contains(&updates::node(e)) =>
+                    {
+                        self.path_type(v).unwrap_or_else(|| t.clone())
+                    }
                     _ => t.clone(),
                 };
                 if let Some(kind) = self.named_write(e, &of, &base, name, args)? {

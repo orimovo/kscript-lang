@@ -171,6 +171,21 @@ pub(super) fn target(e: &Expr) -> (&Expr, Vec<&Expr>) {
     (root, steps)
 }
 
+/// Whether `e` reads the binding `name` at the keys `path`, so that an
+/// assignment there stores back what came from it. Only a key that is a
+/// literal or a name is known to be the same one.
+pub(super) fn reads(e: &Expr, name: &str, path: &[Expr]) -> bool {
+    let (root, steps) = target(e);
+    let same = |a: &Expr, b: &Expr| match (&a.kind, &b.kind) {
+        (E::Str(a), E::Str(b)) | (E::Name(a), E::Name(b)) => a == b,
+        (E::Int(a), E::Int(b)) => a == b,
+        _ => false,
+    };
+    matches!(&root.kind, E::Name(root) if root == name)
+        && steps.len() == path.len()
+        && keys(&steps).iter().zip(path).all(|(a, b)| same(a, b))
+}
+
 fn keys(steps: &[&Expr]) -> Vec<Expr> {
     let key = |step: &&Expr| match &step.kind {
         E::Index(_, key) => (**key).clone(),

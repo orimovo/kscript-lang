@@ -207,6 +207,19 @@ fn a_written_set_or_merge_takes_only_fields_at_their_types() {
         ("p->merge({name: \"b\", nope: 1})", "KS_FIELD"),
         ("p->merge({age: 1, age: 2})", "KS_DUPLICATE"),
         ("p = p->set(\"nope\", 1)", "KS_FIELD"),
+        (
+            "struct H { u: P = P(name: \"h\") }\nvar h = H()\nh.u = h.u->set(\"nope\", 1)",
+            "KS_FIELD",
+        ),
+        (
+            "var l: list<P> = [p]\nl[0] = l[0]->set(\"nope\", 1)",
+            "KS_FIELD",
+        ),
+        (
+            "interface I { name: string }\nvar i: I = {name: \"a\"}\ni->set(\"nope\", 1)",
+            "KS_FIELD",
+        ),
+        ("var r = parallel { a: 1 }\nr->set(\"a\", \"x\")", "KS_TYPE"),
         ("p = p->set(\"age\", 2)->merge({nope: 1})", "KS_FIELD"),
     ] {
         let failed = Program::new(&format!("{WRITTEN}{body}\n")).invoke("check", &[], 1);
@@ -259,4 +272,20 @@ fn a_struct_that_gains_a_field_elsewhere_is_a_plain_map() {
         "{WRITTEN}echo p->set(\"nope\", 1)->keys()\necho p->merge({{q: 1}})->keys()\necho p->set(raw(\"z\"), 1)->keys()"
     ))
     .prints("[name, age, nope]\n[name, age, q]\n[name, age, z]");
+}
+
+#[test]
+fn a_shape_keeps_a_new_key_after_a_write_that_is_kept() {
+    Program::new(
+        r#"fn raw(v: any): any => v
+var r = parallel { a: 1 }
+r->set("x", 2)
+r = r->set(raw("y"), 3)
+r->merge({ z: 4, a: 5 })
+echo r->keys()
+echo r.a
+let m = r->set("w", 1)
+echo m->keys()"#,
+    )
+    .prints("[a, x, y, z]\n5\n[a, x, y, z, w]");
 }

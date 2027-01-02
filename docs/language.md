@@ -957,7 +957,7 @@ echo "{tally.count} {tally.names}" // 11 [ann]
 | Where | `this` in a method, which then changes `this` with every rule of the table above, or a `var`. Under a `let` it is `KS_IMMUTABLE` |
 | Values | Another binding that holds the same value does not change |
 | Updates | [A method on its own line](#methods-on-their-own-line) writes a field too: `u.tags->push(2)` is `u.tags = u.tags->push(2)`, with the same rules |
-| `->set`, `->merge` | On a model's row, and on a struct where the write is on its own line or assigned back (`x = x->set(..)`), each name is a field and each value fits it. Written in the call, both are refused at `check` (`KS_FIELD`, `KS_TYPE`), so a row that `save` takes holds no other. A computed name that is no field is refused before the write: `KS_FIELD`, which `try` and `catch Type` take, and the value stays as it was. Elsewhere a struct that gains a field is a plain map, as before |
+| `->set`, `->merge` | [A write never loses a key without a word](#a-key-that-the-type-does-not-have) |
 | A model's row | `m.name = v` on a `var` writes the field with its name written in code, and checks the name and the value: the row stays a row, and a hidden field may be named. Nothing reaches the table until it is saved (decided 2 January 2027) |
 | Not checked | These rules hold for a `var` of a struct, and for what it holds. An item of a list written in place, `var xs = [B()]`, and a struct held in a `var` typed `any` are written as plain maps: no rule of `B` runs. A `var` typed `list<B>` refuses `xs[0].used = 5` (`KS_TYPE`) |
 
@@ -968,6 +968,21 @@ A known [currency code](../src/syntax.rs) followed by a digit is a money literal
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
 Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`. A struct and a model's row take [a write of their field](#writing-a-field); other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+
+#### A key that the type does not have
+
+A write never loses a key without a word. Adding a key that the type does not have gives plain data. Keeping the result as the type would drop the key, so that is refused (decided 2 January 2027).
+
+| Value | `u->set("nope", 1)` on its own line, `u = u->set("nope", 1)` | `let m = u->set("nope", 1)`, `u->set("nope", 1)->keys()` |
+| --- | --- | --- |
+| A model's row | `KS_FIELD` | `KS_FIELD`: a row has its columns only |
+| A struct, an interface | `KS_FIELD` | A plain map with the key |
+| A shape that the compiler makes, as of `parallel` | Keeps the key | A map with the key |
+| A block of `settings` | As before | A plain map with the key |
+
+"Kept" also covers a field or an item: `h.u = h.u->set(..)`, `l[0] = l[0]->set(..)`.
+
+Where a write is refused or checked here, each name that is a field takes a value of its type, as the constructor does. A name written in the call is refused at `check` (`KS_FIELD`, `KS_TYPE`). A computed name that is no field is refused before the write, with a `KS_FIELD` that `try` and `catch Type` take, and the value stays as it was.
 
 ### Methods on their own line
 

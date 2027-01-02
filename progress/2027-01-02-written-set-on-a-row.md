@@ -2,7 +2,7 @@
 
 Milestone: the one write path (B-4), a model's row first. Rule: language.md, Writing a field.
 
-This covers a model's row, and a struct where the write is on its own line or assigned back. Elsewhere a struct that gains a field stays a plain map.
+The rule, ruled by the design owner: a write never loses a key without a word. A model's row takes no new key. A struct or an interface takes none where the result is kept as the type (own line or assigned back), and is a plain map elsewhere. A shape that the compiler makes keeps the key. A block of settings is as before.
 
 Before, on a value typed as a struct or a model, `->set("age", "old")` and `->set("nope", 1)` were accepted. `save` then refused the wrong type, and wrote the row without the unknown field.
 
