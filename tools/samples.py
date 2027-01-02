@@ -91,6 +91,8 @@ PAST = {}
 GRANTED = {name: "service" for name in ("kscript/ai", "kscript/auth", "kscript/crypto", "kscript/database",
                                         "kscript/job", "kscript/orm", "kscript/queue", "kscript/shared", "kscript/sql")}
 GRANTED["kscript/routes"] = "listen"
+# Its sockets need `listen` and its rooms the shared store of the service.
+GRANTED["kscript/rooms"] = "service listen"
 SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 
@@ -794,7 +796,7 @@ def native(kscript, root=ROOT):
         for project in projects:
             needed = set(libraries_of(project, projects, refused))
             for library in libraries_of(project, projects):
-                allow = ["--allow", GRANTED[library]] if library in GRANTED else []
+                allow = [word for grant in GRANTED.get(library, "").split() for word in ("--allow", grant)]
                 added = run([kscript, "lib", "add", library, *allow], project, env, 300)
                 # A file that C# refuses can name a library there is not, on purpose.
                 if added["code"] != 0 and library in needed:
