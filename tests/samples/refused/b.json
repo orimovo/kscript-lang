@@ -63,6 +63,14 @@
    "column": 6
   }
  ],
+ "samples/scripts/tests/mistakes/sad-path/calls/divide-by-zero.kscript": [
+  {
+   "file": "samples/scripts/tests/mistakes/sad-path/calls/divide-by-zero.kscript",
+   "code": "KS_DIV_ZERO",
+   "line": 4,
+   "column": 6
+  }
+ ],
  "samples/scripts/tests/mistakes/sad-path/calls/email-invalid.kscript": [
   {
    "file": "samples/scripts/tests/mistakes/sad-path/calls/email-invalid.kscript",
