@@ -372,6 +372,15 @@ impl Compiler<'_, '_> {
         name: &str,
         args: &[Arg],
     ) -> Value {
+        let mut error = self.no_function(owner, target, name, args);
+        // Of `alias.name`, it is the member that has to change.
+        if !matches!(target.kind, E::Name(_)) {
+            error["named"] = json!(name);
+        }
+        error
+    }
+
+    fn no_function(&self, owner: usize, target: &Expr, name: &str, args: &[Arg]) -> Value {
         if name.len() > LONGEST {
             return err("KS_CALL", span(target), text!("Unknown function"));
         }
