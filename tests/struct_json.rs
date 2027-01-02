@@ -135,3 +135,33 @@ fn other(value: int): Big => Big(digits: \"1\")
         assert_eq!(items, offered, "{after}: {found}");
     }
 }
+
+/// What reads and writes as a text is told so, and what cannot stand is
+/// refused while compiling.
+#[test]
+fn the_schema_and_the_checks_know_the_reader() {
+    program(
+        r#"echo Big.schema->toJson()
+struct Holder { id: Big }
+echo Holder.schema->get("properties")->toJson()"#,
+    )
+    .prints("{\"title\":\"Big\",\"type\":\"string\"}\n{\"id\":{\"type\":\"string\"}}");
+    for (source, code) in [
+        (
+            "type Covered with [string] { hidden: true }
+struct S { digits: Covered
+    json digits read f }
+fn f(v: string): S => S(digits: v)",
+            "KS_FIELD",
+        ),
+        (
+            "fn reads(v: string): bool { let x: Big = raw(v) catch Type => return false
+    return true }
+type Text with [string] { check: reads }",
+            "KS_CHECK",
+        ),
+    ] {
+        let failed = program(source).invoke("check", &[], 1);
+        assert_eq!(failed["code"], code, "{source}: {failed}");
+    }
+}

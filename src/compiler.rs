@@ -838,7 +838,11 @@ fn check_reader(
 ) -> Result<()> {
     let field = reader.field.as_str();
     let found = decl.members.iter().find(|(name, _)| name == field);
-    let shown = found.is_some_and(|(_, kind)| !kind.starts_with("hidden "));
+    // Covered by what is written at the field, or by its type.
+    let shown = found.is_some_and(|(_, kind)| {
+        let covered = cx.lookup(owner, kind.trim_end_matches('?'));
+        !kind.starts_with("hidden ") && !covered.is_some_and(|id| cx.covered(id))
+    });
     if !shown || decl.access(field).is_some() {
         let message = "JSON writes a field of this struct that is not hidden or private";
         return Err(err("KS_FIELD", reader.field_at, message));

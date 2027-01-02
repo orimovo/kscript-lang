@@ -146,6 +146,11 @@ impl Context<'_> {
         named_rule(kind).is_some_and(|id| self.runs_code(id))
     }
 
+    /// Whether data becomes a value of this kind by running code.
+    fn kind_converts_by_code(&self, kind: &str) -> bool {
+        named_rule(kind).is_some_and(|id| self.reaches(id, |_| true))
+    }
+
     /// Looks at every body that a check can reach, also those of the function
     /// values and methods that it makes, whether or not it calls them.
     pub(super) fn check_checks(&self) -> Result<()> {
@@ -180,8 +185,9 @@ impl Context<'_> {
                         Op::Echo => OUTPUT,
                         Op::Method(k, _) if strings[k as usize].starts_with("#slot") => SLOT,
                         Op::Refine(k, ..) if self.runs_code(k) => NESTED,
+                        // A conversion from data may call a reader too.
                         Op::Cast(k) | Op::Boundary(k) | Op::Parse(k)
-                            if self.kind_runs_code(&strings[k]) =>
+                            if self.kind_converts_by_code(&strings[k]) =>
                         {
                             NESTED
                         }

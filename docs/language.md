@@ -956,6 +956,8 @@ fn fromText(value: string): Big {
 | Reading | Where data is checked into the struct, a text goes to the function, and a whole number goes as its digits. An object is read field by field, as without the line. A number that is already a `float` is `Type` |
 | The function | `fn(value: string): Big` of the same file (`KS_TYPE`). It uses its argument alone, as a `check:` function does (`KS_CHECK`), and its steps are paid. What it gives is checked as any value of the struct |
 | A failure | Whatever the function throws is `Type` where the value was read |
+| ⚠️ No validation | The reader reads text. An object from data does not go through it, so `{"digits": "1.5"}` is read field by field and passes. A rule that must always hold belongs on the field's type or in a `rule` of the struct |
+| Schema | The schema of the struct is the schema of the field |
 | Other | One line a struct (`KS_DUPLICATE`). Without it a struct reads and writes as before. `json` and `read` are still names of fields |
 
 ### Methods on their own line
