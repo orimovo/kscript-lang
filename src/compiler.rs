@@ -833,6 +833,7 @@ static SIGNATURE: Refinement = Refinement {
     params: Vec::new(),
     contract: Vec::new(),
     defaults: Vec::new(),
+    reader: None,
 };
 
 /// A match arm's variant, its payload record and the names it binds.
@@ -852,7 +853,63 @@ fn private_error(at: Span) -> Value {
         text!("This field is private to the file that declares it"),
     )
 }
+/// `json field read function`: the field is one that JSON may show, and the
+/// function is of this file and makes the struct from a text.
+fn check_reader(
+    cx: &Context<'_>,
+    owner: usize,
+    decl: &Refinement,
+    reader: &crate::syntax::Reader,
+) -> Result<()> {
+    let field = reader.field.as_str();
+    let found = decl.members.iter().find(|(name, _)| name == field);
+    // Covered by what is written at the field, or by its type.
+    let shown = found.is_some_and(|(_, kind)| {
+        // The items of a list are written as the field's value.
+        let mut of = kind.trim_end_matches('?');
+        while let Some(item) = of.strip_suffix("[]") {
+            of = item.trim_end_matches('?');
+        }
+        let covered = cx.lookup(owner, of);
+        !kind.contains("hidden ") && !covered.is_some_and(|id| cx.covered(id))
+    });
+    if !shown || decl.access(field).is_some() {
+        let message = "JSON writes a field of this struct that is not hidden or private";
+        return Err(err("KS_FIELD", reader.field_at, message));
+    }
+    let E::Name(name) = &reader.function.kind else {
+        return Ok(());
+    };
+    let reads = cx.modules[owner].stmts.iter().any(|stmt| match &stmt.kind {
+        S::Fn(f) => {
+            f.name == *name
+                && f.generic.is_none()
+                && f.result.as_deref() == Some(decl.name.as_str())
+                && matches!(&f.params[..], [p] if p.ty == "string" && p.default.is_none())
+        }
+        _ => false,
+    });
+    if reads {
+        return Ok(());
+    }
+    let message = format!(
+        "json reads with fn {name}(value: string): {} of this file",
+        decl.name
+    );
+    Err(err("KS_TYPE", span(&reader.function), &message))
+}
+/// `rule`, taking the map of the fields that the program writes.
+fn built(rule: &Rule) -> Rule {
+    let mut rule = rule.clone();
+    for hook in rule.hooks.iter_mut().filter(|hook| hook.reads.is_some()) {
+        hook.tidy = true;
+    }
+    rule
+}
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
+    if let Some(reader) = &decl.reader {
+        check_reader(cx, owner, decl, reader)?;
+    }
     let decl = &*crate::modules::named_rules::named_values(cx.modules, owner, decl, at)
         .map_err(|refused| err(refused.code, refused.at, refused.message))?;
     let blocks = &cx.blocks[owner];
@@ -943,9 +1000,16 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             .filter(|(named, _)| named.is_some())
             .map(|(_, tidy)| crate::refinement::Hook {
                 tidy,
+                reads: None,
                 body: usize::MAX,
                 run: None,
             })
+            .chain(decl.reader.as_ref().map(|reader| crate::refinement::Hook {
+                tidy: false,
+                reads: Some(reader.field.as_str().into()),
+                body: usize::MAX,
+                run: None,
+            }))
             .collect(),
         fields: BTreeMap::new(),
         optional: distinct(decl.optional.iter().cloned()),
@@ -1514,8 +1578,13 @@ impl<'a> Context<'a> {
         choice: bool,
     ) -> std::result::Result<Option<Val>, String> {
         let rules = &self.program.rules;
+        let reads = rules[id].hooks.iter().any(|hook| hook.reads.is_some());
+        if reads && matches!(value, Val::Str(_) | Val::Int(_)) {
+            return Ok(None);
+        }
         if !self.runs_code(id) {
-            return rules[id]
+            // A constant is what the program writes.
+            return built(&rules[id])
                 .check(value.clone(), nullable, choice, rules)
                 .map(Some);
         }
@@ -2974,6 +3043,11 @@ fn compile_with_root(
                             descriptor["rules"][key]["check"] = json!(checks::written(named));
                         }
                     }
+                    if let Some(reader) = &decl.reader
+                        && let E::Name(function) = &reader.function.kind
+                    {
+                        descriptor["json"] = json!({"field":reader.field,"read":function});
+                    }
                     let cross = cx.cross_field_rules(id);
                     if !cross.is_empty() {
                         descriptor["crossFieldRules"] = json!(cross);
@@ -3100,8 +3174,9 @@ fn compile_with_root(
     for (id, tidy, m, f) in checking.get_or_init(|| built) {
         cx.functions.push((*m, f));
         let body = cx.functions.len();
+        let reads = f.params.first().is_some_and(|p| p.name == "#json");
         let mut hooks = cx.program.rules[*id].hooks.iter_mut();
-        if let Some(hook) = hooks.find(|hook| hook.tidy == *tidy) {
+        if let Some(hook) = hooks.find(|hook| hook.tidy == *tidy && hook.reads.is_some() == reads) {
             hook.body = body;
         }
     }
@@ -4088,7 +4163,10 @@ impl Compiler<'_, '_> {
                 // As the type it is made on, which reads text.
                 || (base == "string"
                     && matches!(rule.base, "handle" | "email" | "uuid" | "money" | "duration"))
-                || (text_native(base) && rule.base == "string");
+                || (text_native(base) && rule.base == "string")
+                // A text or a whole number goes to a struct's reader.
+                || (matches!(base, "string" | "int")
+                    && rule.hooks.iter().any(|hook| hook.reads.is_some()));
             if !compatible {
                 // An exported block of another file is a function that builds it.
                 let message = match base {
@@ -5036,10 +5114,16 @@ impl Compiler<'_, '_> {
             // Each field is checked above. Cross-field rules need the value,
             // and a model with a hidden field marks what code writes.
             let sealed = self.cx.closed(id);
-            if trusted || sealed || !self.cx.program.rules[id].checks.is_empty() {
+            // A struct with a reader is marked for how JSON writes it.
+            let rule = &self.cx.program.rules[id];
+            let marked = rule.hooks.iter().any(|hook| hook.reads.is_some());
+            if trusted || sealed || marked || !rule.checks.is_empty() {
                 let mut checked = if trusted { self.own_rule(id) } else { id };
                 if sealed {
                     checked = self.cx.opened(checked);
+                }
+                if marked {
+                    checked = self.built_rule(checked);
                 }
                 let pc = self.emit(Op::Refine(checked, false, false));
                 self.spans[pc] = span(e);
@@ -5112,6 +5196,26 @@ impl Compiler<'_, '_> {
     }
     // The declaring file's twin of a record rule, which accepts its private
     // fields and marks the result as the record.
+    /// The copy of a rule with a reader that checks a struct which the
+    /// program writes, so that it takes the map of its fields.
+    fn built_rule(&mut self, id: usize) -> usize {
+        // Looked up by the rule that it was made from: two structs may have
+        // the same fields.
+        let rules = &self.cx.program.rules;
+        let mut twins = self.cx.twins.iter();
+        let found = twins.find(|&&(twin, of)| {
+            let mut hooks = rules[twin].hooks.iter();
+            of == id && hooks.any(|hook| hook.reads.is_some() && hook.tidy)
+        });
+        if let Some(&(twin, _)) = found {
+            return twin;
+        }
+        let twin = built(&rules[id]);
+        let rules = &mut self.cx.program.rules;
+        rules.push(twin);
+        self.cx.twins.push((rules.len() - 1, id));
+        rules.len() - 1
+    }
     fn own_rule(&mut self, id: usize) -> usize {
         let mut twin = self.cx.program.rules[id].clone();
         twin.numbers.push(1);

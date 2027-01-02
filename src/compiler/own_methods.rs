@@ -292,8 +292,19 @@ impl Context<'_> {
     pub(super) fn mark_shapes(&mut self) {
         for id in 0..self.program.rules.len() {
             let base = self.base_of(id);
-            if self.picked.contains(&base) {
-                let closed = self.program.rules[id].shape & crate::values::CLOSED;
+            // A struct with a reader is known from a map by its shape.
+            let reads = self.program.rules[id]
+                .hooks
+                .iter()
+                .any(|hook| hook.reads.is_some());
+            if reads || self.picked.contains(&base) {
+                // As for a model with a hidden field, a write whose name or
+                // content comes from data takes the shape of a struct with a
+                // reader off its value, and it is data from then on.
+                let mut closed = self.program.rules[id].shape & crate::values::CLOSED;
+                if reads {
+                    closed = crate::values::CLOSED;
+                }
                 self.program.rules[id].shape = closed | (base as u32 + 1);
             }
         }

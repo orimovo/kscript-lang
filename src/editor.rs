@@ -66,6 +66,45 @@ fn struct_around<'a>(tokens: &[&'a str], at: usize) -> Option<&'a str> {
     tokens.get(head + 1).copied()
 }
 
+/// The names that fit on a struct's `json field read function` line: a field
+/// that JSON may show, or a function of this file that reads the struct.
+fn json_line(s: &str, tokens: &[&str]) -> Option<Vec<String>> {
+    let at = tokens.iter().rposition(|t| *t == "json")?;
+    let reads = match &tokens[at + 1..] {
+        [] => false,
+        [_, "read"] => true,
+        _ => return None,
+    };
+    let name = struct_around(tokens, at)?;
+    // Fields and functions may stand below the line.
+    let (_, all) = syntax::cursor(s)?;
+    let mut names = vec![];
+    if reads {
+        for part in all.windows(9) {
+            if let ["fn", function, "(", _, ":", "string", ")", ":", made] = part
+                && *made == name
+            {
+                names.push((*function).to_owned());
+            }
+        }
+        return Some(names);
+    }
+    let head = all.windows(2).position(|part| part == ["struct", name])?;
+    let mut depth = 0usize;
+    for (at, token) in all.iter().enumerate().skip(head) {
+        match *token {
+            "{" => depth += 1,
+            "}" if depth <= 1 => break,
+            "}" => depth -= 1,
+            ":" if depth == 1 && !matches!(all.get(at + 1), Some(&("hidden" | "private"))) => {
+                names.push(all[at - 1].to_owned());
+            }
+            _ => {}
+        }
+    }
+    Some(names)
+}
+
 /// The struct `name` and every struct it composes.
 fn composed<'a>(
     name: &str,
@@ -2346,7 +2385,7 @@ fn complete_in(
             }
         }
     };
-    let asked = asks::words(s, start, &tokens, &project);
+    let asked = asks::words(s, start, &tokens, &project).or_else(|| json_line(s, &tokens));
     if let Some(names) = asked.or_else(|| struct_rule(s, &tokens, &project)) {
         for name in names {
             offer(&name, "");

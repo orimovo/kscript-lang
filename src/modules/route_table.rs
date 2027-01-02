@@ -112,6 +112,16 @@ fn schema(types: &mut Types, at: usize, ty: &str, output: bool) -> Value {
         let members: Vec<&str> = declared.members.iter().map(|m| m.0.as_str()).collect();
         return json!({"type":"string","enum":members});
     }
+    // JSON writes a struct with a reader as its one field. The check for a
+    // type inside itself stands above.
+    if let Some(reader) = &declared.reader
+        && let Some((_, kind)) = declared.members.iter().find(|m| m.0 == reader.field)
+    {
+        types.inside.push(place);
+        let value = schema(types, owner, kind, output);
+        types.inside.pop();
+        return value;
+    }
     if !matches!(declared.base.as_str(), "interface" | "struct" | "map") {
         // A rule may name a const. The compiler refuses one that it cannot.
         let found = super::named_rules::named_values(graph, owner, declared, (0, 0));

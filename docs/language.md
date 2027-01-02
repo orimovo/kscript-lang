@@ -969,6 +969,30 @@ Propose `let` for immutable bindings, `var` for reassignment and `const` for com
 
 Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`. A struct and a model's row take [a write of their field](#writing-a-field); other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
 
+#### A struct read from JSON text
+
+A struct can say what JSON writes of it and how it is read back (decided 2 January 2027). One line in its body names both:
+
+```kscript
+struct Big {
+    digits: string
+    json digits read fromText
+}
+fn fromText(value: string): Big {
+    if value->contains(".") { throw Type "no fraction" }
+    return Big(digits: value)
+}
+```
+
+| Question | Answer |
+| --- | --- |
+| Writing | The struct is written as the field's value alone, wherever a struct is written as JSON. The field is one of this struct, not `hidden` or `private` (`KS_FIELD`) |
+| Reading | ⚠️ Data reaches this struct only through the reader. A text goes to the function, and a whole number goes as its digits. An object, a list, a `bool`, a `float` or `null` (unless the place takes `null`) is `Type`. A struct that the program writes, `Big(digits: "1")` or a map written where a `Big` is asked for, is built as any struct is. A map that reaches it another way, such as through a generic function, is data. So is a struct after a write whose name or map comes from data: `->set(key, value)`, `->merge(data)`, `m[key] = value` |
+| The function | `fn(value: string): Big` of the same file (`KS_TYPE`). It uses its argument alone, as a `check:` function does (`KS_CHECK`), and its steps are paid. What it gives is checked as any value of the struct |
+| A failure | Whatever the function throws is `Type` where the value was read |
+| Schema | The schema of the struct is the schema of the field |
+| Other | One line a struct (`KS_DUPLICATE`). Without it a struct reads and writes as before. `json` and `read` are still names of fields |
+
 ### Methods on their own line
 
 A method gives back a new value. On its own line, a call that gives back the type it was called on also stores the result: `names->push(x)` means `names = names->push(x)`. This is one rule for lists, maps, text, numbers, your own types and library types.

@@ -159,8 +159,19 @@ impl AddOn {
     }
 }
 
+/// The line `json digits read fromText` of a struct.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reader {
+    pub field: String,
+    pub field_at: (usize, usize),
+    /// The name of the function, as written.
+    pub function: Expr,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Refinement {
+    /// `json field read function`: how a struct is written and read as JSON.
+    pub reader: Option<Box<Reader>>,
     pub export: bool,
     /// `sealed type`: only the declaring module creates a value of it.
     pub sealed: bool,
@@ -1042,6 +1053,7 @@ fn hidden_type(
         check: None,
         spans: vec![],
         defaults: Vec::new(),
+        reader: None,
     }
 }
 
@@ -2478,6 +2490,7 @@ impl<'a> Parser<'a> {
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
         let mut rules: Vec<StructRule> = vec![];
         let mut asks: Vec<Ask> = vec![];
+        let mut reader: Option<Box<Reader>> = None;
         let mut contract: Vec<ContractMethod> = vec![];
         // The rule of each `field: T with { .. }`, declared as `Name#field`.
         let mut inline: Vec<Stmt> = vec![];
@@ -2539,6 +2552,30 @@ impl<'a> Parser<'a> {
                     return Err(token.error(text!("A struct declares at most 32 rules")));
                 }
                 rules.push(rules::rule(self)?);
+            } else if self.text() == "json" && self.ahead(2) == "read" && self.ahead(1) != ":" {
+                if keyword.text != "struct" || !type_params.is_empty() {
+                    return Err(token.error("Only a struct without type parameters reads JSON"));
+                }
+                if reader.is_some() {
+                    let mut error = token.error("A struct has one json line");
+                    error["code"] = json!("KS_DUPLICATE");
+                    return Err(error);
+                }
+                self.bump();
+                let field = self.peek();
+                let name = self.name()?;
+                self.bump();
+                let at = self.peek();
+                let function = self.name()?;
+                reader = Some(Box::new(Reader {
+                    field: name,
+                    field_at: (field.start, field.end),
+                    function: Expr {
+                        start: at.start,
+                        end: at.end,
+                        kind: E::Name(function),
+                    },
+                }));
             } else if rules::ask_ahead(self) {
                 if keyword.text != "struct" || !type_params.is_empty() {
                     return Err(
@@ -2883,6 +2920,7 @@ impl<'a> Parser<'a> {
                 check: None,
                 spans: vec![],
                 defaults: Vec::new(),
+                reader,
             }),
         });
         output.append(&mut inline);
@@ -3920,6 +3958,7 @@ impl<'a> Parser<'a> {
                             check: None,
                             spans: vec![],
                             defaults: Vec::new(),
+                            reader: None,
                         }),
                     });
                     (key, record)
@@ -3954,6 +3993,7 @@ impl<'a> Parser<'a> {
                 check: None,
                 spans: vec![],
                 defaults: Vec::new(),
+                reader: None,
             });
         }
         let sealed = self.take("sealed");
@@ -4183,6 +4223,7 @@ impl<'a> Parser<'a> {
             asked: None,
             spans: vec![],
             defaults: Vec::new(),
+            reader: None,
         })
     }
     /// The whole number that a top-level `const` above the current place
@@ -7799,6 +7840,7 @@ mod tests {
                 check: None,
                 error: false,
                 defaults: Vec::new(),
+                reader: None,
                 spans: vec![],
             })
         );

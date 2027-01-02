@@ -42,14 +42,6 @@ fn named_by(decl: &Refinement, tidy: bool) -> Option<&Expr> {
 /// the same with `base` as the result.
 fn caller(base: &str, result: &str, named: &Expr) -> Function {
     let (start, end) = (named.start, named.end);
-    let at = |kind| Expr { start, end, kind };
-    let value = vec![Arg {
-        label: None,
-        value: at(E::Name("#value".into())),
-        start,
-        end,
-    }];
-    let call = E::Call(Box::new(named.clone()), value);
     Function {
         builder: None,
         generic: None,
@@ -66,12 +58,26 @@ fn caller(base: &str, result: &str, named: &Expr) -> Function {
             end,
         }],
         result: Some(result.to_owned()),
-        body: vec![Stmt {
-            kind: S::Return(Some(at(call))),
-            start,
-            end,
-        }],
+        body: caller_body("#value", named),
     }
+}
+
+/// `return named(parameter)`
+fn caller_body(parameter: &str, named: &Expr) -> Vec<Stmt> {
+    let (start, end) = (named.start, named.end);
+    let at = |kind| Expr { start, end, kind };
+    let value = vec![Arg {
+        label: None,
+        value: at(E::Name(parameter.into())),
+        start,
+        end,
+    }];
+    let call = E::Call(Box::new(named.clone()), value);
+    vec![Stmt {
+        kind: S::Return(Some(at(call))),
+        start,
+        end,
+    }]
 }
 
 impl Context<'_> {
@@ -84,6 +90,15 @@ impl Context<'_> {
                 let Some(&decl) = self.declarations.get(id) else {
                     continue;
                 };
+                if hook.reads.is_some() {
+                    if let Some(reader) = &decl.reader {
+                        let mut call = caller("string", &decl.name, &reader.function);
+                        call.params[0].name = "#json".into();
+                        call.body = caller_body("#json", &reader.function);
+                        made.push((id, hook.tidy, self.owner_of(id), call));
+                    }
+                    continue;
+                }
                 let Some(named) = named_by(decl, hook.tidy) else {
                     continue;
                 };
@@ -97,7 +112,7 @@ impl Context<'_> {
 
     /// Whether a value of this type runs code, its own or that of a part.
     pub(super) fn runs_code(&self, id: usize) -> bool {
-        self.reaches(id, |_| true)
+        self.reaches(id, |hook| hook.reads.is_none())
     }
 
     /// Whether a value of this type is changed by a `tidy:` as it is checked.
@@ -131,6 +146,29 @@ impl Context<'_> {
         named_rule(kind).is_some_and(|id| self.runs_code(id))
     }
 
+    /// Whether the check of this rule gives data to a reader: of the struct
+    /// itself, or of the items of a list or a map of it. The copy that checks
+    /// a struct which the program writes does not.
+    fn reads_data(&self, id: usize, depth: u8) -> bool {
+        let Some(rule) = self.program.rules.get(id) else {
+            return false;
+        };
+        if rule
+            .hooks
+            .iter()
+            .any(|hook| hook.reads.is_some() && !hook.tidy)
+        {
+            return true;
+        }
+        let item = rule.fields.get("#item").and_then(|kind| named_rule(kind));
+        depth < 8 && item.is_some_and(|item| self.reads_data(item, depth + 1))
+    }
+
+    /// Whether data becomes a value of this kind by running code.
+    fn kind_converts_by_code(&self, kind: &str) -> bool {
+        named_rule(kind).is_some_and(|id| self.reaches(id, |_| true))
+    }
+
     /// Looks at every body that a check can reach, also those of the function
     /// values and methods that it makes, whether or not it calls them.
     pub(super) fn check_checks(&self) -> Result<()> {
@@ -151,12 +189,17 @@ impl Context<'_> {
                 let (Some(seen), Some(body)) = (seen.get_mut(body), bodies.get(body)) else {
                     return Err(self.check_error(
                         id,
-                        hook.tidy,
+                        hook,
                         text!("A tidy or check could not be followed"),
                     ));
                 };
                 *seen = true;
+                // A list or a map that the program writes holds items that
+                // are checked each on its own.
+                let mut literal = false;
                 for &op in &body.ops {
+                    let written = literal;
+                    literal = matches!(op, Op::List(_) | Op::Map(_) | Op::MapAs(..));
                     crate::vm::named(op, |next| pending.push(next));
                     let strings = &self.program.strings;
                     let message = match op {
@@ -164,15 +207,24 @@ impl Context<'_> {
                         Op::Host(_) => HOST,
                         Op::Echo => OUTPUT,
                         Op::Method(k, _) if strings[k as usize].starts_with("#slot") => SLOT,
-                        Op::Refine(k, ..) if self.runs_code(k) => NESTED,
+                        Op::Refine(k, ..)
+                            if self.runs_code(k) || !written && self.reads_data(k, 0) =>
+                        {
+                            NESTED
+                        }
+                        // A conversion from data may call a reader too.
                         Op::Cast(k) | Op::Boundary(k) | Op::Parse(k)
-                            if self.kind_runs_code(&strings[k]) =>
+                            if self.kind_converts_by_code(&strings[k]) =>
                         {
                             NESTED
                         }
                         _ => continue,
                     };
-                    return Err(self.check_error(id, hook.tidy, message));
+                    let message = match hook.reads {
+                        Some(_) => "The function that json reads with uses its argument alone",
+                        None => message,
+                    };
+                    return Err(self.check_error(id, hook, message));
                 }
             }
         }
@@ -180,8 +232,11 @@ impl Context<'_> {
     }
 
     /// At the `tidy:` or `check:` of the type, in the file that declares it.
-    fn check_error(&self, id: usize, tidy: bool, message: &str) -> Value {
-        let named = self.declarations.get(id).and_then(|d| named_by(d, tidy));
+    fn check_error(&self, id: usize, hook: &crate::refinement::Hook, message: &str) -> Value {
+        let named = self.declarations.get(id).and_then(|d| match hook.reads {
+            Some(_) => d.reader.as_ref().map(|reader| &reader.function),
+            None => named_by(d, hook.tidy),
+        });
         let Some(named) = named else {
             return err("KS_CHECK", (0, 0), message);
         };
