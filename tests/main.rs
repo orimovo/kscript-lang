@@ -66,6 +66,7 @@ mod dev_run;
 mod diagnostics;
 mod discovery;
 mod doc_attributes;
+mod doc_params;
 mod docs;
 mod docs_drift;
 mod downloads;

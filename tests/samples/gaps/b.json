@@ -261,7 +261,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/names/doc-param.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS4007 at 6:4: The doc comment describes a parameter called whom, but greet has no parameter by that name. Its parameters: who., got []"
+     "value": "expected warning KS4007 at 6:4: The doc comment describes a parameter called whom, but greet has no parameter by that name. Its parameters: who., got [warning KS_DOC at 5:5: greet has no parameter whom. Its parameters: who]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/names/duplicate-param.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",

@@ -207,6 +207,7 @@ There is no separate lint command: `kscript check` of the developer command warn
 | `KS_CATCH_UNKNOWN` | A `catch` of an error name that no file declares, throws or writes as a text |
 | `KS_RETURN_TYPE` | A result type that a returned fence does not need, or that changes what it means |
 | `KS_DEPRECATED` | You call something marked `@deprecated` |
+| `KS_DOC` | A doc comment names a parameter with `@param` that the function does not have |
 | `KS_THROWS` | A function throws a type its `@throws` does not list |
 | `KS_ERROR_NAME` | A `catch` or `throw` name that looks like a misspelling of another |
 | `KS_SKIPPED` | A field of an exposed model that is never sent |
