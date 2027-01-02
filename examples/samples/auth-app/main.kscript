@@ -1,0 +1,8 @@
+// The site. Run it with:
+// kscript serve main.kscript --env local --public public --service local
+import "kscript/routes" as routes
+
+bootstrap {
+  routes("routes/web.kscript")
+  routes("routes/api.kscript", prefix: "/api")
+}

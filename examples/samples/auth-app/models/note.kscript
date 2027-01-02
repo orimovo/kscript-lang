@@ -1,0 +1,8 @@
+import "kscript/orm" as orm
+
+/// A note kept for whoever wrote it, signed in or not. orm.Owned gives it an
+/// owner, and `ownedBy` keeps each list to whoever is asking.
+export orm Note with [orm.Owned] {
+  id: orm.Id
+  text: string
+}

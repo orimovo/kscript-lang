@@ -1,0 +1,27 @@
+// Web routes: pages and the forms they post. Every POST carries the proof of a
+// page, and the handler checks it.
+import "kscript/auth" as auth
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "../controllers/accounts.kscript" as accounts
+
+fn signedIn(request: http.Request): bool => auth.member(request)
+
+routes {
+  get("/", accounts.home)
+  get("/login", accounts.showLogin)
+  post("/login", accounts.signIn)
+  get("/register", accounts.showRegister)
+  post("/register", accounts.signUp)
+  get("/forgot-password", accounts.showForgot)
+  post("/forgot-password", accounts.sendReset)
+  // The mailed link opens this one.
+  get("/reset-password", accounts.showReset)
+  post("/reset-password", accounts.reset)
+  post("/logout", accounts.signOut)
+  get("/account", accounts.showAccount)
+  post("/account/tokens", accounts.makeToken)
+  post("/account/revoke-token", accounts.revokeToken)
+  get("/profile", accounts.showProfile)
+  post("/profile", accounts.saveProfile)->use(signedIn)
+}

@@ -840,6 +840,198 @@
    "files": [
     "samples/chat/routes.kscript"
    ]
+  },
+  {
+   "id": "C-76",
+   "kind": "worked around",
+   "what": "kscript/auth keeps the accounts itself: there is no User model and no `users` setting, and the app's own rows hang on `user.subject`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/models/user.kscript",
+    "samples/auth-app/models/profile.kscript",
+    "samples/auth-app/_components/account-details.kscript"
+   ]
+  },
+  {
+   "id": "C-77",
+   "kind": "worked around",
+   "what": "A guest is an id from `auth.guestId`, not a model: nothing is stored for a guest",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/models/guest.kscript"
+   ]
+  },
+  {
+   "id": "C-78",
+   "kind": "worked around",
+   "what": "A password is 15 characters or more, as the provider asks, where C# set 10. The test passwords are longer than either",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/requests/sign-up.kscript",
+    "samples/auth-app/_components/sign-up-form.kscript",
+    "samples/auth-app/_components/reset-password-form.kscript"
+   ]
+  },
+  {
+   "id": "C-79",
+   "kind": "worked around",
+   "what": "Sign-up answers the same for a new and a taken address, so C#'s \"already taken\" message is gone",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript",
+    "samples/auth-app/_components/sign-up-form.kscript"
+   ]
+  },
+  {
+   "id": "C-80",
+   "kind": "worked around",
+   "what": "Sign-up signs nobody in: signing in right after would show whether the address was taken",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript",
+    "samples/auth-app/tests/notes.test.kscript"
+   ]
+  },
+  {
+   "id": "C-81",
+   "kind": "worked around",
+   "what": "The provider makes the reset link and writes the mail: the app builds no link from the request and logs none",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-82",
+   "kind": "worked around",
+   "what": "The reset link carries the provider's code in `?code=`, where C# had the token in the path",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/routes/web.kscript",
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-83",
+   "kind": "worked around",
+   "what": "A password reset ends every session and token and signs nobody in, where C# kept the person signed in",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-84",
+   "kind": "worked around",
+   "what": "\"Keep me signed in\" picks the lifetime: 30 days, out after two without a visit, else an hour",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/sign-in-form.kscript",
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-85",
+   "kind": "worked around",
+   "what": "A refused sign-in looks like a wrong password also after too many tries, so the 429 is a limit of the sample's own with kscript/shared, thirty a minute for each visitor, for sign-in, sign-up, reset and token requests",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-86",
+   "kind": "worked around",
+   "what": "Making a token asks for the password, so the form has a password box",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/api-tokens.kscript",
+    "samples/auth-app/controllers/accounts.kscript",
+    "samples/auth-app/tests/pages.test.kscript"
+   ]
+  },
+  {
+   "id": "C-87",
+   "kind": "worked around",
+   "what": "There is no model update route and no `autosave`: the profile is a form, and the handler reads the account from the session and takes only the bio. The saved bio is always shown",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/profile-editor.kscript",
+    "samples/auth-app/routes/web.kscript",
+    "samples/auth-app/tests/pages.test.kscript"
+   ]
+  },
+  {
+   "id": "C-88",
+   "kind": "worked around",
+   "what": "orm.Owned has no `mine()`: every read and write says `ownedBy`, and a changed owner is a ModelError, not Forbidden",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/models/note.kscript",
+    "samples/auth-app/controllers/notes.kscript",
+    "samples/auth-app/tests/notes.test.kscript"
+   ]
+  },
+  {
+   "id": "C-89",
+   "kind": "worked around",
+   "what": "The parts of the pages are views with plain forms, not components",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/api-tokens.kscript",
+    "samples/auth-app/_components/account-details.kscript",
+    "samples/auth-app/_components/forgot-password-form.kscript",
+    "samples/auth-app/_components/status-message.kscript"
+   ]
+  },
+  {
+   "id": "C-90",
+   "kind": "worked around",
+   "what": "A message after a redirect is written into the page that answers, not flashed to the next one",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/status-message.kscript",
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-91",
+   "kind": "gap",
+   "what": "The sample has no passkeys: a test cannot answer for an authenticator",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/api-tokens.kscript"
+   ]
+  },
+  {
+   "id": "C-92",
+   "kind": "worked around",
+   "what": "kscript/orm needs `\"handlers\": true` beside functions of the app that use the service, which `lib add` cannot give",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/models/profile.kscript",
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-93",
+   "kind": "worked around",
+   "what": "The two route files are joined by `bootstrap` in main.kscript",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/routes/web.kscript",
+    "samples/auth-app/routes/api.kscript"
+   ]
+  },
+  {
+   "id": "C-94",
+   "kind": "worked around",
+   "what": "Migrations are kscript/migration blocks. The third of C# only adds users and guests and their links, which native has no tables for",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/database/migrations/2026_11_22_185206_create_profiles.kscript",
+    "samples/auth-app/database/migrations/2026_11_27_174401_create_notes.kscript"
+   ]
   }
  ],
  "added": [
@@ -874,6 +1066,18 @@
   {
    "file": "samples/chat/tests/page.test.kscript",
    "why": "The C# sample has no test of its page. This one shows that it answers as HTML and may load its script and style"
+  },
+  {
+   "file": "samples/auth-app/main.kscript",
+   "why": "The C# sample has no entry: kscript serve found its route files by their place"
+  },
+  {
+   "file": "samples/auth-app/pages.kscript",
+   "why": "The pages of the C# sample are .html files beside a layout, which native has no form of"
+  },
+  {
+   "file": "samples/auth-app/tests/safety.test.kscript",
+   "why": "The C# sample has no such tests. They show who may see and change what, with two made-up accounts"
   }
  ]
 }

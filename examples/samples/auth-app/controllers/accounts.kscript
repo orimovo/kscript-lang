@@ -1,0 +1,201 @@
+// Signing up, in and out, password resets and API tokens. kscript/auth keeps the
+// accounts, sessions and tokens, and checks the proof every form sends.
+import "kscript/auth" as auth
+import "kscript/http" as http
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/shared" as shared
+import "kscript/view" as view
+import "kscript/web" as web
+import "../models/profile.kscript" { Profile }
+import "../requests/sign-up.kscript" { SignUp }
+import "../pages.kscript" as pages
+
+// "Keep me signed in": 30 days, and out after two days without a visit.
+export const longSeconds = 2592000
+export const idleSeconds = 172800
+export const defaultSeconds = 3600
+export const tokenSeconds = 7776000
+
+struct SignIn { email: email, password: hidden string with { min: 1, max: 1024 }, remember: bool, csrf: string }
+struct Forgot { email: email, csrf: string }
+struct Reset { code: string, password: hidden string with { min: 15, max: 1024 }, csrf: string }
+struct SignOut { csrf: string }
+struct Bio { bio: string with { max: 160 }, csrf: string }
+struct NewToken { name: string with { min: 1, max: 64, trim }, password: hidden string with { min: 1, max: 1024 }, csrf: string }
+struct Revoke { id: int, csrf: string }
+struct Credentials {
+  email: email
+  password: hidden string with { min: 1, max: 1024 }
+  device: string with { min: 1, max: 64, trim } = "api"
+}
+export struct Me { subject: string, name: string, email: email }
+
+/// At most thirty tries a minute of each visitor for each of these, before the
+/// provider is asked. The provider also limits the tries on one address.
+fn allowed(request: http.Request): bool {
+  return shared.take("auth:{request.visitor}:{request.route}", limit: 30, per: 1m).allowed
+}
+
+fn shown(page: view.Html, cookie: string = "", status: http.StatusCode = http.ok): web.Response {
+  // Without this header a browser hides where a form comes from, and it is refused.
+  let made = routes.html(page, status)->withHeader("Referrer-Policy", auth.referrerPolicy)
+  return cookie == "" ? made : made->withSession(cookie)
+}
+
+// Gives the page to `page` with the person, or null, and the proof for its forms.
+fn visit(request: http.Request, page: fn(auth.User?, string, string): web.Response): web.Response {
+  let who = auth.browser(request)
+  if who.identity.state != auth.State.invalid => return page(who.identity.user, who.csrf, who.setCookie)
+  return shown(pages.Note("This page is too old", "Your sign-in ended or changed since you opened it.", "/login", "Sign in"), who.setCookie, http.forbidden)
+}
+
+fn guestPage(request: http.Request, status: http.StatusCode, page: fn(string): view.Html): web.Response {
+  return visit(request, fn(user, csrf, cookie) => user == null ? shown(page(csrf), cookie, status) : to("/")->asResponse())
+}
+
+fn member(request: http.Request, page: fn(auth.User, string): web.Response): web.Response {
+  return visit(request, fn(user, csrf, cookie) => user == null ? to("/login")->asResponse() : page(user, csrf))
+}
+
+// A path of this site, never one from the request.
+fn to(path: string): routes.Redirect {
+  return {location: path, status: http.seeOther}
+}
+
+fn slow(): string => "Too many tries. Wait a minute and try again."
+
+/// GET /
+export fn home(request: http.Request): web.Response {
+  return visit(request, fn(user, csrf, cookie) => shown(pages.Home(user, csrf), cookie))
+}
+
+/// GET /login
+export fn showLogin(request: http.Request): web.Response {
+  return guestPage(request, http.ok, fn(csrf) => pages.Login(csrf))
+}
+
+/// POST /login: a wrong email or password shows the form again.
+export fn signIn(request: http.Request, input: SignIn): web.Response {
+  let email = input.email->toString()
+  if not allowed(request) {
+    return guestPage(request, http.tooManyRequests, fn(csrf) => pages.Login(csrf, email, slow()))
+  }
+  let seconds = input.remember ? longSeconds : defaultSeconds
+  let idle: int? = input.remember ? idleSeconds : null
+  let cookie = auth.browserLogin(request, input.csrf, input.email, input.password->reveal(), seconds, idleSeconds: idle) ?? ""
+  if cookie == "" {
+    return guestPage(request, http.unprocessableContent, fn(csrf) => pages.Login(csrf, email, "That email and password don't match an account."))
+  }
+  return to("/account")->withCookie(cookie)->asResponse()
+}
+
+/// GET /register
+export fn showRegister(request: http.Request): web.Response {
+  return guestPage(request, http.ok, fn(csrf) => pages.Register(csrf))
+}
+
+/// POST /register: makes the account. It signs nobody in, so that the answer is
+/// the same for an address that already has an account.
+export fn signUp(request: http.Request, input: SignUp): web.Response {
+  let email = input.email->toString()
+  if not allowed(request) {
+    return guestPage(request, http.tooManyRequests, fn(csrf) => pages.Register(csrf, input.name, email, slow()))
+  }
+  if not auth.browserRegister(request, input.csrf, input.email, input.password->reveal(), input.name) {
+    return guestPage(request, http.unprocessableContent, fn(csrf) => pages.Register(csrf, input.name, email, "That did not work. Try again."))
+  }
+  return shown(pages.Note("Now sign in", "If this address was new here, its account is ready.", "/login", "Sign in"))
+}
+
+/// POST /logout
+export fn signOut(request: http.Request, input: SignOut): web.Response {
+  let cookie = auth.browserLogout(request, input.csrf) ?? ""
+  if cookie == "" => throw Forbidden "That did not work."
+  return to("/")->withCookie(cookie)->asResponse()
+}
+
+/// GET /forgot-password
+export fn showForgot(request: http.Request): web.Response {
+  return guestPage(request, http.ok, fn(csrf) => pages.ForgotPassword(csrf))
+}
+
+/// POST /forgot-password: the provider makes the link and writes the mail. The
+/// answer is the same whether or not the email has an account.
+export fn sendReset(request: http.Request, input: Forgot): web.Response {
+  if not allowed(request) {
+    return guestPage(request, http.tooManyRequests, fn(csrf) => pages.ForgotPassword(csrf, error: slow()))
+  }
+  if not auth.requestRecovery(request, input.csrf, input.email) => throw Forbidden "That did not work."
+  return guestPage(request, http.ok, fn(csrf) => pages.ForgotPassword(csrf, "If that email has an account, a link to reset its password is on its way."))
+}
+
+/// GET /reset-password?code=...
+export fn showReset(request: http.Request, code: string = ""): web.Response {
+  return guestPage(request, http.ok, fn(csrf) => pages.ResetPassword(csrf, code))
+}
+
+/// POST /reset-password: sets the new password and ends every session and token
+/// of the account. Then the person signs in.
+export fn reset(request: http.Request, input: Reset): web.Response {
+  if not allowed(request) {
+    return guestPage(request, http.tooManyRequests, fn(csrf) => pages.ResetPassword(csrf, input.code, slow()))
+  }
+  let cookie = auth.resetPassword(request, input.csrf, input.code, input.password->reveal()) ?? ""
+  if cookie == "" {
+    return guestPage(request, http.unprocessableContent, fn(csrf) => pages.ForgotPassword(csrf, error: "That link has expired or was already used. Ask for a new one."))
+  }
+  return shown(pages.Note("Your password has been changed", "Sign in with it.", "/login", "Sign in"), cookie)
+}
+
+// The profile of the signed-in account, made when it is first asked for.
+fn profileOf(user: auth.User): Profile {
+  let found = Profile->findBy(subject: user.subject)
+  if found != null => return found
+  return Profile->create(subject: user.subject, bio: '')
+}
+
+/// GET /profile
+export fn showProfile(request: http.Request): web.Response {
+  return member(request, fn(user, csrf) => shown(pages.EditProfile(csrf, profileOf(user).bio)))
+}
+
+/// POST /profile: only the bio is taken from the form.
+export fn saveProfile(request: http.Request, user: auth.User, input: Bio): routes.Redirect {
+  Profile->update(profileOf(user).id, bio: input.bio)
+  return to("/profile")
+}
+
+fn accountShown(request: http.Request, made: string = ""): web.Response {
+  return member(request, fn(user, csrf) => shown(pages.Account(user, csrf, auth.tokens(request), made)))
+}
+
+/// GET /account
+export fn showAccount(request: http.Request): web.Response => accountShown(request)
+
+/// POST /account/tokens: a new token, which the page shows this once.
+export fn makeToken(request: http.Request, input: NewToken): web.Response {
+  let made = auth.createToken(request, input.csrf, input.name, input.password->reveal(), tokenSeconds)
+  if made == null => throw Forbidden "That is not your password, or there were too many tries."
+  let who = auth.browser(request)
+  if who.identity.user == null => return to("/login")->asResponse()
+  return shown(pages.Account(who.identity.user, who.csrf, auth.tokens(request), made.token))
+}
+
+/// POST /account/revoke-token. Another's id is answered as an unknown one.
+export fn revokeToken(request: http.Request, input: Revoke): routes.Redirect {
+  let _done = auth.revokeToken(request, input.csrf, input.id)
+  return to("/account")
+}
+
+/// POST /api/tokens with a JSON email and password: answers with a new API
+/// token.
+export fn issueToken(request: http.Request, input: Credentials): web.Response {
+  if not allowed(request) => throw TooManyRequests "Too many tries. Wait a minute and try again."
+  let made = auth.token(input.email, input.password->reveal(), input.device, tokenSeconds)
+  if made == null => throw Unauthorized "That email and password don't match an account."
+  return routes.json({token: made.token}->toJson(), 201)
+}
+
+/// GET /api/me with Authorization: Bearer <token>
+export fn me(user: auth.User): Me => Me(subject: user.subject, name: user.name, email: user.address)

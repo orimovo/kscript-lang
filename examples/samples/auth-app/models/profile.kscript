@@ -1,0 +1,9 @@
+import "kscript/orm" as orm
+
+/// The signed-in account's profile. `subject` is the account's own name in the
+/// provider: it never changes and is never used again.
+export orm Profile {
+  id: orm.Id
+  subject: string
+  bio: string
+}

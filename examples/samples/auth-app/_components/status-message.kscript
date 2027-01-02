@@ -1,0 +1,8 @@
+import "kscript/view" as view
+
+/// What a page says after something was done. Shows nothing when there is none.
+export view StatusMessage(text: string = "") {
+  ```html
+  <k:if (text != "")><p class="status">{text}</p></k:if>
+  ```
+}
