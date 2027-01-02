@@ -1,0 +1,4 @@
+/// Filters for the list of people.
+export struct PeopleQuery {
+  role?: string
+}

@@ -67,7 +67,7 @@ impl Compiler<'_, '_> {
         let mut keys = HashSet::new();
         for (key, value) in items {
             if !keys.insert(key) {
-                return Err(err("KS_DUPLICATE", span(value), "Duplicate map key"));
+                return Err(err("KS_DUPLICATE", span(value), text!("Duplicate map key")));
             }
             let k = self.key(key);
             self.emit(Op::String(k));

@@ -38,7 +38,7 @@ pub(super) fn hook_name(prefix: &str, name: &str, at: Span) -> Result<String> {
         return Err(err(
             "KS_CALL",
             at,
-            "Expected a lower camelCase block member",
+            text!("Expected a lower camelCase block member"),
         ));
     };
     Ok(format!(
@@ -120,7 +120,7 @@ pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
             return Err(err(
                 "KS_SIGNATURE",
                 span(&field.value),
-                "Expected a field type name",
+                text!("Expected a field type name"),
             ));
         };
         members.push(Child {
@@ -369,7 +369,13 @@ impl Compiler<'_, '_> {
         let owner = *self.cx.modules[self.module]
             .imports
             .get(name)
-            .ok_or_else(|| err("KS_IMPORT", span(alias), "Import a block library directly"))?;
+            .ok_or_else(|| {
+                err(
+                    "KS_IMPORT",
+                    span(alias),
+                    text!("Import a block library directly"),
+                )
+            })?;
         let init = self.scoped_export(owner, "block", span(alias))?;
         let block = self.cx.functions[init - 1].1;
         let name = args.first().filter(|arg| arg.implicit_name().is_some());
@@ -378,7 +384,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     span(&arg.value),
-                    "This block does not accept a name",
+                    text!("This block does not accept a name"),
                 ));
             }
             // Command registrations can supply the same name explicitly
@@ -390,7 +396,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     span(alias),
-                    "This block requires a name",
+                    text!("This block requires a name"),
                 ));
             }
             _ => {}
@@ -426,7 +432,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 span(alias),
-                "A scoped block must return an exported interface",
+                text!("A scoped block must return an exported interface"),
             ));
         }
         let mut contract = Contract {
@@ -486,7 +492,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     self.at,
-                    "Only a component such as Card has a look",
+                    text!("Only a component such as Card has a look"),
                 ));
             }
             if child.rule.is_some() {
@@ -496,7 +502,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_SYNTAX",
                         (child.start, child.end),
-                        "Only a block that declares a record, such as a model, takes a rule",
+                        text!("Only a block that declares a record, such as a model, takes a rule"),
                     ));
                 }
             } else if child.name == "#with" {
@@ -505,7 +511,11 @@ impl Compiler<'_, '_> {
                 self.trait_fields(&contract, args, child, &own)?;
             } else if child.property.is_some() || child.method.is_some() {
                 if !declared.insert(&child.name) {
-                    return Err(err("KS_DUPLICATE", self.at, "Duplicate block declaration"));
+                    return Err(err(
+                        "KS_DUPLICATE",
+                        self.at,
+                        text!("Duplicate block declaration"),
+                    ));
                 }
                 if let Some((type_start, kind)) = &child.property {
                     let id = self.fixed_hook(&contract, "field", 3)?;
@@ -513,7 +523,7 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_SIGNATURE",
                             self.at,
-                            "field must return the block type",
+                            text!("field must return the block type"),
                         ));
                     }
                     let text = |s: &str, start, end| Arg {
@@ -535,13 +545,13 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_ARGUMENT",
                             (flag.start, flag.end),
-                            "This block field takes no flags",
+                            text!("This block field takes no flags"),
                         ));
                     } else if let Some(arg) = child.args.first() {
                         return Err(err(
                             "KS_SIGNATURE",
                             span(&arg.value),
-                            "This block field takes no default",
+                            text!("This block field takes no default"),
                         ));
                     } else {
                         text(kind, *type_start, child.end).value
@@ -573,7 +583,9 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_SIGNATURE",
                             self.at,
-                            "Only a component declares an action or a computed value. Write fn",
+                            text!(
+                                "Only a component declares an action or a computed value. Write fn"
+                            ),
                         ));
                     }
                     if open {
@@ -629,7 +641,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     span(alias),
-                    "Selection blocks cannot store methods",
+                    text!("Selection blocks cannot store methods"),
                 ));
             }
             #[cfg(feature = "host")]
@@ -694,7 +706,7 @@ impl Compiler<'_, '_> {
         };
         let id = self.fixed_hook(contract, "rules", 2)?;
         if !scope_hook(contract.block, self.cx.functions[id - 1].1) {
-            let text = "rules must return the block type";
+            let text = text!("rules must return the block type");
             return Err(err("KS_SIGNATURE", self.at, text));
         }
         let state = Some((contract.state.as_str(), contract.alias));
@@ -716,7 +728,7 @@ impl Compiler<'_, '_> {
         let record = args.first().and_then(Arg::implicit_name);
         let id = record
             .and_then(|name| self.cx.lookup(self.module, name))
-            .ok_or_else(|| err("KS_TYPE", self.at, "Expected a model type"))?;
+            .ok_or_else(|| err("KS_TYPE", self.at, text!("Expected a model type")))?;
         // What a record of this model takes for a field it leaves out.
         let defaults = self.left_out(id, &HashSet::new(), true);
         let mut told = HashSet::new();
@@ -732,14 +744,14 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_SIGNATURE",
                         self.at,
-                        "field must return the block type",
+                        text!("field must return the block type"),
                     ));
                 }
                 if !self.cx.functions[hook - 1].1.typed_field() {
                     return Err(err(
                         "KS_SIGNATURE",
                         self.at,
-                        "Composed fields need a typed field hook",
+                        text!("Composed fields need a typed field hook"),
                     ));
                 }
                 let kind = self.cx.checked_type(module, kind, self.at)?;
@@ -755,7 +767,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_RELATION",
                         at,
-                        "Write a relation that has options in this model",
+                        text!("Write a relation that has options in this model"),
                     ));
                 }
                 let default = defaults.iter().find(|(name, ..)| *name == key);
@@ -792,7 +804,7 @@ impl Compiler<'_, '_> {
     /// checked.
     fn composed_default(&self, from: usize, kind: &str, default: &Expr) -> Result<Expr> {
         if computed(default).is_some() {
-            let text = "A field of a model or a component keeps a constant default";
+            let text = text!("A field of a model or a component keeps a constant default");
             return Err(err("KS_DEFAULT", self.at, text));
         }
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
@@ -905,7 +917,7 @@ impl Compiler<'_, '_> {
         let union = rule_id(resolved.trim_end_matches('?').trim_end_matches("[]"));
         let union = union.filter(|&id| self.cx.id_union(id));
         if union.is_some() && resolved.ends_with(['?', ']']) {
-            let text = "A field that names one of several models is neither null nor a list";
+            let text = text!("A field that names one of several models is neither null nor a list");
             return Err(err("KS_RELATION", at, text));
         }
         let targets = union.map(|id| self.targets(owner, id, at)).transpose()?;
@@ -971,7 +983,11 @@ impl Compiler<'_, '_> {
             fields.push(("relation".into(), relation));
         } else if let Some(option) = options.first() {
             let at = (option.start, option.end);
-            return Err(err("KS_ARGUMENT", at, "Only a relation takes this option"));
+            return Err(err(
+                "KS_ARGUMENT",
+                at,
+                text!("Only a relation takes this option"),
+            ));
         }
         // Value rules as data, for a library that can enforce them in storage.
         if let (Some(id), true) = (rule_id(&resolved).filter(|_| union.is_none()), asks("rule")) {
@@ -1013,10 +1029,10 @@ impl Compiler<'_, '_> {
                             .any(|(n, t)| *n == flag.name && t == "bool")
                 });
             if !known {
-                return Err(err("KS_ARGUMENT", at, "Unknown field flag"));
+                return Err(err("KS_ARGUMENT", at, text!("Unknown field flag")));
             }
             if fields.iter().any(|(name, _)| *name == flag.name) {
-                return Err(err("KS_DUPLICATE", at, "Duplicate field flag"));
+                return Err(err("KS_DUPLICATE", at, text!("Duplicate field flag")));
             }
             fields.push((flag.name.clone(), expr(E::Bool(true))));
         }
@@ -1120,7 +1136,7 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_METHOD_AMBIGUOUS",
                             self.at,
-                            "Ambiguous block method",
+                            text!("Ambiguous block method"),
                         ));
                     }
                     matched = Some(signature);
@@ -1135,7 +1151,11 @@ impl Compiler<'_, '_> {
         let optional = hook_name("optional", &method.name, self.at)?;
         let hook = if self.exported(c.owner, &required) {
             if self.exported(c.owner, &optional) {
-                return Err(err("KS_SIGNATURE", self.at, "Ambiguous block method"));
+                return Err(err(
+                    "KS_SIGNATURE",
+                    self.at,
+                    text!("Ambiguous block method"),
+                ));
             }
             required
         } else {
@@ -1153,20 +1173,28 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 self.at,
-                "Expected the block method parameters",
+                text!("Expected the block method parameters"),
             ));
         }
         let value = f.result.as_ref().map(|t| self.cx.resolve(c.owner, t));
         if let Some(result) = &method.result
             && value.as_ref() != Some(&self.cx.checked_type(self.module, result, self.at)?)
         {
-            return Err(err("KS_SIGNATURE", self.at, "Incorrect method result type"));
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                text!("Incorrect method result type"),
+            ));
         }
 
         let count = self.scopes.iter().map(HashMap::len).sum::<usize>();
         self.lambda_work += count * 64;
         if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
-            return Err(err("KS_LIMIT", self.at, "Block method capture limit"));
+            return Err(err(
+                "KS_LIMIT",
+                self.at,
+                text!("Block method capture limit"),
+            ));
         }
         #[cfg(feature = "debug")]
         let mut debug = self.debug.as_ref().map(|_| DebugInfo {
@@ -1198,14 +1226,22 @@ impl Compiler<'_, '_> {
                     // Only a declared record, never a builtin type of the same name.
                     let resolved = child.cx.resolve(self.module, record);
                     if rule_id(&resolved).is_none() {
-                        return Err(err("KS_SIGNATURE", at, "Incorrect method parameter type"));
+                        return Err(err(
+                            "KS_SIGNATURE",
+                            at,
+                            text!("Incorrect method parameter type"),
+                        ));
                     }
                     resolved
                 }
                 _ => child.cx.resolve(c.owner, &expected.ty),
             };
             if kind != want {
-                return Err(err("KS_SIGNATURE", at, "Incorrect method parameter type"));
+                return Err(err(
+                    "KS_SIGNATURE",
+                    at,
+                    text!("Incorrect method parameter type"),
+                ));
             }
             child.at = at;
             let slot = child.declare(&param.name, kind.clone(), false)?;
@@ -1302,7 +1338,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 member,
-                "Expected an exported child taking and returning the block type",
+                text!("Expected an exported child taking and returning the block type"),
             ));
         }
         let leave = hook_name("leave", &child.name, member)?;
@@ -1360,7 +1396,7 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_SIGNATURE",
                             (arg.start, arg.end),
-                            "A group parameter shadows a guard label",
+                            text!("A group parameter shadows a guard label"),
                         ));
                     }
                     kept.push(arg.clone());
@@ -1370,7 +1406,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_DUPLICATE",
                         (arg.start, arg.end),
-                        "Combine the guards into one function",
+                        text!("Combine the guards into one function"),
                     ));
                 }
                 #[cfg(feature = "host")]
@@ -1476,7 +1512,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     member,
-                    "Modifiers require a leaf child",
+                    text!("Modifiers require a leaf child"),
                 ));
             }
             let end = self.fixed_hook(c, &leave, 1)?;
@@ -1489,7 +1525,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     member,
-                    "Group exit must return the block type",
+                    text!("Group exit must return the block type"),
                 ));
             }
             if let Some(children) = &child.children {
@@ -1502,13 +1538,17 @@ impl Compiler<'_, '_> {
                         err(
                             "KS_SIGNATURE",
                             (stmt.start, stmt.end),
-                            "Expected a child call",
+                            text!("Expected a child call"),
                         )
                     })?;
                     self.block_child(c, &nested)?;
                 }
             } else {
-                return Err(err("KS_SIGNATURE", member, "Group requires children"));
+                return Err(err(
+                    "KS_SIGNATURE",
+                    member,
+                    text!("Group requires children"),
+                ));
             }
             c.guards.truncate(depth);
             c.guard_modules.truncate(depth);
@@ -1534,7 +1574,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 member,
-                "Lazy guards require a selection block",
+                text!("Lazy guards require a selection block"),
             ));
         }
         if selection {
@@ -1623,13 +1663,17 @@ impl Compiler<'_, '_> {
             if self.is_guard(c, &m.name) {
                 let hook = self.guard_hook(c, &hook_name("guard", &m.name, self.at)?)?;
                 let Some((check, rest)) = m.args.split_first() else {
-                    return Err(err("KS_MISSING", self.at, "Expected a guard function"));
+                    return Err(err(
+                        "KS_MISSING",
+                        self.at,
+                        text!("Expected a guard function"),
+                    ));
                 };
                 if check.label.is_some() {
                     return Err(err(
                         "KS_LABEL",
                         (check.start, check.end),
-                        "Pass the guard function first",
+                        text!("Pass the guard function first"),
                     ));
                 }
                 self.lazy_guard(c, hook, &check.value, rest)?;
@@ -1654,7 +1698,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     self.at,
-                    "Expected a modifier taking and returning the block type",
+                    text!("Expected a modifier taking and returning the block type"),
                 ));
             }
             self.bind_call(c.owner, id, &m.args, Some((&c.state, c.alias)))?;
@@ -1684,7 +1728,7 @@ impl Compiler<'_, '_> {
         }
         self.at = member;
         if child.children.is_some() || (!selection && child.body.is_some()) {
-            return Err(err("KS_SIGNATURE", member, "Unexpected child body"));
+            return Err(err("KS_SIGNATURE", member, text!("Unexpected child body")));
         }
         if !selection {
             return Ok(());
@@ -1693,7 +1737,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 member,
-                "This block requires a handler body",
+                text!("This block requires a handler body"),
             ));
         }
         let s = c.selection.unwrap();
@@ -1851,7 +1895,9 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     member,
-                    "Expected matches(self): bool, handle(self, value), an optional handleText(self, value: string) and finish(self) with matching results",
+                    text!(
+                        "Expected matches(self): bool, handle(self, value), an optional handleText(self, value: string) and finish(self) with matching results"
+                    ),
                 ));
             }
             // F9: an optional fail(self, err: map) turns a catchable failure
@@ -1863,7 +1909,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_SIGNATURE",
                         member,
-                        "Expected fail(self, err: map) with the result of handle",
+                        text!("Expected fail(self, err: map) with the result of handle"),
                     ));
                 }
                 Some(id)
@@ -1951,10 +1997,13 @@ impl Compiler<'_, '_> {
         };
         let invalid = |at, message| Err(err("KS_SIGNATURE", at, message));
         let Some(table) = crate::modules::index::table(&entries) else {
-            return invalid(member, "Invalid resource table in the library");
+            return invalid(member, text!("Invalid resource table in the library"));
         };
         if child.body.is_some() || child.children.is_some() {
-            return invalid(member, "Expected resource(path, module) without a body");
+            return invalid(
+                member,
+                text!("Expected resource(path, module) without a body"),
+            );
         }
         let name = child.modifiers.iter().position(|m| m.name == "name");
         let mut named = None;
@@ -1973,7 +2022,7 @@ impl Compiler<'_, '_> {
                 ] => {
                     named = Some(word.clone());
                 }
-                _ => return invalid((m.start, m.end), "Write ->name(books)"),
+                _ => return invalid((m.start, m.end), text!("Write ->name(books)")),
             }
         }
         let mut key: Option<String> = None;
@@ -1990,24 +2039,27 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_DUPLICATE",
                             (arg.start, arg.end),
-                            "Duplicate key: label",
+                            text!("Duplicate key: label"),
                         ));
                     }
                 }
                 (Some("only" | "except"), _) => {}
                 _ => {
-                    return invalid((arg.start, arg.end), "Expected key:, only: or except:");
+                    return invalid(
+                        (arg.start, arg.end),
+                        text!("Expected key:, only: or except:"),
+                    );
                 }
             }
         }
         let [path, module] = positional[..] else {
-            return invalid(member, "Expected resource(path, module)");
+            return invalid(member, text!("Expected resource(path, module)"));
         };
         // A typed segment here would have no type check, so it is refused.
         let prefix = match &path.value.kind {
             E::Str(prefix) => prefix,
             E::Route(prefix, typed) if typed.is_empty() => prefix,
-            _ => return invalid((path.start, path.end), "Expected a literal path"),
+            _ => return invalid((path.start, path.end), text!("Expected a literal path")),
         };
         let local = |n: &str| self.scopes.iter().any(|scope| scope.contains_key(n));
         let target = match &module.value.kind {
@@ -2015,7 +2067,10 @@ impl Compiler<'_, '_> {
             _ => None,
         };
         let (Some(&target), E::Name(alias)) = (target, &module.value.kind) else {
-            return invalid((module.start, module.end), "Expected an imported module");
+            return invalid(
+                (module.start, module.end),
+                text!("Expected an imported module"),
+            );
         };
         let node = |kind| Expr {
             kind,
@@ -2058,7 +2113,7 @@ impl Compiler<'_, '_> {
             if keyed(suffix) && !names.is_empty() && !names.contains(&key) {
                 return invalid(
                     (module.start, module.end),
-                    "Every keyed resource action must declare the key parameter",
+                    text!("Every keyed resource action must declare the key parameter"),
                 );
             }
         }
@@ -2103,7 +2158,7 @@ impl Compiler<'_, '_> {
         if out.is_empty() {
             return invalid(
                 (module.start, module.end),
-                "The module exports no resource action",
+                text!("The module exports no resource action"),
             );
         }
         Ok(Some(out))
@@ -2383,7 +2438,11 @@ impl Compiler<'_, '_> {
         self.cx.guard_hooks.insert(hook);
         let test = self.fixed_hook(c, "matches", 1)?;
         if self.cx.functions[test - 1].1.result.as_deref() != Some("bool") {
-            return Err(err("KS_SIGNATURE", self.at, "Expected matches(self): bool"));
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                text!("Expected matches(self): bool"),
+            ));
         }
         let one = self.layout(vec![0]);
         let first = self.live;
@@ -2501,7 +2560,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     at,
-                    "Guard parameters need a pathParam(self, name: string): string? hook",
+                    text!("Guard parameters need a pathParam(self, name: string): string? hook"),
                 ));
             }
             let guard = self.cx.functions[id - 1].1;
@@ -2514,7 +2573,7 @@ impl Compiler<'_, '_> {
                 err(
                     "KS_ARGUMENT",
                     at,
-                    "Expected a guard function such as fn(ctx) => …",
+                    text!("Expected a guard function such as fn(ctx) => …"),
                 )
             } else {
                 e
@@ -2538,10 +2597,18 @@ impl Compiler<'_, '_> {
         if let E::Name(name) = root
             && self.find(name).is_ok()
         {
-            return Err(err("KS_NAME", at, "A parameter or local hides the policy"));
+            return Err(err(
+                "KS_NAME",
+                at,
+                text!("A parameter or local hides the policy"),
+            ));
         }
         let Some((owner, id)) = self.declared_function(policy) else {
-            return Err(err("KS_CALL", at, "Expected a declared policy function"));
+            return Err(err(
+                "KS_CALL",
+                at,
+                text!("Expected a declared policy function"),
+            ));
         };
         self.check_access(owner, id, at)?;
         let f = self.cx.functions[id - 1].1;
@@ -2551,14 +2618,14 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 at,
-                "An action's policy cannot read the action input",
+                text!("An action's policy cannot read the action input"),
             ));
         }
         if f.result
             .as_deref()
             .is_none_or(|r| self.cx.resolve(owner, r) != "bool")
         {
-            return Err(err("KS_SIGNATURE", at, "A policy returns bool"));
+            return Err(err("KS_SIGNATURE", at, text!("A policy returns bool")));
         }
         let node = |kind| Expr {
             kind,
@@ -2649,7 +2716,11 @@ impl Compiler<'_, '_> {
             E::Name(name) => {
                 if let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
                     if b.kind != "#lambda" {
-                        return Err(err("KS_CALL", self.at, "Expected a handler function"));
+                        return Err(err(
+                            "KS_CALL",
+                            self.at,
+                            text!("Expected a handler function"),
+                        ));
                     }
                     let slot = b.slot;
                     parameterless = self.local_lambda(slot)?.function.params.is_empty();
@@ -2776,10 +2847,10 @@ impl Compiler<'_, '_> {
                         })
                     {
                         let text = match item_rule(&self.cx.resolve(owner, &p.ty)) {
-                            Some(id) if self.cx.program.rules[id].base == "map" => {
+                            Some(id) if self.cx.program.rules[id].base == "map" => text!(
                                 "A JSON list is read with a mapping of its struct: ->reads([Name])"
-                                    .to_owned()
-                            }
+                            )
+                            .to_owned(),
                             _ => format!("The route has no :{} path segment", p.name),
                         };
                         return Err(err("KS_ROUTE_PARAM", self.at, &text));
@@ -2791,7 +2862,9 @@ impl Compiler<'_, '_> {
                         return Err(err(
                             "KS_SIGNATURE",
                             self.at,
-                            "Guard parameters need a pathParam(self, name: string): string? hook",
+                            text!(
+                                "Guard parameters need a pathParam(self, name: string): string? hook"
+                            ),
                         ));
                     }
                     if let Some(path) = path
@@ -2855,7 +2928,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_TYPE",
                 self.at,
-                "A view result needs the block's handleHtml and cannot be nullable",
+                text!("A view result needs the block's handleHtml and cannot be nullable"),
             ));
         }
         let named = if let Some(render) = rendered {
@@ -2868,7 +2941,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     self.at,
-                    "handleHtml takes the rendered string",
+                    text!("handleHtml takes the rendered string"),
                 ));
             }
             let hit = self.cx.names[c.owner].get("handle").copied();
@@ -2878,7 +2951,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     self.at,
-                    "A result hook must return the type of handle",
+                    text!("A result hook must return the type of handle"),
                 ));
             }
             if let Some(render) = render {
@@ -2929,7 +3002,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 (last.start, last.end),
-                "A [guards, handler] list ends with a handler function and takes no body",
+                text!("A [guards, handler] list ends with a handler function and takes no body"),
             ));
         };
         let arg = |label, value: &Expr| Arg {
@@ -2985,7 +3058,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 (value.start, value.end),
-                "Typed segments need param and pathParam(self, name: string): string? hooks",
+                text!("Typed segments need param and pathParam(self, name: string): string? hooks"),
             ));
         }
         for segment in segments {
@@ -3000,7 +3073,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     at,
-                    "A segment type is a text type or a model",
+                    text!("A segment type is a text type or a model"),
                 ));
             }
             // A provided value comes from `provide(request)`, so the path
@@ -3016,7 +3089,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_ROUTE_PARAM",
                     at,
-                    "The route repeats a segment name",
+                    text!("The route repeats a segment name"),
                 ));
             }
             c.typed.push(Typed {
@@ -3363,7 +3436,7 @@ impl Compiler<'_, '_> {
             || self.cx.resolve(c.owner, param.result.as_deref().unwrap()) != "string?"
             || reject_fn.result != self.cx.functions[s.hit - 1].1.result
         {
-            return Err(err("KS_SIGNATURE", self.at, "Invalid block hook"));
+            return Err(err("KS_SIGNATURE", self.at, text!("Invalid block hook")));
         }
         for p in rest {
             #[cfg(feature = "host")]
@@ -3380,7 +3453,7 @@ impl Compiler<'_, '_> {
                 || model.is_none()
                     && !(matches!(kind, "int" | "float" | "bool" | "string") || text_native(kind))
             {
-                return Err(err("KS_TYPE", self.at, "Expected a text type"));
+                return Err(err("KS_TYPE", self.at, text!("Expected a text type")));
             }
             let model = match model {
                 Some((module, _)) => Some(self.model_binder(module, owner, base, target)?),
@@ -3523,8 +3596,10 @@ impl Compiler<'_, '_> {
         let from = from.into_iter().find(|&f| binds(f)).unwrap_or(owner);
         let text = match named(from) {
             Some(model) if binds(from) => return Ok((from, model)),
-            None if binds(from) => "Import the module that exports this model",
-            _ => "Import the model's library, which must export bind(self, key: string): Self?",
+            None if binds(from) => text!("Import the module that exports this model"),
+            _ => text!(
+                "Import the model's library, which must export bind(self, key: string): Self?"
+            ),
         };
         Err(err("KS_TYPE", at, text))
     }
@@ -3577,7 +3652,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 at,
-                "Expected bind(self, key: string): Self? on the model library",
+                text!("Expected bind(self, key: string): Self? on the model library"),
             ));
         }
         // Inside the library `Self` is plain data. Check the record at this
@@ -3635,7 +3710,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_RETURN",
                 self.at,
-                "A block handler must return a value on every path",
+                text!("A block handler must return a value on every path"),
             ));
         }
         let outer = self.handler.replace(Box::new(Handler {
@@ -3679,7 +3754,7 @@ impl Compiler<'_, '_> {
     pub(super) fn handler_return(&mut self, value: Option<&Expr>) -> Result<()> {
         if self.handler.as_ref().unwrap().result.is_empty() {
             if value.is_some() {
-                return Err(err("KS_RETURN", self.at, "Unexpected method result"));
+                return Err(err("KS_RETURN", self.at, text!("Unexpected method result")));
             }
             self.emit(Op::Null);
             return self.finish_exit(Exit::Return);
@@ -3688,7 +3763,8 @@ impl Compiler<'_, '_> {
             self.emit(Op::Null);
             return self.finish_exit(Exit::Return);
         }
-        let value = value.ok_or_else(|| err("KS_RETURN", self.at, "Expected a handler result"))?;
+        let value =
+            value.ok_or_else(|| err("KS_RETURN", self.at, text!("Expected a handler result")))?;
         let expected = self.handler.as_ref().unwrap().result.clone();
         let raises = self.handler.as_ref().unwrap().raises;
         let actual = match &value.kind {
@@ -3713,7 +3789,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     span(value),
-                    "Return one kind of result from every path",
+                    text!("Return one kind of result from every path"),
                 ));
             }
             *hook = named;
@@ -3740,7 +3816,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     span(value),
-                    "Return one kind of result from every path",
+                    text!("Return one kind of result from every path"),
                 ));
             }
         }
@@ -3806,13 +3882,17 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_SIGNATURE",
                 self.at,
-                "Expected required local parameters",
+                text!("Expected required local parameters"),
             ));
         }
         let count = self.scopes.iter().map(HashMap::len).sum::<usize>();
         self.lambda_work += size + count * 64;
         if self.lambda_work > 1_048_576 {
-            return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
+            return Err(err(
+                "KS_LIMIT",
+                self.at,
+                text!("Local function expansion limit"),
+            ));
         }
         // A `var` that the body assigns or updates has no model from here on.
         for (name, _) in nullability::written(&f.body, &self.cx.take_names) {
@@ -3865,7 +3945,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SIGNATURE",
                     self.at,
-                    "A local function that calls itself needs a written result type",
+                    text!("A local function that calls itself needs a written result type"),
                 ));
             }
             lambda.own = Some(name.to_owned());
@@ -3906,7 +3986,7 @@ impl Compiler<'_, '_> {
             err(
                 "KS_CALL",
                 self.at,
-                "A deferred method cannot capture a local function",
+                text!("A deferred method cannot capture a local function"),
             )
         })
     }
@@ -3932,7 +4012,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_ARGUMENT",
                 self.at,
-                "Expected positional local arguments",
+                text!("Expected positional local arguments"),
             ));
         }
         let first = self.live;
@@ -3955,7 +4035,11 @@ impl Compiler<'_, '_> {
             self.check_access(owner, id, self.at)?;
             let f = self.cx.functions[id - 1].1;
             let [param] = f.params.as_slice() else {
-                return Err(err("KS_ARGUMENT", self.at, "A callback takes one value"));
+                return Err(err(
+                    "KS_ARGUMENT",
+                    self.at,
+                    text!("A callback takes one value"),
+                ));
             };
             let expected = self.cx.resolve(owner, &param.ty);
             self.cast(kind, &expected, None)?;
@@ -3964,7 +4048,11 @@ impl Compiler<'_, '_> {
             return Ok(self.cx.resolve(owner, f.result.as_deref().unwrap_or("any")));
         }
         let [param] = lambda.function.params.as_slice() else {
-            return Err(err("KS_ARGUMENT", self.at, "A callback takes one value"));
+            return Err(err(
+                "KS_ARGUMENT",
+                self.at,
+                text!("A callback takes one value"),
+            ));
         };
         let expected = self.cx.checked_type(self.module, &param.ty, self.at)?;
         self.cast(kind, &expected, None)?;
@@ -3994,7 +4082,11 @@ impl Compiler<'_, '_> {
         let f = &lambda.function;
         self.lambda_work += lambda.size + lambda.bindings.len() * 64;
         if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
-            return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
+            return Err(err(
+                "KS_LIMIT",
+                self.at,
+                text!("Local function expansion limit"),
+            ));
         }
         // Checks inside the body, which may not run or may return early,
         // prove nothing to the caller.

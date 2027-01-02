@@ -19,7 +19,7 @@ impl Context<'_> {
             for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Type(decl) = &stmt.kind else { continue };
                 if decl.error && crate::faults::NAMES.contains(&decl.name.as_str()) {
-                    let text = "KScript gives this name to a mistake in a value";
+                    let text = text!("KScript gives this name to a mistake in a value");
                     let from = module.source.get(stmt.start..).unwrap_or_default();
                     let start = stmt.start + from.find(decl.name.as_str()).unwrap_or_default();
                     let at = (start, start + decl.name.len());
@@ -80,12 +80,13 @@ impl Context<'_> {
                 _ => None,
             },
             _ => {
-                let text = "status: is written as a number or a constant such as http.conflict";
+                let text =
+                    text!("status: is written as a number or a constant such as http.conflict");
                 return Err(err("KS_CONST", span(status), text));
             }
         };
         let Some(value) = value.filter(|&n| allowed(n)) else {
-            let text = "An error answers with a status from 400 to 599, except 405 and 500";
+            let text = text!("An error answers with a status from 400 to 599, except 405 and 500");
             return Err(err("KS_REFINEMENT", span(status), text));
         };
         let fields = &self.program.rules[id].fields;
@@ -93,7 +94,7 @@ impl Context<'_> {
             let kind = fields.get(name).map_or("", String::as_str);
             let base = self.underlying(kind);
             if name == RETRY && !matches!(base.trim_end_matches('?'), "duration" | "int") {
-                let text = "retryAfter is a duration or whole seconds";
+                let text = text!("retryAfter is a duration or whole seconds");
                 return Err(err("KS_TYPE", at, text));
             }
             if decl.one_of {

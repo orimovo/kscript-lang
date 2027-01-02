@@ -317,8 +317,10 @@ fn a_schema_writes_the_bounds_of_floats_and_lists() {
 type Ratio with [float] { min: -0.5, max: 1.5 }
 type Lines with [list<string>] { min: 1, max: 5 }
 type Price with [money] { min: GBP0.01 }
-struct Book { ratio: Ratio, lines: Lines, price: Price }
-fn show(id: int = 0): Book => {ratio: 1.0, lines: ["a"], price: GBP1.00}
+const most = 4
+type Short with [string] { max: most }
+struct Book { ratio: Ratio, lines: Lines, price: Price, short: Short }
+fn show(id: int = 0): Book => {ratio: 1.0, lines: ["a"], price: GBP1.00, short: "a"}
 fn serve(path: string): string {
     return routes(path) {
         get("/:id", show)->name(bookPage)
@@ -338,6 +340,8 @@ echo routes.table()->toJson()
     let lines = &properties["lines"];
     assert_eq!(lines["minItems"], 1, "{rows}");
     assert_eq!(lines["maxItems"], 5, "{rows}");
+    // A bound that a rule names is written as its value.
+    assert_eq!(properties["short"]["maxLength"], 4, "{rows}");
     // JSON Schema has no keyword for a bound of money, so none is written.
     assert_eq!(properties["price"], serde_json::json!({}), "{rows}");
 }
