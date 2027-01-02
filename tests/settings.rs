@@ -195,6 +195,28 @@ echo App.kept"#,
 }
 
 #[test]
+fn a_setting_and_a_field_of_a_struct_may_start_empty() {
+    // Only a column of a model may not.
+    let project = Project::new(
+        "empty",
+        r#"struct Plain { rates: map = {}, tags: list<string> = [] }
+settings App {
+    rates: map = {}
+    tags: list<string> = []
+}
+echo App.rates
+echo App.tags
+echo Plain()->toJson()"#,
+    );
+    // The project supplies both, as an application does.
+    project.manifest(json!({"settings":{"rates":{"EUR":2},"tags":["a"]}}));
+    assert_eq!(
+        project.runs(&[]),
+        ["{EUR: 2}", "[a]", r#"{"rates":{},"tags":[]}"#]
+    );
+}
+
+#[test]
 fn the_nearest_source_of_a_value_wins() {
     let project = Project::new("order", APP);
     let runs = |args: &[&str]| {

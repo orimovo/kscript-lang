@@ -204,6 +204,7 @@ There is no separate lint command: `kscript check` of the developer command warn
 | `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
 | `KS_CATCH` | A lowercase `catch` word that looks like an error name |
+| `KS_CATCH_UNKNOWN` | A `catch` of an error name that no file declares, throws or writes as a text |
 | `KS_RETURN_TYPE` | A result type that a returned fence does not need, or that changes what it means |
 | `KS_DEPRECATED` | You call something marked `@deprecated` |
 | `KS_THROWS` | A function throws a type its `@throws` does not list |
