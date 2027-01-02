@@ -597,7 +597,7 @@ mod protocol {
     #[test]
     fn a_method_with_forms_in_another_file_goes_to_its_form() {
         let lib = "export fn twice(self: int): string => 'i'\nexport fn twice(self: float): string => 'f'\n";
-        let main = "import './lib.kscript' as lib\nfn half(self: int): int => self - 1\nfn half(self: float): float => self / 2.0\necho 5->twice()\necho 2.5->twice()\necho 2.5->h";
+        let main = "import './lib.kscript' as lib\nfn half(self: int): int => self - 1\nfn half(self: float): float => self / 2.0\necho 5->twice()\necho 2.5->twice()\necho lib.twice(5)\necho lib.twice(2.5)\necho 2.5->h";
         let program = crate::support::program::Program::new(main).file("lib.kscript", lib);
         // The temporary folder of macOS is behind a link, which no workspace may
         // be.
@@ -606,7 +606,7 @@ mod protocol {
         let mut c = Client::launch_with(&mut cli(), Some(&root));
         c.initialize();
         c.open(&uri, main);
-        let offered = c.request("textDocument/completion", point(&uri, 5, 11));
+        let offered = c.request("textDocument/completion", point(&uri, 7, 11));
         let list = offered["items"].as_array().or(offered.as_array()).unwrap();
         // One entry a name: the form for this receiver is what the call gets.
         assert_eq!(list.len(), 1, "{offered}");
@@ -614,10 +614,29 @@ mod protocol {
         let whole = main.trim_end_matches("\necho 2.5->h");
         c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":whole}]}}));
         assert_eq!(c.problems(&uri), json!([]));
-        for (line, form) in [(3, 0), (4, 1)] {
-            let column = if line == 3 { 10 } else { 12 };
-            let found = c.request("textDocument/definition", point(&uri, line, column));
-            assert_eq!(found["range"]["start"]["line"], form, "{found}");
+        for (line, column, form) in [(3, 10, 0), (4, 12, 1), (5, 10, 0), (6, 10, 1)] {
+            let at = point(&uri, line, column);
+            let found = c.request("textDocument/definition", at.clone());
+            assert_eq!(found["range"]["start"]["line"], form, "{line}: {found}");
+            let hover = c.request("textDocument/hover", at);
+            let kind = ["self: int", "self: float"][form];
+            assert!(hover.to_string().contains(kind), "{line}: {hover}");
+        }
+        // The uses of one form are the calls that chose it.
+        let lib_uri = format!("{}/lib.kscript", address(&root));
+        c.open(&lib_uri, lib);
+        for (declared, lines) in [(0, [3, 5]), (1, [4, 6])] {
+            let mut asked = point(&lib_uri, declared, 11);
+            asked["context"] = json!({"includeDeclaration": false});
+            let found = c.request("textDocument/references", asked);
+            let mut at: Vec<_> = found
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["range"]["start"]["line"].as_u64().unwrap())
+                .collect();
+            at.sort_unstable();
+            assert_eq!(at, lines, "{found}");
         }
     }
 
