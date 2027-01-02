@@ -1,0 +1,7 @@
+/// A reaction to a message, sent as JSON: { "emoji": "👍", "to": 3 }.
+export type Emoji with [string] { min: 1, max: 8 }
+
+export struct Reaction {
+  emoji: Emoji
+  to: int
+}

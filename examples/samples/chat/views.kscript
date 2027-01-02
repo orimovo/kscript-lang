@@ -1,0 +1,24 @@
+// The page: the C# sample keeps it in views/index.html.
+import "kscript/view" as view
+
+export view Index() {
+  ```html
+  <!DOCTYPE html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <title>Chat</title>
+      <link rel="stylesheet" href="/chat.css">
+    </head>
+    <body>
+      <h1>Chat in <span id="room">lobby</span></h1>
+      <ul id="messages"></ul>
+      <form id="say">
+        <input id="text" autocomplete="off" placeholder="Say something" aria-label="Message">
+        <button>Send</button>
+      </form>
+      <script src="/chat.js"></script>
+    </body>
+  </html>
+  ```
+}

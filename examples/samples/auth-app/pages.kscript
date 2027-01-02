@@ -1,0 +1,112 @@
+// The pages: the C# sample keeps them as .html files beside a layout.
+import "kscript/view" as view
+import "kscript/auth" as auth
+import "./models/user.kscript" { shownName }
+import "./_components/status-message.kscript" { StatusMessage }
+import "./_components/account-details.kscript" { AccountDetails }
+import "./_components/api-tokens.kscript" { ApiTokens }
+import "./_components/sign-in-form.kscript" { SignInForm }
+import "./_components/sign-up-form.kscript" { SignUpForm }
+import "./_components/forgot-password-form.kscript" { ForgotPasswordForm }
+import "./_components/reset-password-form.kscript" { ResetPasswordForm }
+import "./_components/profile-editor.kscript" { ProfileEditor }
+
+view Layout(title: string, content: view.Html) {
+  ```html
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>{title} · Auth App</title>
+      <link rel="stylesheet" href="/site.css">
+    </head>
+    <body>
+      <main>
+        {content}
+      </main>
+    </body>
+  </html>
+  ```
+}
+
+export view Home(user: auth.User?, csrf: string) {
+  ```html
+  <k:layout Layout(title: "Home") />
+  <h1>Auth App</h1>
+  <k:if (user != null)>
+    <p>Hello {shownName(user)}. <a href="/account">Your account</a></p>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf" value="{csrf}">
+      <button>Sign out</button>
+    </form>
+  <k:else />
+    <p><a href="/login">Sign in</a> or <a href="/register">create an account</a>.</p>
+  </k:if>
+  ```
+}
+
+export view Login(csrf: string, email: string = "", error: string = "") {
+  ```html
+  <k:layout Layout(title: "Sign in") />
+  <h1>Sign in</h1>
+  {SignInForm(csrf, email, error)}
+  <p><a href="/forgot-password">Forgot your password?</a> · <a href="/register">Create an account</a></p>
+  ```
+}
+
+export view Register(csrf: string, name: string = "", email: string = "", problems: list<string> = []) {
+  ```html
+  <k:layout Layout(title: "Create an account") />
+  <h1>Create an account</h1>
+  {SignUpForm(csrf, name, email, problems)}
+  <p>Already have one? <a href="/login">Sign in</a></p>
+  ```
+}
+
+export view ForgotPassword(csrf: string, status: string = "", error: string = "") {
+  ```html
+  <k:layout Layout(title: "Reset your password") />
+  <h1>Reset your password</h1>
+  {StatusMessage(status)}
+  {ForgotPasswordForm(csrf, error)}
+  <p><a href="/login">Back to sign in</a></p>
+  ```
+}
+
+export view ResetPassword(csrf: string, code: string, error: string = "") {
+  ```html
+  <k:layout Layout(title: "Choose a new password") />
+  <h1>Choose a new password</h1>
+  {ResetPasswordForm(csrf, code, error)}
+  ```
+}
+
+export view Account(user: auth.User, csrf: string, tokens: list<auth.Token>, shown: string = "", error: string = "") {
+  ```html
+  <k:layout Layout(title: "Your account") />
+  <h1>Your account</h1>
+  {AccountDetails(user, csrf)}
+  <p><a href="/profile">Edit profile</a></p>
+  {ApiTokens(tokens, csrf, shown, error)}
+  ```
+}
+
+export view EditProfile(csrf: string, bio: string, typed: string = "", problem: string = "") {
+  ```html
+  <k:layout Layout(title: "Edit profile") />
+  <h1>Edit profile</h1>
+  {ProfileEditor(csrf, bio, problem == "" ? bio : typed, problem)}
+  <p><a href="/account">Back to your account</a></p>
+  ```
+}
+
+/// A page that only says something, with a link to go on.
+export view Note(title: string, text: string, path: string, link: string) {
+  ```html
+  <k:layout Layout(title: title) />
+  <h1>{title}</h1>
+  <p>{text}</p>
+  <p><a href="{path}">{link}</a></p>
+  ```
+}

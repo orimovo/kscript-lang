@@ -1,0 +1,28 @@
+import "kscript/socket" as socket
+import "../types/reaction.kscript" { Reaction }
+
+/// What a message says goes back to the client that sent it.
+export fn reply(id: int, message: string) {
+  socket.send(id, message)
+}
+
+/// A typed message is read from JSON into the type first: one that doesn't fit
+/// gets a 422 answer.
+export fn react(id: int, data: string) {
+  let message: Reaction? = data->parseJson() catch Type => null
+  if message == null {
+    socket.send(id, {status: 422}->toJson())
+  } else {
+    socket.send(id, {reacted: message.emoji, to: message.to}->toJson())
+  }
+}
+
+/// The invite-only room says hello, and 'bye' closes the socket from the
+/// server.
+export fn welcome(id: int) {
+  socket.send(id, 'Welcome in')
+}
+
+export fn farewell(id: int, message: string) {
+  if message == 'bye' => socket.close(id, 4000, reason: 'See you soon')
+}
