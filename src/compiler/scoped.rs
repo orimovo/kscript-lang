@@ -860,6 +860,9 @@ impl Compiler<'_, '_> {
                 self.cx.check_default(self.module, &arg.value, &resolved)?;
                 arg.value.clone()
             }
+            // Its block already held every default to its type.
+            #[cfg(feature = "host")]
+            Some(_) if self.cx.modules[owner].settings_library() => expr(E::Null),
             // A column cannot start with one, which is said below.
             Some(arg) if empties::empty(&arg.value).is_some() => arg.value.clone(),
             // A bare word is a member of the enum that the field has, as in a
@@ -877,9 +880,6 @@ impl Compiler<'_, '_> {
                     ..arg.value.clone()
                 }
             }
-            // Its block already held every default to its type.
-            #[cfg(feature = "host")]
-            Some(_) if self.cx.modules[owner].settings_library() => expr(E::Null),
             Some(arg) => {
                 self.cx
                     .check_constant(self.module, Some(plain), &arg.value)?;

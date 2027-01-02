@@ -27,8 +27,8 @@ fn isoText(): string => "PT1H30M"
 /// Native durations as retention periods › equivalent accepted spellings have equal billing lengths
 fn testEquivalentSpellingsHaveEqualLengths() {
     let first: RetentionPeriod = 90m
-    let second = retentionPeriod(isoText())
     assert(first->billingHours() == 1.5)
+    let second = retentionPeriod(isoText())
     assert(second->billingHours() == first->billingHours())
 }
 

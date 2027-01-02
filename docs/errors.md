@@ -52,7 +52,7 @@ echo age("no") catch Validation => err.message
 
 A misspelt name is a warning in `kscript check` and in your editor: `throw NotFuond` reports `KS_ERROR_NAME` and offers `NotFound`. An `error` that you declare under that name is never questioned.
 
-`kscript check` also warns with `KS_CATCH_UNKNOWN` of a name that no file declares or throws and that KScript does not give.
+`kscript check` also warns with `KS_CATCH_UNKNOWN` of a name that no file declares, throws or writes as a text, and that KScript does not give.
 
 A capital letter filters by type. A lowercase word only names the failure. `kscript check` reports `KS_CATCH` if a lowercase word looks like a type name, such as `catch custom` for `Custom`.
 

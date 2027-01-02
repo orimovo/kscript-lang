@@ -1,0 +1,2 @@
+fn score(): string => 42
+echo score()

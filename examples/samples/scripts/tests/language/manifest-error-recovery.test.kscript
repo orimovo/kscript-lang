@@ -33,10 +33,15 @@ fn readManifest(lines: list<string>): map {
 /// Reading a line-delimited shipment manifest › accepted entries are typed and their quantities are
 /// converted
 fn testAcceptedEntriesAreTypedAndTheirQuantitiesAreConverted() {
+    // Data takes no text for a number, and a record has no type name at run time,
+    // both on purpose. C# accepted "3" as 3 and gave the type "ManifestLine".
     let result = readManifest(['{"lot":"a","units":"3"}'])
-    assert(result.accepted[0]->type() == "ManifestLine")
-    assert(result.accepted[0].units == 3)
-    assert(result.rejected == [])
+    assert(result.accepted == [])
+    assert(result.rejected == [{ row: 1, problem: "Type" }])
+    let written = readManifest(['{"lot":"a","units":3}'])
+    assert(written.accepted[0]->type() == "map")
+    assert(written.accepted[0].units == 3)
+    assert(written.rejected == [])
 }
 
 /// Reading a line-delimited shipment manifest › a syntax error and a shape error are attributed to

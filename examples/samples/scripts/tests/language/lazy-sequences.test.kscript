@@ -37,7 +37,7 @@ fn testSavedResultsCanStartAnotherSequence() {
 /// Lazy sequences › a search stops before generating a million pairs
 fn testASearchStopsBeforeGeneratingAMillionPairs() {
     let items = (1 .. 1500)
-    assert(items->combinations(2)->find(fn(pair) => pair[0] + pair[1] == 3) == [1, 2])
-    assert(items->combinations(2)->find(fn(pair) => pair[0] + pair[1] == 3) == [1, 2])
     assert([1, 2, 3]->permutations()->take(2) == [[1, 2, 3], [1, 3, 2]])
+    assert(items->combinations(2)->find(fn(pair) => pair[0] + pair[1] == 3) == [1, 2])
+    assert(items->combinations(2)->find(fn(pair) => pair[0] + pair[1] == 3) == [1, 2])
 }

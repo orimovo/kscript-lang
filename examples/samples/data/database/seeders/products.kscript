@@ -1,0 +1,14 @@
+// The shop's products, for trying it out: kscript db seed (or kscript db fresh
+// --seed to start again with them).
+import "kscript/database" as seeder
+import "kscript/orm" as orm
+import "../../models/product.kscript" { Product }
+
+export seeder products {
+  fn run() {
+    Product->create(sku: 'TEA-1', name: 'Green tea', price: 4.5, stock: 20, tags: ['drinks'])
+    Product->create(sku: 'MUG-1', name: 'Blue mug', price: 12.0, stock: 3, tags: ['kitchen'])
+    Product->create(sku: 'POT-1', name: 'Tea pot', price: 30.0, stock: 1, tags: ['kitchen'])
+    echo "Products: {Product->count()}"
+  }
+}

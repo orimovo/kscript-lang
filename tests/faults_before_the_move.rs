@@ -13,6 +13,8 @@ echo (1 catch Other => 2)
 try { throw Made "m" } catch Made { echo 4 }
 try { echo 1 } catch Timeout { echo 5 }
 try { echo 1 } catch NotFuond { echo 6 }
+let made = {type: "Wrapped", message: "m"}
+try { throw made } catch Wrapped { echo 7 }
 "#,
     );
     let checked = program.invoke("check", &[], 0);
@@ -37,10 +39,21 @@ try { echo 1 } catch NotFuond { echo 6 }
     );
 }
 
+#[cfg(feature = "host")]
+#[test]
+fn a_project_can_switch_that_warning_off() {
+    let program = Program::new("try { echo 1 } catch QueryError { echo 2 }");
+    let config = r#"{"schemaVersion": 1, "check": {"KS_CATCH_UNKNOWN": "off"}}"#;
+    std::fs::write(program.0.join("kscript.json"), config).unwrap();
+    let checked = program.invoke("check", &[], 0);
+    assert_eq!(checked["diagnostics"], serde_json::json!([]));
+}
+
 #[test]
 fn a_retired_way_to_write_says_the_one_there_is() {
     for (source, said) in [
-        ("echo '[1]'->json()", "Use ->toJson"),
+        ("echo '[1]'->json()", "Use ->parseJson"),
+        ("echo [1]->json()", "Use ->toJson"),
         ("echo [1]->to_csv()", "encode of kscript/convert"),
     ] {
         let failed = Program::new(source).invoke("check", &[], 1);

@@ -268,7 +268,7 @@ def main():
     check_document_tests(ROOT / "tests", ROOT / ".github/workflows/tests.yml")
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     if samples.main(["inventory", "--check"]):
-        raise ValueError("the sample inventory is out of date")
+        raise ValueError("the sample rows are not consistent")
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))
     if not chapters:

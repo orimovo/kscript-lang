@@ -129,6 +129,7 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
     };
     let mut errors = HashSet::from(["Type".to_owned()]);
     let mut types = HashSet::new();
+    let mut texts = HashSet::new();
     for module in graph {
         for stmt in &module.stmts {
             if let S::Type(decl) = &stmt.kind {
@@ -137,6 +138,12 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
             }
         }
         visit(&module.stmts, &mut |item| {
+            // A thrown value can be made anywhere, with its type in a text.
+            if let Item::Expr(e) = item
+                && let E::Str(text) = &e.kind
+            {
+                texts.insert(text.to_string());
+            }
             if let Item::Expr(e) = item
                 && let E::Throw(Some(value)) = &e.kind
                 && let E::Map(fields, _) = &value.kind
@@ -152,6 +159,7 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
         file: entry.path.to_string_lossy().into_owned(),
         errors,
         types,
+        texts,
         found: vec![],
     };
     lint.statements(&entry.stmts);
@@ -448,6 +456,8 @@ struct Lint<'a> {
     file: String,
     errors: HashSet<String>,
     types: HashSet<String>,
+    /// Every text written in the project, as a thrown value may take its type from one.
+    texts: HashSet<String>,
     found: Vec<Value>,
 }
 
@@ -606,6 +616,7 @@ impl Lint<'_> {
             if !part.starts_with(char::is_uppercase)
                 || part.contains('.')
                 || self.errors.contains(part)
+                || self.texts.contains(part)
                 || crate::compiler::error_names::given(part)
             {
                 continue;

@@ -1,0 +1,27 @@
+// What stops a native program, where C# threw an error a test could take. A
+// test runs one case and reads the code.
+fn trimDynamic(key: any) => key->trim()
+
+struct Counter {
+    label: string = "clicks"
+
+    fn rename(to: any) {
+        this = this->set("label", to)
+    }
+}
+
+fn main(which: string) {
+    match which {
+        "number-method" => echo trimDynamic(42)
+        "field-type" => {
+            var counter = Counter()
+            counter->rename(["not", "text"])
+        }
+        "set-plus-item" => {
+            let tags: set<string> = ["news"]
+            let one: any = 4
+            echo tags + one
+        }
+        any => echo "no such case"
+    }
+}

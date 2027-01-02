@@ -9,6 +9,8 @@ struct Sieve {
     composite: list<bool>
 }
 
+import "kscript/test" as test
+
 fn sieve(): Sieve {
     let limit = 100
     var composite: list<bool> = []
@@ -141,17 +143,6 @@ fn countDown(from: int): int {
     return steps
 }
 
-// A typed list converts what is written to it. It is never called outside its
-// own test, which is what it is there to check.
-fn flagged(): list<bool> {
-    var flags: list<bool> = [false, false]
-    for i in 0 .. 2 {
-        let written: any = i
-        flags[i] = written
-    }
-    return flags
-}
-
 /// Typed loops over a range of numbers › the sieve finds the primes up to 100
 fn testTheSieveFindsThePrimes() {
     let found = sieve()
@@ -242,7 +233,9 @@ fn testWritingPastTheEndAdds() {
 
 /// Typed loops over a range of numbers › a typed list converts what is written to it
 fn testATypedListConvertsWhatIsWrittenToIt() {
-    assert(flagged() == [false, true])
+    // Nothing converts a value that is written to a typed list, on purpose, so a
+    // script of its own makes the mistake. C# gave [false, true].
+    test.contains(test.run("./typed-loops-fatal.kscript").errors, "KS_TYPE")
 }
 
 // A position outside the list is KS_INDEX natively, so this reads it by hand.

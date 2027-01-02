@@ -305,7 +305,11 @@ impl Compiler<'_, '_> {
                 && rule.fields.contains_key(name)
                 && rule.private(name) != Some(true)
         });
-        let better = if own || has(&property) {
+        // `json` of a text reads it, and of any other value writes it.
+        let parses = name == "json" && kind == "string" && has("parseJson");
+        let better = if parses {
+            Some("parseJson".to_owned())
+        } else if own || has(&property) {
             Some(property)
         } else {
             word(name, has).map(str::to_owned).or_else(|| {

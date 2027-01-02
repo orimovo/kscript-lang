@@ -1,0 +1,5 @@
+// Run by computed-keys.test.kscript: a null key is a wrong argument of set.
+fn main() {
+    let missing: any = null
+    echo { }->set(missing, 1)
+}

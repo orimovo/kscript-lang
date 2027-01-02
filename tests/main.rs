@@ -34,6 +34,7 @@ mod built_files;
 mod bytes;
 mod catalogue;
 mod caught_mistakes;
+mod checked_once;
 mod choices;
 mod cli;
 mod clock_env;
