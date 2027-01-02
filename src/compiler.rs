@@ -868,6 +868,14 @@ fn check_reader(
     );
     Err(err("KS_TYPE", span(&reader.function), &message))
 }
+/// `rule`, taking the map of the fields that the program writes.
+fn built(rule: &Rule) -> Rule {
+    let mut rule = rule.clone();
+    for hook in rule.hooks.iter_mut().filter(|hook| hook.reads.is_some()) {
+        hook.tidy = true;
+    }
+    rule
+}
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
     if let Some(reader) = &decl.reader {
         check_reader(cx, owner, decl, reader)?;
@@ -1519,7 +1527,8 @@ impl<'a> Context<'a> {
     ) -> std::result::Result<Option<Val>, String> {
         let rules = &self.program.rules;
         if !self.runs_code(id) {
-            return rules[id]
+            // A constant is what the program writes.
+            return built(&rules[id])
                 .check(value.clone(), nullable, choice, rules)
                 .map(Some);
         }
@@ -4875,6 +4884,9 @@ impl Compiler<'_, '_> {
                 if sealed {
                     checked = self.cx.opened(checked);
                 }
+                if marked {
+                    checked = self.built_rule(checked);
+                }
                 let pc = self.emit(Op::Refine(checked, false, false));
                 self.spans[pc] = span(e);
             }
@@ -4946,6 +4958,23 @@ impl Compiler<'_, '_> {
     }
     // The declaring file's twin of a record rule, which accepts its private
     // fields and marks the result as the record.
+    /// The copy of a rule with a reader that checks a struct which the
+    /// program writes, so that it takes the map of its fields.
+    fn built_rule(&mut self, id: usize) -> usize {
+        let twin = built(&self.cx.program.rules[id]);
+        let rules = &mut self.cx.program.rules;
+        let found = rules.iter().position(|r| {
+            r.base == "map"
+                && r.numbers == twin.numbers
+                && r.fields == twin.fields
+                && r.hooks.iter().any(|hook| hook.reads.is_some() && hook.tidy)
+        });
+        found.unwrap_or_else(|| {
+            rules.push(twin);
+            self.cx.twins.push((rules.len() - 1, id));
+            rules.len() - 1
+        })
+    }
     fn own_rule(&mut self, id: usize) -> usize {
         let mut twin = self.cx.program.rules[id].clone();
         twin.numbers.push(1);

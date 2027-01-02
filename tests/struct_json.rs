@@ -35,15 +35,17 @@ echo read.many[1].digits
 var w = Big(digits: "8")
 w = w->set("digits", "9")
 echo w->toJson()
-let object: Big = raw({digits: "7"})
-echo object->toJson()"#,
+let literal: Big = {digits: "7"}
+echo literal->toJson()
+let again: Big = raw(w)
+echo again->toJson()"#,
     )
     .prints(concat!(
         "\"123456789012345678901234567890\"\n",
         "[\"123456789012345678901234567890\",\"123456789012345678901234567890\"]\n",
         "{\"id\":\"123456789012345678901234567890\",\"many\":[\"123456789012345678901234567890\"]}\n",
         "{\"id\":\"99999999999999999999999\",\"many\":[\"1\",\"2\"]}\n",
-        "2\n\"9\"\n\"7\""
+        "2\n\"9\"\n\"7\"\n\"9\""
     ));
 }
 
@@ -164,4 +166,35 @@ type Text with [string] { check: reads }",
         let failed = program(source).invoke("check", &[], 1);
         assert_eq!(failed["code"], code, "{source}: {failed}");
     }
+}
+
+/// Data reaches the struct only through the reader, wherever it stands.
+#[test]
+fn an_object_from_data_is_refused() {
+    program(
+        r#"struct Held { big: Big }
+fn one(text: string): string {
+    let x: Big = text->parseJson() catch Type => return "Type"
+    return x.digits
+}
+fn listed(text: string): string {
+    let x: list<Big> = text->parseJson() catch Type => return "Type"
+    return x[0].digits
+}
+fn held(text: string): string {
+    let x: Held = text->parseJson() catch Type => return "Type"
+    return x.big.digits
+}
+echo one('{"digits":"1.5"}')
+echo one('{"digits":"3"}')
+echo one('"3"')
+echo listed('[{"digits":"1.5"}]')
+echo listed('["3"]')
+echo held('{"big":{"digits":"1.5"}}')
+echo held('{"big":"3"}')
+echo big({digits: "3"}->toJson()->parseJson())
+let optional: Big? = raw(null)
+echo optional == null"#,
+    )
+    .prints("Type\nType\n3\nType\n3\nType\n3\nType\ntrue");
 }

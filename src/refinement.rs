@@ -89,7 +89,9 @@ pub struct Hook {
     /// about it after them.
     pub tidy: bool,
     /// The function is the reader of a struct's JSON, which makes a struct of
-    /// a text or a whole number. It names the field that JSON writes.
+    /// a text or a whole number. It names the field that JSON writes. Only a
+    /// reader has `tidy` set in the copy of a rule that checks a struct which
+    /// the program writes: data reaches the struct through the reader alone.
     pub reads: Option<Name>,
     /// The body of the program that holds it.
     pub body: usize,
@@ -375,7 +377,10 @@ impl Rule {
             Val::Int(n) => hook
                 .call(&Val::Str(n.to_string().as_str().into()))?
                 .ok_or("KS_TYPE")?,
-            other => other,
+            // A struct that is one already, or one that the program writes.
+            // Data has no shape, so no object of it is taken.
+            Val::Map(items) if hook.tidy || items.shape() == self.shape => Val::Map(items),
+            _ => return Err("KS_TYPE".into()),
         };
         let value = match self.shape(input, rules, depth, decode)? {
             Val::Map(items) => {
