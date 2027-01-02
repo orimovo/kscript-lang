@@ -130,7 +130,10 @@ def peak_kib(binary, case, backend):
 # One endless loop for each kind of work that a built-in counts
 # (docs/security.md, "What a step is"). A step stands for about 100 ns.
 WEIGHTS = (
-    ("text copied, 1 MiB", 'let s = "a"->repeat(1048576)', 'let r = s + "b"'),
+    ("text copied, 64 KiB", 'let s = "a"->repeat(65536)', 'let r = s + "b"'),
+    *((f"text copied, 1 MiB, round {n}", 'let s = "a"->repeat(1048576)', 'let r = s + "b"')
+      for n in (1, 2, 3)),
+    ("text copied, 16 MiB", 'let s = "a"->repeat(16777216)', 'let r = s + "b"'),
     ("text walked", 'let s = "a"->repeat(1048576)', 'let r = s->indexOf("b")'),
     ("text searched", 'let s = "a"->repeat(1048576)', 'let r = s->contains("b")'),
     ("text changed", 'let s = "a"->repeat(1048576)', "let r = s->upper()"),
