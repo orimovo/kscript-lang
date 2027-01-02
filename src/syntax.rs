@@ -1227,10 +1227,13 @@ pub(crate) fn path_pattern(path: &str) -> bool {
 /// The `view` state in which the next text may be markup.
 const MARKUP: u8 = 5;
 
+/// How the message of letters after a number ends.
+const NOT_A_UNIT: &str = "is not a unit. Units are ms, s, m, h, d and w";
+
 /// Mistakes in one token, after which the next can still be read.
 const UNREADABLE: [&str; 4] = [
     "Unexpected character",
-    "Unknown number suffix",
+    NOT_A_UNIT,
     "Expected duration unit",
     "Expected handle name",
 ];
@@ -1528,7 +1531,8 @@ impl<'a> Lexer<'a> {
                 let suffix = self.pos;
                 self.take(|x| x.is_ascii_alphabetic());
                 if !matches!(self.token(suffix).text, "ms" | "s" | "m" | "h" | "d" | "w") {
-                    return Err(self.token(start).error("Unknown number suffix"));
+                    let text = format!("`{}` {NOT_A_UNIT}", self.token(suffix).text);
+                    return Err(self.token(start).error(&text));
                 }
                 if !self.digit() {
                     break;
@@ -1955,7 +1959,8 @@ impl<'a> Parser<'a> {
                     let from = e["start"].as_u64().unwrap_or_default() as usize;
                     // A bad character or number ends where the lexer stopped.
                     // Anything else is text that is still open.
-                    let ends = UNREADABLE.iter().any(|m| e["message"] == *m);
+                    let text = e["message"].as_str().unwrap_or_default();
+                    let ends = UNREADABLE.iter().any(|m| text.ends_with(m));
                     faults.push(e);
                     if ends {
                         lexer.token(from)

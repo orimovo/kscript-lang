@@ -149,6 +149,9 @@ fn a_literal_that_cannot_be_read_at_its_start() {
     assert_eq!(place("dots", "let v = 1.2.3\n"), (1, 9, 14));
     assert_eq!(place("open", "let v = 'Joan\necho v\n"), (1, 9, 14));
     assert_eq!(place("digit", "let 1abc = 2\n"), (1, 5, 9));
+    let unit = checked("unit", &[("main.kscript", "let d = 5q\n")]);
+    assert_eq!((unit.1, unit.2, unit.3), (1, 9, 11));
+    assert_eq!(unit.0, "`q` is not a unit. Units are ms, s, m, h, d and w");
 }
 
 #[test]
