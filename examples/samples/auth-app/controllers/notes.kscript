@@ -1,0 +1,43 @@
+// Notes for guests and users alike. orm.Owned keeps each list to whoever is
+// asking.
+import "kscript/auth" as auth
+import "kscript/http" as http
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/web" as web
+import "../models/note.kscript" { Note }
+import "../models/guest.kscript" { guest }
+
+type NoteText with [string] { min: 1, max: 200 }
+struct NewNote { text: NoteText }
+
+struct Asker { owner: string, cookie: http.Cookie? }
+
+// A signed-in person, by token or session, else the guest of this browser. A
+// write with a session needs the proof of a page, as X-CSRF-Token.
+fn asker(request: http.Request): Asker {
+  let identity = auth.identify(request, request->header('X-CSRF-Token') ?? '')
+  if identity.state == auth.State.invalid => throw Unauthorized "Sign in again."
+  if identity.user != null => return Asker(owner: identity.user.subject, cookie: null)
+  let browser = guest(request)
+  return Asker(owner: browser.id, cookie: browser.cookie)
+}
+
+fn answer(text: string, status: http.StatusCode, cookie: http.Cookie?): web.Response {
+  let made = routes.json(text, status)
+  return cookie == null ? made : made->addCookie(cookie)
+}
+
+/// GET /api/notes: the asker's notes, oldest first.
+export fn index(request: http.Request): web.Response {
+  let who = asker(request)
+  let texts = Note->ownedBy(who.owner)->orderBy(.id)->all()->map(.text)
+  return answer(texts->toJson(), http.ok, who.cookie)
+}
+
+/// POST /api/notes: adds a note for the asker.
+export fn store(request: http.Request, input: NewNote): web.Response {
+  let who = asker(request)
+  let note = Note->ownedBy(who.owner)->create(text: input.text)
+  return answer(note->toJson(), http.created, who.cookie)
+}

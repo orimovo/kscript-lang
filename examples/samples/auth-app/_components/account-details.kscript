@@ -1,0 +1,15 @@
+import "kscript/view" as view
+import "kscript/auth" as auth
+import "../models/user.kscript" { shownName }
+
+/// Who is signed in, and the button that signs them out. API tokens stay alive
+/// after signing out.
+export view AccountDetails(user: auth.User, csrf: string) {
+  ```html
+  <p>Signed in as <strong>{shownName(user)}</strong> ({user.address->toString()}).</p>
+  <form method="post" action="/logout">
+    <input type="hidden" name="csrf" value="{csrf}">
+    <button>Sign out</button>
+  </form>
+  ```
+}

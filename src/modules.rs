@@ -51,6 +51,7 @@ pub(crate) use manifest::{series, set_version_pin};
 mod members;
 pub(crate) mod mistakes;
 mod named;
+pub(crate) mod named_rules;
 mod publisher;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) mod shell;
@@ -1674,6 +1675,34 @@ fn at_span(mut diagnostic: Value, path: &Path, span: Option<(usize, usize)>) -> 
             diagnostic["start"] = json!(start);
             diagnostic["end"] = json!(end);
         }
+    }
+    diagnostic
+}
+
+/// `at_span` of an import, once for every way that it can fail.
+#[inline(never)]
+#[cold]
+fn at_import(diagnostic: Value, path: &Path, written: (usize, usize)) -> Value {
+    at_span(diagnostic, path, Some(written))
+}
+
+/// A cycle is reported in the file that closes it. Its importer adds where it
+/// imports that file.
+#[cold]
+#[inline(never)]
+fn cycle(mut diagnostic: Value, importer: &Path, line: usize) -> Value {
+    // Of that message alone, and once: what is added ends the match.
+    if diagnostic["message"] == "Cyclic module import"
+        && diagnostic["file"] != importer.to_string_lossy().as_ref()
+    {
+        let file = importer.file_name().unwrap_or_default().to_string_lossy();
+        let text = [
+            "Cyclic module import: ",
+            &file,
+            " imports this file at line ",
+            &line.to_string(),
+        ];
+        diagnostic["message"] = json!(text.concat());
     }
     diagnostic
 }
@@ -3831,16 +3860,19 @@ impl<'a> Graph<'a> {
         let mut imports = BTreeMap::new();
         let mut targets = BTreeSet::new();
         for stmt in &stmts {
-            let here = |e| at(e, &path, Some(stmt));
             if let S::Import {
                 path: spec, alias, ..
             } = &stmt.kind
             {
+                let written = syntax::written_path(&self.modules[id].source, stmt.start, stmt.end);
+                let here = |e| at_import(e, &path, written);
+                // A repeated import is the whole statement, which is removed.
                 let duplicate = || {
-                    here(error(
+                    let e = error(
                         "KS_DUPLICATE_IMPORT",
                         text!("Repeated import or module alias"),
-                    ))
+                    );
+                    at(e, &path, Some(stmt))
                 };
                 if imports.contains_key(alias) {
                     return Err(duplicate());
@@ -3852,7 +3884,11 @@ impl<'a> Graph<'a> {
                         text!("Reserved for a money literal"),
                     )));
                 }
-                let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
+                // A cycle is found in the other file: say where it starts.
+                let line = syntax::line_of(&self.modules[id].source, stmt.start);
+                let target = self
+                    .import(package, &path, spec, depth + 1)
+                    .map_err(|e| cycle(here(e), &path, line))?;
                 // The file system may fold more than ASCII case, so also
                 // check the name the imported file has on disk.
                 test_only(&path, &self.modules[target].path).map_err(here)?;

@@ -120,8 +120,9 @@ fn selection_skips_missing_paths_and_survives_new_processes_without_changing_gra
         let import = format!(r#"import "acme/{name}" as x"#);
         p.write(MAIN, &format!("{import}\necho x.answer()"));
         let diag = p.invoke(&["run", MAIN, "--env", "dev"], Some("KS_IMPORT"));
-        assert_eq!(diag["start"], 0);
-        assert_eq!(diag["end"], import.len());
+        // At the quoted path.
+        assert_eq!(diag["start"], import.find('"').unwrap());
+        assert_eq!(diag["end"], import.len() - " as x".len());
         p.write(
             MAIN,
             &format!(r#"import "./libs/{name}/index.kscript" as x"#),
@@ -200,7 +201,8 @@ fn excluded_packages_cannot_be_reintroduced_transitively_or_via_relative_imports
         );
         let err = p.invoke(&["lib", "get", "--omit=dev,ci,uk-only"], Some(code));
         assert!(err["file"].as_str().unwrap().ends_with("helper.kscript"));
-        assert_eq!(err["start"], 0);
+        // At the quoted path.
+        assert_eq!(err["start"], "import ".len());
         p.invoke(&["run", MAIN, "--env", "dev"], Some(code));
         assert_eq!(fs::read(p.0.join(SELECTION)).unwrap(), lock);
     }

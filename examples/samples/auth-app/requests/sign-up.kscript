@@ -1,0 +1,7 @@
+/// What the sign-up form sends. The provider asks for 15 characters or more.
+export struct SignUp {
+  name: string with { min: 1, max: 200, trim }
+  email: email
+  password: hidden string with { min: 15, max: 1024 }
+  csrf: string
+}

@@ -1,0 +1,11 @@
+// The site. Run it with:
+// kscript serve main.kscript --env local --public public --service local
+// In kscript.json the project needs the "service" right for kscript/auth,
+// kscript/orm and kscript/shared, and "handlers": true for kscript/orm, which
+// runs beside functions that use a service.
+import "kscript/routes" as routes
+
+bootstrap {
+  routes("routes/web.kscript")
+  routes("routes/api.kscript", prefix: "/api")
+}

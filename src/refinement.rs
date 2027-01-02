@@ -1393,6 +1393,81 @@ pub(crate) fn dropped<T>(checked: Result<T, String>) -> Option<T> {
 
 /// The `Refine` instruction. A checked variant record is what a variant's
 /// construction produces, so its result carries the constructed mark.
+/// `after` is `before` with the field or item at `keys` written. A write takes
+/// the mark off every map on its path, so a struct loses its word that its
+/// private fields are its own. Gives that back where `before` had the mark of
+/// the very type that stands there, which is the type whose field names the
+/// write was allowed by. A value that came to be written through another type
+/// has no such mark to get back, and what stands at the end of the path is the
+/// new value's own.
+pub fn reproof(rules: &[Rule], k: usize, before: &Val, after: Val, keys: &[Val]) -> Val {
+    let rule = &rules[k];
+    let (Val::Map(old), Val::Map(new), Some((Val::Str(name), rest))) =
+        (before, &after, keys.split_first())
+    else {
+        return after;
+    };
+    if rule.base != "map" {
+        return after;
+    }
+    let mut new = new.clone();
+    let kind = rule.fields.get(&name[..]);
+    if let (Some(kind), Some(was), Some(is)) = (kind, old.get(&name[..]), new.get(&name[..]))
+        && let Some(value) = reproof_kind(rules, kind, was, is, rest)
+    {
+        let written = new.written().cloned();
+        new.make_mut().insert(owned(name), value);
+        new = new.with_written(written);
+    }
+    let (mark, _) = rule.mark();
+    if mark != 0 && old.proof() == mark {
+        new = new.with_mark(mark);
+    }
+    Val::Map(new)
+}
+
+/// What stands where `kind` is declared, if a struct on the path under it gets
+/// its mark back.
+fn reproof_kind(
+    rules: &[Rule],
+    kind: &str,
+    before: &Val,
+    after: &Val,
+    keys: &[Val],
+) -> Option<Val> {
+    let (key, rest) = keys.split_first()?;
+    let kind = kind.trim_end_matches('?');
+    let (item, id) = match within(kind) {
+        Some(item) => (Some(item), None),
+        None => {
+            let id = rule_id(kind)?;
+            (
+                rules[id].fields.get("#item").map(|item| &item[..]),
+                Some(id),
+            )
+        }
+    };
+    match (item, before, after, key) {
+        (Some(item), Val::List(old), Val::List(new), Val::Int(at)) => {
+            let at = usize::try_from(*at).ok()?;
+            let value = reproof_kind(rules, item, old.get(at)?, new.get(at)?, rest)?;
+            let mut kept = new.clone();
+            kept.make_mut()[at] = value;
+            Some(Val::List(kept))
+        }
+        (Some(item), Val::Map(old), Val::Map(new), Val::Str(name)) => {
+            let value = reproof_kind(rules, item, old.get(&name[..])?, new.get(&name[..])?, rest)?;
+            let mut kept = new.clone();
+            kept.make_mut().insert(owned(name), value);
+            Some(Val::Map(kept))
+        }
+        (None, Val::Map(_), Val::Map(_), _) => {
+            Some(reproof(rules, id?, before, after.clone(), keys))
+        }
+        _ => None,
+    }
+}
+
 pub fn refine(
     rules: &[Rule],
     k: usize,

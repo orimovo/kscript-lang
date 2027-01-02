@@ -1232,10 +1232,13 @@ pub(crate) fn path_pattern(path: &str) -> bool {
 /// The `view` state in which the next text may be markup.
 const MARKUP: u8 = 5;
 
+/// How the message of letters after a number ends.
+const NOT_A_UNIT: &str = "is not a unit. Units are ms, s, m, h, d and w";
+
 /// Mistakes in one token, after which the next can still be read.
 const UNREADABLE: [&str; 4] = [
     "Unexpected character",
-    "Unknown number suffix",
+    NOT_A_UNIT,
     "Expected duration unit",
     "Expected handle name",
 ];
@@ -1494,8 +1497,11 @@ impl<'a> Lexer<'a> {
                     Some('{') if c == '"' => {
                         self.interpolation(level + 1)?;
                     }
-                    Some('\n' | '\r') | None => {
-                        return Err(self.token(start).error(text!("Unterminated string")));
+                    end @ (Some('\n' | '\r') | None) => {
+                        // The text ends with its line, not on the next one.
+                        let end = self.pos - usize::from(end.is_some());
+                        let text = text!("Unterminated string");
+                        return Err(diagnostic_at("KS_SYNTAX", text, start, end));
                     }
                     _ => {}
                 }
@@ -1507,6 +1513,12 @@ impl<'a> Lexer<'a> {
             }
         } else if c.is_ascii_digit() {
             self.number();
+            if matches!(self.rest().as_bytes(), [b'.', next, ..] if next.is_ascii_digit())
+                && self.token(start).text.as_bytes().contains(&b'.')
+            {
+                self.take(|c| c.is_ascii_digit() || c == '.');
+                return Err(self.token(start).error("A number has one decimal point"));
+            }
             if self.rest().starts_with(['e', 'E']) {
                 let checkpoint = self.pos;
                 self.pos += 1;
@@ -1523,7 +1535,8 @@ impl<'a> Lexer<'a> {
                 let suffix = self.pos;
                 self.take(|x| x.is_ascii_alphabetic());
                 if !matches!(self.token(suffix).text, "ms" | "s" | "m" | "h" | "d" | "w") {
-                    return Err(self.token(suffix).error(text!("Unknown number suffix")));
+                    let text = ["`", self.token(suffix).text, "` ", NOT_A_UNIT].concat();
+                    return Err(self.token(start).error(&text));
                 }
                 if !self.digit() {
                     break;
@@ -1952,7 +1965,8 @@ impl<'a> Parser<'a> {
                     let from = e["start"].as_u64().unwrap_or_default() as usize;
                     // A bad character or number ends where the lexer stopped.
                     // Anything else is text that is still open.
-                    let ends = UNREADABLE.iter().any(|m| e["message"] == *m);
+                    let text = e["message"].as_str().unwrap_or_default();
+                    let ends = UNREADABLE.iter().any(|m| text.ends_with(m));
                     faults.push(e);
                     if ends {
                         lexer.token(from)
@@ -2174,6 +2188,7 @@ impl<'a> Parser<'a> {
     fn recover(&mut self, from: usize, top: bool, e: Value) {
         let failed = self.at;
         let source = self.source;
+        let e = at_unfinished_line(e, &self.tokens, source);
         let column = |t: Token<'_>| t.start - source[..t.start].rfind('\n').map_or(0, |n| n + 1);
         let deepest = column(self.tokens[from]);
         let faults = self.faults.as_mut().expect("checked by the caller");
@@ -2539,7 +2554,7 @@ impl<'a> Parser<'a> {
                 self.bodyless_ok = false;
                 let mut method = method?;
                 if seen.contains(&method.name) {
-                    return Err(token.error(text!("Duplicate declaration member")));
+                    return Err(self.twice(keyword, &method.name, token.start));
                 }
                 seen.push(method.name.clone());
                 if std::mem::take(&mut self.bodyless) {
@@ -2645,7 +2660,7 @@ impl<'a> Parser<'a> {
             } else {
                 let field = self.name()?;
                 if seen.contains(&field) {
-                    return Err(token.error(text!("Duplicate declaration member")));
+                    return Err(self.twice(keyword, &field, token.start));
                 }
                 seen.push(field.clone());
                 let marked = self.take("?");
@@ -3211,9 +3226,82 @@ impl<'a> Parser<'a> {
             kind: E::Map(fields, keys),
         }))))
     }
+    /// A member whose name the declaration at `keyword` already has, at the
+    /// name that is written at or after `from`.
+    #[cold]
+    #[inline(never)]
+    fn twice(&self, keyword: Token, name: &str, from: usize) -> Value {
+        let begin = self.tokens.partition_point(|t| t.start < keyword.start);
+        let mut depth = 0_i32;
+        let (mut first, mut at) = (from, (from, from));
+        for (i, token) in self.tokens.iter().enumerate().skip(begin) {
+            match token.text {
+                "{" | "(" | "[" => depth += 1,
+                "}" | ")" | "]" => depth -= 1,
+                _ => {}
+            }
+            // A member's name, and not the same word in a type or a value.
+            let member = depth == 1
+                && token.text == name
+                && (token.newline || matches!(self.tokens[i - 1].text, "fn" | "{" | ","));
+            if !member {
+                continue;
+            }
+            if token.start >= from {
+                at = (token.start, token.end);
+                break;
+            }
+            first = first.min(token.start);
+        }
+        let line = line_of(self.source, first).to_string();
+        let parts = [
+            "Duplicate declaration member: ",
+            name,
+            " is first declared at line ",
+            &line,
+        ];
+        diagnostic_at("KS_SYNTAX", &parts.concat(), at.0, at.1)
+    }
+    // What a statement adds is kept out of `statement`, whose frame every
+    // level of nesting takes again.
+
+    /// A statement word of another language, followed by what it would take.
+    #[inline(never)]
+    fn other_language(&mut self) -> Result<()> {
+        if let word @ ("foreach" | "print" | "switch") = self.text()
+            && let Some(next) = self.tokens.get(self.at + 1)
+            && !next.newline
+            // What would be printed, walked or matched: a name or a value,
+            // and no operator on the word as a variable.
+            && !matches!(next.text, "as" | "in" | "is")
+            && (next.word() || matches!(next.text.as_bytes(), [b'"' | b'\'' | b'{' | b'0'..=b'9', ..]))
+            && !self.aliased(word)
+        {
+            let (message, ours) = match word {
+                "foreach" => ("Write for: for x in items { }", "for"),
+                "print" => ("Write echo to print: echo value", "echo"),
+                _ => (
+                    "Write match: match x { 1 => 'one', any => 'other' }",
+                    "match",
+                ),
+            };
+            return Err(self.foreign(message, ours));
+        }
+        Ok(())
+    }
+    /// What follows `try`, where nothing is there to change.
+    #[inline(never)]
+    fn tried(&mut self, word: Token) -> Result<S> {
+        self.try_body().map_err(|error| match &error["message"] {
+            message if message == "Expected catch or finally" => moved(error, word),
+            _ => error,
+        })
+    }
     fn statement(&mut self, top: bool) -> Result<Stmt> {
         self.enter()?;
         let start = self.peek().start;
+        self.other_language()?;
+        let word = self.peek();
         let kind = match self.text() {
             "let" if self.ahead(2) == "=" && self.ahead(3) == "fn" && self.ahead(4) == "(" => {
                 self.bump();
@@ -3235,7 +3323,7 @@ impl<'a> Parser<'a> {
             }
             "try" => {
                 self.bump();
-                self.try_body()?
+                self.tried(word)?
             }
             "throw" if self.ahead(1) == "if" => {
                 self.bump();
@@ -3277,8 +3365,7 @@ impl<'a> Parser<'a> {
                 let mut branches = vec![];
                 let mut no = vec![];
                 loop {
-                    let test = self.condition()?;
-                    branches.push((test, self.control_body()?));
+                    branches.push((self.condition()?, self.control_body()?));
                     if self.text() == "else" {
                         self.own_line();
                     }
@@ -3958,19 +4045,28 @@ impl<'a> Parser<'a> {
                 }
                 "pattern" => {
                     self.need(":")?;
+                    let first = self.at;
                     let t = self.bump();
-                    let (text, flags) = if t.pattern
+                    // A constant by name: `@` as its flags, read by the
+                    // compiler where the constant is known.
+                    let named =
+                        !t.pattern && t.text.starts_with(|c: char| c.is_alphabetic() || c == '_');
+                    let (text, flags, end) = if named {
+                        self.at = first;
+                        let (name, _, end) = self.constant_path()?;
+                        (name, "@".to_owned(), end)
+                    } else if t.pattern
                         && let Some((text, flags)) = pattern_parts(t.text)
                     {
-                        (text.to_owned(), flags.to_owned())
+                        (text.to_owned(), flags.to_owned(), t.end)
                     } else if t.text.starts_with(['\'', '"'])
                         && let E::Str(text) = self.string(t)?
                     {
-                        (text, String::new())
+                        (text, String::new(), t.end)
                     } else {
                         return Err(t.error(text!("Write a pattern: /[a-z]+/")));
                     };
-                    pattern = Some(Box::new((text, flags, t.start, t.end)));
+                    pattern = Some(Box::new((text, flags, t.start, end)));
                 }
                 "trim" | "lower" | "upper" => {
                     let bit = match rule.text {
@@ -4007,7 +4103,13 @@ impl<'a> Parser<'a> {
                 "not" | "oneOf" => {
                     self.need(":")?;
                     one_of = rule.text == "oneOf";
-                    let items = self.list_items()?;
+                    let text = self.text();
+                    let named = text.starts_with(|c: char| c.is_alphabetic() || c == '_');
+                    let items = match named {
+                        // A constant that holds the list.
+                        true => vec![self.expr(0)?],
+                        false => self.list_items()?,
+                    };
                     if one_of && items.is_empty() {
                         return Err(rule.error(text!("oneOf requires at least one value")));
                     }
@@ -4122,6 +4224,25 @@ impl<'a> Parser<'a> {
         found
     }
 
+    /// The const that a rule names, `MAX` or `limits.longest`, and where
+    /// it stands.
+    fn constant_path(&mut self) -> Result<(String, usize, usize)> {
+        let at = self.peek();
+        let named = self.expr(0)?;
+        let mut parts = vec![];
+        let mut part = &named;
+        while let E::Property(base, name, false, _) = &part.kind {
+            parts.push(name.as_str());
+            part = base;
+        }
+        let E::Name(root) = &part.kind else {
+            return Err(at.error("Write the name of a const, such as limits.longest"));
+        };
+        parts.push(root.as_str());
+        parts.reverse();
+        Ok((parts.join("."), named.start, named.end))
+    }
+
     fn bound(&mut self, whole: bool) -> Result<(i64, Option<Box<str>>)> {
         let sign = usize::from(self.text() == "-");
         let text = self.ahead(sign);
@@ -4129,6 +4250,16 @@ impl<'a> Parser<'a> {
         let marked = text.starts_with(|c: char| c.is_ascii_digit())
             && (text.ends_with(|c: char| c.is_ascii_alphabetic())
                 || text.contains(['.', 'e', 'E']));
+        // A constant that this file does not write as one number, such as
+        // an imported one: the compiler reads it.
+        if sign == 0
+            && text.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && !money_literal(text)
+            && (self.ahead(1) == "." || self.constant_bound(text).is_none())
+        {
+            let (name, ..) = self.constant_path()?;
+            return Ok((0, Some(format!("@{name}").into())));
+        }
         if whole || !(money_literal(text) || marked) {
             return Ok((self.integer_bound()?, None));
         }
@@ -5419,7 +5550,7 @@ impl<'a> Parser<'a> {
     // their stack frames stay small.
     fn match_expression(&mut self) -> Result<E> {
         let alone = std::mem::take(&mut self.alone);
-        self.bump();
+        let word = self.bump();
         let input = self.condition()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
@@ -5431,8 +5562,10 @@ impl<'a> Parser<'a> {
                 return Err(error);
             }
             self.tokens[self.at].statement = true;
+            let arm = self.peek();
             let pattern = self.arm_patterns()?;
-            self.need("=>")?;
+            // The arm is what is wrong, and not the match around it.
+            self.need("=>").map_err(|error| moved(error, arm))?;
             cases.push((pattern, self.arm_body(alone)?));
             self.take(",");
         }
@@ -5444,7 +5577,7 @@ impl<'a> Parser<'a> {
             fallback = Some(((word.start, word.end), Box::new(self.arm_body(alone)?)));
             self.take(",");
         } else if cases.is_empty() {
-            let mut error = self.peek().error(text!("Add an `any` arm"));
+            let mut error = word.error(text!("Add an `any` arm"));
             error["expected"] = json!("any");
             return Err(error);
         }
@@ -6708,7 +6841,165 @@ pub(crate) fn assertion_error(start: usize, end: usize) -> Value {
 pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>> {
     let mut parser = Parser::new(source, 0, 0)?;
     parser.allow_assert = allow_assert;
-    parser.statements(true)
+    parser
+        .statements(true)
+        .map_err(|error| at_unfinished_line(error, &parser.tokens, source))
+}
+
+/// Where `word` is first written as a whole word, from `start` to the end of
+/// that line or of `end`, whichever is further.
+#[cold]
+#[inline(never)]
+pub(crate) fn word_in(
+    source: &str,
+    start: usize,
+    end: usize,
+    word: &str,
+) -> Option<(usize, usize)> {
+    let (bytes, word) = (source.as_bytes(), word.as_bytes());
+    let rest = bytes.get(start..)?;
+    let line = rest.iter().position(|&b| b == b'\n');
+    let stop = line.map_or(bytes.len(), |n| start + n);
+    let stop = stop.max(end).min(bytes.len());
+    let inside = |at: usize| {
+        let byte = bytes.get(at).copied().unwrap_or(b' ');
+        byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
+    };
+    let at = (start..stop).find(|&at| {
+        bytes[at..stop].starts_with(word)
+            && (at == 0 || !inside(at - 1))
+            && !inside(at + word.len())
+    })?;
+    Some((at, at + word.len()))
+}
+
+/// The quoted path of the import at `start`, or all of it.
+#[cold]
+#[inline(never)]
+pub(crate) fn written_path(source: &str, start: usize, end: usize) -> (usize, usize) {
+    let text = source.as_bytes().get(start..end).unwrap_or_default();
+    let from = text.iter().position(|&b| b == b'"' || b == b'\'');
+    let found = from.and_then(|from| {
+        let mark = text[from];
+        let length = text[from + 1..].iter().position(|&b| b == mark)?;
+        Some((start + from, start + from + length + 2))
+    });
+    found.unwrap_or((start, end))
+}
+
+/// The line of `at`, from 1.
+#[cold]
+#[inline(never)]
+pub(crate) fn line_of(source: &str, at: usize) -> usize {
+    let before = source.as_bytes().get(..at).unwrap_or_default();
+    before.iter().filter(|&&b| b == b'\n').count() + 1
+}
+
+/// `error` at `token` instead.
+#[cold]
+#[inline(never)]
+fn moved(mut error: Value, token: Token) -> Value {
+    if error["code"] == "KS_SYNTAX" {
+        error["start"] = json!(token.start);
+        error["end"] = json!(token.end);
+    }
+    error
+}
+
+/// A line that stops after an operator or an open bracket is where the mistake
+/// is, not the word that the next line happens to start with.
+#[cold]
+#[inline(never)]
+fn at_unfinished_line(mut error: Value, tokens: &[Token], source: &str) -> Value {
+    if error["code"] != "KS_SYNTAX" {
+        return error;
+    }
+    let Some(start) = error["start"].as_u64().map(|at| at as usize) else {
+        return error;
+    };
+    let before = tokens.partition_point(|token| token.end <= start);
+    // `if {`, `for x in {` and `=> {` with statements under them read as a
+    // map, which then lacks a `:`. The brace is what to change.
+    if error["message"] == "Expected :"
+        && let Some(brace) = tokens[..before].iter().rposition(|token| token.text == "{")
+        && before - brace <= 3
+        && tokens.get(brace + 1).is_some_and(|next| next.newline)
+        && let Some(opener @ ("if" | "while" | "in" | "=>")) =
+            brace.checked_sub(1).map(|i| tokens[i].text)
+    {
+        // After `=>`, the arrow is what asks for a value.
+        return moved(error, tokens[brace - usize::from(opener == "=>")]);
+    }
+    let Some(last) = tokens[..before]
+        .iter()
+        .rfind(|token| !token.text.is_empty())
+    else {
+        return error;
+    };
+    let later = source
+        .as_bytes()
+        .get(last.end..start)
+        .is_some_and(|gap| gap.contains(&b'\n'));
+    // An open bracket is unfinished only where nothing follows it but its end.
+    let open = matches!(last.text, "(" | "[" | "{");
+    let closes = matches!(
+        source.as_bytes().get(start),
+        None | Some(b')' | b']' | b'}')
+    );
+    // Only a mistake at the next word, or at the end: one inside a text has
+    // its own place.
+    let word = tokens.get(before).is_some_and(|next| next.start == start);
+    // At the end of the file, nothing else can be where something is missing.
+    // A closing brace goes on a line of its own, so it stays where it was.
+    let ended = error["message"] != "Expected }"
+        && source
+            .as_bytes()
+            .get(start..)
+            .is_some_and(|rest| rest.iter().all(u8::is_ascii_whitespace));
+    let goes_on = matches!(
+        last.text,
+        "+" | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "="
+            | "=="
+            | "!="
+            | "<"
+            | ">"
+            | "<="
+            | ">="
+            | "&&"
+            | "||"
+            | "??"
+            | "?"
+            | ":"
+            | ","
+            | "."
+            | "?."
+            | "->"
+            | "?->"
+            | "=>"
+            | ".."
+            | "and"
+            | "or"
+            | "not"
+            | "("
+            | "["
+            | "{"
+    );
+    if later && (ended || word && goes_on && (!open || closes)) {
+        // On the last word of that line, where C# KScript reports it too.
+        error["start"] = json!(last.start);
+        error["end"] = json!(last.end);
+        // Not what the next line starts with, which is not what is wrong.
+        let next = error["message"].as_str().unwrap_or_default();
+        if goes_on && next.ends_with("names nothing here") {
+            let text = ["A value is missing after `", last.text, "`"];
+            error["message"] = json!(text.concat());
+        }
+    }
+    error
 }
 
 /// The statements from the byte `from` on, as if they stood after `earlier`.
@@ -6867,7 +7158,9 @@ pub fn format(source: &str) -> Result<String> {
 fn indented(source: &str, unit: &str) -> Result<String> {
     let mut parser = Parser::new(source, 0, 0)?;
     parser.legacy = true;
-    parser.statements(true)?;
+    parser
+        .statements(true)
+        .map_err(|error| at_unfinished_line(error, &parser.tokens, source))?;
     let mut tokens = parser.tokens;
     tokens.extend(parser.comments);
     tokens.retain(|t| !t.text.is_empty() && t.text != ";");
@@ -7253,10 +7546,10 @@ mod tests {
     fn malformed_arrows_do_not_consume_the_next_statement() {
         for (source, token) in [
             ("routes { get() => }", "}"),
-            ("routes { get() => // missing\nget() {} }", "get"),
+            ("routes { get() => // missing\nget() {} }", "=>"),
             ("routes { get()\n=> 1 }", "=>"),
             ("if ok =>", ""),
-            ("if ok => /*\n*/ echo 1", "echo"),
+            ("if ok => /*\n*/ echo 1", "=>"),
             ("while true\n=> break", "=>"),
             ("for i in items => import 'a/b' as b", "import"),
             ("if ok => echo 1 echo 2", "echo"),

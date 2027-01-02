@@ -1,0 +1,55 @@
+// The pages, asked as a browser asks them: routes first, then the forms they
+// post. The site's own address is auth.example, which the requests name.
+import "kscript/auth" as auth
+import "kscript/database" as database
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+const site = {Host: 'auth.example', Origin: 'https://auth.example'}
+const password = 'correct-horse-battery-9'
+
+fn beforeEach() {
+  database.migrate()
+}
+
+// An account made and signed in, in one browser.
+fn signedIn(email: string, name: string): app.Reply {
+  let address: email = email
+  let _made = auth.register(address, password, name: name)
+  let done = app.get('/login', headers: site)->press('Sign in', fields: {email: email, password: password}, headers: site)
+  return done->visit('/account', headers: site)
+}
+
+/// Pages › the home page is a file page
+fn testHome() {
+  test.contains(app.get('/', headers: site)->text(), 'Sign in or create an account')
+}
+
+/// Pages › a guest is sent from the account page to sign in
+fn testGuest() {
+  let first = app.get('/account', headers: site)
+  let page = first->visit(first.location ?? '', headers: site)
+  test.equal(page.path, '/login')
+  test.equal(page.status, 200)
+}
+
+/// Pages › the sign-in page comes from a controller route
+fn testSignIn() {
+  test.contains(app.get('/login', headers: site).body, '<form')
+}
+
+/// Pages › a signed-in account page makes an API token
+fn testToken() {
+  var page = signedIn('ada@example.test', 'Ada')
+  test.equal(page.path, '/account')
+  page = page->press('Make a token', fields: {name: 'laptop', password: password}, headers: site)
+  test.contains(page->text(), 'Your new token is')
+  test.contains(page->text(), 'laptop, made')
+}
+
+/// Pages › the profile page shows the signed-in user's profile
+fn testProfile() {
+  let page = signedIn('bea@example.test', 'Bea')->visit('/profile', headers: site)
+  test.equal(page.path, '/profile')
+  test.contains(page->text(), 'Saved bio:')
+}

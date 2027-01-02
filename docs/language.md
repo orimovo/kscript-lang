@@ -527,6 +527,7 @@ This prints `5`.
 | Storage | JSON drops `private` values, so stored or queued data cannot be decoded back with them |
 | Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields. A checked `A` can become a composed struct, in a typed binding, a parameter or a field, when `A`'s private fields are all `private set`: the value was made by `A`'s file, and the new rules are checked. That is how `struct Photo with [http.Upload] { rule size <= 5000000 }` takes an upload |
 | Equality | A checked struct with private fields does not equal a plain map with the same entries |
+| Models | ⚠️ A [model](blocks.md#typed-blocks-from-libraries) of a library that keeps records takes no struct with a `private` or `private set` field: `KS_PRIVATE` |
 | `describe` | Omits `private` fields, constructor parameters included, and lists `private set` under `access` |
 
 `private hidden` is `KS_SYNTAX`: `private` already covers the value. A literal inside a list or a `match`, ternary or `??` branch is not yet treated as the declaring file's own, and fails with `KS_PRIVATE` when it runs; call the constructor there.
@@ -927,13 +928,46 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 | `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
 | Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
 
+### Writing a field
+
+**Decided 2 January 2027:** a method writes a field of `this`, and any code a field of a `var` of a struct or record. `this.count += 1` means that `this` is rebuilt with that field set.
+
+```kscript
+struct Tally {
+    count: int = 0
+    names: list<string> = []
+    fn add(name: string) {
+        this.names[this.names.length] = name
+        this.count += 1
+    }
+}
+var tally = Tally()
+tally->add("ann")
+tally.count += 10
+echo "{tally.count} {tally.names}" // 11 [ann]
+```
+
+| Rule | Detail |
+| --- | --- |
+| Checks | The new value is checked as a written one: every field's type and rule, and the rules between fields, of each struct on the way |
+| All or nothing | A refused write changes nothing. To change two fields that only fit together, build them in one step with `->merge({..})` or the constructor |
+| Path | Any depth, and items of lists and maps as in any `var`. An unknown field is `KS_FIELD` at check. A step through a value that may be null is refused, and so is a step through a value of type `any`, or an untyped map, whose rules no check knows (`KS_TYPE`) |
+| Private fields | A struct's own file writes its `private` and `private set` fields as it builds them. A value written through a struct of another type does not get its private fields back |
+| Tidying | The checks run on the whole struct, so a `tidy:` of any field runs again at each write, as for `->set`. One that does not give the same answer twice, such as one that adds a character or hashes, changes its field each time |
+| Cost | A write into a list or a map inside a struct copies that container, as `->set` does. Many writes into a large one are slow: collect into a `var` first |
+| Where | `this` in a method, which then changes `this` with every rule of the table above, or a `var`. Under a `let` it is `KS_IMMUTABLE` |
+| Values | Another binding that holds the same value does not change |
+| Updates | [A method on its own line](#methods-on-their-own-line) writes a field too: `u.tags->push(2)` is `u.tags = u.tags->push(2)`, with the same rules |
+| A model's row | `m.name = v` on a `var` writes the field with its name written in code, and checks the name and the value: the row stays a row, and a hidden field may be named. Nothing reaches the table until it is saved (decided 2 January 2027) |
+| Not checked | These rules hold for a `var` of a struct, and for what it holds. An item of a list written in place, `var xs = [B()]`, and a struct held in a `var` typed `any` are written as plain maps: no rule of `B` runs. A `var` typed `list<B>` refuses `xs[0].used = 5` (`KS_TYPE`) |
+
 `kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries).
 
 A known [currency code](../src/syntax.rs) followed by a digit is a money literal, such as `GBP5`. A binding, function, constant, type or import alias with that spelling fails with `KS_DUPLICATE`. Other words of three capitals and a digit, such as `MAX1`, `UTF8`, `ISO8601` and `SHA1`, are ordinary names.
 
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
-Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`; models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`. A struct and a model's row take [a write of their field](#writing-a-field); other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
 
 ### Methods on their own line
 
@@ -1006,7 +1040,7 @@ This prints `3 [1, 2]`.
 
 | Rule | Detail |
 | --- | --- |
-| What changes it | `this = ..`, and an update in place of `this`, as in `this->bump()`. A field of a record is never patched, so build the new value, or use `this->set("count", 1)` |
+| What changes it | `this = ..`, a [write of a field](#writing-a-field) such as `this.count += 1`, and an update in place of `this`, as in `this->bump()` |
 | Where it may be called | Written as a method call on a `var` of the struct, or on `this` in another method that changes it |
 | Anywhere else | `KS_IMMUTABLE`: a `let`, parameter, field, item, result of a call, `?->`, an operator such as `a + b`, or a loop over `part()` |
 | A value of no written type | `KS_UNTYPED_CALL` when the program runs. Give the variable its type |
@@ -1646,6 +1680,8 @@ The output is `ab after 3: Issue missing`, then `cd`.
 ### Lists and generic functions
 
 `list<T>` is the list type: `list<int>`, `list<Book>`, `list<list<int>>`. The item is one type (no `|`, `?` or generics inside). `T[]` is `KS_RENAMED`; the editor offers the `list<T>` fix. A list of a declared type checks every element at each boundary.
+
+A list written in the program whose items are all of one of `int`, `float`, `string`, `bool` or `duration`, or are such lists themselves, is found by a method of your own that takes that list as `self`, as in `[1]->average(by: 2)` with `fn average(self: list<int>, by: int)`. A function that takes a plain `list` or a `list<T>` comes first, so adding one for `list<int>` changes no call that worked. That holds where the literal is used directly and where a `let` or a `const` holds it. A `var` says its type, as in `var l: list<int> = [1]`. Nothing else changes: the list goes wherever it did (decided 2 January 2027).
 
 A function declares type variables after its name. A bound after `:` limits the type and lets the body use its fields.
 
@@ -2492,7 +2528,7 @@ let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 | Data (`map`, `any`, parsed JSON) | Checked when the call runs. Extra fields are dropped and defaults never fill it, so a missing field is `KS_FIELD`. ⚠️ A person who writes the JSON sets every field, `role` included. Name the fields, or check the data as a struct of the public ones first |
 | `null`, a number, a list, text | `KS_TYPE`. A `Note?` is `KS_NULLABLE`: unwrap it first |
 | `hidden` field | Set it by name at the call or in a `{...}` written there. Another struct's value cannot (`KS_HIDDEN` while compiling), and neither can a `map` or `any` given whole (`KS_HIDDEN` when it runs). The model's own value keeps it. The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
-| `private` or `private set` field | A literal sets it only in the file that declares it. In data it is `KS_PRIVATE`. So is another struct's value, in every file: only the model's own value carries it. ⚠️ Arguments given by name do not check this yet |
+| `private` or `private set` field | ⚠️ A model of a library that keeps records takes none from a struct: `KS_PRIVATE` while compiling. In a model of another library, a literal sets it only in the file that declares it. In data it is `KS_PRIVATE`. So is another struct's value, in every file: only the model's own value carries it. ⚠️ Arguments given by name do not check this yet |
 | Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. Only a relation given by name to `Self.Partial` reaches the library, which decides. A value's loaded relations are removed. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
 
 | `Self.Partial` | Rule |

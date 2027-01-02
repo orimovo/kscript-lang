@@ -272,18 +272,14 @@ fn imported_signature_diagnostics_use_the_declaration_file() {
             "KS_EMAIL",
             "\"invalid\"",
         ),
-        ("export fn value(x: bogus) => 1", "KS_TYPE", "x"),
+        ("export fn value(x: bogus) => 1", "KS_TYPE", "bogus"),
         ("export fn value(x: int, x: int) => 1", "KS_DUPLICATE", "x"),
         ("export fn value(x: int = x) => 1", "KS_DEFAULT", "x"),
-        (
-            "export fn value(): bogus => 1",
-            "KS_TYPE",
-            "export fn value(): bogus => 1",
-        ),
+        ("export fn value(): bogus => 1", "KS_TYPE", "bogus"),
         (
             "export fn value() => 1\nfn value() => 2",
             "KS_DUPLICATE",
-            "fn value() => 2",
+            "value",
         ),
     ] {
         let source = format!("{}{}", "\n".repeat(80), declaration);
@@ -848,7 +844,7 @@ fn diagnostics_name_the_missing_arm_and_the_condition_type() {
 fn function_arrows_stay_on_the_header_line() {
     for (source, token) in [
         ("fn f(x: int): int\n=> x", "=>"),
-        ("fn f(x: int): int =>\nx", "x"),
+        ("fn f(x: int): int =>\nx", "=>"),
     ] {
         let err = Script::new(source).fails("check", "KS_SYNTAX");
         assert_eq!(err["start"], source.rfind(token).unwrap(), "{source}");
