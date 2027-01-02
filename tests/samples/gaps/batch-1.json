@@ -170,7 +170,7 @@
   {
    "id": "R-10",
    "kind": "worked around",
-   "what": "No `scan`, `group_by`, `to_map`, `positions_of`, `reduce`, `flat_map`, `reject`, `all`, `sum(.field)` or `as set`: loops, `filter`, `map`, `unique` or kscript/collections",
+   "what": "The list helpers are in kscript/collections (`scan` and `positionsOf` from the next catalogue), and `sum(.field)` and `as set` are refused with the way to write them. The samples still loop",
    "decision": "helpers go to kscript/collections; `sum(.field)` and `as set` are on purpose and get better messages",
    "files": [
     "samples/programs/diff/main.kscript",

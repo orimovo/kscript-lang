@@ -2213,7 +2213,13 @@ impl<'a> Parser<'a> {
             result.append(&mut self.variants);
         }
         if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
-            return Err(self.peek().error(text!("Expected a newline or ;")));
+            let message = match self.text() == "as" && self.ahead(1) == "set" {
+                true => text!(
+                    "There is no `as set`: give the value a set type, as in let ids: set<int> = list"
+                ),
+                false => text!("Expected a newline or ;"),
+            };
+            return Err(self.peek().error(message));
         }
         Ok(())
     }

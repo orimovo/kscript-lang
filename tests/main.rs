@@ -168,6 +168,7 @@ mod native_types;
 mod native_unreachable;
 mod no_effect;
 mod nullability;
+mod old_spellings;
 mod open_functions;
 mod operator_mark;
 mod optional_fields;
