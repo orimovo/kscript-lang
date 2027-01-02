@@ -657,7 +657,7 @@ A step is one instruction, and one more for each of these that an instruction do
 | Items of the windows of `window` | 4 items |
 | Items made, hashed or checked: `chars`, a range, a loop over text or map keys, `flatten`, `chunk`, `zip`, the set operations, a typed list, a number written as text, the entries of a copied map | 1 item |
 
-To build a long text in a loop, collect the parts in a list and join them once: `+=` copies the whole text each time. A run that ends out of steps after joining and comparing text took 10,000,000 of them says so, with their count and nothing of the text. One call that took 5,000,000 or more, or that ran out, is named with the items or bytes it was on, as in `Out of steps. A range on 6000000 items took 6000000 of them`. A hidden value takes no call, so its size is never said.
+To build a long text in a loop, collect the parts in a list and join them once: `+=` copies the whole text each time. A run that ends out of steps after joining and comparing text took 10,000,000 of them says so, with their count and nothing of the text. One call that took 5,000,000 or more, or ran out with 100,000 or more, is named with the items or bytes it was on, as in `Out of steps. A range on 6000000 items took 6000000 of them`. Nothing is said of a call on a hidden value or given one, and no count goes by the size of a hidden value.
 
 Comparing every item with every other, as `unique` does for values that are not all whole numbers or texts, counts each comparison. Finding a value where it stands, as `list[i]` and `map->get(key)` do, costs nothing more. A person's own run has no limit.
 

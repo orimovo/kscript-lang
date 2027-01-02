@@ -191,9 +191,16 @@ pub fn pending() -> usize {
 /// Remembers a call that began with `before` steps waiting, where it took many
 /// of them, or ended the run. A hidden value takes no call, so its size is
 /// never said.
-pub fn one_call(name: &str, size: (usize, &str), before: usize, failed: bool) {
+pub fn one_call(
+    name: &str,
+    size: (usize, &str),
+    before: usize,
+    failed: bool,
+    hidden: impl Fn() -> bool,
+) {
     let took = pending().saturating_sub(before);
-    if took >= NAMED_CALL || failed && took > 0 {
+    // A small call that happened to be the last is not why the run ended.
+    if (took >= NAMED_CALL || failed && took >= 100_000) && !hidden() {
         let (size, unit) = size;
         let call = match name {
             ".." => "A range".into(),
@@ -317,6 +324,14 @@ pub fn late() -> Result<(), &'static str> {
     LATE.get().map_or(Ok(()), Err)
 }
 
+/// Takes plain instructions off what built-ins may still take. By how many ran,
+/// not by what one run has left: a check runs inside another on less.
+pub fn ran(instructions: usize) {
+    let mut work = WORK.get();
+    work.left = work.left.saturating_sub(instructions);
+    WORK.set(work);
+}
+
 /// The steps to count since the last call.
 pub fn worked() -> usize {
     let mut work = WORK.get();
@@ -360,7 +375,8 @@ fn whole(value: &Val) -> usize {
         Val::Bytes(bytes) => bytes.len(),
         Val::List(list) => list.measured().0.max(list.len()),
         Val::Map(map) => map.measured().0.max(map.len()),
-        Val::Hidden(value) => heft(value),
+        // No step count goes by the size of a hidden value: it would tell it.
+        Val::Hidden(_) => 0,
         _ => 0,
     }
 }

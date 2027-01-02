@@ -103,3 +103,42 @@ fn a_run_that_one_call_used_up_names_it() {
     );
     assert!(!said.contains("secret"), "{said}");
 }
+
+#[test]
+fn a_list_turned_into_a_built_in_type_costs_by_its_items() {
+    // 100 casts of 10,000 addresses: a step an item.
+    costs(
+        "let x: any = (0..10000)->map(fn(i) => \"a{i}@b.co\")\nvar n = 0\nfor i in 0..100 { let y: list<email> = x\n n += y.length }\necho n",
+        "500000",
+        "3000000",
+        "1000000",
+    );
+}
+
+#[test]
+fn a_part_of_a_list_with_a_negative_end_costs_by_its_items() {
+    costs(
+        "let xs = 0..80000\nvar n = 0\nfor i in 0..100 { n += xs->slice(0, -1).length }\necho n",
+        "500000",
+        "2000000",
+        "7999900",
+    );
+}
+
+#[test]
+fn a_hidden_value_is_refused_before_it_costs_by_its_size() {
+    // A limit that the size alone would pass is not the answer.
+    for call in [
+        "\"x\"->contains(s)",
+        "\"x\"->replace(s, \"y\")",
+        "\"x\"->split(s)",
+        "s->upper()",
+        "\"x\" + s",
+        "s == \"x\"",
+    ] {
+        let source =
+            format!("let big = \"a\"->repeat(8000000)\nlet s: hidden string = big\necho {call}");
+        let failed = Program::new(&source).invoke("run", &["--steps", "40000"], 3);
+        assert_eq!(failed["code"], "KS_HIDDEN", "{call}: {failed}");
+    }
+}

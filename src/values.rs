@@ -1074,6 +1074,8 @@ impl Val {
                 return Ok(List(items));
             }
             room::items(items.len())?;
+            // Each is read and built anew: two steps an item.
+            room::charge((items.len() - known).saturating_mul(2), room::MADE)?;
             let checked = items[known..]
                 .iter()
                 .map(|v| {
@@ -1097,6 +1099,7 @@ impl Val {
                 return Ok(Map(items));
             }
             room::items(items.len())?;
+            room::charge(items.len().saturating_mul(2), room::MADE)?;
             let mut items = items;
             for value in items.make_mut().values_mut() {
                 crate::memory::check()?;
@@ -1512,11 +1515,14 @@ impl Val {
         if let (Int(a), Int(b)) = (&self, &right) {
             return Ok(Bool((a == b) != op.starts_with('!')));
         }
-        room::copied(room::heft(&self).max(room::heft(&right)))?;
         let null = matches!(self, Null) || matches!(right, Null);
         if !null && (self.holds_hidden() || right.holds_hidden()) {
             return Err(covered().into());
         }
+        // Counted after: a step count by the size of a hidden value would tell
+        // it.
+        room::copied(room::heft(&self).max(room::heft(&right)))?;
+        room::charge(nested(&self).max(nested(&right)), room::LOOKED)?;
         let eq = if op.len() == 3 {
             self == right
         } else {
@@ -1647,7 +1653,7 @@ impl Val {
                 room::items(length)?;
                 let before = room::pending();
                 let done = room::charge(length, room::MADE);
-                room::one_call("..", (length, "items"), before, done.is_err());
+                room::one_call("..", (length, "items"), before, done.is_err(), || false);
                 done?;
                 Ok(List(Shared::new(
                     (0..count as i64).map(|i| Int(a + i)).collect(),
@@ -1818,7 +1824,7 @@ impl Val {
     pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
         let (size, before) = (self.size(), room::pending());
         let done = self.run_internal(name, args);
-        room::one_call(name, size, before, ran_out(&done));
+        room::one_call(name, size, before, ran_out(&done), || false);
         done
     }
 
@@ -1928,12 +1934,14 @@ impl Val {
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
         let (size, before) = (self.size(), room::pending());
         let done = self.run_method(name, args);
-        room::one_call(name, size, before, ran_out(&done));
+        // Nothing is said of a call that was given a hidden value.
+        room::one_call(name, size, before, ran_out(&done), || {
+            args.iter().any(Val::holds_hidden)
+        });
         done
     }
 
     fn run_method(self, name: &str, args: &[Self]) -> ValueResult {
-        cost(&self, name, args)?;
         let exposed = match &self {
             Hidden(_) => true,
             // Finding, grouping and removing elements compare them.
@@ -1961,6 +1969,8 @@ impl Val {
         if exposed {
             return Err(covered().into());
         }
+        // Only now: a step count by the size of a hidden value would tell it.
+        cost(&self, name, args)?;
         if !accepts_method(self.ty(), name, args.len()) {
             // These keep their own table, so they pack separately.
             return crate::codec::method(&self, name, args);
@@ -2327,6 +2337,25 @@ fn ran_out(done: &ValueResult) -> bool {
     matches!(done, Err(code) if code == "KS_STEP_LIMIT")
 }
 
+/// The items of a list or map and of those directly in it, which a comparison
+/// goes through. Bytes alone count them too lightly.
+fn nested(value: &Val) -> usize {
+    let held = |v: &Val| match v {
+        List(items) => items.len(),
+        Map(map) => map.len(),
+        _ => 0,
+    };
+    match value {
+        List(items) => items
+            .iter()
+            .fold(items.len(), |n, v| n.saturating_add(held(v))),
+        Map(map) => map
+            .values()
+            .fold(map.len(), |n, v| n.saturating_add(held(v))),
+        _ => 0,
+    }
+}
+
 /// The steps of a built-in method, by what it does with its receiver and with
 /// what it is given. One that finds a value where it stands costs nothing.
 fn cost(receiver: &Val, name: &str, args: &[Val]) -> Result<(), &'static str> {
@@ -2364,20 +2393,27 @@ fn cost(receiver: &Val, name: &str, args: &[Val]) -> Result<(), &'static str> {
             };
             match name {
                 "get" | "first" | "last" => Ok(()),
-                "slice" => room::charge(count(1).saturating_sub(count(0)), room::LOOKED),
+                // A negative end counts from the back.
+                "slice" => room::charge(
+                    slice_bounds(args, xs.len()).map_or(0, |part| part.len()),
+                    room::LOOKED,
+                ),
                 "take" => room::charge(count(0), room::LOOKED),
                 "skip" => room::charge(xs.len() - count(0).min(xs.len()), room::LOOKED),
                 // What is looked for may be compared with each item.
                 "contains" | "countOf" | "indexOf" | "remove" | "split" => {
                     room::charge(all, room::LOOKED)?;
+                    // A list that is looked for is compared item by item.
+                    let needle = args.first().map_or(0, nested);
+                    room::charge(xs.len().saturating_mul(needle), room::LOOKED)?;
                     room::copied(xs.len().saturating_mul(given))
                 }
                 "unique" | "common" | "union" | "intersect" | "difference" => {
                     room::charge(all, room::MADE)?;
                     room::copied(room::heft(receiver).saturating_add(given))
                 }
-                // Each window is a list of its own.
-                "window" => room::charge(xs.len().saturating_mul(count(0)), room::LOOKED / 2),
+                // Counted where it is known how many windows there are.
+                "window" => Ok(()),
                 "flatten" => {
                     let inner = xs.iter().fold(xs.len(), |n, v| n.saturating_add(items(v)));
                     room::charge(inner, room::MADE)
@@ -3247,6 +3283,8 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
                 .step_by(usize::try_from(step).unwrap_or(usize::MAX));
             // The outer list alone does not bound the cost of overlapping rows.
             room::items(windows.len().saturating_mul(size))?;
+            // Each window is a list of its own.
+            room::charge(windows.len().saturating_mul(size), room::LOOKED / 2)?;
             list(windows.map(|w| List(Shared::new(w.to_vec()))))
         }
         ("flatten", _) => list(
