@@ -13,10 +13,11 @@ These forms look as they did in the C# KScript and mean something else here. Eac
 | A-9 | Printing or looping over a `set<T>` | The items are sorted, not in the order they were added ([sets](native-types.md#sets)) | A `list<T>` where the order matters |
 | A-11 | `->captures` of a match | Starts with the whole match, so item `n` is group `n` | `->captures->skip(1)` |
 | C-43 | A database under `--service local`, to start empty on each run | Keeps what an earlier run stored: C#'s in-memory database forgot between runs, native's does not | Delete what you need gone at the start of the script |
-| A-14 | `->type()` of a struct, list, set or union | Gives `map` or `list`, not the name of the type; a union has none | Test the value with `match` or `is` |
+| A-14 | `->type()` of a struct, list, set or union | Gives `map` or `list`, not the name of the type; a union has none | Test the value with `match` |
 | A-24 | `i18n.longDuration(1h30m, "en")` | Writes `1 hour, 30 minutes`, with a comma | Nothing: compare against the new text |
 | A-44 | A `javascript:` link in Markdown | Stays as its source text, where C# wrote a link to `#` | Nothing: no link is made |
 | A-160 | The keys of `crypto.jwk`, written out | Come as `crv`, `kty`, `x`, `y` | Compare the values by key, not the text |
+| A-79 | The path of a failed field, such as `err.errors[0].path` | Is `owner.id`, where C# gave `$.owner.id`: a comparison turns false | Compare without `$.` |
 | B-52 | `echo` of a list | Prints it in brackets | `->join(', ')` |
 | C-5 | A log line, read from the output | Is on standard error | Read `run.errors` in a test |
 | C-13 | Markdown marks in a description of `kscript/invoice` | Prints the marks | Write the text without marks |
@@ -33,7 +34,7 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 
 | Row | Today |
 | --- | --- |
-| A-7 | A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT), so how native takes a relative path is not observed here |
+| A-7 | A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT) |
 | A-32 | No trace level, and a test cannot set the level of the log: entries() keeps every level |
 | A-33 | combinations(2) of 1,500 items passes the step limit of a test before find looks at it; there is no lazy combinations |
 | A-34 | No typed graph: `as graph(of:, edge:, directed)` converts nothing and `->type()` does not name the types; an edge is not filled from its record type |
