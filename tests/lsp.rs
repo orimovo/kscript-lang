@@ -599,8 +599,11 @@ mod protocol {
         let lib = "export fn twice(self: int): string => 'i'\nexport fn twice(self: float): string => 'f'\n";
         let main = "import './lib.kscript' as lib\nfn half(self: int): int => self - 1\nfn half(self: float): float => self / 2.0\necho 5->twice()\necho 2.5->twice()\necho 2.5->h";
         let program = crate::support::program::Program::new(main).file("lib.kscript", lib);
-        let uri = format!("file://{}/main.kscript", program.0.display());
-        let mut c = Client::launch_with(&mut cli(), Some(&program.0));
+        // The temporary folder of macOS is behind a link, which no workspace may
+        // be.
+        let root = program.0.canonicalize().unwrap();
+        let uri = format!("{}/main.kscript", address(&root));
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
         c.initialize();
         c.open(&uri, main);
         let offered = c.request("textDocument/completion", point(&uri, 5, 11));
