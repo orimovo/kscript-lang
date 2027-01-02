@@ -24,7 +24,7 @@ pub(crate) fn edit(source: &str, issue: &Value) -> Option<Edit> {
     // The `fix` of a lock is a command, not a text.
     let text = match issue["code"].as_str()? {
         "KS_RENAMED" | "KS_FIELD" | "KS_METHOD" | "KS_CALL" | "KS_NAME" | "KS_IMPORT"
-        | "KS_SYNTAX" => issue["fix"].as_str()?,
+        | "KS_SYNTAX" | "KS_ENUM" | "KS_LABEL" => issue["fix"].as_str()?,
         "KS_DEPRECATED" => issue["use"].as_str()?,
         // An unused import goes with its line.
         "KS_UNUSED" => {
