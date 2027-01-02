@@ -64,12 +64,12 @@
   {
    "id": "C-4",
    "kind": "worked around",
-   "what": "The rows of `@cases` all report the `///` name of the function, so a table of cases cannot name each row's test: one function for each row",
+   "what": "These samples write one function for each row. `{}` in the `///` sentence of a `@cases` test is the row now; the files are not yet rewritten",
    "decision": "gap in the test report, ruled by the design owner. The runner of #989 fills {} in the sentence with the row",
    "files": [
     "samples/life-lab/tests/life.test.kscript"
    ],
-   "example": "import \"kscript/test\" as test\nstruct R { name: string }\nfn rows(): list<R> => [R(name: \"a\"), R(name: \"b\")]\n/// group › case\n@cases(rows)\nfn testIt(row: R) { assert(row.name != \"\") }\n"
+   "example": "import \"kscript/test\" as test\nstruct R { name: string }\nfn rows(): list<R> => [R(name: \"a\"), R(name: \"b\")]\n/// group › case {}\n@cases(rows)\nfn testIt(row: R) { assert(row.name != \"\") }\n"
   },
   {
    "id": "C-5",

@@ -727,7 +727,7 @@ fn suite(
         {
             continue;
         }
-        let runs: Vec<(String, Vec<Stmt>)> = match &mark.cases {
+        let runs: Vec<(String, Option<String>, Vec<Stmt>)> = match &mark.cases {
             None => {
                 if !pick.takes(&name, about, mark.only) {
                     continue;
@@ -737,7 +737,8 @@ fn suite(
                     (Some(_), _) => vec![call("beforeEach", vec![]), call(&name, vec![])],
                     _ => vec![call(&name, vec![])],
                 };
-                vec![(name.clone(), stmts.into_iter().map(statement).collect())]
+                let stmts = stmts.into_iter().map(statement).collect();
+                vec![(name.clone(), about.map(str::to_owned), stmts)]
             }
             Some(table) => {
                 // The runner reads the rows as the value of a throw of its own.
@@ -788,7 +789,9 @@ fn suite(
                             stmts.insert(0, call("beforeEach", vec![]));
                         }
                         let stmts = stmts.into_iter().map(statement).collect();
-                        (format!("{name}[{label}]"), stmts)
+                        // `{}` in the sentence is the row.
+                        let about = about.map(|about| about.replace("{}", &label));
+                        (format!("{name}[{label}]"), about, stmts)
                     })
                     .collect();
                 // A failed row that was renamed or removed takes the table.
@@ -796,20 +799,20 @@ fn suite(
                     let of_table = |n: &&String| n.split_once('[').is_some_and(|n| n.0 == name);
                     let mut remembered = failed.iter().filter(of_table).peekable();
                     remembered.peek().is_some()
-                        && !remembered.any(|n| all.iter().any(|(row, _)| row == n))
+                        && !remembered.any(|n| all.iter().any(|(row, ..)| row == n))
                 });
                 all.into_iter()
-                    .filter(|(row, _)| {
+                    .filter(|(row, about, _)| {
                         if gone {
-                            pick.filter.takes(row, about)
+                            pick.filter.takes(row, about.as_deref())
                         } else {
-                            pick.takes(row, about, mark.only)
+                            pick.takes(row, about.as_deref(), mark.only)
                         }
                     })
                     .collect()
             }
         };
-        for (name, stmts) in runs {
+        for (name, about, stmts) in runs {
             #[cfg(feature = "host")]
             if std::mem::replace(&mut used, true) && settings().data_each_case {
                 arm(&graph)?;
@@ -833,7 +836,7 @@ fn suite(
                 // What ended the case is told before what failed after it.
                 outcome.failure = outcome.failure.or(after.failure);
             }
-            report(&name, about, outcome);
+            report(&name, about.as_deref(), outcome);
         }
     }
     Ok(())

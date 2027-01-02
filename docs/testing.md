@@ -82,7 +82,7 @@ fn testTrims(row: Trim) { assert(row.input->trim() == row.want) }
 | `fn beforeEach()` | Runs before every test of the file. A test with one parameter gets what it gives |
 | `fn afterEach()` | Runs after every test that was not skipped, also one that failed, in a run of its own: it takes down files and rows, not values of the test. A passed test whose `afterEach` fails has failed |
 | `@cases(trims)` | One test for each row that `trims()` gives, named `testTrims[leading spaces]` from the row's `name`, else `testTrims[0]` |
-| `/// sentence` above a test | The report shows it, and `--filter` finds it |
+| `/// sentence` above a test | The report shows it, and `--filter` finds it. Above a `@cases` test, `{}` in it is the row, as in the brackets of its name |
 | `test.skip("needs mail")` of `kscript/test` | The test counts as skipped, not as passed |
 | `@only` above a test | Only the marked tests run, of all files. `--env ci` and `--locked` refuse it with `KS_TEST_FOCUS` |
 
