@@ -434,9 +434,9 @@ impl Compiler<'_, '_> {
             );
             error["method"] = json!(method);
             error["help"] = json!(if name == "pop" {
-                "Call it on a var. To read the last item of any list, use ->last()."
+                text!("Call it on a var. To read the last item of any list, use ->last().")
             } else {
-                "Call it on a var to update that var, or keep the result, as in let next = value->change()."
+                text!("Call it on a var to update that var, or keep the result, as in let next = value->change().")
             });
             error
         })
@@ -477,7 +477,9 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     self.at,
-                    "->pop() needs a value known to be a list. Read it into a var declared as a list",
+                    text!(
+                        "->pop() needs a value known to be a list. Read it into a var declared as a list"
+                    ),
                 ));
             }
             return self.pop(root, &steps, &base, call, mark).map(Some);
@@ -720,8 +722,8 @@ impl Compiler<'_, '_> {
             if back == Back::First {
                 let mut error = self.unused(
                     "",
-                    "This function gives back its first argument's type, and the result is dropped",
-                    "Assign the result, as in value = change(value).",
+                    text!("This function gives back its first argument's type, and the result is dropped"),
+                    text!("Assign the result, as in value = change(value)."),
                 );
                 error.as_object_mut().unwrap().remove("method");
                 if let E::Call(callee, _) = &e.kind
@@ -773,7 +775,7 @@ impl Compiler<'_, '_> {
                 return Err(self.unused(
                     name,
                     &format!("->{name} may give back a changed value under another type, and it is dropped"),
-                    "Assign the result, or declare the method to return the receiver's own type.",
+                    text!("Assign the result, or declare the method to return the receiver's own type."),
                 ));
             }
             Gives::Other => return Ok(()),
@@ -782,14 +784,16 @@ impl Compiler<'_, '_> {
                 return Err(self.unused(
                     name,
                     &format!("->{name} gives a list of other items, and the result is dropped"),
-                    "Assign the result to a new binding. To run code for each item, use for.",
+                    text!(
+                        "Assign the result to a new binding. To run code for each item, use for."
+                    ),
                 ));
             }
             Gives::Unknown => {
                 return Err(self.unused(
                     name,
                     &format!("The type of this value is not known, so ->{name} cannot update it"),
-                    "Assign the result, as in value = value->change(), or declare the type of the value.",
+                    text!("Assign the result, as in value = value->change(), or declare the type of the value."),
                 ));
             }
             _ => {}
@@ -800,7 +804,7 @@ impl Compiler<'_, '_> {
             return Err(self.unused(
                 name,
                 &format!("->{name} updates a var only as a statement of its own"),
-                "Move the call to its own line, or assign the result.",
+                text!("Move the call to its own line, or assign the result."),
             ));
         }
         if !steps.is_empty() {

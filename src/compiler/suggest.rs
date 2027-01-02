@@ -159,11 +159,11 @@ impl Compiler<'_, '_> {
         call: (usize, usize),
     ) -> Value {
         if alias == "console" && matches!(name, "log" | "info" | "warn" | "error" | "debug") {
-            let mut error = err("KS_IMPORT", call, "Write echo to print a value");
+            let mut error = err("KS_IMPORT", call, text!("Write echo to print a value"));
             error["fix"] = json!("echo");
             return error;
         }
-        err("KS_IMPORT", span(receiver), "Unknown import alias")
+        err("KS_IMPORT", span(receiver), text!("Unknown import alias"))
     }
 
     #[cold]
@@ -326,7 +326,7 @@ impl Compiler<'_, '_> {
         let mut text = format!("{shown} has no method {name}");
         // Writing CSV is a method of a library, so no name alone says it.
         if better.is_none() && matches!(name.as_str(), "to_csv" | "toCsv" | "toCSV") {
-            text += ". Use encode of kscript/convert with to: Format.csv";
+            text += text!(". Use encode of kscript/convert with to: Format.csv");
         }
         let Some(better) = better else {
             let mut error = err("KS_METHOD", place, &text);
@@ -382,7 +382,7 @@ impl Compiler<'_, '_> {
 
     fn no_function(&self, owner: usize, target: &Expr, name: &str, args: &[Arg]) -> Value {
         if name.len() > LONGEST {
-            return err("KS_CALL", span(target), "Unknown function");
+            return err("KS_CALL", span(target), text!("Unknown function"));
         }
         let plain = matches!(target.kind, E::Name(_));
         // An adapter of another release is refused here, in a file that the
