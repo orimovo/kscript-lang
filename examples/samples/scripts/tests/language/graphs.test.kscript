@@ -130,8 +130,8 @@ fn testGraphOfEdgeDirectedConvertsEachNodeAndEdge() {
 /// Making a graph › not directed is the same as leaving directed out
 fn testNotDirectedIsTheSameAsLeavingDirectedOut() {
     let both = graph.fromEdges([["a", "b"]], directed: false)
-    assert(both->type() == "graph(of: string)")
     assert(both->neighbours("b") == ["a"])
+    assert(both->type() == "graph(of: string)")
 }
 
 /// Making a graph › edge: a record type fills each edge from a map
@@ -164,8 +164,8 @@ fn testATypedGraphVariableBuiltOneEdgeAtATimeStaysFast() {
 
 /// Operators › in asks whether a node is in the graph
 fn testInAsksWhetherANodeIsInTheGraph() {
-    assert("Bath" in towns() == true)
     assert("Leeds" in towns() == false)
+    assert("Bath" in towns() == true)
 }
 
 /// Operators › plus joins two graphs, minus takes nodes away
@@ -344,8 +344,8 @@ fn testACopyMadeWithEqualsChangesOnItsOwnAsWithAMap() {
     let roads = graph.fromEdges([])
     var copy = roads
     copy->add("Bath")
-    assert(copy->contains("Bath") == true)
     assert(roads->contains("Bath") == false)
+    assert(copy->contains("Bath") == true)
 }
 
 /// Changing a graph › a graph made in a loop starts empty each time

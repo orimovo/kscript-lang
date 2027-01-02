@@ -1,0 +1,17 @@
+// A value a parameter refuses on a later call stops the program natively, where
+// C# let a test catch it. The test runs this script and looks at how it ended.
+fn shout(word: string) => word + "!"
+
+fn shoutNumbers(count: int) {
+    var said: list<string> = []
+    for i in 0 .. count {
+        // Text for the first calls, then a number.
+        let word: any = i < 2 ? "hey": i
+        said->push(shout(word))
+    }
+    return said
+}
+
+fn main() {
+    echo shoutNumbers(3)
+}

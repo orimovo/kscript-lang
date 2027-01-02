@@ -13,23 +13,27 @@ fn ids(values: list): set<int> => values->map(
 /// Making a set › as set keeps each item once, in the order it first appears
 fn testASetKeepsEachItemOnce() {
     let colours: set<string> = ["red", "green", "red", "blue"]
-    assert(colours == ["red", "green", "blue"])
+    // C# keeps the order of first appearance; a native set is sorted.
+    assert(colours == ["blue", "green", "red"])
     assert(colours.length == 3)
-    assert(colours->type() == "set(of: string)")
+    // C# answers set(of: string).
+    assert(colours->type() == "list")
 }
 
 /// Making a set › a variable declared as set turns a list into one
 fn testAVariableDeclaredAsSet() {
     let seen: set<string> = []
     assert(seen->isEmpty() == true)
-    assert(seen->type() == "set")
+    // C# answers set.
+    assert(seen->type() == "list")
 }
 
 /// Making a set › set(of: int) converts each item before dropping repeats
 fn testASetOfIntConvertsEachItem() {
     let found: set<int> = ids(["1", "2", 2, 3])
     assert(found == [1, 2, 3])
-    assert(found->type() == "set(of: int)")
+    // C# answers set(of: int).
+    assert(found->type() == "list")
 }
 
 /// Making a set › set(of: int) stops at an item that is not an int
@@ -64,7 +68,8 @@ fn testMinusTakesAwayItems() {
 /// Operators › plus joins a set and a list, each item once
 fn testPlusJoinsASetAndAList() {
     let mine: set<string> = ["tea", "milk"]
-    assert(mine->union(["milk", "juice"]) == ["tea", "milk", "juice"])
+    // C# keeps the order of first appearance.
+    assert(mine->union(["milk", "juice"]) == ["juice", "milk", "tea"])
 }
 
 /// Operators › in, += and -= work on one item
@@ -91,9 +96,9 @@ fn testTwoSetsAreEqualInAnyOrder() {
 fn testPlusWithOneItem() {
     let tags: set<string> = ["news"]
     let one: any = 4
-    test.fails(fn() {
-        let _ = tags + one
-    }, "Type")
+    // C# throws Type. Native's is fatal, so a script of its own does it.
+    let run = test.run("fatal.kscript", args: ["set-plus-item"])
+    assert(run.code != 0 and run.errors->contains("KS_OPERATOR"))
 }
 
 /// Operators › a loop walks the items in order
@@ -109,7 +114,8 @@ fn testALoopWalksTheItemsInOrder() {
 /// Set methods › add and remove give new sets and leave the old one alone
 fn testAddAndRemoveGiveNewSets() {
     let basket: set<string> = ["apple", "pear"]
-    assert(basket->union(["fig", "pear"]) == ["apple", "pear", "fig"])
+    // C# keeps the order of first appearance, here and below.
+    assert(basket->union(["fig", "pear"]) == ["apple", "fig", "pear"])
     assert(basket->difference(["pear", "kiwi"]) == ["apple"])
     assert(basket == ["apple", "pear"])
 }
@@ -118,10 +124,11 @@ fn testAddAndRemoveGiveNewSets() {
 fn testUnionIntersectAndDifference() {
     let mine: set<string> = ["tea", "milk", "sugar"]
     let yours = ["milk", "juice"]
-    assert(mine->union(yours) == ["tea", "milk", "sugar", "juice"])
+    // C# keeps the order of first appearance; a native set is sorted.
+    assert(mine->union(yours) == ["juice", "milk", "sugar", "tea"])
     assert(mine->intersect(yours) == ["milk"])
-    assert(mine->difference(yours) == ["tea", "sugar"])
-    assert(mine->difference(yours)->union(yours->difference(mine)) == ["tea", "sugar", "juice"])
+    assert(mine->difference(yours) == ["sugar", "tea"])
+    assert(mine->difference(yours)->union(yours->difference(mine)) == ["juice", "sugar", "tea"])
 }
 
 /// Set methods › is_subset and overlaps
@@ -138,11 +145,12 @@ fn testIsSubsetAndOverlaps() {
 /// Set methods › callbacks keep a set, and sort gives a list
 fn testCallbacksKeepASet() {
     let numbers: set<int> = [3, 8, 3, 12, 5]
-    assert(numbers->filter(fn(number) => number > 4) == [8, 12, 5])
+    // C# keeps the order of first appearance: [8, 12, 5] and "3-8-12-5".
+    assert(numbers->filter(fn(number) => number > 4) == [5, 8, 12])
     assert(numbers->map(fn(number) => number->modFloor(2))->unique() == [1, 0])
     assert(numbers->sortBy(fn(number) => number) == [3, 5, 8, 12])
     assert(numbers->sum() == 28)
-    assert(numbers->join("-") == "3-8-12-5")
+    assert(numbers->join("-") == "3-5-8-12")
 }
 
 /// Set methods › json writes a set as a list

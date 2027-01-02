@@ -1,3 +1,5 @@
+import "kscript/test" as test
+
 struct Quantity {
     units: int
     fn trim() => this.units
@@ -19,14 +21,10 @@ fn testATypeCanDefineTrim() {
 
 /// string methods on any do not convert numbers implicitly
 fn testStringMethodsOnAnyDoNotConvertNumbers() {
-    var thrown = ""
-    try {
-        let _ = trimDynamic(42)
-    } catch Type as e {
-        thrown = e.type
-    }
-    // C# names this Name. Native's unknown method is fatal and has no name.
-    assert(thrown == "Name")
+    // C# throws Name. Native's unknown method is fatal, so a script of its own
+    // does it.
+    let run = test.run("fatal.kscript", args: ["number-method"])
+    assert(run.code != 0 and run.errors->contains("KS_METHOD"))
 }
 
 /// calling a method on null reports a null receiver

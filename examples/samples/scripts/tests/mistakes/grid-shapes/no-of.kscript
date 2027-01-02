@@ -1,0 +1,5 @@
+const field = ```text
+  #.##.
+  .....
+  ```
+echo field->grid()->shapes(rectangle)

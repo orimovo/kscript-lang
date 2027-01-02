@@ -1,27 +1,38 @@
+import "kscript/ai" as ai
 import "kscript/terminal" as terminal
 import "kscript/test" as test
 
-// The fake model of kscript/ai needs the service program and a grant that the
-// sample run does not give, so each part stands here and fails when it is used.
-struct Said {
-    role: string,
-    content: string
+// Native declares the fields of an answer instead of a schema of a call.
+ai Triage(about: "A bug or a feature") {
+    category: string
 }
-struct Chat {
-    history: list<Said> = []
-    fn ask(prompt: string): string => throw Unavailable "A chat needs kscript/ai and its service"
-}
-struct Fake {
-    fn prompts(): list<string> => throw Unavailable "A fake model needs kscript/ai and its service"
-    fn count(): int => throw Unavailable "A fake model needs kscript/ai and its service"
-}
-fn fakeModel(
-    answers: any
-): Fake => throw Unavailable "A fake model needs kscript/ai and its service"
-fn model(prompt: string): any => throw Unavailable "Asking a model needs kscript/ai and its service"
-fn newChat(system: string): Chat => throw Unavailable "A chat needs kscript/ai and its service"
 
-fn triage(report: string): any => model("Triage: {report}")
+struct Chat {
+    system: string
+    history: list<ai.Message> = []
+    fn ask(prompt: string): string {
+        let reply = ai.ask(prompt, system: this.system, messages: this.history)
+        this = Chat(
+            system: this.system,
+            history: this.history->push(ai.user(prompt))->push(ai.assistant(reply.text))
+        )
+        return reply.text
+    }
+}
+
+fn model(prompt: string): string => ai.ask(prompt).text
+
+fn newChat(system: string): Chat => Chat(system: system)
+
+fn triage(report: string): Triage => Triage->answer("Triage: {report}")
+
+fn prompts(): list<string> => ai.asked()->map(fn(asked) => asked.messages->last()?.content ?? "")
+
+// The answer of the fake model that is worked out from the question.
+fn youSaid(asked: ai.Asked): any {
+    let last = asked.messages->last()
+    return "You said {last?.content}"
+}
 
 fn importFiles(files: list<string>): int {
     var current = 0
@@ -83,15 +94,15 @@ fn testHasMatchesASubset() {
 
 /// A fake language model › answers in order and keeps the prompts
 fn testAnswersInOrderAndKeepsThePrompts() {
-    let fake = fakeModel([{ category: "bug" }, "Hello"])
+    ai.fake([{ category: "bug" }, "Hello"])
     assert(triage("It crashes").category == "bug")
     assert(model("Say hello") == "Hello")
-    assert(fake->prompts() == ["Triage: It crashes", "Say hello"])
-    assert(fake->count() == 2)
+    assert(prompts() == ["Triage: It crashes", "Say hello"])
+    assert(ai.asked().length == 2)
     var message = ""
     try {
         let _ = model("Once more")
-    } catch AI as e {
+    } catch ai . AiError as e {
         message = e.message
     }
     assert(message->contains("Once more"))
@@ -99,8 +110,8 @@ fn testAnswersInOrderAndKeepsThePrompts() {
 
 /// A fake language model › a function answers each prompt, in a chat too
 fn testAFunctionAnswersEachPrompt() {
-    let _ = fakeModel(fn(prompt: string) => "You said {prompt}")
-    let chat = newChat("Be brief.")
+    test.replace(ai.answers, youSaid)
+    var chat = newChat("Be brief.")
     assert(chat->ask("hi") == "You said hi")
     assert(chat.history.length == 2)
 }

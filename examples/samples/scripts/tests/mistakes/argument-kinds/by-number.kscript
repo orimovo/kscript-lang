@@ -1,0 +1,15 @@
+echo mostCommon(['fig'], 1, by: 3)
+fn mostCommon(items: list<any>, count: int, least: bool = false, by?: fn(any): any): list<any> {
+  var keys: list<any> = []
+  for item in items {
+    var key = item
+    if by != null { key = by(item) }
+    keys->push(key)
+  }
+  let ranked = keys->unique()->sortBy(fn(key) => least ? keys->countOf(key) : 0 - keys->countOf(key))
+  var picked: list<any> = []
+  for key in ranked->take(count) {
+    picked->push(items[keys->indexOf(key)])
+  }
+  return picked
+}

@@ -105,11 +105,11 @@ fn testAListTotalUsesTheFirstAmountAsTheReceivingBalance() {
     let mixed: list<money> = [balance, euro, euro]
     assert(money.total(mixed, rates)->toString() == "GBP2.60")
     let backwards: list<money> = mixed->reverse()
+    let local: list<money> = [balance, GBP0.25]
+    assert(local->total()?->toString() == "GBP1.25")
     test.fails(fn() {
         let _ = backwards->total()
     }, "Type")
-    let local: list<money> = [balance, GBP0.25]
-    assert(local->total()?->toString() == "GBP1.25")
 }
 
 /// Adding money with exchange rates › registered rates apply to existing values and can be updated
