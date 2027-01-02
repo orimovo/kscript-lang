@@ -140,7 +140,7 @@
    "fails": {
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/errors/renamed.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected error KS5011 at 7:9: The error type QueryError was renamed to Query., got [warning KS_CATCH_UNUSED at 7:9: No file here declares or names an error QueryError]"
+     "value": "expected error KS5011 at 7:9: The error type QueryError was renamed to Query., got [warning KS_CATCH_UNUSED at 7:9: No file here names an error QueryError]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/errors/renamed.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
@@ -889,7 +889,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/errors/renamed.kscript \u203a kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected error KS5011 at 7:9: The error type QueryError was renamed to Query., got [warning KS_CATCH_UNUSED at 7:9: No file here declares or names an error QueryError]"
+     "value": "expected error KS5011 at 7:9: The error type QueryError was renamed to Query., got [warning KS_CATCH_UNUSED at 7:9: No file here names an error QueryError]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose \u203a sad-path/errors/renamed.kscript \u203a the run stops with the same mistake": {
      "code": "KS_THROW",
