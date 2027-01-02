@@ -180,6 +180,11 @@ fn a_mistyped_enum_member_or_label_offers_the_near_one() {
         assert_eq!(edit["end"], start + written.len(), "{v}");
         assert_eq!(edit["text"], near, "{v}");
         assert_eq!(d["certain"], false, "{v}");
+        let fix = &d["fixes"][0];
+        assert_eq!(fix["title"], format!("Change to {near}"), "{v}");
+        assert_eq!(fix["certain"], false, "{v}");
+        assert_eq!(fix["edits"][0]["text"], near, "{v}");
+        assert_eq!(fix["edits"][0]["file"], d["file"], "{v}");
     }
     fs::remove_dir_all(dir).unwrap();
 }

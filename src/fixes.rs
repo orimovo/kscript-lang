@@ -41,6 +41,16 @@ pub(crate) fn edit(source: &str, issue: &Value) -> Option<Edit> {
     Some(Edit { start, end, text })
 }
 
+/// What a fix does, in words that `check`, the editor and `--json` all show.
+pub(crate) fn title(issue: &Value, edit: &Edit) -> String {
+    match issue["code"].as_str() {
+        Some("KS_MATCH") => "Add the missing match arms".into(),
+        Some("KS_UNUSED") => "Remove the unused import".into(),
+        _ if edit.text.is_empty() => "Remove it".into(),
+        _ => format!("Change to {}", edit.text),
+    }
+}
+
 /// Adds an arm for each variant that the match leaves out.
 fn arms(source: &str, issue: &Value, start: usize) -> Option<Edit> {
     let arms = issue["arms"].as_array()?;
