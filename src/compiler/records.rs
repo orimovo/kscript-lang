@@ -428,11 +428,15 @@ impl Compiler<'_, '_> {
             return Err(err("KS_TYPE", span(value), "Expected one record"));
         }
         let mut actual = actual;
-        self.refuse_sealed(record, &actual, span(value))?;
-        if view == self.cx.view(record, View::Fresh)
-            && form == View::New
-            && self.fill_new(record, view, &actual, span(value))?
-        {
+        let fresh = view == self.cx.view(record, View::Fresh);
+        let mut view = view;
+        // A struct that names no hidden or private field is the author's list
+        // of what is written, so the record may come from it.
+        if self.refuse_sealed(record, &actual, span(value))? {
+            view = self.cx.opened(view);
+        }
+        let expected = format!("#{view}");
+        if fresh && form == View::New && self.fill_new(record, view, &actual, span(value))? {
             actual = "map".into();
         }
         let before = self.body.ops.len();
@@ -453,7 +457,7 @@ impl Compiler<'_, '_> {
             return Ok(());
         };
         let rules = &self.cx.program.rules;
-        let closed = rules[record].text.iter().any(|t| t.starts_with("sealed "));
+        let closed = self.cx.takes_no_data(record);
         let shaped = closed
             && rule_id(actual.trim_end_matches('?')).is_some_and(|id| {
                 let given = &rules[id];
@@ -501,8 +505,9 @@ impl Compiler<'_, '_> {
     }
 
     /// Another struct's value, which may be data, names no hidden or private
-    /// field of the model.
-    fn refuse_sealed(&self, record: usize, actual: &str, at: Span) -> Result<()> {
+    /// field of the model. Says whether `actual` is such a struct.
+    fn refuse_sealed(&self, record: usize, actual: &str, at: Span) -> Result<bool> {
+        let mut shaped = false;
         for part in actual.trim_end_matches('?').split('|') {
             let Some(id) = rule_id(part.trim_end_matches('?')) else {
                 continue;
@@ -513,15 +518,16 @@ impl Compiler<'_, '_> {
             let given = &self.cx.program.rules[id];
             if given.base == UNION {
                 for kind in given.fields.values() {
-                    self.refuse_sealed(record, kind, at)?;
+                    shaped |= self.refuse_sealed(record, kind, at)?;
                 }
             } else if given.base == "map" && !given.fields.is_empty() {
+                shaped = true;
                 for name in given.fields.keys() {
                     self.sealed_field(record, name, at)?;
                 }
             }
         }
-        Ok(())
+        Ok(shaped)
     }
 
     /// A record of another shape cannot reach this field of the model.

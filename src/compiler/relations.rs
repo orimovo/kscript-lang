@@ -150,7 +150,7 @@ impl Context<'_> {
     }
 
     /// Whether data cannot become a value of the rule `id` itself.
-    fn takes_no_data(&self, id: usize) -> bool {
+    pub(super) fn takes_no_data(&self, id: usize) -> bool {
         let text = &self.program.rules[id].text;
         text.iter().any(|entry| entry.starts_with("sealed "))
     }

@@ -446,3 +446,19 @@ echo Member->save(r)"
         ],
     );
 }
+
+/// A struct that names no hidden field is the author's list of what is
+/// written, as a sign-up or a generated controller has it.
+#[test]
+fn a_struct_of_visible_fields_still_makes_a_row() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    p.parity(
+        "orm Member { id: orm.Id, name: string, note: hidden string = \"n\" }
+struct Input { name: string }
+echo Member->create(Input(name: \"a\"))
+fn store(input: Input): string => Member->create(input)
+echo store(Input(name: \"b\"))",
+        &["note:hidden name:a", "note:hidden name:b"],
+    );
+}
