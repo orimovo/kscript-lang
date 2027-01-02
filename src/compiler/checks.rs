@@ -146,6 +146,24 @@ impl Context<'_> {
         named_rule(kind).is_some_and(|id| self.runs_code(id))
     }
 
+    /// Whether the check of this rule gives data to a reader: of the struct
+    /// itself, or of the items of a list or a map of it. The copy that checks
+    /// a struct which the program writes does not.
+    fn reads_data(&self, id: usize, depth: u8) -> bool {
+        let Some(rule) = self.program.rules.get(id) else {
+            return false;
+        };
+        if rule
+            .hooks
+            .iter()
+            .any(|hook| hook.reads.is_some() && !hook.tidy)
+        {
+            return true;
+        }
+        let item = rule.fields.get("#item").and_then(|kind| named_rule(kind));
+        depth < 8 && item.is_some_and(|item| self.reads_data(item, depth + 1))
+    }
+
     /// Whether data becomes a value of this kind by running code.
     fn kind_converts_by_code(&self, kind: &str) -> bool {
         named_rule(kind).is_some_and(|id| self.reaches(id, |_| true))
@@ -176,7 +194,12 @@ impl Context<'_> {
                     ));
                 };
                 *seen = true;
+                // A list or a map that the program writes holds items that
+                // are checked each on its own.
+                let mut literal = false;
                 for &op in &body.ops {
+                    let written = literal;
+                    literal = matches!(op, Op::List(_) | Op::Map(_) | Op::MapAs(..));
                     crate::vm::named(op, |next| pending.push(next));
                     let strings = &self.program.strings;
                     let message = match op {
@@ -184,7 +207,11 @@ impl Context<'_> {
                         Op::Host(_) => HOST,
                         Op::Echo => OUTPUT,
                         Op::Method(k, _) if strings[k as usize].starts_with("#slot") => SLOT,
-                        Op::Refine(k, ..) if self.runs_code(k) => NESTED,
+                        Op::Refine(k, ..)
+                            if self.runs_code(k) || !written && self.reads_data(k, 0) =>
+                        {
+                            NESTED
+                        }
                         // A conversion from data may call a reader too.
                         Op::Cast(k) | Op::Boundary(k) | Op::Parse(k)
                             if self.kind_converts_by_code(&strings[k]) =>

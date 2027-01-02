@@ -157,6 +157,25 @@ fn f(v: string): S => S(digits: v)",
             "KS_FIELD",
         ),
         (
+            "fn reads(v: string): bool { let x: list<Big> = raw(v)
+    return x.length > 0 }
+type Text with [string] { check: reads }",
+            "KS_CHECK",
+        ),
+        (
+            "fn reads(v: string): bool { let x: Big = raw(v)
+    return x.digits == v }
+type Text with [string] { check: reads }",
+            "KS_CHECK",
+        ),
+        (
+            "type Covered with [string] { hidden: true }
+struct S { digits: list<Covered>
+    json digits read f }
+fn f(v: string): S => S(digits: [v])",
+            "KS_FIELD",
+        ),
+        (
             "fn reads(v: string): bool { let x: Big = raw(v) catch Type => return false
     return true }
 type Text with [string] { check: reads }",
@@ -197,4 +216,27 @@ let optional: Big? = raw(null)
 echo optional == null"#,
     )
     .prints("Type\nType\n3\nType\n3\nType\n3\nType\ntrue");
+}
+
+/// A written field that leads back to its struct ends, and does not crash.
+#[test]
+fn a_schema_of_a_struct_that_writes_itself_ends() {
+    for structs in [
+        "struct B { inner: B?, n: int = 1
+    json inner read f }
+fn f(v: string): B => B(inner: null)",
+        "struct B { inner: list<B> = []
+    json inner read f }
+fn f(v: string): B => B(inner: [])",
+        "struct B { other: C?
+    json other read f }
+struct C { back: B?
+    json back read g }
+fn f(v: string): B => B(other: null)
+fn g(v: string): C => C(back: null)",
+    ] {
+        let found =
+            Program::new(&format!("{structs}\necho B.schema->toJson()")).run(&["main.kscript"]);
+        assert!(found.to_string().contains("object"), "{structs}: {found}");
+    }
 }

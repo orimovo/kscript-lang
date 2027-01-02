@@ -23,19 +23,21 @@ impl Compiler<'_, '_> {
 
     fn object(&self, id: usize, at: &Expr, seen: &mut Seen) -> Expr {
         let decl = self.cx.declarations[id];
-        // JSON writes a struct with a reader as its one field.
-        let hooks = &self.cx.program.rules[id].hooks;
-        if let Some(field) = hooks.iter().find_map(|hook| hook.reads.as_deref())
-            && let Some(kind) = self.cx.program.rules[id].fields.get(field)
-        {
-            return self.of_kind(kind, at, seen);
-        }
         if seen.inside.contains(&id) || seen.inside.len() >= DEEPEST || seen.written >= MOST {
             return map(at, vec![("type", text(at, "object"))]);
         }
         seen.inside.push(id);
         seen.written += 1;
         let rule = &self.cx.program.rules[id];
+        // JSON writes a struct with a reader as its one field, which may lead
+        // back to the struct.
+        if let Some(field) = rule.hooks.iter().find_map(|hook| hook.reads.as_deref())
+            && let Some(kind) = rule.fields.get(field)
+        {
+            let written = self.of_kind(kind, at, seen);
+            seen.inside.pop();
+            return written;
+        }
         let mut fields = vec![];
         let mut required = vec![];
         // As written, and without what only the program may see.
