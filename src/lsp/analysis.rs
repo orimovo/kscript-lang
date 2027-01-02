@@ -687,6 +687,10 @@ impl<'a> Analysis<'a> {
                 self.symbols[id].scope_child =
                     block.is_some_and(|block| compiler::scope_child(block, f));
                 self.functions.insert(f.name.clone(), id);
+                if let Some(p) = f.params.first().filter(|p| p.name == "self") {
+                    let form = compiler::editor_name(&f.name, &p.ty);
+                    self.functions.insert(form, id);
+                }
                 self.parent = Some(id);
                 for p in &f.params {
                     let mut ty = p.ty.clone();
@@ -2261,7 +2265,15 @@ impl<'a> Analysis<'a> {
                     let own = self
                         .lookup(name)
                         .filter(|&id| matches!(self.symbols[id].kind, "slot" | "action"));
-                    function = own.or_else(|| self.functions.get(name).copied());
+                    let form = self
+                        .doc
+                        .types
+                        .deferred
+                        .get(&(target.start, target.end))
+                        .and_then(|(alias, form)| {
+                            self.functions.get(form).filter(|_| alias.is_empty())
+                        });
+                    function = own.or_else(|| form.or_else(|| self.functions.get(name)).copied());
                     if let Some(at) = name_span(self.source, target.start..target.end, name) {
                         if let Some(id) = function {
                             self.record(at, id, false);

@@ -41,6 +41,8 @@ mod forms;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 pub use entry::hide_places;
+#[cfg(feature = "lsp")]
+pub(crate) use forms::editor_name;
 pub(crate) mod error_names;
 mod exceptions;
 mod families;
@@ -6439,9 +6441,14 @@ impl Compiler<'_, '_> {
                             && types.deferred.len() < 8192
                             && _alias.len() + name.len() <= 512
                         {
-                            types
-                                .deferred
-                                .insert(span(e), ((*_alias).into(), name.clone()));
+                            let export = match self.cx.has_forms(owner, name) {
+                                true => {
+                                    let first = &self.cx.functions[id - 1].1.params[0];
+                                    forms::editor_name(name, &first.ty)
+                                }
+                                false => name.clone(),
+                            };
+                            types.deferred.insert(span(e), ((*_alias).into(), export));
                         }
                         self.receiver_model = model;
                         let labelled = self.index_values(owner, id, args)?;
@@ -7351,6 +7358,24 @@ impl Compiler<'_, '_> {
         #[cfg(feature = "host")]
         self.check_steering(owner, id, span(target))?;
         self.reachable(owner, id, span(target))?;
+        // The editor goes to the form that was chosen.
+        #[cfg(feature = "lsp")]
+        if let Some(types) = &mut self.expression_types
+            && types.deferred.len() < 8192
+        {
+            let imports = &self.cx.modules[self.module].imports;
+            let alias = match owner == self.module {
+                true => Some(String::new()),
+                false => imports
+                    .iter()
+                    .find_map(|(alias, &id)| (id == owner).then(|| alias.to_string())),
+            };
+            let function = self.cx.functions[id - 1].1;
+            let export = forms::editor_name(name, &function.params[0].ty);
+            if let Some(alias) = alias.filter(|a| a.len() + export.len() <= 512) {
+                types.deferred.insert(span(target), (alias, export));
+            }
+        }
         self.bind_call(owner, id, rest, Some((&t, &first.value)))
     }
 

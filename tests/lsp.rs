@@ -570,6 +570,54 @@ mod protocol {
         }
     }
 
+    #[test]
+    fn a_name_with_forms_goes_to_the_form_that_the_receiver_chooses() {
+        let mut c = Client::start();
+        c.initialize();
+        let uri = "untitled:forms.kscript";
+        let source = "fn twice(self: int): string => 'i'\nfn twice(self: float): string => 'f'\necho 5->twice()\necho 2.5->twice()\necho twice(5)\necho twice(2.5)";
+        assert_eq!(c.open(uri, source), json!([]));
+        for (line, form) in [(2, 0), (3, 1), (4, 0), (5, 1)] {
+            let text = source.lines().nth(line).unwrap();
+            let at = point(uri, line as u32, text.find("twice").unwrap() as u32 + 1);
+            let found = c.request("textDocument/definition", at.clone());
+            assert_eq!(found["range"]["start"]["line"], form, "{text}: {found}");
+            let hover = c.request("textDocument/hover", at.clone());
+            let kind = ["self: int", "self: float"][form];
+            assert!(hover.to_string().contains(kind), "{text}: {hover}");
+            // A rename would reach some of the calls only.
+            assert_eq!(
+                c.request("textDocument/prepareRename", at),
+                Value::Null,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_method_with_forms_in_another_file_goes_to_its_form() {
+        let lib = "export fn twice(self: int): string => 'i'\nexport fn twice(self: float): string => 'f'\n";
+        let main = "import './lib.kscript' as lib\nfn half(self: int): int => self - 1\nfn half(self: float): float => self / 2.0\necho 5->twice()\necho 2.5->twice()\necho 2.5->h";
+        let program = crate::support::program::Program::new(main).file("lib.kscript", lib);
+        let uri = format!("file://{}/main.kscript", program.0.display());
+        let mut c = Client::launch_with(&mut cli(), Some(&program.0));
+        c.initialize();
+        c.open(&uri, main);
+        let offered = c.request("textDocument/completion", point(&uri, 5, 11));
+        let list = offered["items"].as_array().or(offered.as_array()).unwrap();
+        // One entry a name: the form for this receiver is what the call gets.
+        assert_eq!(list.len(), 1, "{offered}");
+        assert_eq!(list[0]["label"], "half()", "{offered}");
+        let whole = main.trim_end_matches("\necho 2.5->h");
+        c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":whole}]}}));
+        assert_eq!(c.problems(&uri), json!([]));
+        for (line, form) in [(3, 0), (4, 1)] {
+            let column = if line == 3 { 10 } else { 12 };
+            let found = c.request("textDocument/definition", point(&uri, line, column));
+            assert_eq!(found["range"]["start"]["line"], form, "{found}");
+        }
+    }
+
     fn point(uri: &str, line: u32, character: u32) -> Value {
         json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}})
     }
@@ -1650,7 +1698,7 @@ mod protocol {
         // What the file does not export stays out.
         let text = format!("{head}echo h.hidden(");
         c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":5},"contentChanges":[{"text":text}]}}));
-        c.problems(&uri);
+        println!("{}", c.problems(&uri));
         let help = c.request("textDocument/signatureHelp", point(&uri, 1, 14));
         assert_eq!(help, json!(null));
         c.finish();

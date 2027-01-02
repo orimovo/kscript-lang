@@ -4,7 +4,7 @@ A library can declare `clamp` for `int` and for `float`, or `startOf` for `date`
 
 Not done, and needed before the work is whole:
 
-- The editor: hover and go to definition go to the first form, and completion does not list each under its type.
+- Editor: a form of an imported file cannot be renamed here, and `lib.twice(1)`, written with the file's name, goes to no form. Hover and go to definition follow the chosen form, of a method and of a plain call; completion offers the name once; rename is refused for a name with forms.
 - A value read from a list of no written type has no known type, so a form cannot be chosen for it. That closes with the item types of a typed list.
 - Two forms for `list<int>` and `list<string>` stay a duplicate, as an empty list is of both.
 

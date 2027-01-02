@@ -167,10 +167,12 @@ impl Server {
         let mut found = None;
         for uri in std::iter::once(target).chain(parts.filter(|_| !call)) {
             let document = self.snapshot(uri)?;
-            // A nested struct `Outer.Name` is declared by its last part.
+            // A nested struct `Outer.Name` is declared by its last part, and
+            // one form of several by its name before the receiver.
+            let written = name.split('\0').next().unwrap_or(name);
             if !document
                 .text
-                .contains(name.rsplit('.').next().unwrap_or(name))
+                .contains(written.rsplit('.').next().unwrap_or(written))
             {
                 continue;
             }
@@ -349,6 +351,16 @@ impl Server {
         // Map keys and enum members can occur as data. Exported parameter
         // labels and extension dispatch require more than qualified references.
         let project = self.workspace.files.contains_key(uri);
+        // Of a name with several forms, not every call says which it means.
+        let forms = s.kind == "function"
+            && a.symbols
+                .iter()
+                .filter(|f| f.kind == "function" && f.name == s.name && f.parent == s.parent)
+                .count()
+                > 1;
+        if forms {
+            return false;
+        }
         let protocol = |f: &Symbol| {
             f.kind == "function"
                 && f.exported

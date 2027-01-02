@@ -19,6 +19,12 @@ const APART: [&str; 10] = [
     "int", "float", "string", "bool", "date", "datetime", "duration", "money", "bytes", "ip",
 ];
 
+/// What the editor knows a form by, beside its name.
+#[cfg(feature = "lsp")]
+pub(crate) fn editor_name(name: &str, receiver: &str) -> String {
+    format!("{name}\0{receiver}")
+}
+
 impl<'a> Context<'a> {
     /// What `function` takes as `self`, where it can be told from every other
     /// receiver: one of the built-in types above, or a struct.
