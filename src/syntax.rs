@@ -159,6 +159,41 @@ impl AddOn {
     }
 }
 
+/// A method in a `type` block and a function with `self` of that type would
+/// answer one call, so a file declares one of them.
+fn method_or_function(stmts: &[Stmt]) -> Result<()> {
+    let mut methods = crate::maps::HashSet::default();
+    for stmt in stmts {
+        if let S::Fn(f) = &stmt.kind
+            && let Some(name) = f.name.strip_prefix('#')
+        {
+            methods.insert(name);
+        }
+    }
+    for stmt in stmts {
+        if let S::Fn(f) = &stmt.kind
+            && let Some(receiver) = f.params.first()
+            && receiver.name == "self"
+            && stmts.iter().any(
+                |s| matches!(&s.kind, S::Type(t) if t.name == receiver.ty && t.base != "interface"),
+            )
+            && methods.contains(format!("{}.{}", receiver.ty, f.name).as_str())
+        {
+            let message = format!("{} already has a method {}", receiver.ty, f.name);
+            return Err(diagnostic_at(
+                "KS_DUPLICATE",
+                &message,
+                stmt.start,
+                stmt.end,
+            ));
+        }
+    }
+    Ok(())
+}
+/// What a `type` block writes before its methods.
+const RULE_KEYS: [&str; 11] = [
+    "hidden", "min", "max", "pattern", "not", "oneOf", "tidy", "check", "trim", "lower", "upper",
+];
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Refinement {
     pub export: bool,
@@ -2132,6 +2167,7 @@ impl<'a> Parser<'a> {
         if top && self.faults.as_ref().is_none_or(Vec::is_empty) {
             self.export_listed(&mut result)?;
             derive::finish(&mut result);
+            method_or_function(&result)?;
         }
         Ok(result)
     }
@@ -3934,7 +3970,20 @@ impl<'a> Parser<'a> {
         let mut hidden = false;
         let mut messages = vec![];
         let (mut tidy, mut check) = (None, None);
+        let mut methods: Vec<String> = vec![];
         while !matches!(self.text(), "}" | "") {
+            // The methods of the type follow its rules.
+            if self.text() == "fn" && self.ahead(1) != ":" {
+                if inline {
+                    return Err(self.peek().error("A field's rules hold no methods"));
+                }
+                self.type_method(&name, &mut methods)?;
+                continue;
+            }
+            if !methods.is_empty() {
+                let message = "A type block holds its rules first and then its methods";
+                return Err(self.peek().error(message));
+            }
             // A field's inline rules stay on their line when formatted.
             self.tokens[self.at].statement = !inline;
             let rule = self.bump();
@@ -4046,7 +4095,11 @@ impl<'a> Parser<'a> {
                     };
                     *slot = Some(Box::new(named));
                 }
-                _ => return Err(rule.error(text!("Expected a type rule"))),
+                _ => {
+                    return Err(rule.error(text!(
+                        "Expected a type rule: a type block holds rules and then methods"
+                    )));
+                }
             }
             if matches!(
                 rule.text,
@@ -4097,6 +4150,56 @@ impl<'a> Parser<'a> {
             spans: vec![],
             defaults: Vec::new(),
         })
+    }
+    /// `fn` in a `type` block: a method of the type, kept as the function
+    /// `#Name.method` with the value as `this`, as a method of a struct is.
+    fn type_method(&mut self, name: &str, methods: &mut Vec<String>) -> Result<()> {
+        self.tokens[self.at].statement = true;
+        let token = self.peek();
+        // A signature with no body is read too, so that it is named for what it
+        // is and not as a missing brace.
+        self.bodyless_ok = true;
+        self.bodyless = false;
+        let method = self.function();
+        self.bodyless_ok = false;
+        let mut method = method?;
+        if std::mem::take(&mut self.bodyless) {
+            return Err(token.error(text!(
+                "Expected a type rule: a type block holds rules and then methods"
+            )));
+        }
+        if RULE_KEYS.contains(&method.name.as_str()) {
+            let message = "A method does not take the name of a type rule";
+            return Err(token.error(message));
+        }
+        if methods.contains(&method.name) {
+            return Err(token.error("Duplicate declaration member"));
+        }
+        methods.push(method.name.clone());
+        record_limit(&token, methods.len(), name)?;
+        method.name = format!("#{name}.{}", method.name);
+        if let Some(generic) = method.generic.as_mut() {
+            generic.params.insert(0, name.to_owned());
+        }
+        method.params.insert(
+            0,
+            Param {
+                name: "this".into(),
+                ty: name.to_owned(),
+                optional: false,
+                default: None,
+                group: None,
+                written: false,
+                start: token.start,
+                end: token.end,
+            },
+        );
+        self.variants.push(Stmt {
+            start: token.start,
+            end: self.end(),
+            kind: S::Fn(method),
+        });
+        self.member_end()
     }
     /// The whole number that a top-level `const` above the current place
     /// gives `name`, when it is written as one number.

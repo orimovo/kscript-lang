@@ -455,6 +455,7 @@ impl Compiled {
             diag["operator"] = json!(sides.operator);
         }
         // The receiver was untyped, so only running found the missing method.
+        // Where the warning of that call says more, so does the failure.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
                 .program
@@ -463,6 +464,13 @@ impl Compiled {
                 .and_then(|b| b.ops.get(f.pc))
         {
             diag["method"] = json!(updates::short(&self.program.strings[name as usize]));
+            if let Some(note) = self.notes.iter().find(|note| {
+                note["code"] == TYPE_LOST
+                    && note["start"] == diag["start"]
+                    && note["file"] == diag["file"]
+            }) {
+                diag["message"] = note["message"].clone();
+            }
         }
         // Faults inside a package name the application's own call into it.
         if !self.own[f.body]
@@ -474,6 +482,9 @@ impl Compiled {
         diag
     }
 }
+
+/// The warning of a method that only a value with a written type finds.
+const TYPE_LOST: &str = "KS_TYPE_LOST";
 
 const REBUILD: &str = "Assign into a plain list or map, or rebuild the value";
 
@@ -1720,7 +1731,11 @@ impl<'a> Context<'a> {
         match self.names[module].get(key.as_str()) {
             Some(method) if self.self_only.contains(method) => None,
             Some(&method) => Some((module, method)),
-            None => stamp,
+            // A type made on a type has its methods, wherever it goes itself.
+            None => stamp.or_else(|| {
+                let made_on = rule_id(self.program.rules[id].fields.get("#of")?)?;
+                self.method_of(module, made_on, name)
+            }),
         }
     }
     /// A `Book.Field` value is any visible field. A hidden one is only named
@@ -6410,6 +6425,26 @@ impl Compiler<'_, '_> {
                         if owner != self.module {
                             self.cx.check_grants(self.module, owner, self.at)?;
                         }
+                        // The editor goes from the call to the method.
+                        #[cfg(feature = "lsp")]
+                        if let Some(types) = &mut self.expression_types
+                            && types.deferred.len() < 8192
+                        {
+                            let alias = self.cx.modules[self.module]
+                                .imports
+                                .iter()
+                                .find_map(|(alias, &id)| (id == owner).then_some(alias.as_str()));
+                            let export = &self.cx.functions[method - 1].1.name;
+                            let alias = match alias {
+                                _ if owner == self.module => Some(""),
+                                found => found,
+                            };
+                            if let Some(alias) = alias.filter(|a| a.len() + export.len() <= 512) {
+                                types
+                                    .deferred
+                                    .insert(span(e), (alias.into(), export.clone()));
+                            }
+                        }
                         self.direct = true;
                         return self.bind_call(owner, method, args, Some((&t, v)));
                     }
@@ -6513,6 +6548,10 @@ impl Compiler<'_, '_> {
                         self.at,
                         text!("The places to round to are an int"),
                     ));
+                }
+                // Before the built-ins, which answer for a name they have.
+                if receiver(&base) == "any" {
+                    self.note_type_lost(name);
                 }
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, &mark)?

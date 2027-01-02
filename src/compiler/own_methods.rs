@@ -317,6 +317,48 @@ impl Context<'_> {
 }
 
 impl Compiler<'_, '_> {
+    /// Say where a value of no known type is asked for a method of a declared
+    /// type that no pick covers: such a method is found through the type the
+    /// receiver has where it is written.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn note_type_lost(&mut self, name: &str) {
+        let module = &self.cx.modules[self.module];
+        if self.module != 0 && !module.is_local() {
+            return;
+        }
+        // A method is a function named `#Type.method`. A struct's is found
+        // when the call runs, so only one of a `type` block can be lost.
+        let (mut of, mut sure) = (None, "cannot");
+        for (_, f) in &self.cx.functions {
+            if let Some((owner, method)) = f.name.strip_prefix('#').and_then(|n| n.split_once('.'))
+                && method == name
+            {
+                let declared = self.cx.declarations.iter().find(|d| d.name == owner);
+                match declared.is_some_and(|d| d.base != "interface") {
+                    true => of = of.or(Some(owner)),
+                    false => sure = "may not",
+                }
+            }
+        }
+        let Some(of) = of else { return };
+        // A built-in of the name answers in its place, and nothing else says so.
+        let message = match built_in("any", name) || crate::domain::methods().any(|m| m.1 == name) {
+            true => format!(
+                "`{of}` has its own `{name}`. The type of this value is not known here, so the built-in `{name}` runs; give the value its type to call `{of}`'s"
+            ),
+            false => format!(
+                "The type of this value is not known here, so `{name}` of `{of}` {sure} be found. Give the value its type, as in let value: {of} = .."
+            ),
+        };
+        let mut note = err(TYPE_LOST, self.at, &message);
+        note["severity"] = "warning".into();
+        note["file"] = json!(module.path.to_string_lossy());
+        if !self.cx.notes.contains(&note) {
+            self.cx.notes.push(note);
+        }
+    }
+
     /// The types whose own `name` a call on `t` may run, when `t` does not
     /// give the method. Only a type that this file could write: any other
     /// value gets the built-in. `toJson` is written by the static type, as

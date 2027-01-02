@@ -1,4 +1,4 @@
-// expect check: error KS_SYNTAX at 5:24: Expected a type rule
+// expect check: error KS_SYNTAX at 5:24: Expected a type rule: a type block holds rules and then methods
 // expect run: ok
 
 struct Post {
