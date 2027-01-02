@@ -1,0 +1,13 @@
+import "kscript/migration" as migration
+
+export migration createNotes {
+  create("notes") {
+    id()
+    string("owner", length: 80)
+    string("text", length: 200)
+    index(["owner"])
+  }
+  down() {
+    drop("notes")
+  }
+}

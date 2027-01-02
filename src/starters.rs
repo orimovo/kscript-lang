@@ -72,7 +72,7 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
         _ => &[("check", "kscript check")],
     };
     let mut files = Files::from(around(
-        &[tested, &[("start", "kscript main.kscript")]].concat(),
+        &[tested, &[("start", text!("kscript main.kscript"))]].concat(),
     ));
     let catalogue;
     match kind {
@@ -243,7 +243,7 @@ pub(crate) fn assistant<'a>(manifest: &Value) -> Files<'a> {
 }
 
 pub(crate) fn occupied() -> Value {
-    let mut error = crate::diagnostic("KS_CREATE", "Use a fresh application directory.");
+    let mut error = crate::diagnostic("KS_CREATE", text!("Use a fresh application directory."));
     error["help"] = json!(
         "A folder that is there may hold .git and nothing else. Choose another name, or move its files away."
     );

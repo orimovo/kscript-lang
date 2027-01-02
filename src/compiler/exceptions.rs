@@ -159,7 +159,7 @@ impl Compiler<'_, '_> {
             let active = self
                 .loops
                 .last()
-                .ok_or_else(|| err("KS_LOOP", self.at, "Expected an enclosing loop"))?;
+                .ok_or_else(|| err("KS_LOOP", self.at, text!("Expected an enclosing loop")))?;
             self.clear_from(active.first_local);
             let mark = self.emit(Op::Jump(0));
             let l = self.loops.last_mut().unwrap();
@@ -197,7 +197,7 @@ impl Compiler<'_, '_> {
                 || self.named_error(part).is_some_and(|id| ids.contains(&id))
         };
         if kind.split('|').all(taken) {
-            let text = "An earlier catch of the parent takes this error";
+            let text = text!("An earlier catch of the parent takes this error");
             return Err(err("KS_UNREACHABLE", at, text));
         }
         Ok(())
@@ -304,7 +304,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_SYNTAX",
                     (*start, *end),
-                    "Expected type and message",
+                    text!("Expected type and message"),
                 ));
             }
             // `alias.Name` must name an exported error, as a type would.
@@ -320,7 +320,7 @@ impl Compiler<'_, '_> {
             for (i, (key, field)) in fields.iter().enumerate() {
                 if !self.cx.program.rules[declared].fields.contains_key(key) {
                     let at = keys.get(i).copied().unwrap_or_else(|| span(field));
-                    return Err(err("KS_FIELD", at, "Unknown error field"));
+                    return Err(err("KS_FIELD", at, text!("Unknown error field")));
                 }
             }
         }
@@ -361,7 +361,7 @@ impl Compiler<'_, '_> {
         }
         let f = self
             .function
-            .ok_or_else(|| err("KS_RETURN", self.at, "Return outside a function"))?;
+            .ok_or_else(|| err("KS_RETURN", self.at, text!("Return outside a function")))?;
         let expected = f.result.as_ref().map(|t| self.own_type(t));
         // What an action returns is data until it is merged. Its checked copy
         // names the type, for the literals in its fields.

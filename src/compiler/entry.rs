@@ -58,15 +58,17 @@ impl Compiler<'_, '_> {
             {
                 return Err(refused(
                     p,
-                    "The command line cannot give a value of this type",
-                    "Take text, a number, a bool, an enum, a type made from one of these, or a list of them.",
+                    text!("The command line cannot give a value of this type"),
+                    text!(
+                        "Take text, a number, a bool, an enum, a type made from one of these, or a list of them."
+                    ),
                 ));
             }
             if words::reserved(&p.name) {
                 return Err(refused(
                     p,
-                    "KScript has an option of this name",
-                    "Choose another name. 'kscript help run' lists the options.",
+                    text!("KScript has an option of this name"),
+                    text!("Choose another name. 'kscript help run' lists the options."),
                 ));
             }
             let ordered = p.default.is_none() && p.group.is_none();
@@ -74,8 +76,8 @@ impl Compiler<'_, '_> {
             if let Some(first) = list.filter(|_| ordered) {
                 return Err(refused(
                     first,
-                    "A list takes all the words that are left",
-                    "Put the list after the other parameters, or give those a default.",
+                    text!("A list takes all the words that are left"),
+                    text!("Put the list after the other parameters, or give those a default."),
                 ));
             }
             if listed && ordered {

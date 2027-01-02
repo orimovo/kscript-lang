@@ -168,7 +168,7 @@ impl Compiler<'_, '_> {
         };
         let found = self.scopes.iter().rev().find_map(|scope| scope.get(name));
         let Some(binding) = found.filter(|binding| binding.task) else {
-            let message = "await takes a name that spawn gave";
+            let message = text!("await takes a name that spawn gave");
             return Err(err("KS_PARALLEL", self.at, message));
         };
         let (slot, kind) = (binding.slot, binding.kind.clone());

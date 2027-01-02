@@ -279,3 +279,78 @@ fn an_exported_constant_of_a_name_is_held_to_its_type_unused() {
         assert_eq!(failed["code"], "KS_REFINEMENT", "{failed}");
     }
 }
+
+#[test]
+fn an_operation_on_constants_that_always_fails_is_told_by_check() {
+    for (source, code) in [
+        ("echo 1 / 0", "KS_DIV_ZERO"),
+        ("echo 1 % 0", "KS_DIV_ZERO"),
+        ("const z = 0\nfn f() { echo 1 / z }\nf()", "KS_DIV_ZERO"),
+        ("echo 9223372036854775807 + 1", "KS_OVERFLOW"),
+        ("echo GBP1 + USD1", "KS_CURRENCY"),
+        ("echo GBP1 + \" left\"", "KS_CURRENCY"),
+        ("echo [1][5]", "KS_INDEX"),
+        ("const xs = [1]\necho xs[1]", "KS_INDEX"),
+        ("const xs = [1]\nfn f() { echo xs[-1] }\nf()", "KS_INDEX"),
+        // A catch that does not take it leaves it sure to fail.
+        ("echo 1 / 0 catch => 2", "KS_DIV_ZERO"),
+        ("echo 1 / 0 catch Key => 2", "KS_DIV_ZERO"),
+        ("echo GBP1 + USD1 catch Math => GBP0", "KS_CURRENCY"),
+        ("if 1 / 0 > 1 { echo 2 }", "KS_DIV_ZERO"),
+        (
+            "fn f(x: int): int {\n    let y = 1 / 0\n    return x\n}\necho f(1)",
+            "KS_DIV_ZERO",
+        ),
+    ] {
+        let failed = Program::new(source).invoke("check", &[], 1);
+        assert_eq!(failed["code"], code, "{source}: {failed}");
+        let at = |key: &str| failed[key].as_u64().unwrap() as usize;
+        assert!(at("start") < at("end") && at("end") <= source.len());
+    }
+    // A `let` is no constant.
+    for source in [
+        "let z = 0\necho 1 / z",
+        "echo 1 / (1 - 1)",
+        "let xs = [1]\necho xs[5]",
+    ] {
+        Program::new(source).invoke("check", &[], 0);
+    }
+}
+
+#[test]
+fn a_catch_of_many_names_over_many_operations_is_checked_in_little_memory() {
+    // A list of the names for each operation took gigabytes.
+    let sums = vec!["1+2"; 4000].join(", ");
+    let names: Vec<_> = (0..4000).map(|i| format!("E{i}")).collect();
+    let source = format!("echo ([{sums}].length) catch {} => 1", names.join(" | "));
+    let started = std::time::Instant::now();
+    Program::new(&source).invoke("check", &[], 0);
+    assert!(started.elapsed().as_secs() < 20);
+}
+
+#[test]
+fn what_may_never_run_is_not_judged() {
+    for source in [
+        "const M = {a: 1}\nif \"b\" in M { echo M[\"b\"] }",
+        "const PER_PAGE = 0\nif PER_PAGE > 0 { echo 100 / PER_PAGE }",
+        "if true { echo 1 } else if 1 / 0 > 1 { echo 2 } else { echo 1 / 0 }",
+        "let x = 1\necho match x {\n    2 => 1 / 0\n    _ => 5\n}",
+        "while false { echo 1 / 0 }",
+        "for i in 0..0 { echo 1 / 0 }",
+        "echo false and 1 / 0 == 0",
+        "echo true or 1 / 0 == 0",
+        "let a: int? = 1\necho a ?? 1 / 0",
+        "let on = false\necho on ? 1 / 0 : 2",
+        "let f = fn() => 1 / 0\necho 1",
+        "echo [1]->map(fn(x) => x / 0) catch => []",
+        "fn f(done: bool) {\n    if done { return }\n    echo 1 / 0\n}\nf(true)",
+        "let on = true\nif on { throw \"no\" }\necho 1 / 0",
+        "try { echo 1 / 0 } catch { echo 2 }",
+        "try { echo 1 } catch { echo 1 / 0 }",
+        "echo 1 / 0 catch Math => 2",
+        "echo [1][5] catch Index => 2",
+        "echo (1 + 1 / 0) catch Math | Key => 2",
+    ] {
+        Program::new(source).invoke("check", &[], 0);
+    }
+}
