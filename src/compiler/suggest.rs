@@ -287,7 +287,10 @@ impl Compiler<'_, '_> {
         if named().any(|m| m.1 == name) {
             let mut counts: Vec<_> = named().filter(|m| m.1 == name).map(|m| m.2).collect();
             maps::sort(&mut counts);
-            let text = format!("Wrong argument count for {name} on {shown}");
+            let text = match name == "sum" && receiver(base) == "list" {
+                true => "sum takes no key: write list->map(.field)->sum()".to_owned(),
+                false => format!("Wrong argument count for {name} on {shown}"),
+            };
             let mut error = err("KS_METHOD", place, &text);
             error["method"] = json!(name);
             error["arguments"] = json!(counts);
