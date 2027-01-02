@@ -1,5 +1,5 @@
 //! Every converted sample of the C# KScript still does what C# did, on the VM
-//! and as a built program (plans/samples.md).
+//! and as a built program (examples/samples/README.md).
 #![cfg(all(target_os = "linux", feature = "testing", feature = "host"))]
 use std::process::Command;
 
