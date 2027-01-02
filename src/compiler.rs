@@ -3393,6 +3393,11 @@ struct Compiler<'a, 'b> {
     // call and the model a method result keeps (F8).
     model: Option<queries::Model>,
     receiver_model: Option<queries::Model>,
+    /// The call that last wrote a field of a struct, and that struct.
+    written: Option<(usize, String)>,
+    /// The writes of `x = x->set(..)`, which keeps what it gives as `x`,
+    /// each with the type of `x`.
+    assigned_back: Vec<(usize, String)>,
     // Where library `Self` results are checked, so a boundary around those
     // calls can make the checks catchable.
     self_checks: Vec<usize>,
@@ -3497,6 +3502,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             scopes: vec![HashMap::new()],
             model: None,
             receiver_model: None,
+            written: None,
+            assigned_back: Vec::new(),
             self_checks: vec![],
             catching: false,
             result_model: None,
@@ -4515,7 +4522,14 @@ impl Compiler<'_, '_> {
     /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`. Into
     /// a struct it is `SetPath` on a copy, which is checked as a new value of
     /// the struct and only then stored, so that a refused write changes nothing.
-    fn assign_path(&mut self, b: &Binding, path: &[Expr], op: &str, value: &Expr) -> Result<()> {
+    fn assign_path(
+        &mut self,
+        b: &Binding,
+        name: &str,
+        path: &[Expr],
+        op: &str,
+        value: &Expr,
+    ) -> Result<()> {
         // Declared shapes keep their invariants by being rebuilt, never patched.
         let kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
         present(&kind, self.at)?;
@@ -4545,6 +4559,9 @@ impl Compiler<'_, '_> {
         }
         for &slot in &temps {
             self.emit(Op::Load(slot));
+        }
+        if op == "=" {
+            self.note_assigned_back(name, path, value, &kind);
         }
         let actual = if op == "=" {
             if kind == "any" {
@@ -4798,8 +4815,11 @@ impl Compiler<'_, '_> {
                         ));
                     }
                     self.note_write(name);
+                    if op == "=" && path.is_empty() {
+                        self.note_assigned_back(name, path, value, &b.kind);
+                    }
                     if !path.is_empty() {
-                        self.assign_path(&b, path, op, value)?;
+                        self.assign_path(&b, name, path, op, value)?;
                         continue;
                     }
                     let actual = if op == "=" {
@@ -5439,6 +5459,175 @@ impl Compiler<'_, '_> {
         });
         self.cx.nesting -= 1;
         Ok(())
+    }
+    /// `->set` and `->merge` on a model's row, and on a struct where the
+    /// write is on its own line or assigned back: each name written in the call is a field,
+    /// and each value is checked as the field's type before the method runs,
+    /// so that a refused one changes nothing. With a computed name or a map
+    /// from elsewhere, each name is checked when it runs. Elsewhere a struct
+    /// that gains a field is a plain map.
+    fn named_write(
+        &mut self,
+        call: &Expr,
+        t: &str,
+        base: &str,
+        name: &str,
+        args: &[Arg],
+    ) -> Result<Option<String>> {
+        let Some(id) = rule_id(t.trim_end_matches('?')).filter(|&id| {
+            let rule = &self.cx.program.rules[id];
+            rule.base == "map" && !rule.fields.is_empty()
+        }) else {
+            return Ok(None);
+        };
+        // A write on its own line, or assigned back, is kept as the struct,
+        // which would drop a field that it does not have.
+        let node = updates::node(call);
+        let row = self.record_model(id);
+        // A block of settings is read over by data that may hold more.
+        #[cfg(feature = "host")]
+        let row = row.filter(|&(module, _)| {
+            let name = &self.cx.declarations[id].name;
+            !settings::is_settings(self.cx.modules, module, name)
+        });
+        let row = row.is_some();
+        let kept = row
+            || self.dropped.contains_key(&node)
+            || self.assigned_back.iter().any(|(at, _)| *at == node);
+        if !kept || !matches!(name, "set" | "merge") || args.iter().any(|a| a.label.is_some()) {
+            return Ok(None);
+        }
+        let entries = match (name, args) {
+            ("set", [key, value]) => match &key.value.kind {
+                E::Str(field) => Some(vec![(field.clone(), span(&key.value), &value.value)]),
+                _ => None,
+            },
+            ("merge", [map]) => match &map.value.kind {
+                E::Map(items, keys) if items.len() == keys.len() => Some(
+                    items
+                        .iter()
+                        .zip(keys)
+                        .map(|((field, value), &at)| (field.clone(), at, value))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            },
+            _ => return Ok(None),
+        };
+        // A shape that the compiler made, as of `parallel`, has no name and
+        // takes a new key: where the write is kept, it is not refused.
+        let open = self.cx.program.rules[id].name.starts_with('{');
+        let Some(entries) = entries else {
+            let rule = &self.cx.program.rules[id];
+            let fields: Vec<&str> = rule.fields.keys().map(|field| &**field).collect();
+            let fields = fields.join("\n");
+            let given = match args {
+                [map] => self.expr(&map.value)?,
+                [key, value] => {
+                    let given = self.expr(&key.value)?;
+                    if !open {
+                        self.named_field(&fields);
+                    }
+                    self.expr(&value.value)?;
+                    given
+                }
+                _ => return Ok(None),
+            };
+            if args.len() == 1 {
+                self.cast(&given, base, Some(&args[0].value))?;
+                if !open {
+                    self.named_field(&fields);
+                }
+            }
+            return self.struct_write(call, t, name, args.len(), open).map(Some);
+        };
+        let mut named = HashSet::new();
+        for (field, at, value) in &entries {
+            let rule = &self.cx.program.rules[id];
+            let Some(mut kind) = rule.fields.get(field.as_str()).cloned() else {
+                if open {
+                    if !named.insert(field) {
+                        return Err(err("KS_DUPLICATE", *at, "Duplicate map key"));
+                    }
+                    let key = self.key(field);
+                    self.emit(Op::String(key));
+                    self.expr(value)?;
+                    continue;
+                }
+                let message = format!("{} has no field {field}", rule.name);
+                return Err(err("KS_FIELD", *at, &message));
+            };
+            if rule.optional.contains(field.as_str()) && !kind.ends_with('?') {
+                kind.push('?');
+            }
+            if !named.insert(field) {
+                return Err(err("KS_DUPLICATE", *at, "Duplicate map key"));
+            }
+            self.private_key(t, field, true, *at)?;
+            let key = self.key(field);
+            self.emit(Op::String(key));
+            let actual = self.expr_for(value, &kind)?;
+            let before = self.body.ops.len();
+            self.cast(&actual, &kind, Some(value))?;
+            // A `try` or a `catch` around the write takes it, as it takes the
+            // check of the whole value.
+            if self.body.ops.len() > before {
+                let at = self.body.ops.len() - 1;
+                if self.catching || self.in_try() {
+                    self.catchable(at, &kind);
+                } else {
+                    self.self_checks.push(at);
+                }
+            }
+        }
+        if name == "merge" {
+            self.emit(Op::Map(entries.len()));
+        }
+        self.struct_write(call, t, name, args.len(), open).map(Some)
+    }
+    /// The write. It gives a map, as it did, and the next write in a row is
+    /// checked against the same struct. A kept write of a shape is checked
+    /// here, as a copy of the shape that drops no key, and gives the shape.
+    fn struct_write(
+        &mut self,
+        call: &Expr,
+        t: &str,
+        name: &str,
+        arity: usize,
+        open: bool,
+    ) -> Result<String> {
+        let method = self.key(name);
+        self.emit(Op::Method(method as u32, arity as u32));
+        self.written = Some((updates::node(call), t.to_owned()));
+        let t = t.trim_end_matches('?');
+        let Some(shape) = rule_id(t).filter(|_| open) else {
+            return Ok("map".into());
+        };
+        let keeping = self.cx.keeping(shape);
+        self.cast("any", &format!("#{keeping}"), None)?;
+        Ok(t.into())
+    }
+    /// Refuse a computed name that is no field, before the write, so that a
+    /// `catch` takes it and the value stays as it was.
+    fn named_field(&mut self, fields: &str) {
+        let key = self.key(&format!("]{fields}"));
+        self.emit(Op::Boundary(key));
+    }
+    /// Notes each write of `x = x->set(..)->merge(..)`, where `x` is the
+    /// binding or a field or item under it.
+    fn note_assigned_back(&mut self, name: &str, path: &[Expr], value: &Expr, kind: &str) {
+        let mut at = value;
+        let mut writes = Vec::new();
+        while let E::Method(inner, method, ..) = &at.kind
+            && matches!(method.as_str(), "set" | "merge")
+        {
+            writes.push(updates::node(at));
+            at = inner;
+        }
+        if updates::reads(at, name, path) {
+            let writes = writes.into_iter().map(|node| (node, kind.to_owned()));
+            self.assigned_back.extend(writes);
+        }
     }
     // Naming a private field by a literal key is naming it. A `private set`
     // field is read by anyone.
@@ -6944,6 +7133,20 @@ impl Compiler<'_, '_> {
                 }
                 if matches!(name.as_str(), "set" | "merge" | "remove") {
                     self.chosen_fields(&t, name, args)?;
+                }
+                let of = match self.written.take() {
+                    Some((node, of)) if node == updates::node(v) => of,
+                    // A write that is stored back into a declared item goes to
+                    // that type, though the item itself reads as `any`.
+                    _ if rule_id(t.trim_end_matches('?')).is_none() => self
+                        .assigned_back
+                        .iter()
+                        .find(|(node, _)| *node == updates::node(e))
+                        .map_or_else(|| t.clone(), |(_, kind)| kind.clone()),
+                    _ => t.clone(),
+                };
+                if let Some(kind) = self.named_write(e, &of, &base, name, args)? {
+                    return Ok(kind);
                 }
                 if matches!(name.as_str(), "get" | "set")
                     && let Some(key) = args.first()

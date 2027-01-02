@@ -235,6 +235,18 @@ impl Context<'_> {
         id
     }
 
+    /// The copy of the shape `id` whose check drops no key: `+` leads its
+    /// name.
+    pub(super) fn keeping(&mut self, id: usize) -> usize {
+        let fields = self.program.rules[id].fields.clone();
+        let name = format!("+{}", self.program.rules[id].name);
+        let mut made = self.program.rules.iter();
+        match made.position(|rule| *rule.name == *name && rule.fields == fields) {
+            Some(made) => made,
+            None => self.push_record(fields, name),
+        }
+    }
+
     /// What `err->where()` gives.
     pub(super) fn origin_rule(&mut self) -> usize {
         let place = [("file", "string"), ("line", "int"), ("column", "int")];

@@ -810,8 +810,9 @@ impl Rule {
                 return Err("KS_REFINEMENT".into());
             }
             // A checked value holds only its declared fields, so nothing
-            // undeclared travels on into JSON, state or a response.
-            if items.len() > present {
+            // undeclared travels on into JSON, state or a response. The check
+            // of a kept write of a shape (`+`) keeps the key that it adds.
+            if items.len() > present && !self.name.starts_with('+') {
                 let source = copy.as_ref().unwrap_or(items);
                 let declared = source
                     .iter()

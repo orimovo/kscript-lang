@@ -1329,6 +1329,30 @@ pub fn boundary(
     ty: &str,
     rules: &[crate::refinement::Rule],
 ) -> Result<Result<Val, Val>, String> {
+    // A leading `]` comes before a write that data names: the name, or each
+    // key of the map, is one of the struct's fields, listed on their lines.
+    if let Some(fields) = ty.strip_prefix(']') {
+        let field = |name: &str| fields.split('\n').any(|f| f == name);
+        let found = match &value {
+            Val::Str(name) => field(name),
+            Val::Map(map) => map.keys().all(|key| field(key)),
+            _ => true,
+        };
+        if found {
+            return Ok(Ok(value));
+        }
+        // The name is data, so the failure does not repeat it.
+        let code = "KS_FIELD";
+        let failure = crate::refinement::Failure {
+            path: String::new(),
+            expected: String::new(),
+            code: code.into(),
+            fields: vec![],
+            rule: "",
+            message: String::new(),
+        };
+        return Ok(Err(type_failure(code, &[failure])));
+    }
     // `=` and `+` name a `json` mapping's table: read by its keys, or write.
     if let Some(table) = ty.strip_prefix('+') {
         return crate::mapped::written(value, table, rules).map(Ok);
