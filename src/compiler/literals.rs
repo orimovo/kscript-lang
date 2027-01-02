@@ -229,7 +229,7 @@ impl<'a> Compiler<'a, '_> {
                     };
                     self.literal(value, kind, own)?;
                 }
-                let defaults = self.left_out(id, &written, own);
+                let defaults = self.left_out(id, &written, own, false);
                 written.extend(defaults.iter().map(|(name, ..)| *name));
                 match fields().find(|f| !rule.optional.contains(*f) && !written.contains(f)) {
                     // In `row ?? {}` the empty record stands for a failure, so
@@ -337,7 +337,7 @@ impl<'a> Compiler<'a, '_> {
                         self.endless(value, kind, own, path, seen)?;
                     }
                 }
-                let left = self.left_out(id, &written, own);
+                let left = self.left_out(id, &written, own, false);
                 // One that misses a field is refused and not filled.
                 if fields.keys().any(|field| {
                     !field.starts_with('#')
@@ -406,6 +406,9 @@ impl<'a> Compiler<'a, '_> {
         id: usize,
         written: &HashSet<&String>,
         own: bool,
+        // A new record takes the default of a `private set` field, whoever
+        // creates it: the field is not chosen there.
+        creating: bool,
     ) -> Vec<Filled<'a>> {
         let mut found = self.defaults(self.cx.base_of(id));
         let fields = &self.cx.program.rules[id].fields;
@@ -422,7 +425,8 @@ impl<'a> Compiler<'a, '_> {
             fields.contains_key(*name)
                 && !written.contains(name)
                 && !label
-                && private.is_none_or(|(module, _)| own && module == self.module)
+                && private
+                    .is_none_or(|(module, set)| creating && set || own && module == self.module)
         });
         found
     }

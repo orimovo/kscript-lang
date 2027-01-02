@@ -4,10 +4,12 @@ use super::*;
 use crate::syntax::{Child, FIELD_TYPE, FITS_CALL, Param};
 
 /// The `FieldType` members the compiler answers: whether a field has a
-/// default, where the ID it holds is stored and whether the library fills it.
+/// default, where the ID it holds is stored, whether the library fills it
+/// and whether it is `private set`.
 const HAS_DEFAULT: &str = "hasDefault";
 const REFERENCES: &str = "references";
 const FILLED: &str = "filled";
+const SET_PRIVATELY: &str = "setPrivately";
 /// The member through which a library asks for the check of a stored value.
 const FITS: &str = "fits";
 const FITS_TYPE: &str = "fn(any): bool";
@@ -124,6 +126,7 @@ pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
             ));
         };
         members.push(Child {
+            set_privately: false,
             name: name.clone(),
             property: Some((field.value.start, kind.clone())),
             method: None,
@@ -730,7 +733,7 @@ impl Compiler<'_, '_> {
             .and_then(|name| self.cx.lookup(self.module, name))
             .ok_or_else(|| err("KS_TYPE", self.at, text!("Expected a model type")))?;
         // What a record of this model takes for a field it leaves out.
-        let defaults = self.left_out(id, &HashSet::new(), true);
+        let defaults = self.left_out(id, &HashSet::new(), true, false);
         let mut told = HashSet::new();
         for t in self.cx.traits(id, self.at)? {
             let (module, decl) = (self.cx.owner_of(t), self.cx.declarations[t]);
@@ -963,6 +966,10 @@ impl Compiler<'_, '_> {
         if covered && asks("hidden") {
             fields.push(("hidden".into(), expr(E::Bool(true))));
         }
+        // So does `private set`.
+        if child.set_privately && asks(SET_PRIVATELY) {
+            fields.push((SET_PRIVATELY.into(), expr(E::Bool(true))));
+        }
         // Only the compiler knows what a list of records or enums holds, or
         // what a rule takes, so a library that asks gets the check itself.
         let takes =
@@ -1021,7 +1028,10 @@ impl Compiler<'_, '_> {
         for flag in child.modifiers.iter().filter(|m| !m.option()) {
             let at = (flag.start, flag.end);
             let known = flag.name != "hidden"
-                && !matches!(flag.name.as_str(), HAS_DEFAULT | REFERENCES | FILLED)
+                && !matches!(
+                    flag.name.as_str(),
+                    HAS_DEFAULT | REFERENCES | FILLED | SET_PRIVATELY
+                )
                 && declared.is_some_and(|d| {
                     d.optional.contains(&flag.name)
                         && d.members

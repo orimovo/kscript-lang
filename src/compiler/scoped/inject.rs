@@ -686,7 +686,7 @@ impl Compiler<'_, '_> {
             return Ok(());
         }
         let filled = self.cx.filled(self.cx.base_of(id));
-        let mut defaults = self.left_out(id, &HashSet::new(), false);
+        let mut defaults = self.left_out(id, &HashSet::new(), false, false);
         let rules = &self.cx.program.rules;
         defaults.retain(|(name, ..)| {
             !(filled.contains(name)

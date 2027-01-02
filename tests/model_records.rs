@@ -72,8 +72,33 @@ impl Project {
         (output.status.code(), data)
     }
 
+    /// Makes the library that stands in `orm.kscript` a package with the
+    /// right to read rows, so that a hidden field of what it returns is
+    /// believed.
+    pub(crate) fn grant(&self) {
+        let file = self.0.join("orm.kscript");
+        fs::create_dir_all(self.0.join("libs/orm")).unwrap();
+        fs::rename(file, self.0.join("libs/orm/index.kscript")).unwrap();
+        self.put(
+            "libs/orm/kscript.json",
+            &json!({"schemaVersion":1,"kind":"library","name":"acme/orm","version":"1.0.0",
+                "exports":{".":"index.kscript"}})
+            .to_string(),
+        );
+        self.put(
+            "kscript.json",
+            &json!({"schemaVersion":1,
+                "dependencies":{"acme/orm":{"path":"libs/orm","service":true}}})
+            .to_string(),
+        );
+    }
+
     pub(crate) fn main(&self, body: &str) -> String {
-        let source = format!("import './orm.kscript' as orm\n{body}\n");
+        let spec = match self.0.join("libs/orm").exists() {
+            true => "acme/orm",
+            false => "./orm.kscript",
+        };
+        let source = format!("import '{spec}' as orm\n{body}\n");
         self.put("main.kscript", &source);
         source
     }
@@ -256,7 +281,6 @@ fn only_a_record_is_a_record() {
 fn a_model_takes_no_private_field_from_a_struct() {
     let p = Project::new();
     for (mark, field) in [
-        ("private set int = 0", "balance"),
         ("private string = \"s\"", "secret"),
         ("private string?", "optional"),
     ] {

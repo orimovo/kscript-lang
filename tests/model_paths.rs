@@ -262,7 +262,9 @@ let row = {id: 1, name: \"a\", code: \"s\", extra: 2}
 
 #[test]
 fn a_generic_record_holds_the_callers_records() {
-    project().parity(
+    let p = project();
+    p.grant();
+    p.parity(
         &format!(
             "{PEOPLE}let people = Person->give(row)
 let page = people->page()
@@ -361,6 +363,7 @@ export fn again(self: Model): Paged<Self> => page(self)
 export fn other(self: Model): int => beside(self, \"text\").b.length
 ";
     p.put("orm.kscript", &format!("{LIB}{own}"));
+    p.grant();
     p.parity(
         &format!(
             "{PEOPLE}let people = Person->give(row)
@@ -474,4 +477,17 @@ fn the_editor_completes_fields_and_relations_of_the_model() {
         };
         assert_eq!(offered(&marked), expected, "{marked}");
     }
+}
+
+/// A page of records is not believed about a hidden field either, and nothing
+/// catches that.
+#[test]
+fn a_page_from_a_library_without_the_right_takes_no_hidden_field() {
+    let p = project();
+    p.main(&format!(
+        "{PEOPLE}let people = Person->give(row)\nlet page = people->page() catch Type => null\necho 1"
+    ));
+    let (status, said) = p.invoke(&["run", "main.kscript"]);
+    let code = &said["diagnostics"][0]["code"];
+    assert_eq!((status, code), (Some(3), &"KS_HIDDEN".into()), "{said}");
 }

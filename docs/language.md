@@ -2530,7 +2530,8 @@ let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 | Data (`map`, `any`, parsed JSON) | Checked when the call runs. Extra fields are dropped and defaults never fill it, so a missing field is `KS_FIELD`. ⚠️ A person who writes the JSON sets every field, `role` included. Name the fields, or check the data as a struct of the public ones first |
 | `null`, a number, a list, text | `KS_TYPE`. A `Note?` is `KS_NULLABLE`: unwrap it first |
 | `hidden` field | Set it by name at the call or in a `{...}` written there. Another struct's value cannot (`KS_HIDDEN` while compiling), and neither can a `map` or `any` given whole (`KS_HIDDEN` when it runs). The model's own value keeps it. The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
-| `private` or `private set` field | ⚠️ A model of a library that keeps records takes none from a struct: `KS_PRIVATE` while compiling. In a model of another library, a literal sets it only in the file that declares it. In data it is `KS_PRIVATE`. So is another struct's value, in every file: only the model's own value carries it. ⚠️ Arguments given by name do not check this yet |
+| `private set` field | Declared on the model, as `admin: private set bool = false`, or taken from a struct. Only the declaring file names it in a literal, a write, `create` or `update` (`KS_PRIVATE` elsewhere). `create` from another file takes its default. Anything may read it, also in a condition. Data, a `map` and a value of another struct never set it. A row that a package with the `service` right returns keeps it |
+| `private` field | A model takes none: `private set` or `hidden` says what is meant |
 | Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. Only a relation given by name to `Self.Partial` reaches the library, which decides. A value's loaded relations are removed. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
 
 | `Self.Partial` | Rule |
@@ -2574,6 +2575,8 @@ The model's own `Book.Field` is the closed list of every visible field: its valu
 
 Parsed data, a `map`, `any` and a value of another struct do not become such a model: `KS_HIDDEN`, while compiling for a struct and when it runs for data. Read it through the library, or write its fields: `let m: Member = {name: input.name, token: fresh}`. A value read or written so stays one through `any`, and through a write whose field name stands in the source there: `->set("name", x)` or a constant as the name, `->merge({...})` written at the call, and `x.name = y`. A write whose name comes from data leaves a plain map, which is refused as the model: `->set(key, x)`, `->merge(data)`, `->remove(key)` and `x[key] = y`. On a value typed as the model, `->set` and `->merge` must name their fields so. A model without a `hidden` field takes data as any record does. A hook of such a model takes its row as a `map`. `hidden` keeps a value out of what is shown. A field that a visitor must not choose is `private`.
 
+⚠️ What a library returns as `Self`, `Self?` or `list<Self>` is believed about a hidden field only when the library is a package with the [`service` right](processes.md). Otherwise each hidden field has to hold a hidden value, and `null` is none: `KS_HIDDEN`. Make a record library of your own a package and grant it `service` in `kscript.json`.
+
 #### Conditions
 
 `where(.pages > 300 and .genre == novel)` above is a condition. Others are `.sold or not (.title->contains("sea", ignoreCase))` and `.author_id in [ada.id, eve.id]`.
@@ -2587,7 +2590,7 @@ Parsed data, a `map`, `any` and a value of another struct do not become such a m
 | The library gets | Plain data, never the text: `{all: [..]}`, `{any: [..]}`, `{not: node}`, `{field, op, value}` and `{field, op, other}`. `op` is `eq ne lt le gt ge in startsWith endsWith contains`. `fold: bool` is there when the call names `ignoreCase` |
 | With named fields | `where(self, values?: Self.Partial, test?: Self.Filter)` takes one of the two. Both are `KS_ARGUMENT`, neither is `KS_MISSING` |
 | Refused | An unknown field is `KS_ENUM`, a wrong value or an operator the type does not have `KS_TYPE`, a relation `KS_RELATION`, another file's `private` field `KS_PRIVATE`, a field compared with itself `KS_ARGUMENT` |
-| `hidden` field | Only `==` and `!=`, with a plain value |
+| `hidden` field | Only `==` and `!=`, with a plain value. It may be named in a list of fields and comes back hidden. `kscript/orm` refuses to sort, group or search by one (`ModelError`). A field chosen from outside is refused in both |
 | Limits | 8 levels and 64 tests (`KS_LIMIT`) |
 | Data from outside | Cannot be a condition. Write the test and put the data in as its value |
 

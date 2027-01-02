@@ -208,6 +208,7 @@ echo m.name",
 fn a_row_stays_the_model_and_data_never_does() {
     let p = Project::new();
     p.put("orm.kscript", LIB);
+    p.grant();
     const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
 fn raw(v: any): any => v
 fn put(m: Member): string => Member->save(m)
@@ -265,6 +266,7 @@ echo put(again)"
 fn data_that_chooses_a_field_through_an_untyped_value_ends_the_model() {
     let p = Project::new();
     p.put("orm.kscript", LIB);
+    p.grant();
     const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
 fn raw(v: any): any => v
 fn put(m: Member): string => Member->save(m)
@@ -318,6 +320,7 @@ orm Member(created: announce) { id: orm.Id, note: hidden string? }",
 fn a_write_by_data_is_refused_however_the_row_was_typed() {
     let p = Project::new();
     p.put("orm.kscript", LIB);
+    p.grant();
     const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
 fn raw(v: any): any => v
 fn change<T>(row: T, sent: map): T => row->merge(sent)
@@ -380,6 +383,7 @@ fn testAWrittenFieldKeepsTheRow() {{
 fn written_writes_in_a_row_keep_the_model() {
     let p = Project::new();
     p.put("orm.kscript", LIB);
+    p.grant();
     const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
 fn renamed(m: Member): Member => m->set(\"name\", \"f\")->set(\"name\", \"g\")
 let row = Member->give({id: 1, name: \"a\", note: null})
@@ -405,6 +409,7 @@ echo Member->save(next->set(\"name\", \"e\"))"
 fn a_written_name_keeps_the_model_on_any_receiver() {
     let p = Project::new();
     p.put("orm.kscript", LIB);
+    p.grant();
     const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
 fn raw(v: any): any => v
 const NAMED = \"name\"
@@ -445,6 +450,7 @@ echo Member->save(r)"
 fn a_field_assignment_on_a_row_is_a_written_set() {
     let p = Project::new();
     p.put("orm.kscript", LIB);
+    p.grant();
     const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
 struct Held { m: Member }
 fn renamed(m: Member): Member {
@@ -529,4 +535,47 @@ fn named(input: Named): string => Member->create(input)
         &format!("{MEMBER}echo named(Wide(name: \"a\", note: \"x\"))"),
         &["note:hidden name:a"],
     );
+}
+
+/// A library without the right to read rows is not believed about a hidden
+/// field: what it returns has to hold a hidden value already.
+#[test]
+fn a_result_without_the_right_takes_no_hidden_field_from_data() {
+    let body = "orm Member { id: orm.Id, note: hidden string? }
+fn raw(v: any): any => v
+fn seen(m: Member): string => \"{m.id}\"
+";
+    let plain = "echo seen(Member->give(raw({id: 1, note: 'x'})))";
+    let null = "echo seen(Member->give(raw({id: 1, note: null})))";
+    let covered = "echo seen(Member->give({id: 1, note: raw('x')->hide()}))";
+    let p = project();
+    for refused in [plain, null] {
+        p.main(&format!("{body}{refused}"));
+        let (status, said) = p.invoke(&["run", "main.kscript"]);
+        let code = &said["diagnostics"][0]["code"];
+        assert_eq!((status, code), (Some(3), &"KS_HIDDEN".into()), "{refused}");
+        let message = said["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(message.contains("the hidden field note"), "{message}");
+        assert!(message.contains("kscript.json"), "{message}");
+    }
+    // Nothing catches it: the program's own text is what is wrong.
+    for caught in [
+        "try { echo seen(Member->give(raw({id: 1, note: 'x'}))) } catch any => echo 'caught'",
+        "fn made(): Member => Member->give(raw({id: 1, note: 'x'}))\ntry { echo seen(made()) } catch Type => echo 'caught'",
+        "try {\n  let m: Member = Member->give(raw({id: 1, note: 'x'}))\n  echo seen(m)\n} catch Type => echo 'caught'",
+    ] {
+        p.main(&format!("{body}{caught}"));
+        let (status, said) = p.invoke(&["run", "main.kscript"]);
+        let code = &said["diagnostics"][0]["code"];
+        assert_eq!(
+            (status, code),
+            (Some(3), &"KS_HIDDEN".into()),
+            "{caught}\n{said}"
+        );
+    }
+    p.parity(&format!("{body}{covered}"), &["1"]);
+    p.grant();
+    for fine in [plain, null] {
+        p.parity(&format!("{body}{fine}"), &["1"]);
+    }
 }

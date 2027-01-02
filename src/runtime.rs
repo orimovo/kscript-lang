@@ -1424,11 +1424,19 @@ pub fn boundary(
     match checked {
         Ok(v) => Ok(Ok(v)),
         Err(code) if stops(&code) => Err(code),
+        // The program's text is what is wrong, so nothing catches it.
+        Err(code) if code == "KS_HIDDEN" && unbelieved(ty, rules) => Err(code),
         Err(code) => {
             let failures = crate::refinement::locate(value, ty, rules, decode);
             Ok(Err(type_failure(&code, &failures)))
         }
     }
+}
+
+/// Whether `ty` is a result that is not believed about a hidden field.
+fn unbelieved(ty: &str, rules: &[crate::refinement::Rule]) -> bool {
+    crate::refinement::rule_id(ty.trim_end_matches('?'))
+        .is_some_and(|id| !crate::refinement::held_fields(id, rules).is_empty())
 }
 
 /// `^#4` marks a thrown failure as the declared error it was checked as. `^`

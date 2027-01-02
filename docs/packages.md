@@ -145,6 +145,8 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 | `"edit": true` | The same over a file that is there, below `--edit` |
 | `"handlers": true` | Call functions of the application [with the rights of the application](processes.md#a-librarys-own-program). `kscript/desktop` may without it |
 
+A record library of your own reads rows, so grant it `service`. Without it, [what it returns as `Self`](language.md#declared-fields-only) has to hold a hidden value for each hidden field already, and nothing catches the `KS_HIDDEN` that says otherwise.
+
 The same list delegates [named environment variables](security.md#clock-and-environment), as in `"host":["env:API_KEY"]`. The clock and random bytes need no entry. Adding a name needs `kscript lock` again. Put the value in `.env`, or allow the one of your shell with `--read-env API_KEY`.
 
 In `main.kscript`, write `import "acme/config" as config` and then `echo config.greeting()`.
