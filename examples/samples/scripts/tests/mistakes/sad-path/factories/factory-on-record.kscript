@@ -1,5 +1,5 @@
-// expect check: error KS_TYPE at 4:1: Unknown or private type
-// expect run: KS_TYPE at 4:1: Unknown or private type
+// expect check: error KS_TYPE at 6:12: Unknown or private type
+// expect run: KS_TYPE at 6:12: Unknown or private type
 
 struct Toss {
   side: string

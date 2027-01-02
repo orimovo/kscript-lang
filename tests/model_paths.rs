@@ -199,14 +199,14 @@ fn a_library_learns_which_fields_have_a_default() {
         "parts.kscript",
         "export const START: int = 4
 export enum Kind { cat, dog }
-export struct Base { a: int = 1, kind: Kind = Kind.dog, start: int = START, note: string? = null, bare: string, code: private string = \"zz\", cover: hidden string = \"cc\" }
+export struct Base { a: int = 1, kind: Kind = Kind.dog, start: int = START, note: string? = null, bare: string, cover: hidden string = \"cc\" }
 export struct Left { both: int = 1 }
 export struct Right { both: int = 1 }
 ",
     );
     p.parity(
         "import './parts.kscript' as parts
-struct Seen { likes: int = 3, code: private string = \"zz\" }
+struct Seen { likes: int = 3 }
 orm Own { id: orm.Id, title: string? = null, age: int?, b: int = 2 }
 orm Taken with [parts.Base] { id: orm.Id }
 orm Here with [Seen] { id: orm.Id }
@@ -217,20 +217,43 @@ echo Here.columns
 echo Both.columns
 echo Own->add(id: 1, age: 2)
 echo Here->add({id: 1})
-echo Taken->add(id: 1, bare: \"b\", code: \"c\")",
+echo Taken->add(id: 1, bare: \"b\")",
         &[
             "id=null/false title=null/true age=null/false b=2/true ",
-            "a=1/true kind=dog/true start=4/true note=null/true bare=null/false code=null/false cover=cc/true id=null/false ",
-            "likes=3/true code=zz/true id=null/false ",
+            "a=1/true kind=dog/true start=4/true note=null/true bare=null/false cover=cc/true id=null/false ",
+            "likes=3/true id=null/false ",
             "both=null/false id=null/false ",
             "id age title b",
-            "id likes code",
-            "id bare code a kind start note cover",
+            "id likes",
+            "id bare a kind start note cover",
         ],
     );
     // Two structs that give a field leave it to the caller.
     let both = "import './parts.kscript' as parts\norm Both with [parts.Left, parts.Right] { id: orm.Id }\necho Both->add({id: 1})";
     p.refused(both, "KS_FIELD", "{id: 1}");
+}
+
+// A library that takes no `Self` parameter still hears of another file's
+// fields, and never the default of a private one.
+#[test]
+fn another_files_private_default_is_not_told() {
+    let p = Project::new();
+    let columns = LIB
+        .lines()
+        .take_while(|line| !line.starts_with("fn inner"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    p.put("orm.kscript", &columns);
+    p.put(
+        "parts.kscript",
+        "export struct Base { code: private string = \"zz\" }\n",
+    );
+    p.parity(
+        "import './parts.kscript' as parts
+orm Taken with [parts.Base] { id: orm.Id }
+echo Taken.columns",
+        &["code=null/false id=null/false "],
+    );
 }
 
 const PEOPLE: &str = "orm Person(exposed) { id: orm.Id, name: string, code: hidden string }

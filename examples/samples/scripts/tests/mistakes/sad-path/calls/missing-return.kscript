@@ -1,4 +1,4 @@
-// expect check: error KS_RETURN at 5:3: Function must return a value on every path
+// expect check: error KS_RETURN at 4:4: Function must return a value on every path: one ends without it at line 5
 // expect run: ok
 
 fn label(): string {
