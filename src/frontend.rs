@@ -244,14 +244,20 @@ impl Call {
             .params
             .iter()
             .find(|x| x.name == label.text)
-            .ok_or_else(|| error("KS_LABEL", label, "Expected a declared argument label"))?;
+            .ok_or_else(|| {
+                error(
+                    "KS_LABEL",
+                    label,
+                    text!("Expected a declared argument label"),
+                )
+            })?;
         if let Some(old) = self.args.iter().find(|a| a.excludes(param)) {
             let code = if old.param.name == param.name {
                 "KS_DUPLICATE"
             } else {
                 "KS_GROUP_CONFLICT"
             };
-            let mut e = error(code, label, "Conflicting arguments");
+            let mut e = error(code, label, text!("Conflicting arguments"));
             e["related"] = json!({"start":old.span.start,"end":old.span.end});
             return Err(e);
         }
@@ -273,7 +279,7 @@ impl Call {
                 return Err(error(
                     "KS_TYPE",
                     token,
-                    "Invalid argument value for this parameter",
+                    text!("Invalid argument value for this parameter"),
                 ));
             }
             p.i += 1;
@@ -284,7 +290,7 @@ impl Call {
             return Err(error(
                 "KS_VALUE",
                 p.current(),
-                "This argument needs a value",
+                text!("This argument needs a value"),
             ));
         };
         self.args.push(Arg { param, span, value });
@@ -323,7 +329,7 @@ pub fn parse(source: &str) -> Result<Call, Value> {
         return Err(error(
             "KS_TRAILING",
             p.current(),
-            "Unexpected trailing input",
+            text!("Unexpected trailing input"),
         ));
     }
     Ok(call)
@@ -388,7 +394,7 @@ impl Call {
         {
             return Err(crate::diagnostic(
                 "KS_UNSUPPORTED",
-                "Only copy to the destination grant without overwrite is executable",
+                text!("Only copy to the destination grant without overwrite is executable"),
             ));
         }
         Ok(crate::backend::Copy {

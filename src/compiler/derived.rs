@@ -130,7 +130,7 @@ impl Context<'_> {
                 return Err(err(
                     "KS_TYPE",
                     at,
-                    "Expected a visible struct to derive from",
+                    text!("Expected a visible struct to derive from"),
                 ));
             };
             let contributors = self.contributors(id, at)?;
@@ -140,7 +140,7 @@ impl Context<'_> {
                 Some((c, decl, member.1.as_str()))
             });
             let Some((c, decl, kind)) = found.filter(|_| field != "#class") else {
-                return Err(err("KS_FIELD", at, "Unknown field to derive from"));
+                return Err(err("KS_FIELD", at, text!("Unknown field to derive from")));
             };
             let module = self.owner_of(c);
             // The strictest mark wins: any `private` over `private set`.
@@ -161,7 +161,7 @@ impl Context<'_> {
                 foreign,
             });
         }
-        Err(err("KS_LIMIT", at, "Fields derive from each other"))
+        Err(err("KS_LIMIT", at, text!("Fields derive from each other")))
     }
 
     /// Where a field is written in a record's constructor, else `fallback`.
@@ -257,7 +257,7 @@ impl Context<'_> {
                 return Err(err(
                     "KS_DUPLICATE",
                     self.field_at(owner, decl, field, at),
-                    "A nested struct already has this field from its parent",
+                    text!("A nested struct already has this field from its parent"),
                 ));
             }
         }
@@ -332,7 +332,7 @@ impl Compiler<'_, '_> {
                 err(
                     "KS_TYPE",
                     span(receiver),
-                    "Writing it as another struct needs a value of a struct type",
+                    text!("Writing it as another struct needs a value of a struct type"),
                 )
             })?;
         // A `toJson` of its own that takes arguments may take a constructor.
@@ -350,7 +350,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     span(call),
-                    "A type with its own toJson is not written as another struct",
+                    text!("A type with its own toJson is not written as another struct"),
                 ));
             }
         }
@@ -374,14 +374,14 @@ impl Compiler<'_, '_> {
         self.cx.check_grants(self.module, owner, span(call))?;
         for ((name, _), &at) in extra.iter().zip(keys) {
             if !self.cx.program.rules[target].fields.contains_key(name) {
-                return Err(err("KS_FIELD", at, "Unknown field of this struct"));
+                return Err(err("KS_FIELD", at, text!("Unknown field of this struct")));
             }
             self.private_key(&format!("#{target}"), name, true, at)?;
         }
         let name = self.cx.declarations[target].name.as_str();
         let id = *self.cx.names[owner]
             .get(name)
-            .ok_or_else(|| err("KS_TYPE", shape, "This struct cannot be built"))?;
+            .ok_or_else(|| err("KS_TYPE", shape, text!("This struct cannot be built")))?;
         let mut items = self.derived_reads(source, target, extra, shape)?;
         items.extend(extra.iter().cloned());
         let constructor = self.cx.functions[id - 1].1;
@@ -409,7 +409,7 @@ impl Compiler<'_, '_> {
         let mut keys = HashSet::new();
         for (name, value) in &items {
             if !keys.insert(name) {
-                return Err(err("KS_DUPLICATE", span(value), "Duplicate map key"));
+                return Err(err("KS_DUPLICATE", span(value), text!("Duplicate map key")));
             }
             let key = self.key(name);
             self.emit(Op::String(key));

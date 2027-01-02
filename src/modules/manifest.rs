@@ -273,12 +273,12 @@ fn say(text: &str, all: &[Place], library: bool, wrong: Wrong) -> Value {
         key = ["Item ", &key, " of ", list].concat();
     }
     let (before, after) = match reason {
-        "unknown" => ("kscript.json has no key named ", ""),
-        "duplicate" => ("kscript.json gives ", " twice"),
-        "notHere" if library => ("A library cannot set ", ""),
-        "notHere" => ("An application cannot set ", ""),
-        "type" => ("", " has a value of the wrong type"),
-        _ => ("", " has a value that is not allowed"),
+        "unknown" => (text!("kscript.json has no key named "), ""),
+        "duplicate" => (text!("kscript.json gives "), " twice"),
+        "notHere" if library => (text!("A library cannot set "), ""),
+        "notHere" => (text!("An application cannot set "), ""),
+        "type" => ("", text!(" has a value of the wrong type")),
+        _ => ("", text!(" has a value that is not allowed")),
     };
     let mut message = [before, &key, after].concat();
     let mut found = manifest_error();
