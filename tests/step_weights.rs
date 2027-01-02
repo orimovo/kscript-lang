@@ -121,3 +121,14 @@ fn a_hidden_value_is_refused_before_it_costs_by_its_size() {
         assert_eq!(failed["code"], "KS_HIDDEN", "{call}: {failed}");
     }
 }
+
+#[test]
+fn a_list_of_lists_already_converted_is_only_looked_at() {
+    // 2,000 casts of 1,000 lists: 250,000 steps and the loop, not 4,000,000.
+    costs(
+        "let x: any = (0..1000)->map(fn(i) => [i])\nvar n = 0\nfor i in 0..2000 { let y: list<list<int>> = x\n n += y.length }\necho n",
+        "100000",
+        "1000000",
+        "2000000",
+    );
+}
