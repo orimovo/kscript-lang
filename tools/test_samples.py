@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -62,6 +64,17 @@ class Samples(unittest.TestCase):
     def test_checks_in_text_and_comments_do_not_count(self):
         written = "assert(a) // assert(b)\nlet t = 'assert(c)'\ntest.fails(f, 'Type')\n"
         self.assertEqual(samples.checks(samples.NATIVE_CHECKS, _Text(written)), 2)
+
+
+class Printed(unittest.TestCase):
+    def test_the_inventory_is_printed_and_the_check_says_nothing(self):
+        for words, printed in ((["inventory"], True), (["inventory", "--check"], False)):
+            with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")) as out:
+                self.assertEqual(samples.main(words), 0)
+                out.flush()
+                text = out.buffer.getvalue().decode()
+            self.assertEqual(text.startswith("# The C# samples on native\n"), printed)
+            self.assertEqual(text == "", not printed)
 
 
 class Refused(unittest.TestCase):
