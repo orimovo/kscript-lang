@@ -140,6 +140,22 @@ fn known(t: &str) -> bool {
             base == "any" || TYPES.contains(&base)
         })
 }
+/// `unknown_type` at the name of that type.
+#[cold]
+#[inline(never)]
+fn no_type(at: Span, t: &str) -> Value {
+    let part = t
+        .split('|')
+        .map(innermost)
+        .find(|&base| base != "any" && !TYPES.contains(&base))
+        .unwrap_or(t);
+    let mut error = err("KS_TYPE", at, &unknown_type(t));
+    // A misused `Self` is about the whole signature, and it is not unknown.
+    if !part.starts_with("Self") {
+        error["named"] = json!(part.trim_end_matches('?'));
+    }
+    error
+}
 // Name the core type that replaces a removed alias.
 fn unknown_type(t: &str) -> String {
     if t.split('.')
@@ -489,6 +505,8 @@ struct Binding {
     model: Option<queries::Model>,
     // A `let` or `const` of texts that are written in the program.
     written: bool,
+    // The type of a `let` of a written list, for finding a method.
+    listed: Option<String>,
     // `spawn` gave it, so only `await` reads it.
     task: bool,
     #[cfg(feature = "debug")]
@@ -615,6 +633,8 @@ struct Context<'a> {
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
     /// The constants that a hidden function makes: its number and type.
     hoisted: HashMap<(usize, &'a str), (usize, String)>,
+    /// The list type of each constant that is a written list, by function.
+    listed_constants: Vec<(usize, String)>,
     /// The value of each of those that is written with no type, by function.
     written_values: Vec<(usize, Val)>,
     /// The operations that surely run, by module and span.
@@ -714,6 +734,12 @@ fn written_decimal(e: &Expr) -> Option<(Expr, usize)> {
         end: e.end,
     };
     Some((written, built))
+}
+
+/// Whether a list of values of this type has it as its item type.
+fn item_type(kind: &str) -> bool {
+    matches!(kind, "int" | "float" | "string" | "bool" | "duration")
+        || kind.strip_suffix("[]").is_some_and(item_type)
 }
 
 // The declared type a `#id[]` list holds.
@@ -1084,6 +1110,7 @@ impl<'a> Context<'a> {
             local_constants: vec![HashMap::new(); modules.len()],
             private_constants: Default::default(),
             hoisted: Default::default(),
+            listed_constants: vec![],
             written_values: Default::default(),
             sure: Default::default(),
             exported_values: Default::default(),
@@ -1190,6 +1217,11 @@ impl<'a> Context<'a> {
                     cx.mark_private(id, at, &mut rule)?;
                     let library = exposure::library(&modules[owner], &decl.name);
                     if library.is_some_and(|library| modules[library].keeps_records()) {
+                        // Refused here, before a program can keep one.
+                        let marked = rule.fields.iter().find(|f| rule.private(f.0).is_some());
+                        if let Some((name, _)) = marked {
+                            return Err(private_column(at, name));
+                        }
                         // A private field has a lock of its own.
                         let hidden = rule
                             .fields
@@ -1666,11 +1698,13 @@ impl<'a> Context<'a> {
                     return Err(err("KS_TYPE", at, text));
                 }
                 let trait_id = trait_id.ok_or_else(|| {
-                    err(
+                    let mut error = err(
                         "KS_TYPE",
                         at,
                         text!("Expected a visible interface to compose"),
-                    )
+                    );
+                    error["named"] = json!(name);
+                    error
                 })?;
                 if trait_id == id {
                     let text = if error {
@@ -1986,7 +2020,7 @@ impl<'a> Context<'a> {
             && item_rule(plain).is_none()
             && self.held_rule(plain).is_none()
         {
-            return Err(err("KS_TYPE", at, &unknown_type(t)));
+            return Err(no_type(at, t));
         }
         Ok(resolved)
     }
@@ -2267,11 +2301,8 @@ impl<'a> Context<'a> {
                 || name == "assert"
                 || crate::syntax::money_literal(name)
             {
-                return Err(err(
-                    "KS_DUPLICATE",
-                    at,
-                    text!("Duplicate or reserved function"),
-                ));
+                let error = taken_name(module, function, stmt);
+                return Err(in_module(module, error));
             }
             let checked = self.check_header(owner, name, function, at);
             self.keep(checked.map_err(|e| in_module(module, e)))?;
@@ -2352,8 +2383,43 @@ impl<'a> Context<'a> {
     }
 }
 
+/// A function's name that is taken, with the line of the function that has it.
+#[cold]
+#[inline(never)]
+fn taken_name(module: &Module, function: &Function, stmt: &Stmt) -> Value {
+    let name = function.name.as_str();
+    let mut text = text!("Duplicate or reserved function").to_owned();
+    let first = module
+        .stmts
+        .iter()
+        .find(|s| matches!(&s.kind, S::Fn(f) if f.name == name));
+    if let Some(first) = first.filter(|first| first.start < stmt.start) {
+        let line = crate::syntax::line_of(&module.source, first.start).to_string();
+        text = [&text, ": ", name, " is first declared at line ", &line].concat();
+    }
+    let mut error = err("KS_DUPLICATE", (stmt.start, stmt.end), &text);
+    error["named"] = json!(name);
+    error
+}
+
+#[cold]
+#[inline(never)]
+fn private_column(at: Span, name: &str) -> Value {
+    let text = [
+        "A model cannot take the private or private set field ",
+        name,
+        " from a struct. Write the field on the model without a mark",
+    ];
+    err("KS_PRIVATE", at, &text.concat())
+}
+
 fn in_declaration(module: &Module, index: usize, mut diagnostic: Value) -> Value {
-    diagnostic["file"] = json!(module.statement_file(index).to_string_lossy());
+    let file = module.statement_file(index);
+    // The offsets of a statement of another part are into that file.
+    let own = *file == *module.path;
+    let source: &str = if own { &module.source } else { "" };
+    narrow(source, &mut diagnostic);
+    diagnostic["file"] = json!(file.to_string_lossy());
     diagnostic
 }
 
@@ -2365,8 +2431,26 @@ fn in_own_module(module: &Module, mistake: Value) -> Value {
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
+    narrow(&module.source, &mut diagnostic);
     diagnostic["file"] = json!(module.path.to_string_lossy());
     diagnostic
+}
+
+/// A message about one name of a statement points at that name.
+#[cold]
+#[inline(never)]
+fn narrow(source: &str, diagnostic: &mut Value) {
+    let named = diagnostic
+        .as_object_mut()
+        .and_then(|fields| fields.remove("named"));
+    if let Some(name) = named.as_ref().and_then(Value::as_str) {
+        let at = |key: &str| diagnostic[key].as_u64().unwrap_or_default() as usize;
+        let found = crate::syntax::word_in(source, at("start"), at("end"), name);
+        if let Some((start, end)) = found {
+            diagnostic["start"] = json!(start);
+            diagnostic["end"] = json!(end);
+        }
+    }
 }
 
 // Collect the same expression types used for code generation. Keep the
@@ -3267,6 +3351,10 @@ struct Compiler<'a, 'b> {
     late_result: Option<(Op, Span)>,
     /// The next call is written as a method call, so it may take `this` back.
     direct: bool,
+    /// The type of the list literal that was compiled last.
+    listed: Option<String>,
+    /// The `var` that the method being compiled is called on.
+    on_var: Option<String>,
     assigned: Vec<usize>,
     // Record literals already held to their type: module, span and rule, in
     // order. A literal compiled for a second type keeps the last one.
@@ -3358,6 +3446,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             takes_this: false,
             late_result: None,
             direct: false,
+            listed: None,
+            on_var: None,
             assigned: vec![],
             expanding: 0,
             next: None,
@@ -3532,15 +3622,39 @@ impl Compiler<'_, '_> {
             && !t.ends_with('?')
             && !returns(&f.body)
         {
-            return Err(err(
-                "KS_RETURN",
-                self.at,
-                text!("Function must return a value on every path"),
-            ));
+            let end = f.body.last().map_or(self.at.1, |last| last.end);
+            return Err(self.no_value(&f.name, end));
         }
         self.emit(Op::Null);
         self.emit_return()?;
         Ok(())
+    }
+    /// A path ends without a value: at the name of the function, with the
+    /// line where that path ends.
+    #[cold]
+    #[inline(never)]
+    fn no_value(&self, name: &str, end: usize) -> Value {
+        let source = &self.cx.modules[self.module].source;
+        let text = text!("Function must return a value on every path");
+        // A method is named `#Struct.name`, and written `fn name`.
+        let bytes = name.as_bytes();
+        let own = bytes.iter().rposition(|&b| b == b'.');
+        let name = &name[own.map_or(0, |at| at + 1)..];
+        let head = ["fn ", name].concat();
+        let before = source.as_bytes().get(..self.at.0).unwrap_or_default();
+        let found = (0..before.len())
+            .rev()
+            .find(|&at| before[at..].starts_with(head.as_bytes()))
+            .filter(|_| !name.is_empty());
+        let Some(found) = found else {
+            return err("KS_RETURN", self.at, text);
+        };
+        let path = source
+            .get(..end)
+            .map_or(end, |before| before.trim_end().len());
+        let line = crate::syntax::line_of(source, path).to_string();
+        let text = [text, ": one ends without it at line ", &line].concat();
+        err("KS_RETURN", (found + 3, found + head.len()), &text)
     }
     fn layout(&mut self, slots: Vec<usize>) -> usize {
         let i = self.cx.program.slots.len();
@@ -3613,6 +3727,7 @@ impl Compiler<'_, '_> {
                 .insert(
                     name.into(),
                     Binding {
+                        listed: None,
                         written: false,
                         task: false,
                         slot,
@@ -3687,6 +3802,7 @@ impl Compiler<'_, '_> {
         self.scopes.last_mut().unwrap().insert(
             "any".into(),
             Binding {
+                listed: None,
                 written: false,
                 task: false,
                 slot,
@@ -4019,7 +4135,7 @@ impl Compiler<'_, '_> {
         let actual = actual_base.as_ref();
         let base_of_expected = expected.trim_end_matches('?');
         if !known(expected) {
-            return Err(err("KS_TYPE", where_, &unknown_type(expected)));
+            return Err(no_type(where_, expected));
         }
         // A struct is no map of values.
         if entry(base_of_expected).is_some() && rule_id(given).is_some() && actual == "map" {
@@ -4344,8 +4460,8 @@ impl Compiler<'_, '_> {
         let mut temps = vec![];
         for key in path {
             self.operand(key, true)?;
-            if op != "=" {
-                // Evaluate each key once, for both the read and the write.
+            if op != "=" || rebuilt.is_some() {
+                // Evaluate each key once, for the read, the write and the marks.
                 let slot = self.slot()?;
                 self.emit(Op::Store(slot));
                 temps.push(slot);
@@ -4405,7 +4521,10 @@ impl Compiler<'_, '_> {
         // write took away.
         self.emit(Op::Load(b.slot));
         self.emit(Op::Load(copy));
-        self.emit(Op::Reproof(id));
+        for &slot in &temps {
+            self.emit(Op::Load(slot));
+        }
+        self.emit(Op::Reproof(id as u32, temps.len() as u32));
         self.emit(Op::Refine(id, false, false));
         self.emit(Op::Store(b.slot));
         self.emit(Op::Clear(copy as u32, copy as u32 + 1));
@@ -4567,6 +4686,12 @@ impl Compiler<'_, '_> {
                         _ => kind,
                     };
                     let model = self.declared_model(name, value).or(self.model.take());
+                    // A `var` can be given another list, so it says its type.
+                    let listed = self.listed.take().filter(|_| {
+                        mode != "var"
+                            && declared.is_none()
+                            && matches!(value.kind, E::List(_) | E::Name(_))
+                    });
                     // Read before the name is declared, which may hide one.
                     let written = mode != "var" && self.holds_sql() && self.is_written(value);
                     self.note_kept_old(name, value, &kind);
@@ -4574,6 +4699,7 @@ impl Compiler<'_, '_> {
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
                         b.model = model;
                         b.written = written;
+                        b.listed = listed;
                     }
                     self.emit(Op::Store(slot));
                     #[cfg(feature = "host")]
@@ -5703,6 +5829,41 @@ impl Compiler<'_, '_> {
         }
         Some(entry)
     }
+    /// Whether a function `name` asks for a `self` of the list type `kind`,
+    /// and none takes a plain list. One that does keeps the call, as it did
+    /// before the literal had a type: a library that adds a method for
+    /// `list<int>` must not take over a call of the program's own.
+    fn asks_for(&self, name: &str, kind: &str) -> bool {
+        let imports = self.cx.modules[self.module].imports.values().copied();
+        let mut asked = false;
+        for owner in std::iter::once(self.module).chain(imports) {
+            let id = self.cx.names[owner].get(name);
+            let Some(function) = id.map(|&id| self.cx.functions[id - 1].1) else {
+                continue;
+            };
+            let reached = owner == self.module || function.export;
+            let Some(first) = function.params.first() else {
+                continue;
+            };
+            if !reached || first.name != "self" {
+                continue;
+            }
+            if first.ty == "any[]" || accepts_receiver(&first.ty, "list") {
+                return false;
+            }
+            asked |= first.ty == kind;
+        }
+        asked
+    }
+
+    /// The type of `value`, where it is a written list of one type of item or
+    /// a `let` or `const` that holds one.
+    fn typed_literal(&mut self, value: &Expr, kind: String) -> String {
+        match self.listed.take() {
+            Some(listed) if matches!(value.kind, E::List(_) | E::Name(_)) => listed,
+            _ => kind,
+        }
+    }
     fn emit_constant(&mut self, index: usize) -> String {
         if let Val::Native(crate::domain::Domain::Regex(re)) = &self.cx.constant_values[index].value
         {
@@ -6122,6 +6283,7 @@ impl Compiler<'_, '_> {
                     return self.closure(&lambda);
                 }
                 self.emit(Op::Load(b.slot));
+                self.listed = b.listed;
                 self.model = b.model;
                 if b.model.is_some() {
                     self.leaned.push(b.slot);
@@ -6134,6 +6296,9 @@ impl Compiler<'_, '_> {
                 }
                 // A nonempty list of money is money[], so ->total() applies.
                 let mut money = !items.is_empty();
+                // The type of every item, when a list has one.
+                let mut one: Option<String> = None;
+                let mut mixed = false;
                 for item in items {
                     let t = self.expr(item)?;
                     if matches!(e.kind, E::Interpolate(_)) && is_hidden(&t) {
@@ -6143,10 +6308,22 @@ impl Compiler<'_, '_> {
                         return Err(bytes_error(span(item)));
                     }
                     money &= self.cx.underlying(&t) == "money";
+                    let t = self.typed_literal(item, t);
+                    mixed |= one.as_ref().is_some_and(|one| *one != t);
+                    one = Some(t);
                 }
                 if matches!(e.kind, E::List(_)) {
                     self.emit(Op::List(items.len()));
-                    if money { "money[]" } else { "list" }
+                    if money {
+                        "money[]"
+                    } else {
+                        // Noted beside the type, which stays `list` so that the
+                        // value goes wherever it did. Only the search for a
+                        // method of your own reads it.
+                        let one = one.filter(|one| !mixed && item_type(one));
+                        self.listed = one.map(|one| format!("{one}[]"));
+                        "list"
+                    }
                 } else {
                     self.emit(Op::Join(items.len()));
                     "string"
@@ -6529,7 +6706,19 @@ impl Compiler<'_, '_> {
                     return Ok(kind);
                 }
                 let mark = self.call_mark(e, name);
-                let t = self.expr(v)?;
+                let mut t = self.expr(v)?;
+                // A method of your own that asks for the type of the items is
+                // found by it. Every other method takes the list as before.
+                if t == "list" && !built_in("list", name) {
+                    let listed = self.typed_literal(v, t.clone());
+                    if self.asks_for(name, &listed) {
+                        t = listed;
+                    }
+                }
+                self.on_var = match &v.kind {
+                    E::Name(name) if self.find(name).is_ok_and(|b| b.mutable) => Some(name.clone()),
+                    _ => None,
+                };
                 // These three pass null through, and keep `?` in their result.
                 if !matches!(name.as_str(), "reveal" | "hide" | "isHidden") {
                     present(&t, span(v))?;

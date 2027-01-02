@@ -21,8 +21,7 @@ export fn pick(self: Model, fields: list<Self.Field>): string => "pick {fields}"
 "#;
 
 const MODELS: &str = r#"
-struct Kept { secret: private set string = "s" }
-orm Member with [Kept] { id: orm.Id, name: string, token: hidden string = "t" }
+orm Member { id: orm.Id, name: string, token: hidden string = "t" }
 orm Plain { id: orm.Id, name: string, token: hidden string }
 struct Edit { name: string, token: string }
 struct Held { name: string, token: hidden string }
@@ -87,7 +86,7 @@ echo any_visible(name)"
 }
 
 #[test]
-fn a_record_of_another_shape_reaches_no_hidden_or_private_field() {
+fn a_record_of_another_shape_reaches_no_hidden_field() {
     let p = project();
     let refused =
         |body: &str, code: &str, at: &str| p.refused(&format!("{MODELS}{body}"), code, at);
@@ -111,11 +110,6 @@ fn a_record_of_another_shape_reaches_no_hidden_or_private_field() {
         &format!("{full}echo Plain->save(full)"),
         "KS_HIDDEN",
         "full",
-    );
-    refused(
-        "struct Secret { secret: string }\nlet sent = Secret(secret: \"x\")\necho Member->update(1, sent)",
-        "KS_PRIVATE",
-        "sent",
     );
 }
 
@@ -160,8 +154,6 @@ fn a_column_is_a_word_or_a_closed_list() {
             value,
         );
     }
-    // A private field is no member of the model's `Field`.
-    refused("echo Member->sortBy(.secret)", "KS_ENUM", "secret");
     refused(
         "fn f(by: Open): string => Member->sortBy(by)",
         "KS_HIDDEN",

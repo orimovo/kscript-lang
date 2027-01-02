@@ -1,5 +1,5 @@
-// expect check: error KS_SYNTAX at 5:7: Expected a newline or ;
+// expect check: error KS_SYNTAX at 5:1: Write echo to print: echo value
 // expect fix: Change to echo
-// expect run: KS_SYNTAX at 5:7: Expected a newline or ;
+// expect run: KS_SYNTAX at 5:1: Write echo to print: echo value
 
 print "hi"

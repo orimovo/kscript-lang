@@ -298,3 +298,25 @@ echo m->keys()"#,
     )
     .prints("[a, x, y, z]\n5\n[a]\n[a, x]\n[a, w]");
 }
+
+#[test]
+fn a_write_gives_marks_back_along_its_own_path_only() {
+    Program::new(
+        r#"struct Inner { c: private set int = 0, free: int = 0
+    fn up() { this.c += 1 } }
+struct Deep { by: map<list<Inner>> = {a: [Inner(), Inner()]}, n: list<int> = [] }
+struct Outer { deep: Deep = Deep() }
+var o = Outer()
+o.deep.by["a"][1].free = 2
+o.deep.by["a"][0].free = 3
+o.deep.n[0] = 1
+o.deep.by["b"] = [Inner()]
+o.deep.by["b"][0].free += 4
+o.deep.by["a"][2] = Inner()
+o.deep.by["a"][1].free = 5
+echo o"#,
+    )
+    .prints(
+        "{deep: {by: {a: [{c: 0, free: 3}, {c: 0, free: 5}, {c: 0, free: 0}], b: [{c: 0, free: 4}]}, n: [1]}}",
+    );
+}
