@@ -173,7 +173,13 @@ fn a_mistyped_enum_member_or_label_offers_the_near_one() {
         let (_, v) = cli(&["check", "main.kscript", "--json"], &dir);
         let d = &v["diagnostics"][0];
         assert_eq!(d["code"], code, "{v}");
-        assert!(d["message"].as_str().unwrap().ends_with(&format!("Did you mean {near}?")), "{v}");
+        assert!(
+            d["message"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("Did you mean {near}?")),
+            "{v}"
+        );
         let edit = &d["edits"][0];
         let start = source.find(written).unwrap();
         assert_eq!(edit["start"], start, "{v}");
