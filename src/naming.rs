@@ -129,6 +129,7 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
     };
     let mut errors = HashSet::from(["Type".to_owned()]);
     let mut types = HashSet::new();
+    let mut texts = HashSet::new();
     for module in graph {
         for stmt in &module.stmts {
             if let S::Type(decl) = &stmt.kind {
@@ -137,6 +138,12 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
             }
         }
         visit(&module.stmts, &mut |item| {
+            // A thrown value can be made anywhere, with its type in a text.
+            if let Item::Expr(e) = item
+                && let E::Str(text) = &e.kind
+            {
+                texts.insert(text.to_string());
+            }
             if let Item::Expr(e) = item
                 && let E::Throw(Some(value)) = &e.kind
                 && let E::Map(fields, _) = &value.kind
@@ -152,6 +159,7 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
         file: entry.path.to_string_lossy().into_owned(),
         errors,
         types,
+        texts,
         found: vec![],
     };
     lint.statements(&entry.stmts);
@@ -448,6 +456,8 @@ struct Lint<'a> {
     file: String,
     errors: HashSet<String>,
     types: HashSet<String>,
+    /// Every text written in the project, as a thrown value may take its type from one.
+    texts: HashSet<String>,
     found: Vec<Value>,
 }
 
@@ -500,7 +510,8 @@ impl Lint<'_> {
                 Item::Expr(e) => {
                     if let E::Catch(input, Some(kind), _) = &e.kind {
                         let at = self.word(kind, input.end, e.end, Some("catch"));
-                        self.catch_name(kind, at)
+                        self.catch_name(kind, at);
+                        self.thrown_by_nothing(kind, input.end, e.end)
                     }
                 }
             }
@@ -559,6 +570,11 @@ impl Lint<'_> {
                 }
             }
             S::Try(_, catches, _) => {
+                for c in catches {
+                    if let Some(kind) = &c.kind {
+                        self.thrown_by_nothing(kind, c.kind_at.0, c.kind_at.1)
+                    }
+                }
                 for c in catches.iter().filter(|c| c.kind.is_none()) {
                     // A shared class handler follows the method it was copied into.
                     let at = self.word(&c.name, start, self.source.len(), Some("catch"));
@@ -591,6 +607,23 @@ impl Lint<'_> {
             if p.name != "this" {
                 self.binding(&p.name, (p.start, p.end))
             }
+        }
+    }
+    /// A `catch` of a name that no file declares or throws. A type made when the program
+    /// runs is not seen, so the warning claims no more than that.
+    fn thrown_by_nothing(&mut self, kind: &str, from: usize, to: usize) {
+        for part in kind.split('|') {
+            if !part.starts_with(char::is_uppercase)
+                || part.contains('.')
+                || self.errors.contains(part)
+                || self.texts.contains(part)
+                || crate::compiler::error_names::given(part)
+            {
+                continue;
+            }
+            let at = self.word(part, from, to, None);
+            let said = format!("No file here names an error {part}");
+            self.warn("KS_CATCH_UNKNOWN", at, &said)
         }
     }
     // A lowercase word binds every failure. Flag one that names a known

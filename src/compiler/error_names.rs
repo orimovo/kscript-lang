@@ -4,7 +4,7 @@ use super::literals::near_miss;
 use super::*;
 
 /// The names that KScript and its web libraries give a meaning.
-const KNOWN: &[&str] = &[
+pub(crate) const KNOWN: &[&str] = &[
     "BadRequest",
     "Conflict",
     "Error",
@@ -24,6 +24,16 @@ const KNOWN: &[&str] = &[
     "Unavailable",
     "Validation",
 ];
+
+/// Whether `part`, which nothing declares or throws, is a name that the
+/// language gives, or one slip from such a name, which has its own warning.
+pub(crate) fn given(part: &str) -> bool {
+    KNOWN.contains(&part)
+        || crate::faults::NAMES.contains(&part)
+        || KNOWN
+            .iter()
+            .any(|known| near_miss(part.as_bytes(), known.as_bytes()))
+}
 
 impl Compiler<'_, '_> {
     /// Notes each part of `kind` that is no known name and one slip from one.

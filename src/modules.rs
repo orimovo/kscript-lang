@@ -175,6 +175,27 @@ pub struct Module {
 }
 
 impl Module {
+    /// Whether a function of this library takes a model's records or names
+    /// their columns, as a database library does. A block that only holds
+    /// values, such as settings, is filled by data and stays as it is.
+    pub(crate) fn keeps_records(&self) -> bool {
+        const TAKES: [&str; 5] = [
+            "Self.Field",
+            "Self.Partial",
+            "Self.New",
+            "Self.Filter",
+            "list<Self.Field>",
+        ];
+        self.stmts.iter().any(|stmt| {
+            let S::Fn(f) = &stmt.kind else {
+                return false;
+            };
+            f.params
+                .iter()
+                .any(|p| TAKES.iter().any(|ty| p.ty.starts_with(ty)))
+        })
+    }
+
     /// Whether a method lookup sees `name` through the import `alias`.
     pub(crate) fn exposes(&self, alias: &str, name: &str) -> bool {
         !syntax::is_hidden_alias(alias) || self.named.get(name).is_some_and(|a| a == alias)
