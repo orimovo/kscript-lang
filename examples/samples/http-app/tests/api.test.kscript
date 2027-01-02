@@ -1,0 +1,23 @@
+// Who may change people. Run with: kscript test samples/http-app --service local
+// The token is made up, and `.env.test` gives it to the test alone.
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+fn add(sent: string): app.Reply {
+  return app.post('/api/people', body: '{}', headers: {Authorization: sent, 'Content-Type': 'text/plain'})
+}
+
+/// api › a write without the token is refused
+fn testNoToken() {
+  test.equal(add('').status, 401)
+}
+
+/// api › a write with another token is refused
+fn testWrongToken() {
+  test.equal(add('Bearer made-up-token-for-this-tesT').status, 401)
+}
+
+/// api › with the token the request reaches the check of what was sent
+fn testToken() {
+  test.equal(add('Bearer made-up-token-for-this-test').status, 415)
+}

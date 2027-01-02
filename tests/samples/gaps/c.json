@@ -623,6 +623,85 @@
    "files": [
     "samples/types/accounts.kscript"
    ]
+  },
+  {
+   "id": "C-56",
+   "kind": "worked around",
+   "what": "The bearer token of `http.auth.token_env` is not built in: a guard compares it with `crypto.sameSecret`, which needs the service and a token of 16 characters or more",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/api.kscript"
+   ]
+  },
+  {
+   "id": "C-57",
+   "kind": "worked around",
+   "what": "There is no `throttle` group: the sample sets a limit of 60 a minute with kscript/shared, which needs the service",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/api.kscript"
+   ]
+  },
+  {
+   "id": "C-58",
+   "kind": "worked around",
+   "what": "There is no `log` middleware: a request that succeeds is not logged",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/routes.kscript"
+   ]
+  },
+  {
+   "id": "C-59",
+   "kind": "on purpose",
+   "what": "The server sends `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff` on every answer and takes neither from a handler, so the middleware that added them is gone",
+   "decision": "docs/security.md:177",
+   "files": [
+    "samples/http-app/middleware/security.kscript"
+   ]
+  },
+  {
+   "id": "C-60",
+   "kind": "worked around",
+   "what": "`use:` takes a guard of its own file, so an imported guard is wrapped in one",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/api.kscript"
+   ]
+  },
+  {
+   "id": "C-61",
+   "kind": "worked around",
+   "what": "A refused request is an exposed error, so the JSON has `error` with the error's name and `message`, where C# wrote the text as `error`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/middleware/security.kscript",
+    "samples/http-app/controllers/people.kscript"
+   ]
+  },
+  {
+   "id": "C-62",
+   "kind": "gap",
+   "what": "A 201 takes no `Location` header, so the answer does not say where the new person is",
+   "decision": "a fault of kscript/http, to be fixed before the move, ruled by the design owner",
+   "files": [
+    "samples/http-app/controllers/people.kscript"
+   ]
+  },
+  {
+   "id": "C-63",
+   "kind": "worked around",
+   "what": "The write routes of the group are written with `/`. A route table that cannot serve is found only when a request arrives, not by check",
+   "decision": "a fault of kscript/routes, to be fixed before the move, ruled by the design owner",
+   "files": [
+    "samples/http-app/api.kscript"
+   ]
+  },
+  {
+   "id": "A-65",
+   "files": [
+    "samples/http-app/controllers/people.kscript"
+   ]
   }
  ],
  "added": [
@@ -633,6 +712,22 @@
   {
    "file": "samples/task-board/main.kscript",
    "why": "The page of the C# sample is index.html, a file page, which native has no form of"
+  },
+  {
+   "file": "samples/http-app/main.kscript",
+   "why": "The C# sample has no entry: kscript serve found routes.kscript by its name. `bootstrap` joins the two route files"
+  },
+  {
+   "file": "samples/http-app/views.kscript",
+   "why": "The pages of the C# sample are .html files beside a layout, which native has no form of"
+  },
+  {
+   "file": "samples/http-app/middleware/auth.kscript",
+   "why": "The C# sample names the token in kscript.json. Native reads it as a setting and checks it in a guard"
+  },
+  {
+   "file": "samples/http-app/tests/api.test.kscript",
+   "why": "The C# sample has no test. This one shows that the guard refuses a write without the token"
   }
  ]
 }
