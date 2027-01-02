@@ -199,6 +199,8 @@ pub struct Refinement {
     pub export: bool,
     /// `sealed type`: only the declaring module creates a value of it.
     pub sealed: bool,
+    /// Written with `interface`: a value of another name can meet it.
+    pub structural: bool,
     pub members: Vec<(String, String)>,
     /// Interface fields declared `name?: T`, which a literal may omit.
     pub optional: Vec<String>,
@@ -1049,6 +1051,7 @@ fn hidden_type(
     at: (usize, usize),
 ) -> Refinement {
     Refinement {
+        structural: false,
         sealed: false,
         export: false,
         members: vec![],
@@ -2877,6 +2880,7 @@ impl<'a> Parser<'a> {
             end,
             kind: S::Type(Refinement {
                 sealed: false,
+                structural: keyword.text == "interface",
                 export,
                 members: fields,
                 optional,
@@ -3841,6 +3845,7 @@ impl<'a> Parser<'a> {
                         start: first.start,
                         end: first.end,
                         kind: S::Type(Refinement {
+                            structural: false,
                             sealed: false,
                             export,
                             members: shape,
@@ -3875,6 +3880,7 @@ impl<'a> Parser<'a> {
                 })
                 .collect();
             return Ok(Refinement {
+                structural: false,
                 sealed: false,
                 export,
                 name,
@@ -4106,6 +4112,7 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].block = !inline;
         self.need("}")?;
         Ok(Refinement {
+            structural: false,
             sealed: false,
             export: false,
             members: vec![],
@@ -7582,6 +7589,7 @@ mod tests {
         assert_eq!(
             nodes[0].kind,
             S::Type(Refinement {
+                structural: false,
                 sealed: false,
                 export: false,
                 members: vec![],

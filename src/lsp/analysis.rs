@@ -687,6 +687,10 @@ impl<'a> Analysis<'a> {
                 self.symbols[id].scope_child =
                     block.is_some_and(|block| compiler::scope_child(block, f));
                 self.functions.insert(f.name.clone(), id);
+                if let Some(p) = f.params.first().filter(|p| p.name == "self") {
+                    let form = compiler::editor_name(&f.name, &p.ty);
+                    self.functions.insert(form, id);
+                }
                 self.parent = Some(id);
                 for p in &f.params {
                     let mut ty = p.ty.clone();
@@ -1368,6 +1372,9 @@ impl<'a> Analysis<'a> {
             } else {
                 return false;
             };
+            // Of a name with forms, the one that the compiler chose here.
+            let chosen = self.doc.types.deferred.get(&(e.start, e.end));
+            let name = chosen.map_or(name, |(_, form)| form);
             self.external.push(External {
                 span,
                 name,
@@ -1761,7 +1768,24 @@ impl<'a> Analysis<'a> {
 
     /// How another file writes a symbol after the import's alias.
     pub(super) fn outside_names(&self, id: usize) -> Vec<String> {
-        let name = &self.symbols[id].name;
+        let symbol = &self.symbols[id];
+        let name = &symbol.name;
+        // One of several forms is written elsewhere as the call chose it.
+        let forms = symbol.kind == "function"
+            && self
+                .symbols
+                .iter()
+                .filter(|f| f.kind == "function" && f.name == *name && f.parent == symbol.parent)
+                .count()
+                > 1;
+        if forms
+            && let Some((form, _)) = self
+                .functions
+                .iter()
+                .find(|&(key, &at)| at == id && key.contains('\0'))
+        {
+            return vec![form.clone()];
+        }
         // Importers call a method of a `type` block by `#Type.method`.
         let method = self
             .functions
@@ -2261,7 +2285,15 @@ impl<'a> Analysis<'a> {
                     let own = self
                         .lookup(name)
                         .filter(|&id| matches!(self.symbols[id].kind, "slot" | "action"));
-                    function = own.or_else(|| self.functions.get(name).copied());
+                    let form = self
+                        .doc
+                        .types
+                        .deferred
+                        .get(&(target.start, target.end))
+                        .and_then(|(alias, form)| {
+                            self.functions.get(form).filter(|_| alias.is_empty())
+                        });
+                    function = own.or_else(|| form.or_else(|| self.functions.get(name)).copied());
                     if let Some(at) = name_span(self.source, target.start..target.end, name) {
                         if let Some(id) = function {
                             self.record(at, id, false);
@@ -2274,8 +2306,10 @@ impl<'a> Analysis<'a> {
                         } else if matches!(name.as_str(), "assert" | "change") {
                             self.builtin.insert(at.start, (at, name.clone()));
                         } else if let Some(alias) = self.listed.get(name).cloned() {
+                            let chosen = self.doc.types.deferred.get(&(target.start, target.end));
+                            let name = chosen.map_or(&self.source[at.clone()], |(_, form)| form);
                             self.external.push(External {
-                                name: &self.source[at.clone()],
+                                name,
                                 span: at,
                                 alias: Some(alias),
                                 call: true,

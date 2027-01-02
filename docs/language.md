@@ -1027,6 +1027,15 @@ fn shout(self: string): string => self->upper() + "!"
 echo "hi"->shout()
 ```
 
+One name can have a function for each of several receivers, as `clamp` for `int` and for `float` (decided 2 January 2027). Each has `self` first. A receiver is `int`, `float`, `string`, `bool`, `date`, `datetime`, `duration`, `money`, `bytes`, `ip`, a struct or an interface, or one of these with `?`. No value may reach two of them: an interface and a built-in type are apart, and so are `date?` and `Date?` of an interface. `T` beside `T?`, two interfaces, a struct and an interface, a type beside the one it is made on, and a list are `KS_DUPLICATE`. A value that is not null picks the form of its type, else the one of its type with `?`; in a plain call, as `shown(s)`, a struct also picks the interface's form; `s->shown()` is `KS_METHOD`, as with one function. A bare `null` is `KS_TYPE`, as it names no form. The type of the receiver, or of the first value of a plain call, as `check` knows it, chooses the function. Nothing is chosen at run time, so a value of no known type is `KS_TYPE`, and the name alone is no value. An item read by its place, as `xs[0]`, has no known type yet, also from a list of a written type: bind it to a typed name first, or loop with `for`. A file that declares a `block` has one function of each name, else `KS_DUPLICATE`: a block finds its hooks by name.
+
+```kscript
+fn doubled(self: int): int => self * 2
+fn doubled(self: string): string => self + self
+echo 4->doubled()
+echo doubled("ab")
+```
+
 ### Null safety
 
 `x?->upper()` calls the method only when `x` holds a value, and otherwise gives `null`. What follows in the chain needs `?->` or `??` too. On its own line it [updates a `var`](#methods-on-their-own-line) as `->` does.

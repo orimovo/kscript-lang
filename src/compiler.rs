@@ -37,10 +37,13 @@ mod contracts;
 mod crossfield;
 mod entry;
 mod every;
+mod forms;
 mod sure;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 pub use entry::hide_places;
+#[cfg(feature = "lsp")]
+pub(crate) use forms::editor_name;
 pub(crate) mod error_names;
 mod exceptions;
 mod families;
@@ -626,6 +629,7 @@ struct Context<'a> {
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
     /// The constants that a hidden function makes: its number and type.
     hoisted: HashMap<(usize, &'a str), (usize, String)>,
+    forms: Vec<forms::Form<'a>>,
     /// The value of each of those that is written with no type, by function.
     written_values: Vec<(usize, Val)>,
     /// The operations that surely run, by module and span.
@@ -800,6 +804,7 @@ fn compose(
 // Signature rules have no source declaration. This stands in wherever a
 // rule ID is looked up as one.
 static SIGNATURE: Refinement = Refinement {
+    structural: false,
     export: false,
     sealed: false,
     members: Vec::new(),
@@ -1093,6 +1098,7 @@ impl<'a> Context<'a> {
             local_constants: vec![HashMap::new(); modules.len()],
             private_constants: Default::default(),
             hoisted: Default::default(),
+            forms: Default::default(),
             written_values: Default::default(),
             sure: Default::default(),
             exported_values: Default::default(),
@@ -2254,6 +2260,10 @@ impl<'a> Context<'a> {
     }
 }
 
+fn taken() -> &'static str {
+    text!("Duplicate or reserved function")
+}
+
 // Validate the dependencies even while a local editor buffer is incomplete.
 pub(crate) fn signatures(graph: &[Module]) -> Result<()> {
     let mut cx = Context::new(graph, 1, false)?;
@@ -2267,27 +2277,91 @@ impl<'a> Context<'a> {
     fn signatures(&mut self, owner: usize) -> Result<HashMap<&'a str, usize>> {
         let module: &'a Module = &self.modules[owner];
         let first_id = self.functions.len() + 1;
-        let mut names = HashMap::new();
+        let mut names: HashMap<&'a str, usize> = HashMap::new();
+        // The receiver of the first function of each name, where it can have
+        // forms.
+        let mut first: HashMap<&'a str, String> = HashMap::new();
+        let mut count = 0;
         for stmt in &module.stmts {
             let S::Fn(function) = &stmt.kind else {
                 continue;
             };
             let at = (stmt.start, stmt.end);
             let name = function.name.as_str();
-            if names.insert(name, first_id + names.len()).is_some()
-                || module.imports.contains_key(name)
+            let id = first_id + count;
+            count += 1;
+            let receiver = (!name.contains(['.', '#']))
+                .then(|| self.form_receiver(owner, function))
+                .flatten();
+            // A name with forms is not in `names`, so that no lookup can take
+            // one form for all of them without a word.
+            let again = match names.get(name).copied() {
+                None if self.has_forms(owner, name) => match receiver {
+                    Some(receiver) => {
+                        let mine = |f: &&forms::Form| f.file == owner && f.name == name;
+                        let mut taken = self.forms.iter().filter(mine);
+                        let had = taken.find_map(|f| forms::clash(&f.receiver, &receiver));
+                        self.forms.push(forms::Form {
+                            file: owner,
+                            name,
+                            receiver,
+                            id,
+                        });
+                        had
+                    }
+                    None => Some(taken()),
+                },
+                None => {
+                    names.insert(name, id);
+                    if let Some(receiver) = receiver {
+                        first.insert(name, receiver);
+                    }
+                    None
+                }
+                // Another form of it, for a receiver that no form has yet.
+                Some(one) => match (receiver, first.get(name)) {
+                    (Some(receiver), Some(taken)) => {
+                        let form = |receiver, id| forms::Form {
+                            file: owner,
+                            name,
+                            receiver,
+                            id,
+                        };
+                        let had = forms::clash(taken, &receiver);
+                        self.forms.push(form(taken.clone(), one));
+                        self.forms.push(form(receiver, id));
+                        names.remove(name);
+                        had
+                    }
+                    _ => Some(taken()),
+                },
+            };
+            if let Some(text) = again {
+                return Err(err("KS_DUPLICATE", at, text));
+            }
+            if module.imports.contains_key(name)
                 || self.constants[owner].contains_key(name)
                 || name == "assert"
                 || crate::syntax::money_literal(name)
             {
-                return Err(err(
-                    "KS_DUPLICATE",
-                    at,
-                    text!("Duplicate or reserved function"),
-                ));
+                return Err(err("KS_DUPLICATE", at, taken()));
             }
             let checked = self.check_header(owner, name, function, at);
             self.keep(checked.map_err(|e| in_module(module, e)))?;
+        }
+        // A block finds its hooks by name. Of a name with forms it would find
+        // none, and a `required` one would no longer be asked for.
+        if (names.contains_key("block") || self.has_forms(owner, "block"))
+            && let Some(form) = self.forms.last().filter(|f| f.file == owner)
+        {
+            let at = module
+                .stmts
+                .iter()
+                .rfind(|s| matches!(&s.kind, S::Fn(f) if f.name == form.name))
+                .map_or((0, 0), |s| (s.start, s.end));
+            let text = text!("A file with a block cannot give one name several forms");
+            let error = err("KS_DUPLICATE", at, text);
+            self.keep(Err(in_module(module, error)))?;
         }
         self.kept()?;
         Ok(names)
@@ -2970,7 +3044,8 @@ fn compile_with_root(
         for s in &module.stmts {
             if let S::Fn(function) = &s.kind {
                 let name = function.name.as_str();
-                let id = names[name];
+                let id = cx.functions.len() + 1;
+                debug_assert!(cx.has_forms(m, name) || id == names[name]);
                 cx.functions.push((m, function));
                 // A struct constructor's `private` fields are not part of
                 // what others see.
@@ -5621,7 +5696,9 @@ impl Compiler<'_, '_> {
                 return Ok("string".into());
             };
             let at = (*start, *start + label.len());
-            let id = self.cx.names[owner]["docblock"];
+            let Some(&id) = self.cx.names[owner].get("docblock") else {
+                return Err(err("KS_TYPE", at, text!("A docblock has one function")));
+            };
             self.check_access(owner, id, at)?;
             let result = block_result(self.cx.functions[id - 1].1).ok_or_else(|| {
                 err(
@@ -6382,7 +6459,10 @@ impl Compiler<'_, '_> {
                     if !module.exposes(alias, name) {
                         return None;
                     }
-                    let id = *self.cx.names[owner].get(name.as_str())?;
+                    let id = match self.cx.form(owner, name, &t) {
+                        Some(found) => found?,
+                        None => *self.cx.names[owner].get(name.as_str())?,
+                    };
                     Some((alias.as_str(), owner, self.cx.functions[id - 1].1))
                 });
                 let rule = rule_id(&t)
@@ -6393,7 +6473,10 @@ impl Compiler<'_, '_> {
                 // type's own method, an import or a built-in keeps the name.
                 if !found.contains_key(name.as_str())
                     && !built_in(&base, name)
-                    && let Some(&id) = self.cx.names[self.module].get(name.as_str())
+                    && let Some(id) = match self.cx.form(self.module, name, &t) {
+                        Some(found) => found,
+                        None => self.cx.names[self.module].get(name.as_str()).copied(),
+                    }
                 {
                     let own = ("", self.module, self.cx.functions[id - 1].1);
                     found = extensions(self.cx.modules, &base, rule, [own].into_iter());
@@ -6419,7 +6502,10 @@ impl Compiler<'_, '_> {
                     }
                     Some(Extension::Export(_alias, owner, _)) => {
                         let owner = *owner;
-                        let id = self.cx.names[owner][name.as_str()];
+                        let id = match self.cx.form(owner, name, &t) {
+                            Some(found) => found.unwrap_or_default(),
+                            None => self.cx.names[owner][name.as_str()],
+                        };
                         self.check_access(owner, id, self.at)?;
                         // The editor follows `->verb` to the library export,
                         // for navigation and query SQL on hover (F11).
@@ -6428,9 +6514,14 @@ impl Compiler<'_, '_> {
                             && types.deferred.len() < 8192
                             && _alias.len() + name.len() <= 512
                         {
-                            types
-                                .deferred
-                                .insert(span(e), ((*_alias).into(), name.clone()));
+                            let export = match self.cx.has_forms(owner, name) {
+                                true => {
+                                    let first = &self.cx.functions[id - 1].1.params[0];
+                                    forms::editor_name(name, &first.ty)
+                                }
+                                false => name.clone(),
+                            };
+                            types.deferred.insert(span(e), ((*_alias).into(), export));
                         }
                         self.receiver_model = model;
                         let labelled = self.index_values(owner, id, args)?;
@@ -6439,7 +6530,17 @@ impl Compiler<'_, '_> {
                         self.result_model = model.filter(|_| self.keeps_model(owner, &result));
                         return Ok(result);
                     }
-                    None => {}
+                    None => {
+                        let own = std::iter::once(self.module);
+                        let imported = self.cx.modules[self.module].imports.values().copied();
+                        if !built_in(&base, name)
+                            && let Some(owner) = own
+                                .chain(imported)
+                                .find(|&owner| self.cx.form(owner, name, &t) == Some(None))
+                        {
+                            return Err(self.cx.no_form(owner, name, &t, self.at));
+                        }
+                    }
                 }
                 // Before the built-ins, which answer for a name they have.
                 if receiver(&base) == "any" {
@@ -7102,6 +7203,9 @@ impl Compiler<'_, '_> {
         if name == "wait" && owner == self.module && !self.cx.names[owner].contains_key("wait") {
             return self.wait(args);
         }
+        if self.cx.has_forms(owner, name) {
+            return self.plain_form(owner, name, target, args);
+        }
         let id = *self.cx.names[owner]
             .get(name.as_str())
             .ok_or_else(|| self.unknown_call(owner, target, name, args))?;
@@ -7317,6 +7421,46 @@ impl Compiler<'_, '_> {
         let name = ty.trim_end_matches('?');
         let text = format!("This takes a {name}, the rows of that model");
         Err(err("KS_TYPE", self.at, &text))
+    }
+
+    /// `clamp(x, ..)` of a name with several forms: the type of `x` chooses.
+    fn plain_form(
+        &mut self,
+        owner: usize,
+        name: &str,
+        target: &Expr,
+        args: &[Arg],
+    ) -> Result<String> {
+        let Some((first, rest)) = args.split_first().filter(|(a, _)| a.label.is_none()) else {
+            let said = format!("{name} takes the value it works on first");
+            return Err(err("KS_ARGUMENT", span(target), &said));
+        };
+        let t = self.expr(&first.value)?;
+        let Some(Some(id)) = self.cx.form(owner, name, &t) else {
+            return Err(self.cx.no_form(owner, name, &t, span(&first.value)));
+        };
+        #[cfg(feature = "host")]
+        self.check_steering(owner, id, span(target))?;
+        self.reachable(owner, id, span(target))?;
+        // The editor goes to the form that was chosen.
+        #[cfg(feature = "lsp")]
+        if let Some(types) = &mut self.expression_types
+            && types.deferred.len() < 8192
+        {
+            let imports = &self.cx.modules[self.module].imports;
+            let alias = match owner == self.module {
+                true => Some(String::new()),
+                false => imports
+                    .iter()
+                    .find_map(|(alias, &id)| (id == owner).then(|| alias.to_string())),
+            };
+            let function = self.cx.functions[id - 1].1;
+            let export = forms::editor_name(name, &function.params[0].ty);
+            if let Some(alias) = alias.filter(|a| a.len() + export.len() <= 512) {
+                types.deferred.insert(span(target), (alias, export));
+            }
+        }
+        self.bind_call(owner, id, rest, Some((&t, &first.value)))
     }
 
     fn bind_call(

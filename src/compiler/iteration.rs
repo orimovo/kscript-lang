@@ -384,6 +384,27 @@ impl Compiler<'_, '_> {
         if self.settings_block(e).is_some() {
             return Ok(None);
         }
+        // A name with forms says which function only where a receiver does.
+        let named = match &e.kind {
+            E::Name(name) if !self.scopes.iter().any(|s| s.contains_key(name)) => {
+                Some((self.module, name))
+            }
+            E::Property(receiver, name, false, _) => match &receiver.kind {
+                E::Name(alias) if !self.scopes.iter().any(|s| s.contains_key(alias)) => {
+                    let owner = self.cx.modules[self.module].imports.get(alias);
+                    owner.map(|&owner| (owner, name))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((owner, name)) = named
+            && self.cx.has_forms(owner, name)
+        {
+            let said =
+                format!("{name} has several forms, so it is no value. Write fn(x) => x->{name}()");
+            return Err(err("KS_TYPE", span(e), &said));
+        }
         let found = match &e.kind {
             E::Fn(f) => Some(Rc::new(self.local_function(f, e.end - e.start)?)),
             E::Name(name) => match self.scopes.iter().rev().find_map(|s| s.get(name)) {
