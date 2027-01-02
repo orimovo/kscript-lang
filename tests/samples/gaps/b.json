@@ -829,11 +829,11 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/unknown-named-arg.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
-     "value": "\"\""
+     "value": "\"who\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/unknown-named-arg-builtin.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
-     "value": "\"\""
+     "value": "\"width\""
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/calls/wrong-type-arg.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",
