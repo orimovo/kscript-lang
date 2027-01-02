@@ -319,13 +319,33 @@ def gaps(differences):
     return of
 
 
+ON_PURPOSE = "same result, native spelling or on purpose"
+
+
 def state_of(path, converted, differences):
-    if any(item["kind"] == "gap" for item in differences.get(path, [])):
+    # A file written around something counts as the row it is written around.
+    if any(item["kind"] in ("gap", "worked around") for item in differences.get(path, [])):
         return "gap"
     if not converted:
         return "not yet converted"
     on_purpose = any(item["kind"] == "on purpose" for item in differences.get(path, []))
-    return "different on purpose" if on_purpose else "same"
+    return ON_PURPOSE if on_purpose else "same"
+
+
+# Where a silent difference is told to the person before they move.
+MOVING = "docs/moving-from-csharp.md"
+
+
+def silent_problems(root, record):
+    """A difference that is on purpose and `silent` gives another answer with no
+    error, so the moving page has to say it. A line there names its row."""
+    page = root / MOVING
+    told = set(re.findall(r"^\| ([A-Z]-\d+) \|", page.read_text(encoding="utf-8").partition("\n## ")[0], re.M)
+               if page.is_file() else ())
+    found = [f"{item['id']} is silent and on purpose, and {MOVING} does not say it" for item in record
+             if item.get("silent") and item["kind"] == "on purpose" and item["id"] not in told]
+    known = {item["id"] for item in record}
+    return found + [f"{MOVING} names {name}, which is no row" for name in sorted(told - known)]
 
 
 def kept_mistake(path, sample):
@@ -337,6 +357,8 @@ def inventory(root=ROOT):
     csharp = load("csharp.json", root / "tests/samples")
     record = differences_of(root / "tests/samples/gaps")
     differences = gaps(record)
+    if problems := silent_problems(root, record):
+        raise ValueError("; ".join(problems))
     samples = csharp["samples"]
     added = added_of(root / "tests/samples/gaps")
     unknown = set(differences) - set(samples) - set(added)
@@ -383,7 +405,7 @@ def inventory(root=ROOT):
         f"{sum(not s['passes'] and not kept_mistake(p, s) for p, s in samples.items())} |",
         f"| Test files, and their tests that C# passes | {len(tests)}, {cases.count('passed')} of {len(cases)} |",
         *[f"| {name.capitalize()} | {states.get(name, 0)} |"
-          for name in ("same", "different on purpose", "gap", "not yet converted")],
+          for name in ("same", ON_PURPOSE, "gap", "not yet converted")],
         "",
         "## Differences",
         "",
