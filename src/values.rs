@@ -685,22 +685,23 @@ const UNITS: &[(&str, i64)] = &[
 thread_local! {
     /// What the last `KS_CURRENCY` of this thread was about. The code has two
     /// causes, and a caught failure says which.
-    static CURRENCY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static CURRENCY: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
+/// The sentence names nothing of the data: a code can be a part of a secret.
 #[cold]
-fn currency(said: String) -> String {
+fn currency(said: &'static str) -> String {
     CURRENCY.set(Some(said));
     "KS_CURRENCY".into()
 }
 
-pub(crate) fn currency_said() -> Option<String> {
+pub(crate) fn currency_said() -> Option<&'static str> {
     CURRENCY.take()
 }
 
 // Never guess the precision of an unknown currency.
 fn digits(code: &str) -> Result<u32, String> {
-    crate::currencies::decimals(code).ok_or_else(|| currency(format!("`{code}` is not a currency")))
+    crate::currencies::decimals(code).ok_or_else(|| currency("This is not a currency code"))
 }
 
 // Convert decimal text to an integer ratio without floating point.
@@ -1696,16 +1697,7 @@ impl Val {
             }
             (Money(c, a), _, Money(d, b)) => {
                 if c != d {
-                    let done = match op {
-                        "-" => "subtracted",
-                        "/" => "divided",
-                        _ => "added",
-                    };
-                    let said = format!(
-                        "`{}` and `{}` cannot be {done}; convert one first",
-                        &*c, &*d
-                    );
-                    return Err(currency(said));
+                    return Err(currency("These amounts have different currencies"));
                 }
                 match op {
                     "+" => Ok(Money(c, a.checked_add(b).ok_or(OVERFLOW)?)),

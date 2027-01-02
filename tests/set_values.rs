@@ -409,9 +409,9 @@ try { echo read("XYZ1") } catch err { echo err.message }
     );
     assert_eq!(
         folder.everywhere(&[]),
-        "`GBP` and `EUR` cannot be added; convert one first\n\
-         `GBP` and `EUR` cannot be subtracted; convert one first\n\
-         `XYZ` is not a currency"
+        "These amounts have different currencies\n\
+         These amounts have different currencies\n\
+         This is not a currency code"
     );
 }
 
@@ -437,4 +437,94 @@ try { b->store(9) } catch Type { echo b.n }
 "#,
     );
     assert_eq!(folder.everywhere(&[]), "1\n1\n1");
+}
+
+#[test]
+fn a_caught_currency_failure_quotes_nothing_of_a_hidden_value() {
+    let folder = Folder::new(
+        r#"struct Card { total: hidden money }
+fn read(s: hidden string): money => s->reveal()
+fn card(s: hidden string) => Card(total: s->reveal())
+let s: hidden string = "SEC7199"
+try { echo read(s) } catch err { echo err }
+try { echo card(s) } catch err { echo err }
+"#,
+    );
+    let said = folder.everywhere(&[]);
+    assert!(said.contains("This is not a currency code"), "{said}");
+    assert!(!said.contains("SEC") && !said.contains("7199"), "{said}");
+}
+
+/// A program that changes typed values in place, and what it does after a
+/// refused addition. Each is as it was.
+const GROWING: &str = r#"type Small with [int] { max: 5 }
+struct Row { n: Small }
+fn any_of(x: any): any => x
+var l: list<Small> = [1]
+var s: set<int> = [1]
+var m: map<Small> = {a: 1}
+var r = Row(n: 1)
+"#;
+
+#[test]
+fn a_refused_addition_is_caught_and_leaves_the_value_as_it_was() {
+    let changes = [
+        "l->push(any_of(9))",
+        "l->prepend(any_of(9))",
+        "l->insert(0, any_of(9))",
+        "l->replaceAt(0, any_of(9))",
+        "l[0] = any_of(9)",
+        "l += [any_of(9)]",
+        "l = l->push(any_of(9))",
+        "s->add(any_of(\"x\"))",
+        "m->set(\"b\", any_of(9))",
+        "m[\"b\"] = any_of(9)",
+        "m->merge({b: any_of(9)})",
+        "r->set(\"n\", any_of(9))",
+    ];
+    let mut source = GROWING.to_owned();
+    for change in changes {
+        source.push_str(&format!(
+            "try {{\n  {change}\n}} catch Type {{ echo \"{{err.code}} {{l}} {{s}} {{m->keys()}} {{r.n}}\" }}\n"
+        ));
+    }
+    let expected: Vec<String> = changes
+        .iter()
+        .map(|change| {
+            // A set here has no rule of its own to break, only a type.
+            let code = match change.starts_with("s->") {
+                true => "KS_TYPE",
+                false => "KS_REFINEMENT",
+            };
+            format!("{code} [1] [1] [a] 1")
+        })
+        .collect();
+    assert_eq!(Folder::new(&source).everywhere(&[]), expected.join("\n"));
+}
+
+/// A handler must not make an update copy what it changes, which would make a
+/// loop of updates cost the square of its length. The check after an update in
+/// place is the same instruction with a handler as without.
+#[test]
+fn a_handler_leaves_the_check_of_an_update_in_place_as_it_was() {
+    let loops = "type Small with [int] { max: 5 }\nvar l: list<Small> = []\nvar s: set<int> = []\nfor i in 0..9 {\n  l->push(i % 5)\n  s->add(i % 5)\n}\n";
+    let after_methods = |source: &str| {
+        let folder = Folder::new(source);
+        let (status, data) = folder.kscript(&["bytecode", "main.kscript"]);
+        assert_eq!(status, Some(0), "{data}");
+        let ops: Vec<String> = data["result"]["bodies"][0]["instructions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|at| at["op"].as_str().unwrap().to_owned())
+            .collect();
+        ops.windows(2)
+            .filter(|pair| pair[0].starts_with("Method"))
+            .map(|pair| pair[1].split('(').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let plain = after_methods(loops);
+    assert_eq!(plain, ["Refine", "Refine"]);
+    let handled = format!("{loops}try {{ echo 1 }} catch {{ echo 2 }}\n");
+    assert_eq!(after_methods(&handled), plain);
 }

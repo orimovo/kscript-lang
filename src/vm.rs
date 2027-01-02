@@ -1340,6 +1340,23 @@ impl Program {
                     raise!(value, code)
                 }
                 Method(k, n) => {
+                    if !guards.is_empty()
+                        && let Some(&Refine(id, ..)) = ops.get(f.pc)
+                        && crate::values::updates(&strings[k as usize], n as usize)
+                        && let Some(failure) = limited!(runtime::refused_addition(
+                            &stack,
+                            n as usize,
+                            &strings[k as usize],
+                            id,
+                            &self.rules,
+                        ))
+                    {
+                        let code = runtime::failure_code(&failure);
+                        runtime::first(&failure, places(f, frames));
+                        let value = raise!(failure, code);
+                        stack.push(value);
+                        continue;
+                    }
                     // A debugger may show the variable before it is stored.
                     if !observed
                         && let Some((slot, keys)) = destination(&ops[f.pc..])

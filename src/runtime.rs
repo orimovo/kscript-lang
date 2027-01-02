@@ -51,6 +51,58 @@ pub fn release(stack: &[Val], count: usize, name: &str, local: &mut Val) {
     }
 }
 
+/// The first value that a method is about to add and that the rule `id` of
+/// what it changes refuses, as the failure that a handler takes. The value is
+/// still whole here. The check of the result, which follows the method, ends
+/// the program, as it may then be the only holder of it.
+pub fn refused_addition(
+    stack: &[Val],
+    count: usize,
+    name: &str,
+    id: usize,
+    rules: &[crate::refinement::Rule],
+) -> Result<Option<Val>, String> {
+    let (Some(rule), Some(last)) = (rules.get(id), stack.last()) else {
+        return Ok(None);
+    };
+    let check = |value: &Val, kind: &str| {
+        boundary(value.clone(), &format!("${kind}"), rules).map(Result::err)
+    };
+    let item = rule.fields.get("#item");
+    match (rule.base, name, count) {
+        ("list" | "set", "push" | "prepend", 1) | ("list", "insert" | "replaceAt", 2) => match item
+        {
+            Some(item) => check(last, item),
+            None => Ok(None),
+        },
+        ("dict" | "map", "set", 2) => {
+            let key = stack.len().checked_sub(2).map(|at| &stack[at]);
+            let kind = item.or_else(|| match key {
+                Some(Val::Str(key)) => rule.fields.get(&**key),
+                _ => None,
+            });
+            match kind {
+                Some(kind) => check(last, kind),
+                None => Ok(None),
+            }
+        }
+        ("dict" | "map", "merge", 1) => {
+            let Val::Map(added) = last else {
+                return Ok(None);
+            };
+            for (key, value) in added.iter() {
+                if let Some(kind) = item.or_else(|| rule.fields.get(&**key))
+                    && let Some(failure) = check(value, kind)?
+                {
+                    return Ok(Some(failure));
+                }
+            }
+            Ok(None)
+        }
+        _ => Ok(None),
+    }
+}
+
 pub fn boolean(v: &Val) -> Result<bool, String> {
     match v {
         Val::Bool(b) => Ok(*b),

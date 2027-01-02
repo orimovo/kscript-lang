@@ -24,7 +24,7 @@ echo work.domain
 
 ## Sets
 
-`set<T>` is a list that holds each item once, in order. `T` is text, a whole number, a `bool`, a type of one of those, or a struct of such values, `float`, `money`, `duration`, lists and other structs; a struct with a `hidden` field or a function is refused. Structs are kept in the order of their fields, taken by name. A form field and a parameter of `main` can be a set, sent or typed as a list is. Two sets of the same items are equal, and `==` between a set and a list compares them as sets, so order and repeats in the list do not count. `->add`, `->union`, `->intersect` and `->difference` give a set back. Every other list method and `in` work as on a list. `->push`, `->insert` and writing by index are refused.
+`set<T>` is a list that holds each item once, in order. `T` is text, a whole number, a `bool`, a type of one of those, or a struct of such values, `float`, `money`, `duration`, lists and other structs; a struct with a `hidden` field or a function is refused. Structs are kept in the order of their fields, taken by name. A form field and a parameter of `main` can be a set, sent or typed as a list is. Two sets of the same items are equal, and `==` between a set and a list compares them as sets, so order and repeats in the list do not count. `->add`, `->union`, `->intersect` and `->difference` give a set back. Every other list method and `in` work as on a list. `->push`, `->insert` and writing by index are refused. A list that comes as `any` is not turned into a set, so it stays unequal. Give it a list type first.
 
 ```kscript
 var tags: set<string> = ["b", "a", "b"]

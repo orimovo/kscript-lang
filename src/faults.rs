@@ -104,14 +104,12 @@ fn made(fields: Vec<(&str, Val)>, mark: u32) -> Val {
 pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
     let value = if any_catch(code) {
         let said = crate::values::currency_said().filter(|_| code == "KS_CURRENCY");
+        let said = said.unwrap_or("Invalid value type");
         let entry = made(vec![("code", text(code)), ("path", text(""))], 0);
         made(
             vec![
                 ("type", text("Type")),
-                (
-                    "message",
-                    text(said.as_deref().unwrap_or("Invalid value type")),
-                ),
+                ("message", text(said)),
                 ("code", text(code)),
                 (
                     "errors",
@@ -189,7 +187,7 @@ pub fn which_currency(failure: Val) -> Val {
         return failure;
     };
     let mut fields = (**fields).clone();
-    fields.insert("message".into(), text(&said));
+    fields.insert("message".into(), text(said));
     Val::Map(Shared::new(fields))
 }
 
@@ -203,6 +201,8 @@ pub fn refused(failure: Val, at: Option<&str>) -> Val {
     if let Some(at) = at {
         let below = |fields: &mut crate::values::Entries| {
             let path = match fields.get("path") {
+                // The place in a list or a map follows the name as it is.
+                Some(Val::Str(path)) if path.starts_with('[') => format!("{at}{}", &**path),
                 Some(Val::Str(path)) if !path.is_empty() => format!("{at}.{}", &**path),
                 _ => at.to_owned(),
             };

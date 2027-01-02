@@ -383,15 +383,24 @@ fn catch_refusals(program: &mut Program) {
     let Program {
         bodies, strings, ..
     } = program;
-    for op in bodies.iter_mut().flat_map(|body| &mut body.ops) {
-        let Some(ty) = checked(*op, strings) else {
-            continue;
-        };
-        let key = *keys.entry(ty).or_insert_with_key(|ty| {
-            strings.push(ty.as_str().into());
-            strings.len() - 1
-        });
-        *op = Op::Boundary(key);
+    for body in bodies {
+        // The check of a list or a record that a method has just changed in
+        // place stays as it is: it may be the only holder of the value. What
+        // the method adds is checked before it (`runtime::refused_addition`).
+        let mut updated = false;
+        for op in &mut body.ops {
+            let after = updated;
+            updated = matches!(*op, Op::Method(k, n)
+                if crate::values::updates(&strings[k as usize], n as usize));
+            let Some(ty) = checked(*op, strings).filter(|_| !after) else {
+                continue;
+            };
+            let key = *keys.entry(ty).or_insert_with_key(|ty| {
+                strings.push(ty.as_str().into());
+                strings.len() - 1
+            });
+            *op = Op::Boundary(key);
+        }
     }
 }
 

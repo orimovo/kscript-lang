@@ -815,8 +815,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         reached().any(|(_, b)| b.ops.iter().any(held))
     };
     let (catches, mistakes) = (guards(false), guards(true));
+    // A handler can take what a method would add to a typed list.
+    let handled = program
+        .bodies
+        .iter()
+        .any(|body| body.ops.iter().any(|op| matches!(op, Op::Guard(..))));
     // Only these fail with a list of what is wrong.
-    let lists = throws
+    let lists = handled
+        || throws
         || reached().any(|(_, b)| {
             let listed =
                 |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..) | Op::CastOwn(..));
@@ -1152,6 +1158,18 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 writeln!(source, "s.tick({id},{pc})?;").unwrap();
                 if matches!(op, Op::LocalField(..)) {
                     writeln!(source, "s.tick({id},{pc})?;").unwrap();
+                }
+                if handled
+                    && let Op::Method(k, n) = op
+                    && let Some(&Op::Refine(id, ..)) = body.ops.get(pc + 1)
+                    && crate::values::updates(&program.strings[k as usize], n as usize)
+                {
+                    writeln!(
+                        source,
+                        "if let Some(e)=runtime::refused_addition(&s.stack,{n},{:?},{id},&s.rules)?{{let code=runtime::failure_code(&e);s.threw(e);return Err(code)}}",
+                        program.strings[k as usize]
+                    )
+                    .unwrap();
                 }
                 if let Op::Method(k, n) = op
                     && let Some((slot, keys)) = crate::vm::destination(&body.ops[pc + 1..])
