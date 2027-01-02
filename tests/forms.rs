@@ -1,0 +1,108 @@
+//! Functions of one name for several receiver types, chosen by the type that
+//! `check` knows.
+use crate::support::program::Program;
+
+const CLAMP: &str = "fn clamp(self: int, top: int): int => self > top ? top : self\n\
+fn clamp(self: float, top: float): float => self > top ? top : self\n";
+
+fn refused(source: &str, code: &str, message: &str, at: &str) {
+    let failed = Program::new(source).invoke("check", &[], 1);
+    assert_eq!(failed["code"], code, "{source}: {failed}");
+    assert_eq!(failed["message"], message, "{source}");
+    let place = |key: &str| failed[key].as_u64().unwrap() as usize;
+    assert!(
+        source[place("start")..place("end")].contains(at),
+        "{source}: {failed}"
+    );
+}
+
+#[test]
+fn the_type_of_the_receiver_chooses() {
+    let source = format!(
+        "{CLAMP}echo 5->clamp(3)
+echo 2.5->clamp(1.5)
+echo clamp(9, 4)
+echo clamp(9.5, 4.0)
+type Small with [int] {{ max: 9 }}
+let small: Small = 7
+echo small->clamp(3)"
+    );
+    Program::new(&source).prints("3\n1.5\n4\n4.0\n3");
+    Program::new(
+        r#"struct A { n: int }
+struct B { n: int }
+fn show(self: A): string => "A{self.n}"
+fn show(self: B): string => "B{self.n}"
+echo A(n: 1)->show()
+echo show(B(n: 2))"#,
+    )
+    .prints("A1\nB2");
+}
+
+#[test]
+fn a_value_of_no_known_type_or_of_another_is_told() {
+    let untyped = "clamp has a form for each of int, float, and the type of this value is not known here; give it its type";
+    let other = "No form of clamp takes string. Its forms take int, float";
+    for (rest, message, at) in [
+        (
+            "fn f(x: any): any => x->clamp(1)\necho f(1)",
+            untyped,
+            "x->clamp(1)",
+        ),
+        ("echo \"a\"->clamp(1)", other, "\"a\"->clamp(1)"),
+        ("echo clamp(\"a\", 1)", other, "\"a\""),
+        (
+            "let g = clamp\necho g(1, 2)",
+            "clamp has several forms, so it is no value. Write fn(x) => x->clamp()",
+            "clamp",
+        ),
+    ] {
+        refused(&format!("{CLAMP}{rest}"), "KS_TYPE", message, at);
+    }
+}
+
+#[test]
+fn types_that_a_value_can_have_both_of_are_a_duplicate() {
+    for source in [
+        "fn f(self: int): int => 1\nfn f(self: int): int => 2",
+        "fn f(self: int): int => 1\nfn f(self: int?): int => 2",
+        "type Small with [int] { max: 9 }\nfn f(self: int): int => 1\nfn f(self: Small): int => 2",
+        "fn f(self: list<int>): int => 1\nfn f(self: list<string>): int => 2",
+        "fn f(self: int): int => 1\nfn f(x: float): int => 2",
+        "fn f(x: int): int => 1\nfn f(self: float): int => 2",
+    ] {
+        let failed = Program::new(source).invoke("check", &[], 1);
+        assert_eq!(failed["code"], "KS_DUPLICATE", "{source}: {failed}");
+    }
+}
+
+#[test]
+fn another_file_reaches_only_the_exported_forms() {
+    let lib = "export fn twice(self: int): string => \"int {self}\"
+fn twice(self: float): string => \"private\"
+export fn half(self: int): int => self - 1
+export fn half(self: float): float => self / 2.0
+";
+    let with_lib = |main: &str| {
+        let program = Program::new(&format!("import \"./lib.kscript\" as lib\n{main}"));
+        std::fs::write(program.0.join("lib.kscript"), lib).unwrap();
+        program
+    };
+    with_lib(
+        "echo 1->twice()
+echo lib.twice(1)
+echo 4->half()
+echo 5.0->half()
+echo lib.half(5.0)
+fn twice(self: string): string => \"own\"
+echo \"s\"->twice()",
+    )
+    .prints("int 1\nint 1\n3\n2.5\n2.5\nown");
+    for (main, code) in [
+        ("echo 1.5->twice()", "KS_METHOD"),
+        ("echo lib.twice(1.5)", "KS_PRIVATE"),
+    ] {
+        let failed = with_lib(main).invoke("check", &[], 1);
+        assert_eq!(failed["code"], code, "{main}: {failed}");
+    }
+}

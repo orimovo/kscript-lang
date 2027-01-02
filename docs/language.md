@@ -1027,6 +1027,15 @@ fn shout(self: string): string => self->upper() + "!"
 echo "hi"->shout()
 ```
 
+One name can have a function for each of several receivers, as `clamp` for `int` and for `float` (decided 2 January 2027). Each has `self` first, and no value can be of two of their types: `int`, `float`, `string`, `bool`, `date`, `datetime`, `duration`, `money`, `bytes`, `ip` and structs. Anything else, such as an interface, a list or a type beside the one it is made on, is `KS_DUPLICATE`. The type of the receiver, or of the first value of a plain call, as `check` knows it, chooses the function. Nothing is chosen at run time, so a value of no known type is `KS_TYPE`, and the name alone is no value.
+
+```kscript
+fn doubled(self: int): int => self * 2
+fn doubled(self: string): string => self + self
+echo 4->doubled()
+echo doubled("ab")
+```
+
 ### Null safety
 
 `x?->upper()` calls the method only when `x` holds a value, and otherwise gives `null`. What follows in the chain needs `?->` or `??` too. On its own line it [updates a `var`](#methods-on-their-own-line) as `->` does.

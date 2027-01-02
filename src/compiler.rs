@@ -37,6 +37,7 @@ mod contracts;
 mod crossfield;
 mod entry;
 mod every;
+mod forms;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 pub use entry::hide_places;
@@ -625,6 +626,7 @@ struct Context<'a> {
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
     /// The constants that a hidden function makes: its number and type.
     hoisted: HashMap<(usize, &'a str), (usize, String)>,
+    forms: Vec<forms::Form<'a>>,
     /// Those of them that an importing file may read.
     exported_values: std::collections::HashSet<(usize, &'a str)>,
     /// The constants of imported files that they do not export.
@@ -1074,6 +1076,7 @@ impl<'a> Context<'a> {
             local_constants: vec![HashMap::new(); modules.len()],
             private_constants: Default::default(),
             hoisted: Default::default(),
+            forms: Default::default(),
             exported_values: Default::default(),
             written: Default::default(),
             databases: modules
@@ -2234,14 +2237,50 @@ impl<'a> Context<'a> {
     fn signatures(&mut self, owner: usize) -> Result<HashMap<&'a str, usize>> {
         let module: &'a Module = &self.modules[owner];
         let first_id = self.functions.len() + 1;
-        let mut names = HashMap::new();
+        let mut names: HashMap<&'a str, usize> = HashMap::new();
+        // The receiver of the first function of each name, where it can have
+        // forms.
+        let mut first: HashMap<&'a str, String> = HashMap::new();
+        let mut count = 0;
         for stmt in &module.stmts {
             let S::Fn(function) = &stmt.kind else {
                 continue;
             };
             let at = (stmt.start, stmt.end);
             let name = function.name.as_str();
-            if names.insert(name, first_id + names.len()).is_some()
+            let id = first_id + count;
+            count += 1;
+            let receiver = (!name.contains(['.', '#']))
+                .then(|| self.form_receiver(owner, function))
+                .flatten();
+            let again = match names.get(name) {
+                None => {
+                    names.insert(name, id);
+                    if let Some(receiver) = receiver {
+                        first.insert(name, receiver);
+                    }
+                    false
+                }
+                // Another form of it, for a receiver that no form has yet.
+                Some(&one) => match (receiver, first.get(name)) {
+                    (Some(receiver), Some(taken)) => {
+                        let form = |receiver, id| forms::Form {
+                            file: owner,
+                            name,
+                            receiver,
+                            id,
+                        };
+                        if !self.has_forms(owner, name) {
+                            self.forms.push(form(taken.clone(), one));
+                        }
+                        let had = self.form(owner, name, &receiver).flatten().is_some();
+                        self.forms.push(form(receiver, id));
+                        had
+                    }
+                    _ => true,
+                },
+            };
+            if again
                 || module.imports.contains_key(name)
                 || self.constants[owner].contains_key(name)
                 || name == "assert"
@@ -2925,7 +2964,8 @@ fn compile_with_root(
         for s in &module.stmts {
             if let S::Fn(function) = &s.kind {
                 let name = function.name.as_str();
-                let id = names[name];
+                let id = cx.functions.len() + 1;
+                debug_assert!(cx.has_forms(m, name) || id == names[name]);
                 cx.functions.push((m, function));
                 // A struct constructor's `private` fields are not part of
                 // what others see.
@@ -6313,7 +6353,10 @@ impl Compiler<'_, '_> {
                     if !module.exposes(alias, name) {
                         return None;
                     }
-                    let id = *self.cx.names[owner].get(name.as_str())?;
+                    let id = match self.cx.form(owner, name, &t) {
+                        Some(found) => found?,
+                        None => *self.cx.names[owner].get(name.as_str())?,
+                    };
                     Some((alias.as_str(), owner, self.cx.functions[id - 1].1))
                 });
                 let rule = rule_id(&t)
@@ -6324,7 +6367,10 @@ impl Compiler<'_, '_> {
                 // type's own method, an import or a built-in keeps the name.
                 if !found.contains_key(name.as_str())
                     && !built_in(&base, name)
-                    && let Some(&id) = self.cx.names[self.module].get(name.as_str())
+                    && let Some(id) = match self.cx.form(self.module, name, &t) {
+                        Some(found) => found,
+                        None => self.cx.names[self.module].get(name.as_str()).copied(),
+                    }
                 {
                     let own = ("", self.module, self.cx.functions[id - 1].1);
                     found = extensions(self.cx.modules, &base, rule, [own].into_iter());
@@ -6350,7 +6396,10 @@ impl Compiler<'_, '_> {
                     }
                     Some(Extension::Export(_alias, owner, _)) => {
                         let owner = *owner;
-                        let id = self.cx.names[owner][name.as_str()];
+                        let id = match self.cx.form(owner, name, &t) {
+                            Some(found) => found.unwrap_or_default(),
+                            None => self.cx.names[owner][name.as_str()],
+                        };
                         self.check_access(owner, id, self.at)?;
                         // The editor follows `->verb` to the library export,
                         // for navigation and query SQL on hover (F11).
@@ -6370,7 +6419,17 @@ impl Compiler<'_, '_> {
                         self.result_model = model.filter(|_| self.keeps_model(owner, &result));
                         return Ok(result);
                     }
-                    None => {}
+                    None => {
+                        let own = std::iter::once(self.module);
+                        let imported = self.cx.modules[self.module].imports.values().copied();
+                        if !built_in(&base, name)
+                            && let Some(owner) = own
+                                .chain(imported)
+                                .find(|&owner| self.cx.form(owner, name, &t) == Some(None))
+                        {
+                            return Err(self.cx.no_form(owner, name, &t, self.at));
+                        }
+                    }
                 }
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, &mark)?
@@ -7022,6 +7081,9 @@ impl Compiler<'_, '_> {
         if name == "wait" && owner == self.module && !self.cx.names[owner].contains_key("wait") {
             return self.wait(args);
         }
+        if self.cx.has_forms(owner, name) {
+            return self.plain_form(owner, name, target, args);
+        }
         let id = *self.cx.names[owner]
             .get(name.as_str())
             .ok_or_else(|| self.unknown_call(owner, target, name, args))?;
@@ -7234,6 +7296,28 @@ impl Compiler<'_, '_> {
         let name = ty.trim_end_matches('?');
         let text = format!("This takes a {name}, the rows of that model");
         Err(err("KS_TYPE", self.at, &text))
+    }
+
+    /// `clamp(x, ..)` of a name with several forms: the type of `x` chooses.
+    fn plain_form(
+        &mut self,
+        owner: usize,
+        name: &str,
+        target: &Expr,
+        args: &[Arg],
+    ) -> Result<String> {
+        let Some((first, rest)) = args.split_first().filter(|(a, _)| a.label.is_none()) else {
+            let said = format!("{name} takes the value it works on first");
+            return Err(err("KS_ARGUMENT", span(target), &said));
+        };
+        let t = self.expr(&first.value)?;
+        let Some(Some(id)) = self.cx.form(owner, name, &t) else {
+            return Err(self.cx.no_form(owner, name, &t, span(&first.value)));
+        };
+        #[cfg(feature = "host")]
+        self.check_steering(owner, id, span(target))?;
+        self.reachable(owner, id, span(target))?;
+        self.bind_call(owner, id, rest, Some((&t, &first.value)))
     }
 
     fn bind_call(

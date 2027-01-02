@@ -404,6 +404,17 @@ impl Compiler<'_, '_> {
         };
         if let Some(lambda) = &found
             && let Some((owner, id)) = lambda.declared
+        {
+            let name = self.cx.functions[id - 1].1.name.as_str();
+            if self.cx.has_forms(owner, name) {
+                let said = format!(
+                    "{name} has several forms, so it is no value. Write fn(x) => x->{name}()"
+                );
+                return Err(err("KS_TYPE", span(e), &said));
+            }
+        }
+        if let Some(lambda) = &found
+            && let Some((owner, id)) = lambda.declared
             && !self.value_keeps_the_rule(owner, id)
         {
             return Err(err(

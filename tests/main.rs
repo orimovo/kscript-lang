@@ -86,6 +86,7 @@ mod faults_before_the_move;
 mod field_fits;
 mod field_rules;
 mod formatter;
+mod forms;
 mod function_guards;
 mod function_types;
 mod gc;
