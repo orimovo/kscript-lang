@@ -1,6 +1,6 @@
 # The C# samples, in native KScript
 
-Each file here is the file of the same path in `samples/` of [orimovo/kscript](https://github.com/orimovo/kscript), written for native KScript with the same behaviour and the same checks. [The inventory](../../plans/samples.md) says which are converted and where they differ.
+Each file here is the file of the same path in `samples/` of [orimovo/kscript](https://github.com/orimovo/kscript), written for native KScript with the same behaviour and the same checks. `python3 -B tools/samples.py inventory` prints which are converted and where they differ.
 
 A test file needs `kscript/test`. Some programs need other libraries, which their imports name:
 

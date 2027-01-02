@@ -1,0 +1,111 @@
+// Every script under csv-values/ holds one piece of the original file: native refuses
+// a mistake when it checks, so no test file can hold them together. Each test
+// asks kscript about its own script.
+import "kscript/test" as test
+
+fn report(command: string, name: string): list<map> {
+  let done = test.cli([command, "csv-values/{name}.kscript", "--json"])
+  let found: map = done.output->parseJson() catch Type => {}
+  return found->get('diagnostics', found->get('result', {})->get('diagnostics', []))
+}
+
+/// The first error a run of the script stops with.
+fn stops(name: string): map {
+  let errors = report("run", name)->filter(fn(problem) => problem->get('severity', 'error') == 'error')
+  return errors->first() ?? {}
+}
+
+/// What kscript check says of the scripts.
+fn said(names: list<string>): list<string> {
+  var all: list<string> = []
+  for name in names {
+    for problem in report("check", name) {
+      all->push(problem->get('message', ''))
+    }
+  }
+  return all
+}
+
+/// csv text is not a file › @read takes a path, not csv text
+fn testReadTakesAPathNotCsvText0() {
+  let stopped0 = stops("read-text")
+  assert(stopped0->get('message', '')->contains("The 'path' argument needs a file_path, but this is csv text, not a file. Read its cells with ->cells()."))
+}
+
+/// csv text is not a file › quoted text that is not csv
+fn testQuotedTextThatIsNotCsv1() {
+  let stopped0 = stops("broken")
+  assert(stopped0->get('code', '') == 'KS_THROW')
+  assert(stopped0->get('message', '') == "Line 1: a quote that is never closed")
+}
+
+/// Mistakes reading cells › a header name that is not there lists the headers
+fn testAHeaderNameThatIsNotThereListsTheHeaders2() {
+  let stopped0 = stops("no-column")
+  assert(stopped0->get('message', '')->contains("The csv has no column 'cost'. Its headers are: fruit, price."))
+}
+
+/// Mistakes reading cells › a name needs a header line
+fn testANameNeedsAHeaderLine3() {
+  let stopped0 = stops("name-no-header")
+  assert(stopped0->get('message', '')->contains("Count it from 0, such as ->cells(column: 0)"))
+}
+
+/// Mistakes reading cells › a row past the last
+fn testARowPastTheLast4() {
+  let stopped0 = stops("row-past")
+  assert(stopped0->get('message', '')->contains("The csv has 2 rows under its header, so it has no row 2. Rows count from 0."))
+}
+
+/// Mistakes reading cells › rows of different lengths under a header say to use not header
+fn testRowsOfDifferentLengthsUnderAHeaderSayToUseNotHeader5() {
+  let stopped0 = stops("ragged")
+  assert(stopped0->get('message', '')->contains("Line 3 of the csv has 1 cell and the header has 2, so it can't be a row of named cells. If the first line is data too, say so: ->cells(not header)."))
+}
+
+/// Mistakes reading cells › one of each pair: row or rows, column or columns
+fn testOneOfEachPairRowOrRowsColumnOrColumns6() {
+  let stopped0 = stops("row-and-rows")
+  assert(stopped0->get('message', '')->contains("takes row: or rows:, not both"))
+  let stopped1 = stops("column-and-columns")
+  assert(stopped1->get('message', '')->contains("takes column: or columns:, not both"))
+}
+
+/// Mistakes reading cells › rows and columns together, or one row and every column, make no sense
+fn testRowsAndColumnsTogetherOrOneRowAndEveryColumnMakeNoSense7() {
+  let stopped0 = stops("rows-columns")
+  assert(stopped0->get('message', '')->contains("rows and columns read the same cells two ways"))
+  let stopped1 = stops("row-columns")
+  assert(stopped1->get('message', '')->contains("use ->cells(row: 0)"))
+}
+
+/// Mistakes reading cells › a bare row needs a value, and kscript check points to rows
+fn testABareRowNeedsAValueAndKscriptCheckPointsToRows8() {
+  let messages0 = said(["bare-row"])
+  assert(messages0->contains("'row' picks one row, so it needs a value: row: 0. For every row, write rows."))
+  let stopped1 = stops("bare-row")
+  assert(stopped1->get('message', '')->contains("The 'row' argument needs a number"))
+}
+
+/// Mistakes reading cells › rows and column are now cells
+fn testRowsAndColumnAreNowCells9() {
+  let stopped0 = stops("old-rows")
+  assert(stopped0->get('message', '')->contains("->rows() is no longer part of KScript. Use ->cells(), or ->cells(row: 0) for one row."))
+  let stopped1 = stops("old-column")
+  assert(stopped1->get('message', '')->contains("->column() is no longer part of KScript. Use ->cells(column: 'price')"))
+}
+
+/// Flags written with true or false › header: false runs, and kscript check asks for not header
+fn testHeaderFalseRunsAndKscriptCheckAsksForNotHeader10() {
+  let ran0 = test.run("csv-values/header-false.kscript")
+  assert(ran0.output == "3\n")
+  let messages1 = said(["header-false"])
+  assert(messages1->contains("'header' is a yes/no option, so write it as a flag: not header. A flag on its own means true, and not in front means false."))
+}
+
+/// kscript check reports the same mistakes › the path and the quoted text
+fn testThePathAndTheQuotedText11() {
+  let messages0 = said(["read-text", "broken"])
+  assert(messages0->contains("The 'path' argument needs a file_path, but this is csv text, not a file. Read its cells with ->cells()."))
+  assert(messages0->contains("'a,\"b' isn't valid csv: it is malformed CSV near line 1."))
+}

@@ -3,6 +3,8 @@
 // values as the first call did. An int divided by / gives a float, which never
 // becomes an int by itself, so halves are divFloor here.
 
+import "kscript/test" as test
+
 fn fib(n: int): int {
     if n < 2 => return n
     return fib(n - 1) + fib(n - 2)
@@ -24,18 +26,6 @@ fn oddHalf(count: int): int {
         total += half(i)
     }
     return total
-}
-
-fn shout(word: string) => word + "!"
-
-fn shoutNumbers(count: int) {
-    var said: list<string> = []
-    for i in 0 .. count {
-        // Text for the first calls, then a number.
-        let word: any = i < 2 ? "hey": i
-        said->push(shout(word))
-    }
-    return said
 }
 
 fn needsWhole(n: int) => n
@@ -77,16 +67,12 @@ fn testAnIntResultIsStillMadeWhole() {
 /// Calls straight into a function body › a value the parameter refuses is refused on a later call
 /// too
 fn testAValueTheParameterRefusesIsRefused() {
-    var thrown = ""
-    var message = ""
-    try {
-        let _ = shoutNumbers(3)
-    } catch Type as err {
-        thrown = err.type
-        message = err.message
-    }
-    assert(thrown == "Type")
-    assert(message->contains("argument of @shout()"))
+    // C# throws a catchable Type that names the argument of shout(). Native stops
+    // the program and names the place, so a script of its own is run and asked
+    // how it ended.
+    let ran = test.run("fatal/fast-calls.kscript")
+    assert(ran.code != 0 and ran.errors->contains("KS_TYPE"))
+    assert(ran.errors->contains("fast-calls.kscript:"))
 }
 
 /// Calls straight into a function body › a number that is not whole is made whole for an int

@@ -1094,9 +1094,16 @@ fn keep(value: &Val, exposed: bool, places: Vec<Place>) {
     // A failed check says more by its code.
     let code = text("code").filter(|_| text("type") == Some("Type"));
     let kind = code.or(text("type")).filter(name).unwrap_or("Error");
+    // A value that does not fit its type ends a request without a handler as a
+    // fatal failure did: by its code, with no message.
+    let refused = crate::faults::code_of(value).is_some_and(|code| crate::faults::unfit(&code));
+    let message = match refused {
+        true => String::new(),
+        false => shown(text("message").unwrap_or_default(), MESSAGE),
+    };
     FAILED.set(Some(Failed {
         kind: kind.to_owned(),
-        message: shown(text("message").unwrap_or_default(), MESSAGE),
+        message,
         exposed,
         places,
     }));
@@ -1441,6 +1448,7 @@ fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
             && rules.get(failure.mark() as usize - 2).is_some_and(|rule| rule.one_of));
         keep(&value, exposed, places.unwrap_or_default());
     }
+    let made = crate::faults::code_of(&value).is_some();
     let Val::Map(mut failure) = value else {
         return value;
     };
@@ -1470,7 +1478,14 @@ fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
         fields.retain(|field, _| !covered(field));
     }
     fields.insert("#answer".into(), answer.unwrap_or(Val::Null));
-    Val::Map(failure)
+    // A write takes the mark off. A refused value keeps its own, so that a
+    // hook that passes it on ends with its code and says nothing of it.
+    let refused = fields.get("code");
+    let refused = matches!(refused, Some(Val::Str(code)) if crate::faults::unfit(code));
+    match refused && made {
+        true => crate::faults::keeps_code(Val::Map(failure)),
+        false => Val::Map(failure),
+    }
 }
 
 /// Each field of a decoded request that is text, as its declared scalar type.

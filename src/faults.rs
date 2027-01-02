@@ -225,6 +225,19 @@ pub fn refused(failure: Val, at: Option<&str>) -> Val {
     Val::Map(Shared::new(fields).with_mark(OUTSIDE))
 }
 
+/// Whether `code` says that a value did not fit its type or rule.
+pub fn unfit(code: &str) -> bool {
+    code == "KS_TYPE" || any_catch(code)
+}
+
+/// Marks `value` as one that the runtime made, so that it keeps its code.
+pub fn keeps_code(value: Val) -> Val {
+    match value {
+        Val::Map(fields) => Val::Map(fields.with_mark(OUTSIDE)),
+        other => other,
+    }
+}
+
 /// Whether only a `catch` that names it takes this value.
 pub fn named_only(value: &Val) -> bool {
     matches!(value, Val::Map(fields) if fields.mark() == MISTAKE)

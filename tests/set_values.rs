@@ -174,11 +174,13 @@ echo same(["b", "a"], s)
 echo ["a"] == ["a", "a"]
 let data: list = "[1]"->parseJson()
 echo s == data
+// Equal to the set in either order, and not to each other as lists.
+echo ["a", "b"] == ["b", "a"]
 "#,
     );
     assert_eq!(
         folder.everywhere(&[]),
-        "true\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse"
+        "true\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse"
     );
     let refused =
         Folder::new("let s: set<string> = [\"a\"]\nlet n: list<int> = [1]\necho s == n\n");

@@ -31,16 +31,16 @@ fn testOrdinaryListsJoinAsBefore() {
 
 /// Text allocation limits › repeat rejects oversized output and a small repeat still works
 fn testRepeatRejectsOversizedOutput() {
+    assert("xy"->repeat(2) == "xyxy")
     test.fails(fn() {
         let _ = "xy"->repeat(50000001)
     }, "Limit")
-    assert("xy"->repeat(2) == "xyxy")
 }
 
 /// Text allocation limits › multiplication rejects oversized output and a small product still works
 fn testMultiplicationRejectsOversizedOutput() {
+    assert("xy"->repeat(2) == "xyxy")
     test.fails(fn() {
         let _ = "xy"->repeat(50000001)
     }, "Limit")
-    assert("xy"->repeat(2) == "xyxy")
 }

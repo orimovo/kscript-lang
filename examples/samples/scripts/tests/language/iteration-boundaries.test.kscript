@@ -2,7 +2,12 @@ import "kscript/test" as test
 
 /// Iteration boundaries › descending ranges stop before the end even when a step lands on it
 fn testDescendingRangesStopBeforeTheEndEvenWhenAStepLandsOnIt() {
-    assert(3 .. 0 == [3, 2, 1])
+    // C# counts 3..0 down. Natively a range goes up, and down takes `by`.
+    var three: list<int> = []
+    for i in 3 .. 0 by -1 {
+        three->push(i)
+    }
+    assert(three == [3, 2, 1])
     var six: list<int> = []
     for i in 6 .. 0 by -2 {
         six->push(i)

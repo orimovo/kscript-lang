@@ -1,0 +1,19 @@
+import "kscript/job" as job
+import "kscript/queue" as queue
+import "./orders.kscript" { Mail }
+
+/// Sends the welcome email to someone who just signed up.
+export job SendWelcome(queues: [Mail()]) {
+  user_id: int
+  email: email
+  name: string? = null
+
+  fn handle(item: SendWelcome): bool {
+    echo "Welcome email to {item.name ?? 'a new user'} <{item.email}> (attempt {job.current()?.attempt} of {job.current()?.attempts})"
+    return true
+  }
+
+  fn failed(item: SendWelcome, why: queue.Reason) {
+    echo "Couldn't welcome user {item.user_id}: {why.code}"
+  }
+}

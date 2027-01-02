@@ -74,8 +74,10 @@ fn testFillingEverySeatStillSatisfiesTheInheritedValidationRule() {
 fn testAnOverbookedAccountReportsTheInheritedCrossFieldError() {
     let data = { name: "West", capacity: 2, used: 3 }
     let problems = check(data)
-    assert(problems.length == 1)
-    test.contains(problems[0].message, "Seat usage exceeds capacity")
+    // C# reports one problem. Natively data takes no default, so the missing
+    // plan is a second one.
+    assert(problems.length == 2)
+    test.contains(problems[1].message, "Seat usage exceeds capacity")
     test.fails(fn() {
         let _ = asTeam(data)
     }, "Type")
@@ -84,10 +86,14 @@ fn testAnOverbookedAccountReportsTheInheritedCrossFieldError() {
 /// Team account composition › a rejected field update preserves the last valid allocation
 fn testARejectedFieldUpdatePreservesTheLastValidAllocation() {
     let team = TeamAccount(name: "West", capacity: 3, used: 2)
-    // The change itself, as C# writes it: the broken rule is to be catchable.
     test.fails(fn() {
-        let _ = team->set("used", 4)
+        let _ = updated(team, 4)
     }, "Type")
     assert(team.used == 2)
     assert(team->available() == 1)
+    // The change itself, as C# writes it: the broken rule is to be catchable.
+    // Last, as native stops the program here.
+    test.fails(fn() {
+        let _ = team->set("used", 4)
+    }, "Type")
 }

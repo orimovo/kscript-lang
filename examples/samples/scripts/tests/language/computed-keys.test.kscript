@@ -1,3 +1,5 @@
+import "kscript/test" as test
+
 /// Computed map keys › a key in brackets is the value of its expression
 fn testAKeyInBracketsIsTheValueOfItsExpression() {
     let name = "ada"
@@ -43,12 +45,7 @@ fn testEachItemOfALoopMakesItsOwnKey() {
 
 /// Computed map keys › a null key stops the script
 fn testANullKeyStopsTheScript() {
-    let missing: any = null
-    var thrown = ""
-    try {
-        let _ = { }->set(missing, 1)
-    } catch Null as e {
-        thrown = e.type
-    }
-    assert(thrown == "Null")
+    // A wrong argument is fatal, on purpose, so a script of its own makes the
+    // mistake. C# threw Null, which a test could catch.
+    test.contains(test.run("./computed-keys-fatal.kscript").errors, "KS_ARGUMENT")
 }
