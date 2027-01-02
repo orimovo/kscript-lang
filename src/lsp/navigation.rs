@@ -183,8 +183,9 @@ impl Server {
                 found = Some((uri, analysis, id));
                 continue;
             }
-            let mut matching = analysis.symbols.iter().enumerate().filter(|(_, s)| {
-                s.name == name
+            let mut matching = analysis.symbols.iter().enumerate().filter(|&(id, s)| {
+                // A method of a `type` block is called for by `#Type.method`.
+                (s.name == name || analysis.functions.get(name) == Some(&id))
                     && (s.kind == "function") == call
                     && (s.exported || !public && matches!(s.kind, "type" | "enum" | "interface"))
             });
