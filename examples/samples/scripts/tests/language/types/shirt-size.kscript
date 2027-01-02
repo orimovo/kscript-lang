@@ -1,4 +1,6 @@
 // A shirt size: one of the sizes the shop stocks, smallest first.
+const shirtSizes = ["s", "m", "l"]
+
 export type ShirtSize with [string] {
-    oneOf: ["s", "m", "l"]
+    oneOf: shirtSizes
 }
