@@ -317,6 +317,45 @@ impl Context<'_> {
 }
 
 impl Compiler<'_, '_> {
+    /// Say where a value of no known type is asked for a method that only a
+    /// `type` block declares: a method of a type is found through the type the
+    /// receiver has where it is written.
+    pub(super) fn note_type_lost(&mut self, base: &str, name: &str) {
+        let module = &self.cx.modules[self.module];
+        if receiver(base) != "any"
+            || built_in("any", name)
+            || crate::domain::methods().any(|m| m.1 == name)
+            || self.module != 0 && !module.is_local()
+        {
+            return;
+        }
+        let mut types: Vec<&str> = (0..self.cx.declarations.len())
+            .filter(|&id| {
+                let decl = self.cx.declarations[id];
+                !decl.name.is_empty()
+                    && !matches!(decl.base.as_str(), "interface" | "enum")
+                    && self.cx.names[self.cx.owner_of(id)]
+                        .contains_key(format!("#{}.{name}", decl.name).as_str())
+            })
+            .map(|id| self.cx.declarations[id].name.as_str())
+            .collect();
+        crate::maps::sort(&mut types);
+        types.dedup();
+        let Some(&first) = types.first() else {
+            return;
+        };
+        let of = types.join("` or `");
+        let message = format!(
+            "The type of this value is not known here, so `{name}` of `{of}` cannot be found. Give the value its type, as in let value: {first} = .."
+        );
+        let mut note = err(TYPE_LOST, self.at, &message);
+        note["severity"] = "warning".into();
+        note["file"] = json!(module.path.to_string_lossy());
+        if !self.cx.notes.contains(&note) {
+            self.cx.notes.push(note);
+        }
+    }
+
     /// The types whose own `name` a call on `t` may run, when `t` does not
     /// give the method. Only a type that this file could write: any other
     /// value gets the built-in. `toJson` is written by the static type, as

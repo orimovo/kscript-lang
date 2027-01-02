@@ -502,7 +502,7 @@ echo step->whisper() // walk
 - A type made on another type has its methods, and may declare one of the same name, which then wins for it.
 - A method writes `this` as the methods of a struct do: only on a `var` of the type, and the new value keeps every rule of the type.
 - A method does not take the name of a rule, such as `min` or `check`. One file does not declare both a method and a function with `self` of the same type and name.
-- The methods belong to the declared type. A value whose type is not written, such as an item of a list written in place, is its base and has none of them: write the type, as in `list<Step>`.
+- The methods belong to the declared type. A value whose type is not written, such as an item of a list written in place, is its base and has none of them: write the type, as in `list<Step>`. `kscript check` warns of such a call with `KS_TYPE_LOST` where the name is a method of a type in the program.
 
 ## Representation experiments
 

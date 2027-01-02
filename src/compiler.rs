@@ -454,6 +454,7 @@ impl Compiled {
             diag["operator"] = json!(sides.operator);
         }
         // The receiver was untyped, so only running found the missing method.
+        // Where the warning of that call says more, so does the failure.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
                 .program
@@ -462,6 +463,13 @@ impl Compiled {
                 .and_then(|b| b.ops.get(f.pc))
         {
             diag["method"] = json!(updates::short(&self.program.strings[name as usize]));
+            if let Some(note) = self.notes.iter().find(|note| {
+                note["code"] == TYPE_LOST
+                    && note["start"] == diag["start"]
+                    && note["file"] == diag["file"]
+            }) {
+                diag["message"] = note["message"].clone();
+            }
         }
         // Faults inside a package name the application's own call into it.
         if !self.own[f.body]
@@ -473,6 +481,9 @@ impl Compiled {
         diag
     }
 }
+
+/// The warning of a method that only a value with a written type finds.
+const TYPE_LOST: &str = "KS_TYPE_LOST";
 
 const REBUILD: &str = "Assign into a plain list or map, or rebuild the value";
 
@@ -6436,6 +6447,7 @@ impl Compiler<'_, '_> {
                 if !self.dropped.contains_key(&updates::node(e)) {
                     self.untyped_library_method(&base, name)?;
                 }
+                self.note_type_lost(&base, name);
                 let given = self.builtin_args(&base, name, args)?;
                 let arity = given.count;
                 if let Some(kind) = given.kind {
