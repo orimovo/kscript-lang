@@ -55,11 +55,11 @@ export view Login(csrf: string, email: string = "", error: string = "") {
   ```
 }
 
-export view Register(csrf: string, name: string = "", email: string = "", problem: string = "") {
+export view Register(csrf: string, name: string = "", email: string = "", problems: list<string> = []) {
   ```html
   <k:layout Layout(title: "Create an account") />
   <h1>Create an account</h1>
-  {SignUpForm(csrf, name, email, problem)}
+  {SignUpForm(csrf, name, email, problems)}
   <p>Already have one? <a href="/login">Sign in</a></p>
   ```
 }
@@ -82,21 +82,21 @@ export view ResetPassword(csrf: string, code: string, error: string = "") {
   ```
 }
 
-export view Account(user: auth.User, csrf: string, tokens: list<auth.Token>, shown: string = "") {
+export view Account(user: auth.User, csrf: string, tokens: list<auth.Token>, shown: string = "", error: string = "") {
   ```html
   <k:layout Layout(title: "Your account") />
   <h1>Your account</h1>
   {AccountDetails(user, csrf)}
   <p><a href="/profile">Edit profile</a></p>
-  {ApiTokens(tokens, csrf, shown)}
+  {ApiTokens(tokens, csrf, shown, error)}
   ```
 }
 
-export view EditProfile(csrf: string, bio: string) {
+export view EditProfile(csrf: string, bio: string, typed: string = "", problem: string = "") {
   ```html
   <k:layout Layout(title: "Edit profile") />
   <h1>Edit profile</h1>
-  {ProfileEditor(csrf, bio)}
+  {ProfileEditor(csrf, bio, problem == "" ? bio : typed, problem)}
   <p><a href="/account">Back to your account</a></p>
   ```
 }

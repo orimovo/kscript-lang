@@ -8,6 +8,7 @@ export fn join(id: int, room: string) {
   let place = "chat:{room}"
   // Every open socket is counted in one room of its own.
   rooms.join('all', id, "socket-{id}")
+  // As the C# sample counts them, so two guests can share a name.
   let name = "guest {rooms.members('all').length}"
   rooms.send(place, {joined: name}->toJson())
   rooms.join(place, id, name)

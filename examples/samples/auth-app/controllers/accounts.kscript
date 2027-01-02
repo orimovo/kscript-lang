@@ -32,7 +32,8 @@ struct Credentials {
 export struct Me { subject: string, name: string, email: email }
 
 /// At most thirty tries a minute of each visitor for each of these, before the
-/// provider is asked. The provider also limits the tries on one address.
+/// provider is asked: that is for a visitor who tries many addresses. The
+/// provider's own limit of five is for one address.
 fn allowed(request: http.Request): bool {
   return shared.take("auth:{request.visitor}:{request.route}", limit: 30, per: 1m).allowed
 }
@@ -54,9 +55,23 @@ fn guestPage(request: http.Request, status: http.StatusCode, page: fn(string): v
   return visit(request, fn(user, csrf, cookie) => user == null ? shown(page(csrf), cookie, status) : to("/")->asResponse())
 }
 
-fn member(request: http.Request, page: fn(auth.User, string): web.Response): web.Response {
-  return visit(request, fn(user, csrf, cookie) => user == null ? to("/login")->asResponse() : page(user, csrf))
+// Which page asked for the sign-in, kept for ten minutes. The address of the
+// sign-in page stays /login.
+fn asked(path: string, seconds: int = 600) {
+  http.addCookie({name: "__Host-asked", value: path, maxAge: seconds})
 }
+
+fn member(request: http.Request, page: fn(auth.User, string): web.Response): web.Response {
+  return visit(request, fn(user, csrf, cookie) {
+    if user != null => return page(user, csrf)
+    asked(request.path)
+    return to("/login")->asResponse()
+  })
+}
+
+// Where a sign-in goes: one of the two pages behind `member`, never another
+// address, whatever the cookie says.
+fn after(request: http.Request): string => http.cookie(request, "__Host-asked") == "/profile" ? "/profile" : "/account"
 
 // A path of this site, never one from the request.
 fn to(path: string): routes.Redirect {
@@ -85,9 +100,14 @@ export fn signIn(request: http.Request, input: SignIn): web.Response {
   let idle: int? = input.remember ? idleSeconds : null
   let cookie = auth.browserLogin(request, input.csrf, input.email, input.password->reveal(), seconds, idleSeconds: idle) ?? ""
   if cookie == "" {
-    return guestPage(request, http.unprocessableContent, fn(csrf) => pages.Login(csrf, email, "That email and password don't match an account."))
+    // The same for everybody: the provider refuses the right password too after
+    // five wrong ones.
+    let wrong = "That email and password don't match an account, or there were too many tries. Wait a minute."
+    return guestPage(request, http.unprocessableContent, fn(csrf) => pages.Login(csrf, email, wrong))
   }
-  return to("/account")->withCookie(cookie)->asResponse()
+  let there = after(request)
+  asked("", 0)
+  return to(there)->withCookie(cookie)->asResponse()
 }
 
 /// GET /register
@@ -100,12 +120,19 @@ export fn showRegister(request: http.Request): web.Response {
 export fn signUp(request: http.Request, input: SignUp): web.Response {
   let email = input.email->toString()
   if not allowed(request) {
-    return guestPage(request, http.tooManyRequests, fn(csrf) => pages.Register(csrf, input.name, email, slow()))
+    return guestPage(request, http.tooManyRequests, fn(csrf) => pages.Register(csrf, input.name, email, [slow()]))
   }
   if not auth.browserRegister(request, input.csrf, input.email, input.password->reveal(), input.name) {
-    return guestPage(request, http.unprocessableContent, fn(csrf) => pages.Register(csrf, input.name, email, "That did not work. Try again."))
+    return guestPage(request, http.unprocessableContent, fn(csrf) => pages.Register(csrf, input.name, email, ["That did not work. Try again."]))
   }
   return shown(pages.Note("Now sign in", "If this address was new here, its account is ready.", "/login", "Sign in"))
+}
+
+/// A sign-up form the SignUp type refused: the form again, with what was typed
+/// and what is wrong. `visit` first checks the proof the form sent.
+export fn signUpRefused(request: http.Request, form: web.Form): web.Response {
+  let problems = ["name", "email", "password"]->filter(fn(field) => form->message(field) != "")->map(fn(field) => "{field}: {form->message(field)}")
+  return guestPage(request, http.ok, fn(csrf) => pages.Register(csrf, form->old("name"), form->old("email"), problems))
 }
 
 /// POST /logout
@@ -155,6 +182,12 @@ fn profileOf(user: auth.User): Profile {
   return Profile->create(subject: user.subject, bio: '')
 }
 
+/// A password the Reset type refused. The code of the link is kept in the form.
+export fn resetRefused(request: http.Request, form: web.Form): web.Response {
+  let code = web.body(request).values?->get("code", "") ?? ""
+  return guestPage(request, http.ok, fn(csrf) => pages.ResetPassword(csrf, code, form->message("password")))
+}
+
 /// GET /profile
 export fn showProfile(request: http.Request): web.Response {
   return member(request, fn(user, csrf) => shown(pages.EditProfile(csrf, profileOf(user).bio)))
@@ -164,6 +197,11 @@ export fn showProfile(request: http.Request): web.Response {
 export fn saveProfile(request: http.Request, user: auth.User, input: Bio): routes.Redirect {
   Profile->update(profileOf(user).id, bio: input.bio)
   return to("/profile")
+}
+
+/// A bio the Bio type refused, shown again beside what is saved.
+export fn profileRefused(request: http.Request, form: web.Form): web.Response {
+  return member(request, fn(user, csrf) => shown(pages.EditProfile(csrf, profileOf(user).bio, form->old("bio"), form->message("bio"))))
 }
 
 fn accountShown(request: http.Request, made: string = ""): web.Response {
@@ -176,7 +214,10 @@ export fn showAccount(request: http.Request): web.Response => accountShown(reque
 /// POST /account/tokens: a new token, which the page shows this once.
 export fn makeToken(request: http.Request, input: NewToken): web.Response {
   let made = auth.createToken(request, input.csrf, input.name, input.password->reveal(), tokenSeconds)
-  if made == null => throw Forbidden "That is not your password, or there were too many tries."
+  if made == null {
+    let refused = "That is not your password, or there were too many tries. Wait a minute."
+    return member(request, fn(user, csrf) => shown(pages.Account(user, csrf, auth.tokens(request), error: refused), status: http.forbidden))
+  }
   let who = auth.browser(request)
   if who.identity.user == null => return to("/login")->asResponse()
   return shown(pages.Account(who.identity.user, who.csrf, auth.tokens(request), made.token))

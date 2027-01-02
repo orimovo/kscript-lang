@@ -7,7 +7,7 @@ fn testPage() {
   let page = app.get('/')
   test.equal(page.status, 200)
   test.contains(page->header('content-type') ?? '', 'text/html')
-  test.equal(page->header('content-security-policy'), "default-src 'self'")
+  test.equal(page->header('content-security-policy'), "default-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
   test.contains(page.body, '<script src="/chat.js">')
   test.contains(page.body, '<link rel="stylesheet" href="/chat.css">')
 }

@@ -1,10 +1,10 @@
 import "kscript/view" as view
 
 /// The sign-up form. It posts to /register, which shows it again with what was
-/// typed and the problem it found.
-export view SignUpForm(csrf: string, name: string = "", email: string = "", problem: string = "") {
+/// typed and the problems it found.
+export view SignUpForm(csrf: string, name: string = "", email: string = "", problems: list<string> = []) {
   ```html
-  <k:if (problem != "")><ul class="error"><li>{problem}</li></ul></k:if>
+  <k:if (problems.length > 0)><ul class="error"><k:for problem in problems><li>{problem}</li></k:for></ul></k:if>
   <form method="post" action="/register">
     <input type="hidden" name="csrf" value="{csrf}">
     <p><label>Name<br><input name="name" value="{name}" required autocomplete="name"></label></p>

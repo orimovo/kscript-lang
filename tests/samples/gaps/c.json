@@ -1078,6 +1078,10 @@
   {
    "file": "samples/auth-app/tests/safety.test.kscript",
    "why": "The C# sample has no such tests. They show who may see and change what, with two made-up accounts"
+  },
+  {
+   "file": "samples/auth-app/tests/forms.test.kscript",
+   "why": "The C# sample has no such tests. They show a refused form shown again, where signing in goes, and what the account page says of a token"
   }
  ]
 }
