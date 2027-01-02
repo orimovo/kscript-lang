@@ -591,22 +591,6 @@ fn only_a_catch_on_the_expression_takes_a_failed_record() {
             "KS_TYPE",
             "Note->say(id: 1, age: value)",
         ),
-        // The function's own call answers for itself.
-        (
-            "fn save(v: any): string => Note()->say(id: 1, age: v)\necho save(value) catch Type => \"no\"",
-            "KS_TYPE",
-            "Note()->say(id: 1, age: v)",
-        ),
-        (
-            "fn save(v: any): string {\n  try { return Note()->say(id: 1, age: v) } catch err { return \"no\" }\n}\necho save(value)",
-            "KS_TYPE",
-            "Note()->say(id: 1, age: v)",
-        ),
-        (
-            "echo [value]->map(fn(v) => Note->say(id: 1, age: v)) catch Type => \"no\"",
-            "KS_TYPE",
-            "Note->say(id: 1, age: v)",
-        ),
     ] {
         let source = format!("{NOTE}let value = raw(\"x\")\n{body}");
         let whole = p.main(&source);
@@ -617,6 +601,18 @@ fn only_a_catch_on_the_expression_takes_a_failed_record() {
         let (start, end) = (found["start"].as_u64(), found["end"].as_u64());
         let text = &whole[start.unwrap() as usize..end.unwrap() as usize];
         assert_eq!(text, at, "{body}\n{found}");
+    }
+    // A handler around the call takes a value that does not fit, as it takes
+    // any failure of the run's data.
+    for body in [
+        "fn save(v: any): string => Note()->say(id: 1, age: v)\necho save(value) catch Type => \"no\"",
+        "fn save(v: any): string {\n  try { return Note()->say(id: 1, age: v) } catch err { return \"no\" }\n}\necho save(value)",
+        "echo [value]->map(fn(v) => Note->say(id: 1, age: v)) catch Type => \"no\"",
+    ] {
+        p.main(&format!("{NOTE}let value = raw(\"x\")\n{body}"));
+        let (status, data) = p.invoke(&["run", "main.kscript"]);
+        assert_eq!(status, Some(0), "{body}\n{data}");
+        assert_eq!(data["result"]["output"], "no", "{body}");
     }
     // What the compiler can tell is never left for the catch.
     for (call, code, at) in [

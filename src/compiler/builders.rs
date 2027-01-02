@@ -94,6 +94,7 @@ pub(crate) fn compile_builder(
                     "Builder belongs to a different library",
                 ));
             }
+            c.cx.plans = true;
             let selector = c.slot()?;
             let parent = c.slot()?;
             let guard = c.emit(Op::Guard(0, false));

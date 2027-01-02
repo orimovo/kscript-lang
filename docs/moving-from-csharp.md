@@ -11,6 +11,7 @@ These forms look as they did in the C# KScript and mean something else here. Eac
 | A-81 | A field with a default, left out of parsed data or a `map` | Stops with `KS_FIELD`: data is never filled ([records](language.md#literals-take-defaults)) | Give the field in the data, or build the record with a literal |
 | A-7 | A relative path of a file, such as `"data.txt"` | Is read from the project or the granted folder, not from the script's folder ([security](security.md)) | The path from there |
 | A-9 | Printing or looping over a `set<T>` | The items are sorted, not in the order they were added ([sets](native-types.md#sets)) | A `list<T>` where the order matters |
+| A-167 | `==` or `!=` between a `set<T>` and a list | Compares the list as a set, so order and repeats do not count ([native types](native-types.md)). C# never found the two equal | Compare two lists, or `->join()` of each |
 | A-11 | `->captures` of a match | Starts with the whole match, so item `n` is group `n` | `->captures->skip(1)` |
 | C-43 | A database under `--service local`, to start empty on each run | Keeps what an earlier run stored: C#'s in-memory database forgot between runs, native's does not | Delete what you need gone at the start of the script |
 | A-14 | `->type()` of a struct, list, set or union | Gives `map` or `list`, not the name of the type; a union has none | Test the value with `match` |

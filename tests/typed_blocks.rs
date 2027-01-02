@@ -1218,7 +1218,28 @@ echo route("rethrow", 0)"#,
         "import './badge.kscript' as tag\ntype Pages with [int] { min: 1 }\nfn raw(v: any): any => v\necho tag { page('home') { let p: Pages = raw(0)\nreturn 'x' } }",
     );
     p.invoke("lock", &[], "");
-    p.invoke("run", &["--locked"], "KS_REFINEMENT");
+    // Data of the run broke the rule, so the hook takes it like any throw.
+    let data = p.invoke("run", &["--locked"], "");
+    assert_eq!(data["output"], "failed Type", "{data}");
+}
+
+#[test]
+fn a_hook_takes_no_run_past_the_step_limit() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    p.main(
+        r#"fn spin() {
+    var n = 0
+    while true {
+        n += 1
+    }
+}
+echo tag { page('home') { spin()
+return 'x' } }
+echo "after""#,
+    );
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked", "--steps", "100000"], "KS_STEP_LIMIT");
 }
 
 const ORM: &str = r#"
