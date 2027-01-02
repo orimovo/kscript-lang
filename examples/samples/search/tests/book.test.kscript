@@ -1,0 +1,72 @@
+import "kscript/database" as database
+import "kscript/orm" as orm
+import "kscript/test" as test
+import "../models/book.kscript" { Book, Genre, found, Filter }
+
+// kscript test gives each test its own database. Each one makes the tables and
+// starts with no books; the model searches the table itself.
+fn beforeEach() {
+  database.migrate()
+  Book->deleteAll(everyRow: true)
+}
+
+/// Book search › finds a book by a word of its title or author
+fn testWord() {
+  Book->create(title: 'The Dispossessed', author: 'Ursula K. Le Guin', genre: Genre.fiction, year: 1974)
+  Book->create(title: 'Cosmos', author: 'Carl Sagan', genre: Genre.science, year: 1980)
+  assert(found('dispossessed')->rows(1)->first()?.title == 'The Dispossessed')
+  assert(found('sagan')->rows(100)->map(.title) == ['Cosmos'])
+}
+
+/// Book search › finds a word as it is typed, without case or accents
+fn testTyped() {
+  Book->create(title: 'Émile', author: 'Jean-Jacques Rousseau', genre: Genre.history, year: 1762)
+  assert(found('EMI')->count() == 1)
+  assert(found('jean rous')->count() == 1)
+}
+
+/// Book search › needs every word searched for
+fn testEveryWord() {
+  Book->create(title: 'Cosmos', author: 'Carl Sagan', genre: Genre.science, year: 1980)
+  assert(found('cosmos sagan')->count() == 1)
+  assert(found('cosmos hawking')->count() == 0)
+}
+
+/// Book search › keeps a genre and sorts by year
+fn testGenreAndYear() {
+  Book->create(title: 'The Dispossessed', author: 'Ursula K. Le Guin', genre: Genre.fiction, year: 1974)
+  Book->create(title: 'The Lathe of Heaven', author: 'Ursula K. Le Guin', genre: Genre.fiction, year: 1971)
+  Book->create(title: 'Cosmos', author: 'Carl Sagan', genre: Genre.science, year: 1980)
+  let fiction = found('')->where(genre: Genre.fiction)->orderBy(.year)->rows(100)
+  assert(fiction->map(.title) == ['The Lathe of Heaven', 'The Dispossessed'])
+  assert(found('')->where(.genre != Genre.fiction)->count() == 1)
+}
+
+/// Book search › pages through the hits
+fn testPages() {
+  Book->create(title: 'Cosmos', author: 'Carl Sagan', genre: Genre.science, year: 1980)
+  Book->create(title: 'Contact', author: 'Carl Sagan', genre: Genre.fiction, year: 1985)
+  Book->create(title: 'Pale Blue Dot', author: 'Carl Sagan', genre: Genre.science, year: 1994)
+  let page = found('carl')->orderBy(.year)->paginate(2, page: "2")
+  assert(page.items->map(.title) == ['Pale Blue Dot'])
+  assert(page.total == 3)
+  assert(page.hasMore == false)
+}
+
+/// Book search › leaves out a deleted book
+fn testDeleted() {
+  let cosmos = Book->create(title: 'Cosmos', author: 'Carl Sagan', genre: Genre.science, year: 1980)
+  Book->delete(cosmos.id)
+  assert(found('cosmos')->count() == 0)
+}
+
+/// Book search › refuses a field the model does not filter on
+fn testNotFiltered() {
+  // `year` is no field of Filter, so nothing is left to filter by.
+  let filter: Filter = '{"year": 1980}'->parseJson()
+  var refused = ''
+  let search = fn() { let _hits = found('')->where(filter)->rows(100) }
+  test.fails(search, 'ModelError')
+  try { search() } catch err { refused = err.message }
+  test.contains(refused, 'Name at least one field')
+}

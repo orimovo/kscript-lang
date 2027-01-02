@@ -78,9 +78,17 @@ fn testBack() {
 
 /// Forms › signing in goes nowhere that a cookie names
 fn testElsewhere() {
-  let page = account('eve@example.test')
-  let sent = page->post('/login', form: {csrf: proof(page), email: 'eve@example.test', password: password}, headers: {Host: 'auth.example', Origin: 'https://auth.example', Cookie: '__Host-asked=https://other.example/'})
-  assert(sent.location != 'https://other.example/')
+  let _made = account('eve@example.test')
+  for named in ['https://other.example/', '//other.example', '/login', '/profile/x'] {
+    // Each sign-in takes a new visit: its session is used up by it.
+    let page = app.get('/login', headers: site)
+    let session = (page->header('set-cookie') ?? '')->before(';')
+    assert(session != '')
+    let headers = {Host: 'auth.example', Origin: 'https://auth.example', Cookie: "{session}; __Host-asked={named}"}
+    let sent = page->post('/login', form: {csrf: proof(page), email: 'eve@example.test', password: password}, headers: headers)
+    test.equal(sent.status, 303)
+    test.equal(sent.location, '/account')
+  }
 }
 
 /// Forms › a wrong password for a new token shows the account page again

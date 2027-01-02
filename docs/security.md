@@ -340,8 +340,8 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 | A test of a library | Gets no `--exec`, `--listen` or `--connect`, also when the run has them. A test in a folder inside a library counts, up to the path that was given |
 | Refused | `--listen-public`, `--public`, `--workers`, `--serve` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
 | Report | `grants` in JSON names the rights. The value of a variable never appears |
-| `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-test-file) with a configuration that the host writes. The one beside your program is not read |
-| `--app-data` | Never the folders of the person. A private one in the temporary folder of the system takes their place, new for each test file |
+| `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-case) with a configuration that the host writes. The one beside your program is not read |
+| `--app-data` | Never the folders of the person. A private one in the temporary folder of the system takes their place, new for each case |
 
 Tests: [test_grants.rs](../tests/test_grants.rs) and [test_abilities.rs](../tests/test_abilities.rs).
 
