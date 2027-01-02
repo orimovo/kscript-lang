@@ -465,6 +465,9 @@ enum Storage {
     Shared(Rc<str>),
     Static(&'static str),
     Joined(Joined),
+    /// Text that a `var` appends to, with room to grow. A second holder makes
+    /// the next append copy it, so no holder sees a change.
+    Grown(Rc<String>),
 }
 
 // Long VM literals already have an interned allocation. Keep short values
@@ -522,6 +525,7 @@ impl Text {
             Storage::Shared(s) => s.as_bytes(),
             Storage::Static(s) => s.as_bytes(),
             Storage::Joined(s) => &s.0,
+            Storage::Grown(s) => s.as_bytes(),
         }
     }
 
@@ -531,6 +535,30 @@ impl Text {
 
     // These read the stored bytes. Through `str` a short text would have its
     // UTF-8 checked first.
+
+    /// Whether both are one buffer, so that what is appended to one was
+    /// appended to the text that the other read.
+    fn is(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Storage::Inline(..), Storage::Inline(..)) => self == other,
+            _ => std::ptr::eq(self.as_bytes(), other.as_bytes()),
+        }
+    }
+
+    /// This text with `more` at its end, in place where nothing else holds it.
+    fn push(&mut self, more: &str) -> Result<(), &'static str> {
+        if let Storage::Grown(text) = &mut self.0 {
+            return append(Rc::make_mut(text), more);
+        }
+        let mut text = String::new();
+        append(&mut text, self)?;
+        append(&mut text, more)?;
+        *self = match text.len() <= INLINE {
+            true => text.into(),
+            false => Self(Storage::Grown(Rc::new(text))),
+        };
+        Ok(())
+    }
 
     pub(crate) fn len(&self) -> usize {
         self.as_bytes().len()
@@ -616,6 +644,7 @@ impl std::ops::Deref for Text {
             Storage::Shared(s) => s,
             Storage::Static(s) => s,
             Storage::Joined(s) => std::str::from_utf8(&s.0).expect("whole UTF-8 fragments"),
+            Storage::Grown(s) => s,
         }
     }
 }
@@ -666,6 +695,21 @@ type ValueResult = Result<Val, String>;
 use Val::*;
 
 pub(crate) const LIMIT: &str = "KS_VALUE_LIMIT";
+
+/// `local = held + more`, where `held` was read from `local` before `more` was
+/// worked out. Where the local still holds that very text, it grows in place:
+/// the same result, charged the same, without a copy of all of it.
+pub fn grow(local: &mut Val, held: Val, more: Val) -> Result<(), String> {
+    match (local, held, more) {
+        (Val::Str(text), Val::Str(held), Val::Str(more)) if text.is(&held) => {
+            room::work(held.len() + more.len())?;
+            drop(held);
+            text.push(&more)?;
+        }
+        (local, held, more) => *local = held.binary("+", more)?,
+    }
+    Ok(())
+}
 pub(crate) const SECRET: &str = "KS_HIDDEN";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";

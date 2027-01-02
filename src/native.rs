@@ -1773,6 +1773,9 @@ fn instruction(
         _ => {
             let stmt = match op {
                 Store(i) => format!("*local_mut(&mut s.locals,base,{i})=s.pop()?;"),
+                Append(i) => format!(
+                    "{{let more=s.pop()?;let held=s.pop()?;let null=matches!(held,Val::Null)||matches!(more,Val::Null);if let Err(code)=values::grow(local_mut(&mut s.locals,base,{i}),held,more){{s.null(null);Err(code)?;}}}}"
+                ),
                 SetPath(i, n) => {
                     let written = n & crate::values::WRITTEN != 0;
                     let n = n & !crate::values::WRITTEN;
