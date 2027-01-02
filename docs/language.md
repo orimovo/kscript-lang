@@ -2586,7 +2586,7 @@ Parsed data, a `map`, `any` and a value of another struct do not become such a m
 | The library gets | Plain data, never the text: `{all: [..]}`, `{any: [..]}`, `{not: node}`, `{field, op, value}` and `{field, op, other}`. `op` is `eq ne lt le gt ge in startsWith endsWith contains`. `fold: bool` is there when the call names `ignoreCase` |
 | With named fields | `where(self, values?: Self.Partial, test?: Self.Filter)` takes one of the two. Both are `KS_ARGUMENT`, neither is `KS_MISSING` |
 | Refused | An unknown field is `KS_ENUM`, a wrong value or an operator the type does not have `KS_TYPE`, a relation `KS_RELATION`, another file's `private` field `KS_PRIVATE`, a field compared with itself `KS_ARGUMENT` |
-| `hidden` field | Only `==` and `!=`, with a plain value |
+| `hidden` field | Only `==` and `!=`, with a plain value. It may be named in a list of fields and comes back hidden. `kscript/orm` refuses to sort, group or search by one (`ModelError`). A field chosen from outside is refused in both |
 | Limits | 8 levels and 64 tests (`KS_LIMIT`) |
 | Data from outside | Cannot be a condition. Write the test and put the data in as its value |
 

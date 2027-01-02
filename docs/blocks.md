@@ -330,6 +330,8 @@ let user = User->with([.posts])->find(1)   // the user with its posts, or null
 | Exposure | A relation to an unexposed model is [left out of a response](#exposed-models) |
 | JSON | `kscript/orm` leaves a relation out until `with` loads it. A loaded one is written under the field name: `"posts": [...]` (`[]` when empty), `"profile": {...}` or `null`. It uses `jsonAs`. ⚠️ That JSON does not check back into the model |
 
+A library that orders, groups or searches by a `Self.Field` must refuse a hidden one itself: the compiler does not know what the library does with the field.
+
 Default table endings apply to the whole name. There are no irregular plurals, so write `table:` for those (`Person` would be `persons`). Name a model in the singular.
 
 | Name ends in | Table adds | Example |
