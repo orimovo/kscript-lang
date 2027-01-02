@@ -1051,6 +1051,7 @@ impl Program {
             remaining -= 1;
             if remaining <= next_check {
                 charge!(crate::room::worked());
+                crate::room::ran(1024);
                 #[cfg(feature = "host")]
                 crate::system::check_deadline()?;
                 output.late()?;

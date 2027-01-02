@@ -277,6 +277,14 @@ pub fn late() -> Result<(), &'static str> {
     LATE.get().map_or(Ok(()), Err)
 }
 
+/// Takes plain instructions off what built-ins may still take. By how many ran,
+/// not by what one run has left: a check runs inside another on less.
+pub fn ran(instructions: usize) {
+    let mut work = WORK.get();
+    work.left = work.left.saturating_sub(instructions);
+    WORK.set(work);
+}
+
 /// The steps to count since the last call.
 pub fn worked() -> usize {
     let mut work = WORK.get();
