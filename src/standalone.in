@@ -124,6 +124,9 @@ impl State {
         self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
         if self.remaining <= self.next_check {
             self.charge(room::worked())?;
+            // A check of a built program has no account of its own: what it
+            // takes is charged to the run that called it.
+            if !refinement::checking() { room::remain(self.remaining) }
             check_deadline()?;
             // Its only failure is this one.
             self.output.late().map_err(|_| "KS_IO")?;

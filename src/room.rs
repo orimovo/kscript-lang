@@ -147,17 +147,61 @@ fn widen(text: &mut String, more: usize) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Counts one operation on `bytes`: a step for each 16 above the first MiB.
+/// A step counts work, not time (docs/security.md). These are how much of
+/// each kind of work one step is: bytes of text walked, or searched the
+/// hard way, bytes read and changed, items looked at or copied, and items
+/// made, hashed or checked.
+pub const WALKED_BYTES: usize = 128;
+pub const HARD: usize = 64;
+pub const READ: usize = 16;
+pub const LOOKED: usize = 8;
+pub const MADE: usize = 1;
+
+/// Text that is only copied or compared: a step for each 512 bytes, and for
+/// each 128 of what one operation takes above 16 MiB, which no cache holds.
+const NEAR: usize = 16 << 20;
+
 #[inline]
-pub fn work(bytes: usize) -> Result<(), &'static str> {
-    if bytes <= MAX_BYTES {
+pub fn copied(bytes: usize) -> Result<(), &'static str> {
+    // Most text is short, and costs nothing more than its instruction.
+    if bytes < 512 {
         return Ok(());
     }
-    count((bytes - MAX_BYTES) / 16)
+    count_text(bytes)
 }
 
-/// As `work`, for the host, which holds its state and looks at its own
-/// deadline.
+#[inline(never)]
+fn count_text(bytes: usize) -> Result<(), &'static str> {
+    let steps = bytes.min(NEAR) / 512 + bytes.saturating_sub(NEAR) / 128;
+    let (spent, times) = TEXT.get();
+    TEXT.set((spent.saturating_add(steps), times + 1));
+    count(steps)
+}
+
+/// What to say of a run that ended out of steps after text took many of them.
+/// Counts alone, nothing of a value.
+pub fn text_took() -> Option<String> {
+    let (steps, times) = TEXT.get();
+    (steps >= 10_000_000).then(|| {
+        format!(
+            "Out of steps. Joining and comparing text took {steps} of them, in {times} operations. To build a long text in a loop, collect the parts in a list and join them once"
+        )
+    })
+}
+
+/// Counts `units` of one kind of work, rounded down: the instruction itself
+/// covers the rest. Say it before the work, so that work over the budget is not
+/// begun.
+#[inline]
+pub fn charge(units: usize, per: usize) -> Result<(), &'static str> {
+    match units / per {
+        0 => Ok(()),
+        steps => count(steps),
+    }
+}
+
+/// For the host, which holds its state and looks at its own deadline: a step
+/// for each 16 bytes above the first MiB of a file it reads.
 #[allow(dead_code)] // Only a host reads files.
 pub fn owe(bytes: usize) -> Result<(), &'static str> {
     let Some(more) = bytes.checked_sub(MAX_BYTES) else {
@@ -188,6 +232,8 @@ fn count(steps: usize) -> Result<(), &'static str> {
 thread_local! {
     /// The lists and maps that walks went into since the last look.
     static WALKED: Cell<usize> = const { Cell::new(0) };
+    /// The steps that copied text took, and in how many operations.
+    static TEXT: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
     static LATE: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
@@ -222,12 +268,21 @@ fn look_again() -> bool {
 pub fn settle() {
     LATE.set(None);
     WALKED.set(0);
+    TEXT.set((0, 0));
 }
 
 /// Why a walk stopped before its end.
 #[inline]
 pub fn late() -> Result<(), &'static str> {
     LATE.get().map_or(Ok(()), Err)
+}
+
+/// Says how many steps the run has left, instructions taken off, so that a
+/// built-in is held to that.
+pub fn remain(left: usize) {
+    let mut work = WORK.get();
+    work.left = left;
+    WORK.set(work);
 }
 
 /// The steps to count since the last call.
@@ -273,7 +328,8 @@ fn whole(value: &Val) -> usize {
         Val::Bytes(bytes) => bytes.len(),
         Val::List(list) => list.measured().0.max(list.len()),
         Val::Map(map) => map.measured().0.max(map.len()),
-        Val::Hidden(value) => heft(value),
+        // No step count goes by the size of a hidden value: it would tell it.
+        Val::Hidden(_) => 0,
         _ => 0,
     }
 }

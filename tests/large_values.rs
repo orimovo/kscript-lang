@@ -137,7 +137,7 @@ fn work_on_a_large_value_counts_as_steps() {
     let text = "let a = 'a'->repeat(8000000)\nlet b = 'a'->repeat(8000000)\n";
     let list = "let a = (0..200000)->map(fn(n) => 'a{n}')\n";
     for work in [
-        format!("{text}for i in 0..1000 {{ if a != b => echo 1 }}"),
+        format!("{text}for i in 0..2000 {{ if a != b => echo 1 }}"),
         format!("{text}for i in 0..1000 {{ if a->contains('b') => echo 1 }}"),
         format!("{text}var n = 0\nwhile n < 1000 {{ n += 1\n    if a[7000000] == 'b' => echo 1 }}"),
         format!("{list}for i in 0..1000 {{ if a->sortBy(fn(x) => x).length == 0 => echo 1 }}"),

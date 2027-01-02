@@ -10,6 +10,7 @@ mod generic_graph_blocks;
 mod inline_types_at_the_end;
 mod parser_rulings;
 mod scratch_folder;
+mod step_weights;
 mod support;
 
 mod add_on_slots;

@@ -36,7 +36,7 @@ test.within(steps: 120000, run: fn() {
 /// Build planner › stays quick joining many machines
 fn testBuildPlannerStaysQuickJoiningManyMachines() {
 for attempt in 1..=3 {
-test.within(steps: 170000, run: fn() {
+test.within(steps: 700000, run: fn() {
   var machines = Groups()
   for number in 1..=500 {
     machines->join("machine-{ number }", "machine-{ number % 25 }")

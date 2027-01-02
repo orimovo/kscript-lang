@@ -1074,6 +1074,7 @@ impl Val {
                 return Ok(List(items));
             }
             room::items(items.len())?;
+            conversion_cost(items[known..].iter(), inner)?;
             let checked = items[known..]
                 .iter()
                 .map(|v| {
@@ -1097,6 +1098,7 @@ impl Val {
                 return Ok(Map(items));
             }
             room::items(items.len())?;
+            conversion_cost(items.values(), inner)?;
             let mut items = items;
             for value in items.make_mut().values_mut() {
                 crate::memory::check()?;
@@ -1506,17 +1508,20 @@ impl Val {
         // hides anything, and both operators compare them as they are.
         if let (Str(a), Str(b)) = (&self, &right) {
             let (a, b) = (a.as_bytes(), b.as_bytes());
-            room::work(a.len().max(b.len()))?;
+            room::copied(a.len().max(b.len()))?;
             return Ok(Bool((a == b) != op.starts_with('!')));
         }
         if let (Int(a), Int(b)) = (&self, &right) {
             return Ok(Bool((a == b) != op.starts_with('!')));
         }
-        room::work(room::heft(&self).max(room::heft(&right)))?;
         let null = matches!(self, Null) || matches!(right, Null);
         if !null && (self.holds_hidden() || right.holds_hidden()) {
             return Err(covered().into());
         }
+        // Counted after: a step count by the size of a hidden value would tell
+        // it.
+        room::copied(room::heft(&self).max(room::heft(&right)))?;
+        room::charge(nested(&self).max(nested(&right)), room::LOOKED)?;
         let eq = if op.len() == 3 {
             self == right
         } else {
@@ -1527,7 +1532,7 @@ impl Val {
 
     pub fn order(self, op: &str, right: Self) -> ValueResult {
         self.open(&right)?;
-        room::work(room::heft(&self).min(room::heft(&right)))?;
+        room::copied(room::heft(&self).min(room::heft(&right)))?;
         // Text beside money or a duration is read as one, as `==` reads it.
         let cmp = match (&self, &right) {
             (Money(..) | Duration(_), Str(_)) => {
@@ -1615,7 +1620,7 @@ impl Val {
                 return Ok(Str(joined.into()));
             }
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
-                room::work(room::heft(&self) + room::heft(&right))?;
+                room::copied(room::heft(&self) + room::heft(&right))?;
                 let mut s = self.checked_text()?;
                 right.append_text(&mut s, LIMIT)?;
                 return Ok(Str(s.into()));
@@ -1645,7 +1650,7 @@ impl Val {
                 };
                 let length = usize::try_from(count).unwrap_or(usize::MAX);
                 room::items(length)?;
-                room::work(length.saturating_mul(size_of::<Val>()))?;
+                room::charge(length, room::MADE)?;
                 Ok(List(Shared::new(
                     (0..count as i64).map(|i| Int(a + i)).collect(),
                 )))
@@ -1775,7 +1780,10 @@ impl Val {
                 }
                 .into()))
             }
-            (Str(s), "length") => Ok(Int(s.count_chars() as i64)),
+            (Str(s), "length") => {
+                room::charge(s.len(), room::WALKED_BYTES)?;
+                Ok(Int(s.count_chars() as i64))
+            }
             (List(xs), "length") => Ok(Int(xs.len() as i64)),
             (Bytes(b), "length") => Ok(Int(b.len() as i64)),
             // `.length` is always the entry count. Read a stored key named
@@ -1794,7 +1802,7 @@ impl Val {
                 .cloned(),
             (Str(s), Int(n)) => {
                 let at = usize::try_from(*n).map_err(|_| "KS_INDEX")?;
-                room::work(at.min(s.len()))?;
+                room::charge(at.min(s.len()), room::WALKED_BYTES)?;
                 s.chars().nth(at).map(|c| Str(c.to_string().into()))
             }
             (Map(xs), Str(k)) => {
@@ -1823,8 +1831,14 @@ impl Val {
             (Hidden(_), _, _) => Err(SECRET.into()),
             (_, "#sortBy" | "#best", [keys, _]) if keys.holds_hidden() => Err(covered().into()),
             (v @ List(_), "#items", []) => Ok(v),
-            (Map(xs), "#items", []) => made(&mut xs.keys().map(|k| Str(k.as_str().into()))),
-            (Str(s), "#items", []) => characters(&s),
+            (Map(xs), "#items", []) => {
+                room::charge(xs.len(), room::MADE)?;
+                made(&mut xs.keys().map(|k| Str(k.as_str().into())))
+            }
+            (Str(s), "#items", []) => {
+                room::charge(s.len(), room::MADE)?;
+                characters(&s)
+            }
             (Map(xs), "#pairs", []) => made(
                 &mut xs
                     .iter()
@@ -1834,7 +1848,10 @@ impl Val {
                 // Two copies of the order while it is made, and one of the list.
                 let (size, n) = (keys.iter().map(room::heft).sum::<usize>(), xs.len());
                 room::items(n * 2)?;
-                room::work((size + n * 8).saturating_mul(n.max(1).ilog2() as usize))?;
+                let compared = n.saturating_mul(n.max(1).ilog2() as usize);
+                room::charge(compared, room::LOOKED)?;
+                room::charge(n, room::MADE)?;
+                room::copied(size)?;
                 let mut order: Vec<usize> = (0..n).collect();
                 let mut failed = None;
                 arrange(&mut order, &mut |a, b| {
@@ -1856,7 +1873,8 @@ impl Val {
                 )))
             }
             (List(xs), "#best", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
-                room::work(keys.iter().map(room::heft).sum::<usize>() + xs.len())?;
+                room::charge(xs.len(), room::LOOKED)?;
+                room::copied(keys.iter().map(room::heft).sum())?;
                 let wanted = if *descending {
                     Ordering::Greater
                 } else {
@@ -1892,10 +1910,6 @@ impl Val {
     }
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
-        room::work(
-            args.iter()
-                .fold(room::heft(&self), |n, v| n + room::heft(v)),
-        )?;
         let exposed = match &self {
             Hidden(_) => true,
             // Finding, grouping and removing elements compare them.
@@ -1923,6 +1937,8 @@ impl Val {
         if exposed {
             return Err(covered().into());
         }
+        // Only now: a step count by the size of a hidden value would tell it.
+        cost(&self, name, args)?;
         if !accepts_method(self.ty(), name, args.len()) {
             // These keep their own table, so they pack separately.
             return crate::codec::method(&self, name, args);
@@ -2148,7 +2164,7 @@ fn update_list(
         _ => return Ok(false),
     };
     // Everything behind the change moves.
-    room::work((len - at) * size_of::<Val>())?;
+    room::charge(len - at, room::LOOKED)?;
     let mut sum = if len == 0 { 0 } else { size };
     for item in added {
         let (size, levels) = item.measure(1)?;
@@ -2219,7 +2235,7 @@ fn update_map(
         }
         [Str(key)] => {
             // An occasional compaction scans the physical array, gaps included.
-            room::work(items.removal_work(key, room::ENTRY))?;
+            room::copied(items.removal_work(key, room::ENTRY))?;
             if let Some(old) = items.remove(key.as_str()) {
                 sum -= key.len() + 4 + old.measure(1)?.0;
             }
@@ -2269,17 +2285,144 @@ pub(crate) fn may_copy_map(map: &Entries) -> Result<(), &'static str> {
         .len()
         .saturating_mul(room::ENTRY)
         .saturating_add(map.key_bytes());
-    room::work(bytes)?;
+    // A copy builds the index anew: a step an entry.
+    room::charge(map.len(), room::MADE)?;
+    room::copied(map.key_bytes())?;
     room::room(bytes)
 }
 
 /// A map asks before it grows, as a list does: the old block is copied to the
 /// new one, so both are there for a moment.
 pub(crate) fn may_grow(map: &Entries) -> Result<(), &'static str> {
-    room::work(map.indexing_work())?;
+    room::copied(map.indexing_work())?;
     match map.full() {
         true => room::room(map.places().saturating_mul(room::ENTRY)),
         false => Ok(()),
+    }
+}
+
+/// What converting `values` to `inner` costs. A scalar that becomes another is
+/// read and built anew: two steps. One that stays, and a list or map, which
+/// counts its own items, is only looked at.
+fn conversion_cost<'a>(
+    values: impl Iterator<Item = &'a Val>,
+    inner: &str,
+) -> Result<(), &'static str> {
+    let plain = inner.strip_suffix('?').unwrap_or(inner);
+    let nested = plain.ends_with("[]") || crate::refinement::entry(plain).is_some();
+    let (mut all, mut built) = (0, 0usize);
+    for value in values {
+        all += 1;
+        built += usize::from(!nested && value.ty() != plain && *value != Null);
+    }
+    room::charge(all, room::LOOKED)?;
+    room::charge(built.saturating_mul(2), room::MADE)
+}
+
+/// The items of a list or map and of those directly in it, which a comparison
+/// goes through. Bytes alone count them too lightly.
+fn nested(value: &Val) -> usize {
+    let held = |v: &Val| match v {
+        List(items) => items.len(),
+        Map(map) => map.len(),
+        _ => 0,
+    };
+    match value {
+        List(items) => items
+            .iter()
+            .fold(items.len(), |n, v| n.saturating_add(held(v))),
+        Map(map) => map
+            .values()
+            .fold(map.len(), |n, v| n.saturating_add(held(v))),
+        _ => 0,
+    }
+}
+
+/// The steps of a built-in method, by what it does with its receiver and with
+/// what it is given. One that finds a value where it stands costs nothing.
+fn cost(receiver: &Val, name: &str, args: &[Val]) -> Result<(), &'static str> {
+    let given = args
+        .iter()
+        .fold(0, |n: usize, v| n.saturating_add(room::heft(v)));
+    let items = |v: &Val| match v {
+        List(items) => items.len(),
+        _ => 0,
+    };
+    match receiver {
+        Str(text) => {
+            let bytes = text.as_bytes().len().saturating_add(given);
+            match name {
+                // A value of its own for each character.
+                "chars" => room::charge(bytes, room::MADE),
+                "upper" | "lower" | "title" | "squish" | "trim" | "mask" | "wrap" | "replace"
+                | "toBytes" | "split" | "lines" | "words" | "numbers" | "blocks" | "grid"
+                | "toBase64Url" | "fromBase64" | "fromBase64Url" => room::charge(bytes, room::READ),
+                "utf8Bytes" => room::charge(bytes, room::MADE),
+                "slice" | "reverse" | "countOf" | "contains" => room::charge(bytes, room::HARD),
+                "repeat" | "startsWith" | "endsWith" => room::copied(bytes),
+                _ => room::charge(bytes, room::WALKED_BYTES),
+            }
+        }
+        List(xs) => {
+            let all = args
+                .iter()
+                .fold(xs.len(), |n, v| n.saturating_add(items(v)));
+            // What a part of a list copies is the part.
+            let count = |at: usize| match args.get(at) {
+                Some(Int(n)) => usize::try_from(*n).unwrap_or(0).min(xs.len()),
+                _ => xs.len(),
+            };
+            match name {
+                "get" | "first" | "last" => Ok(()),
+                // A negative end counts from the back.
+                "slice" => room::charge(
+                    slice_bounds(args, xs.len()).map_or(0, |part| part.len()),
+                    room::LOOKED,
+                ),
+                "take" => room::charge(count(0), room::LOOKED),
+                "skip" => room::charge(xs.len() - count(0).min(xs.len()), room::LOOKED),
+                // What is looked for may be compared with each item.
+                "contains" | "countOf" | "indexOf" | "remove" | "split" => {
+                    // The receiver is gone through first for hidden values,
+                    // the lists in it too.
+                    let inner = nested(receiver).saturating_sub(xs.len());
+                    room::charge(all.saturating_add(inner), room::LOOKED)?;
+                    // A list that is looked for is compared item by item.
+                    let needle = args.first().map_or(0, nested);
+                    room::charge(xs.len().saturating_mul(needle), room::LOOKED)?;
+                    room::copied(xs.len().saturating_mul(given))
+                }
+                "unique" | "common" | "union" | "intersect" | "difference" => {
+                    room::charge(all, room::MADE)?;
+                    room::copied(room::heft(receiver).saturating_add(given))
+                }
+                // Counted where it is known how many windows there are.
+                "window" => Ok(()),
+                "flatten" => {
+                    let inner = xs.iter().fold(xs.len(), |n, v| n.saturating_add(items(v)));
+                    room::charge(inner, room::MADE)
+                }
+                "chunk" | "zip" | "pluck" => room::charge(all, room::MADE),
+                _ => room::charge(all, room::LOOKED),
+            }
+        }
+        Map(map) => match name {
+            "keys" | "values" => room::charge(map.len(), room::LOOKED),
+            // Each entry is a map of its own.
+            "entries" => room::charge(map.len().saturating_mul(2), room::MADE),
+            "pluck" => room::charge(map.len(), room::MADE),
+            "sortKeys" => {
+                let n = map.len();
+                room::charge(n, room::MADE)?;
+                room::charge(n.saturating_mul(n.max(1).ilog2() as usize), room::LOOKED)
+            }
+            _ => room::copied(given),
+        },
+        // Bytes written as text, or read from it, are changed one by one.
+        Bytes(bytes) if matches!(name, "toBase64" | "toBase64Url" | "utf8Text") => {
+            room::charge(bytes.len(), room::READ)
+        }
+        _ => room::copied(room::heft(receiver).saturating_add(given)),
     }
 }
 
@@ -2770,7 +2913,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                 start = to_end;
             }
             append(&mut out, &s[start..])?;
-            room::work(out.len())?;
+            room::charge(out.len(), room::READ)?;
             Ok(Str(out.into()))
         }
         ("repeat", [Int(n)]) => {
@@ -2782,7 +2925,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             }
             let size = s.len().saturating_mul(*n as usize);
             room::room(size.saturating_mul(2))?;
-            room::work(size)?;
+            room::copied(size)?;
             Ok(Str(s.repeat(*n as usize).into()))
         }
         ("reverse", _) => Ok(Str(s.chars().rev().collect::<String>().into())),
@@ -2868,7 +3011,8 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     if !ordered {
         // Each is compared with every group.
         let long = if size > MAX_BYTES { size / 16 } else { 0 };
-        room::work((long + all).saturating_mul(all))?;
+        // Each comparison is an item looked at.
+        room::charge((long + all).saturating_mul(all), room::LOOKED)?;
     }
     let mut places = BTreeMap::new();
     for item in xs.iter().chain(extra) {
@@ -3046,12 +3190,22 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
                 _ => ", ",
             };
             let mut out = String::new();
+            // What is not text is written out, not only copied.
+            let (mut numbers, mut written) = (0, 0);
             for (i, item) in xs.iter().enumerate() {
                 if i > 0 {
                     append(&mut out, sep)?;
                 }
+                let before = out.len();
                 item.append_text(&mut out, LIMIT)?;
+                if !matches!(item, Str(_)) {
+                    numbers += 1;
+                    written += out.len() - before;
+                }
             }
+            room::charge(numbers, room::MADE)?;
+            room::charge(written, room::READ)?;
+            room::copied(out.len())?;
             Ok(Str(out.into()))
         }
         ("take" | "skip", [Int(n)]) => {
@@ -3117,6 +3271,8 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
                 .step_by(usize::try_from(step).unwrap_or(usize::MAX));
             // The outer list alone does not bound the cost of overlapping rows.
             room::items(windows.len().saturating_mul(size))?;
+            // Each window is a list of its own.
+            room::charge(windows.len().saturating_mul(size), room::LOOKED / 2)?;
             list(windows.map(|w| List(Shared::new(w.to_vec()))))
         }
         ("flatten", _) => list(

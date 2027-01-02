@@ -387,6 +387,10 @@ fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
         (fault.body, fault.pc) = (*body, *pc);
         fault.callers = callers.iter().rev().copied().collect();
     }
+    // Here, as a build without `host` says it too.
+    if fault.code == "KS_STEP_LIMIT" {
+        fault.message = crate::room::text_took().or(fault.message);
+    }
     #[cfg(feature = "host")]
     {
         let places: Vec<_> = std::iter::once((fault.body, fault.pc))
@@ -1050,6 +1054,7 @@ impl Program {
             remaining -= 1;
             if remaining <= next_check {
                 charge!(crate::room::worked());
+                crate::room::remain(remaining);
                 #[cfg(feature = "host")]
                 crate::system::check_deadline()?;
                 output.late()?;

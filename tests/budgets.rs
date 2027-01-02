@@ -518,3 +518,102 @@ fn a_bad_budget_value_says_what_the_flag_takes() {
         assert!(!reports(&output, "zq9marker"), "{output:?}");
     }
 }
+
+/// A loop of plain instructions with a search of `items` numbers in each round.
+fn mixed(items: usize) -> String {
+    format!(
+        "let list = 0..{items}
+var s = 0
+var n = 0
+while n < 200 {{
+    n += 1
+    var j = 0
+    while j < 150 {{
+        j += 1
+        s = s + j % 7
+    }}
+    if list->contains(-1) {{ s += 1 }}
+}}
+echo s
+"
+    )
+}
+
+/// The smallest `--steps` with which `ends` says that the program ends.
+fn least(ends: impl Fn(&str) -> bool) -> u64 {
+    let (mut low, mut high) = (0, 1 << 24);
+    while high - low > 500 {
+        let middle = (low + high) / 2;
+        match ends(&middle.to_string()) {
+            true => high = middle,
+            false => low = middle,
+        }
+    }
+    high
+}
+
+// The steps a run needs are its instructions and what its built-ins take, and
+// a limit of that many is enough, interpreted and built.
+#[test]
+fn a_limit_of_what_a_run_takes_is_enough() {
+    // 200 searches of 8,000 numbers take 200,000 steps, of 8 nearly none, and
+    // the longer list takes a step an item to make.
+    let work = 200 * (8000 / 8 - 1) + (8000 - 8);
+    let within = |short: u64, long: u64, how: &str| {
+        let wanted = short + work;
+        assert!(
+            long.abs_diff(wanted) < wanted / 100,
+            "{how}: {long} for {wanted}"
+        );
+    };
+    let [short, long] = [8, 8000].map(|items| {
+        let project = Project::new(&format!("mixed-{items}"), &mixed(items));
+        least(|steps| project.run(&["--steps", steps]).status.success())
+    });
+    within(short, long, "run");
+    // A built program reads the limit when it has host calls, here the clock.
+    let [short, long] = [8, 8000].map(|items| {
+        let source = format!(
+            "import \"acme/config\" as config\nlet started = config.now()\n{}",
+            mixed(items)
+        );
+        let project = Project::new(&format!("mixed-built-{items}"), &source);
+        fs::create_dir(project.0.join("config")).unwrap();
+        let write =
+            |file: &str, contents: &str| fs::write(project.0.join(file), contents).unwrap();
+        write(
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{"acme/config":{"path":"config","host":["clock"]}}}"#,
+        );
+        write(
+            "config/kscript.json",
+            r#"{"schemaVersion":1,"name":"acme/config","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+        );
+        write("config/index.kscript", "export fn now(): int => hostClock()");
+        let app = project
+            .0
+            .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        for args in [
+            vec!["lock", "main.kscript"],
+            vec!["build", "main.kscript", "--out", app.to_str().unwrap()],
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .current_dir(&project.0)
+                .env_remove("KSCRIPT_ENV")
+                .args(&args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?} {output:?}");
+        }
+        least(|steps| {
+            Command::new(&app)
+                .args(["--steps", steps])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        })
+    });
+    within(short, long, "built");
+}

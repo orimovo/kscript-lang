@@ -34,7 +34,7 @@ fn long_texts_that_are_compared_count_as_steps() {
     for (op, equal) in [("==", true), ("===", true), ("!=", false), ("!==", false)] {
         let found = large.clone().equality(op, large.clone());
         assert_eq!(found, Ok(Val::Bool(equal)));
-        assert_eq!(worked(), (2 << 20) / 16);
+        assert_eq!(worked(), (3 << 20) / 512);
     }
 }
 
