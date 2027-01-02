@@ -18,6 +18,7 @@ const WORDS: &[(&str, &str)] = &[
     ("includes", "contains"),
     ("int", "toInt"),
     ("isMatch", "matches"),
+    ("json", "toJson"),
     ("len", ".length"),
     ("length", ".length"),
     ("lowercase", "lower"),
@@ -319,6 +320,10 @@ impl Compiler<'_, '_> {
             })
         };
         let mut text = format!("{shown} has no method {name}");
+        // Writing CSV is a method of a library, so no name alone says it.
+        if better.is_none() && matches!(name.as_str(), "to_csv" | "toCsv" | "toCSV") {
+            text += ". Use encode of kscript/convert with to: Format.csv";
+        }
         let Some(better) = better else {
             let mut error = err("KS_METHOD", place, &text);
             error["method"] = json!(name);

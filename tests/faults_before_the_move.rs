@@ -34,3 +34,16 @@ try { echo 1 } catch NotFuond { echo 6 }
         ]
     );
 }
+
+#[test]
+fn a_retired_way_to_write_says_the_one_there_is() {
+    for (source, said) in [
+        ("echo '[1]'->json()", "Use ->toJson"),
+        ("echo [1]->to_csv()", "encode of kscript/convert"),
+    ] {
+        let failed = Program::new(source).invoke("check", &[], 1);
+        assert_eq!(failed["code"], "KS_METHOD", "{source}");
+        let message = failed["message"].as_str().unwrap();
+        assert!(message.contains(said), "{message}");
+    }
+}
