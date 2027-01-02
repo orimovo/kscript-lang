@@ -92,10 +92,10 @@ pub(super) fn offered(
                     // As a block word it would replace the block that brings
                     // in a program's route files, and drop their guards.
                     _ if member == "bootstrap" => {
-                        Some(("The language has a bootstrap block of its own", *at))
+                        Some((text!("The language has a bootstrap block of its own"), *at))
                     }
                     (false, _) => Some((
-                        "Only the entry file of a library may export an import",
+                        text!("Only the entry file of a library may export an import"),
                         (stmt.start, stmt.end),
                     )),
                     (_, false) => Some((
@@ -116,7 +116,7 @@ pub(super) fn offered(
             },
         };
         let twice = exported.contains(&name) && members.iter().any(|m| m.name == name);
-        let twice = twice.then_some(("The library already exports this name", at));
+        let twice = twice.then_some((text!("The library already exports this name"), at));
         if let Some((message, span)) = refused.or(twice) {
             return Err(at_span(error("KS_REEXPORT", message), path, Some(span)));
         }
@@ -231,7 +231,7 @@ pub(super) trait Loader {
             };
             for (name, start, end) in names {
                 if self.modules()[*m].member(name).is_some() {
-                    let mut e = error("KS_IMPORT", "The name is a member of the library");
+                    let mut e = error("KS_IMPORT", text!("The name is a member of the library"));
                     let hidden = syntax::is_hidden_alias(alias);
                     let alias = if hidden { "web" } else { alias };
                     e["help"] = json!(format!(
@@ -247,7 +247,7 @@ pub(super) trait Loader {
         let own = own(stmts);
         let taken = |clash: Option<Clash>, module: &Module| match clash {
             Some((index, span)) => Err(at_span(
-                error("KS_DUPLICATE", "The name is the alias of an import"),
+                error("KS_DUPLICATE", text!("The name is the alias of an import")),
                 module.statement_file(index),
                 Some(span),
             )),
@@ -355,7 +355,10 @@ pub(super) trait Loader {
                 .member(owner, name, depth + 1 + passed.len())
                 .map_err(|e| (e, span))?;
             if passed.contains(&target) {
-                return Err((error("KS_IMPORT_CYCLE", "Cyclic module import"), span));
+                return Err((
+                    error("KS_IMPORT_CYCLE", text!("Cyclic module import")),
+                    span,
+                ));
             }
             alias = format!("{alias}.{name}");
             imports.insert(alias.clone(), target);
@@ -383,7 +386,7 @@ pub(super) trait Loader {
             if let Some((_, _, first)) = found
                 && first.id != member.id
             {
-                let mut e = error("KS_MEMBER_AMBIGUOUS", "Two imports offer this word");
+                let mut e = error("KS_MEMBER_AMBIGUOUS", text!("Two imports offer this word"));
                 e["packages"] = json!([first.id, member.id]);
                 e["help"] = json!(format!(
                     "Import the one you mean yourself, as import \"{}\" as {word}.",
@@ -450,7 +453,7 @@ impl Loader for Graph<'_> {
 /// `web.nope`, with the member it may mean.
 #[cold]
 fn unknown(bundle: &Module, alias: &str, name: &str) -> Value {
-    let mut e = error("KS_IMPORT", "The library has no such member");
+    let mut e = error("KS_IMPORT", text!("The library has no such member"));
     let mut names = bundle.members.iter().map(|m| m.name.as_str());
     let near = names
         .clone()

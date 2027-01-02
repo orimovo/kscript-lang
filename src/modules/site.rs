@@ -109,7 +109,7 @@ pub(crate) fn require() {
 pub(crate) fn check(modules: &[Module], program: &Program) -> super::Result<()> {
     if REQUIRED.load(Relaxed) && missing(modules, program) {
         let name = environment::current();
-        return Err(refusal(name.as_deref(), "then kscript lock"));
+        return Err(refusal(name.as_deref(), text!("then kscript lock")));
     }
     Ok(())
 }

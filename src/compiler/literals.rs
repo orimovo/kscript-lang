@@ -25,7 +25,7 @@ impl<'a> Compiler<'a, '_> {
         let (written, start, end) = shape;
         let at = (*start, *end);
         if self.blocks().contains_key("json") {
-            let text = "A block that a library reads takes no type";
+            let text = text!("A block that a library reads takes no type");
             return Err(err("KS_TYPE", at, text));
         }
         let kind = self.cx.checked_type(self.module, written, at)?;
@@ -48,7 +48,7 @@ impl<'a> Compiler<'a, '_> {
             err(
                 "KS_BAD_JSON",
                 (stop, stop + 1),
-                "This json block is not JSON",
+                text!("This json block is not JSON"),
             )
         })?;
         let rules = &self.cx.program.rules;

@@ -56,17 +56,17 @@ impl<'a> Options<'a> {
             let again = match option.name.as_str() {
                 "by" => {
                     let Some((word, start)) = queries::dotted(value) else {
-                        let text = "Write the field as in by: .author";
+                        let text = text!("Write the field as in by: .author");
                         return Err(err("KS_ARGUMENT", span(value), text));
                     };
                     let by = (word, (start, start + word.len()));
                     found.by.replace(by).is_some()
                 }
                 "through" if many => found.through.replace(value).is_some(),
-                _ => return Err(err("KS_ARGUMENT", at, "Unknown relation option")),
+                _ => return Err(err("KS_ARGUMENT", at, text!("Unknown relation option"))),
             };
             if again {
-                return Err(err("KS_DUPLICATE", at, "Duplicate relation option"));
+                return Err(err("KS_DUPLICATE", at, text!("Duplicate relation option")));
             }
         }
         Ok(found)
@@ -290,7 +290,7 @@ impl Compiler<'_, '_> {
         let (Some(record), Some(&own)) = (record, own) else {
             return refuse(
                 at,
-                "A model with a relation needs a field of the library's Id type",
+                text!("A model with a relation needs a field of the library's Id type"),
             );
         };
         let expr = |kind| Expr {
@@ -315,7 +315,10 @@ impl Compiler<'_, '_> {
         if many {
             let name = self.cx.declarations[target].name.as_str();
             let Some(&other) = self.cx.type_ids[module].get(format!("{name}.Id").as_str()) else {
-                return refuse(at, "The other model needs a field of the library's Id type");
+                return refuse(
+                    at,
+                    text!("The other model needs a field of the library's Id type"),
+                );
             };
             if let Some(through) = options.through {
                 let at = span(through);
@@ -328,7 +331,7 @@ impl Compiler<'_, '_> {
                 fields.push(("through".into(), expr(self.plain_model(place, link, at)?)));
             } else {
                 if let Some((_, at)) = options.by {
-                    return refuse(at, "Name the link model too, as in through: PostTag");
+                    return refuse(at, text!("Name the link model too, as in through: PostTag"));
                 }
                 let (by, to) = (column(record), column(name));
                 self.claim_link(&table(record, name), record, at)?;
@@ -336,7 +339,9 @@ impl Compiler<'_, '_> {
                 if by == to || !this.is_some_and(|this| self.alone(owner, this, target)) {
                     return refuse(
                         at,
-                        "Another relation uses this hidden link table, or its other side has a link model. Declare a link model and write through: PostTag",
+                        text!(
+                            "Another relation uses this hidden link table, or its other side has a link model. Declare a link model and write through: PostTag"
+                        ),
                     );
                 }
                 fields.push(("by".into(), text(&by)));
@@ -371,7 +376,10 @@ impl Compiler<'_, '_> {
         let id = self.cx.type_ids[module].get(format!("{}.Id", other.name).as_str());
         let own = record.and_then(|record| self.cx.type_ids[self.module].get(record));
         let (Some(&id), Some(&own)) = (id, own) else {
-            return refuse(at, "The other model needs a field of the library's Id type");
+            return refuse(
+                at,
+                text!("The other model needs a field of the library's Id type"),
+            );
         };
         let by = match self.linking(self.module, own, id, options.by, None, false, at) {
             Ok(by) => by,
@@ -428,11 +436,11 @@ impl Compiler<'_, '_> {
     /// The module of a model the same library declares.
     fn partner(&self, owner: usize, model: usize, at: Span) -> Result<usize> {
         let Some((module, _)) = self.record_model(model) else {
-            return refuse(at, "A relation names another model");
+            return refuse(at, text!("A relation names another model"));
         };
         let name = &self.cx.declarations[model].name;
         if exposure::library(&self.cx.modules[module], name) != Some(owner) {
-            return refuse(at, "Both models of a relation need the same library");
+            return refuse(at, text!("Both models of a relation need the same library"));
         }
         Ok(module)
     }
@@ -448,11 +456,14 @@ impl Compiler<'_, '_> {
             _ => String::new(),
         };
         if name.is_empty() {
-            let text = "Write the link model as in through: PostTag";
+            let text = text!("Write the link model as in through: PostTag");
             return Err(err("KS_ARGUMENT", span(value), text));
         }
         let kind = self.cx.checked_type(self.module, &name, span(value))?;
-        rule_id(&kind).map_or_else(|| refuse(span(value), "A relation names another model"), Ok)
+        rule_id(&kind).map_or_else(
+            || refuse(span(value), text!("A relation names another model")),
+            Ok,
+        )
     }
 
     /// The models a field typed `Post.Id | Video.Id` can name, for a library
@@ -472,7 +483,7 @@ impl Compiler<'_, '_> {
         {
             return refuse(
                 at,
-                "This library cannot store the ID of one of several models",
+                text!("This library cannot store the ID of one of several models"),
             );
         }
         let mut found = vec![];
@@ -483,7 +494,7 @@ impl Compiler<'_, '_> {
                 self.cx.type_ids[module].get(name).map(|&model| (id, model))
             });
             let Some((id, model)) = model else {
-                return refuse(at, "Each part names the Id of a model");
+                return refuse(at, text!("Each part names the Id of a model"));
             };
             self.partner(owner, model, at)?;
             let label = self.cx.id_label(&format!("#{union}"), id);
@@ -517,16 +528,19 @@ impl Compiler<'_, '_> {
             .filter(|&field| Some(field) != key && Some(field) != taken);
         if let Some((by, at)) = by {
             return links.find(|&field| field == by).map_or_else(
-                || refuse(at, "This is no field of the linked model's Id type"),
+                || refuse(at, text!("This is no field of the linked model's Id type")),
                 Ok,
             );
         }
         match (links.next(), links.next()) {
             (Some(field), None) => Ok(field),
-            (None, _) => refuse(at, "The other model needs a field of this model's Id type"),
+            (None, _) => refuse(
+                at,
+                text!("The other model needs a field of this model's Id type"),
+            ),
             _ => refuse(
                 at,
-                "Several fields hold this model's Id. Name one, as in by: .author",
+                text!("Several fields hold this model's Id. Name one, as in by: .author"),
             ),
         }
     }
@@ -611,7 +625,7 @@ impl Compiler<'_, '_> {
             err(
                 "KS_RELATION",
                 at,
-                "Import the file that declares the other model",
+                text!("Import the file that declares the other model"),
             )
         })?;
         let alias = Expr {
