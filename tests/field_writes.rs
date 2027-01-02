@@ -193,6 +193,112 @@ var h = H()
     Program::new(&format!("{SHAPES}h.a = 5\nh.m[\"c\"] = 3\necho h.a")).prints("5");
 }
 
+const WRITTEN: &str = r#"struct P { name: string, age: int = 0 }
+fn raw(v: any): any => v
+var p = P(name: "a")
+"#;
+
+#[test]
+fn a_written_set_or_merge_takes_only_fields_at_their_types() {
+    for (body, code) in [
+        ("p->set(\"age\", \"old\")", "KS_TYPE"),
+        ("p->set(\"nope\", 1)", "KS_FIELD"),
+        ("p->merge({age: \"9\"})", "KS_TYPE"),
+        ("p->merge({name: \"b\", nope: 1})", "KS_FIELD"),
+        ("p->merge({age: 1, age: 2})", "KS_DUPLICATE"),
+        ("p = p->set(\"nope\", 1)", "KS_FIELD"),
+        (
+            "struct H { u: P = P(name: \"h\") }\nvar h = H()\nh.u = h.u->set(\"nope\", 1)",
+            "KS_FIELD",
+        ),
+        (
+            "var l: list<P> = [p]\nl[0] = l[0]->set(\"nope\", 1)",
+            "KS_FIELD",
+        ),
+        (
+            "interface I { name: string }\nvar i: I = {name: \"a\"}\ni->set(\"nope\", 1)",
+            "KS_FIELD",
+        ),
+        (
+            "struct H { l: list<P> = [P(name: \"h\")] }\nvar h = H()\nlet i = 0\nh.l[i] = h.l[i]->set(\"nope\", 1)",
+            "KS_FIELD",
+        ),
+        ("var r = parallel { a: 1 }\nr->set(\"a\", \"x\")", "KS_TYPE"),
+        ("p = p->set(\"age\", 2)->merge({nope: 1})", "KS_FIELD"),
+    ] {
+        let failed = Program::new(&format!("{WRITTEN}{body}\n")).invoke("check", &[], 1);
+        assert_eq!(failed["code"], code, "{body}: {failed}");
+    }
+}
+
+#[test]
+fn a_write_that_data_names_or_fills_is_checked_when_it_runs() {
+    Program::new(&format!(
+        "{WRITTEN}p = p->set(raw(\"age\"), 4)\np = p->merge(raw({{name: \"b\"}}))\necho p"
+    ))
+    .prints("{name: b, age: 4}");
+    for (body, code) in [
+        ("p->set(raw(\"nope\"), 1)", "KS_FIELD"),
+        ("p->merge(raw({nope: 1}))", "KS_FIELD"),
+        ("p = p->set(raw(\"age\"), \"old\")", "KS_TYPE"),
+        ("p = p->merge(raw({age: \"old\"}))", "KS_TYPE"),
+        ("p = p->set(\"age\", raw(\"old\"))", "KS_TYPE"),
+        ("p = p->merge({age: raw(\"old\")})", "KS_TYPE"),
+    ] {
+        Program::new(&format!("{WRITTEN}{body}\necho p")).stops(code);
+    }
+}
+
+#[test]
+fn a_value_that_a_written_write_refuses_is_caught() {
+    Program::new(
+        r#"type Small with [int] { max: 10 }
+struct Q { n: Small = 1 }
+fn raw(v: any): any => v
+fn put(q: Q, n: int): Q {
+    let next: Q = q->set("n", n) catch Type => Q(n: 2)
+    return next
+}
+var q = Q()
+echo put(q, 11).n
+try { q->set("n", raw(12)) } catch e { echo e.type }
+try { q->merge({n: raw("x")}) } catch e { echo e.type }
+try { q->set(raw("nope"), 1) } catch e { echo e.code }
+try { q->merge(raw({nope: 1})) } catch e { echo e.code }
+echo q.n"#,
+    )
+    .prints("2\nType\nType\nKS_FIELD\nKS_FIELD\n1");
+}
+
+#[test]
+fn a_struct_that_gains_a_field_elsewhere_is_a_plain_map() {
+    Program::new(&format!(
+        "{WRITTEN}echo p->set(\"nope\", 1)->keys()\necho p->merge({{q: 1}})->keys()\necho p->set(raw(\"z\"), 1)->keys()"
+    ))
+    .prints("[name, age, nope]\n[name, age, q]\n[name, age, z]");
+}
+
+#[test]
+fn a_shape_keeps_a_new_key_after_a_write_that_is_kept() {
+    Program::new(
+        r#"fn raw(v: any): any => v
+var r = parallel { a: 1 }
+r->set("x", 2)
+r = r->set(raw("y"), 3)
+r->merge({ z: 4, a: 5 })
+echo r->keys()
+echo r.a
+r = raw({a: 6, parsed: 1})
+echo r->keys()
+var q = parallel { a: 1 }
+q->set("x", 2)
+echo q->keys()
+let m = r->set("w", 1)
+echo m->keys()"#,
+    )
+    .prints("[a, x, y, z]\n5\n[a]\n[a, x]\n[a, w]");
+}
+
 #[test]
 fn a_write_gives_marks_back_along_its_own_path_only() {
     Program::new(
