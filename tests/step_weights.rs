@@ -92,13 +92,13 @@ fn a_run_that_one_call_used_up_names_it() {
     let said = failed["message"].as_str().unwrap();
     assert_eq!(
         said,
-        "Out of steps. A range on 6000000 items took 6000000 of them"
+        "Out of steps. A range on 6000000 items needs 6000000 of them"
     );
     let source = "let s = \"secret\"->repeat(1000000)\necho s->chars().length";
     let failed = Program::new(source).invoke("run", &["--steps", "1000000"], 3);
     let said = failed["message"].as_str().unwrap();
     assert!(
-        said.starts_with("Out of steps. ->chars on 6000000 bytes of text took "),
+        said.starts_with("Out of steps. ->chars on 6000000 bytes of text needs "),
         "{said}"
     );
     assert!(!said.contains("secret"), "{said}");

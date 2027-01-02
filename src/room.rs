@@ -211,7 +211,10 @@ pub fn one_call(
         };
         ONE.with_borrow_mut(|one| {
             if one.as_ref().is_none_or(|(most, _)| took > *most) {
-                let said = format!("Out of steps. {call} on {size} {unit} took {took} of them");
+                // A call that ran out was not given all it asked for.
+                let took_or = if failed { "needs" } else { "took" };
+                let said =
+                    format!("Out of steps. {call} on {size} {unit} {took_or} {took} of them");
                 *one = Some((took, said));
             }
         });
