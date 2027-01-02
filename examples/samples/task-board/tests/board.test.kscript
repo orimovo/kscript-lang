@@ -1,0 +1,145 @@
+// Clicks through the task board. Run with: kscript test samples/task-board
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+/// What the browser sends when no button is pressed: a key that runs an action,
+/// or a bound input that has changed. `call` is empty for the input.
+fn send(page: app.Reply, call: string, search: string): app.Reply {
+  let seal = page->element('section[data-live=taskboard-1] input[name=_seal]')->attribute('value') ?? ''
+  return page->post('/?_live=taskboard-1', form: {_seal: seal, _call: call, _kind: '-', '_set.search': search})
+}
+
+fn seal(page: app.Reply, id: string): string {
+  return page->element("section[data-live={id}] input[name=_seal]")->attribute('value') ?? ''
+}
+
+/// A press as the script of the page sends it: every component that has changed
+/// goes along, so the count that listens to the board keeps its value. `press`
+/// of kscript/test-app sends one form, as a browser without the script does.
+fn click(page: app.Reply, call: string): app.Reply {
+  var form = {_call: call, _seal: seal(page, 'taskboard-1')}
+  // The script leaves out a component that has not changed.
+  let count = seal(page, 'finishedcount-1')
+  if not count->contains('.e30.') { form['_seal.finishedcount-1'] = count }
+  return page->post('/?_live=taskboard-1', form: form)
+}
+
+/// The classes of the task with this name.
+fn classes(page: app.Reply, task: string): list<string> {
+  for span in page->elements('span') {
+    if span.text == task => return span.classes
+  }
+  return ['no such task']
+}
+
+/// task board › the page starts with two open tasks
+fn testStart() {
+  let page = app.get('/')
+  test.contains(page->text(), 'Buy milk')
+  test.contains(page->text(), 'Added 0 · Showing all')
+  assert(not ('done' in classes(page, 'Buy milk')))
+}
+
+/// task board › add: to: puts the draft on the list and set: to: clears it
+fn testAdd() {
+  let page = app.get('/')->press('Add', fields: {draft: 'Walk the dog'})
+  test.contains(page->text(), 'Remove Walk the dog')
+  test.contains(page->text(), 'Added 1')
+  test.contains(page.body, 'value=""')
+}
+
+/// task board › call: with: runs a method, and @class marks the task done
+fn testFinish() {
+  let page = app.get('/')->press('Finish Buy milk')
+  test.equal(classes(page, 'Buy milk'), ['done', 'struck'])
+  test.contains(page->text(), 'Finished Buy milk')
+}
+
+/// task board › emit: sends an event that another block hears with @on-event
+fn testHeard() {
+  var page = app.get('/')
+  test.contains(page->text(), 'Finished so far: 0')
+  page = click(click(page, 'finish {"task":"Buy milk"}'), 'finish {"task":"Call the bank"}')
+  test.contains(page->text(), 'Finished so far: 2')
+}
+
+/// task board › remove: from: takes a task off the list
+fn testRemove() {
+  let page = app.get('/')->press('Remove Call the bank')
+  assert(not page->text()->contains('Call the bank'))
+}
+
+/// task board › toggle: flips a bool, and @class follows it
+fn testCompact() {
+  var page = app.get('/')
+  assert(not page.body->contains('class="compact"'))
+  page = page->press('Compact')
+  test.contains(page.body, 'class="compact"')
+  page = page->press('Compact')
+  assert(not page.body->contains('class="compact"'))
+}
+
+/// task board › set: to: picks the filter
+fn testFilter() {
+  var page = app.get('/')->press('Finish Buy milk')->press('Open')
+  test.contains(page->text(), 'Showing open')
+  assert(not page->text()->contains('Remove Buy milk'))
+  test.contains(page.body, 'class="is-filtered"')
+  page = page->press('All')
+  test.contains(page->text(), 'Remove Buy milk')
+}
+
+/// task board › a page the site doesn't have is NotFound
+fn testMissing() {
+  test.equal(app.get('/nope').status, 404)
+}
+
+/// task board › trim: tidies the draft, and reset: puts it back to ''
+fn testTrim() {
+  let page = app.get('/')->press('Add', fields: {draft: '  Walk the dog  '})
+  test.contains(page->text(), 'Remove Walk the dog')
+  test.contains(page.body, 'value=""')
+}
+
+/// task board › @live-disable(while:) disables Add until there is a draft
+fn testDisabled() {
+  test.matches(app.get('/').body, /<button data-ks-live-disable disabled>Add/)
+}
+
+/// task board › key: escape clears the search, and other keys don't
+fn testEscape() {
+  var page = send(app.get('/'), '', 'milk')
+  test.equal(page.status, 200)
+  assert(not page->text()->contains('Call the bank'))
+  page = send(page, 'clearSearch', 'milk')
+  test.contains(page->text(), 'Call the bank')
+}
+
+/// task board › cycle: goes round the views
+fn testViews() {
+  let page = app.get('/')->press('View')
+  test.contains(page->text(), '· grid ·')
+  test.contains(page.body, 'class="grid"')
+  test.contains(page->press('View')->text(), '· list ·')
+}
+
+/// task board › as: int reads the goal as a number, and refuses words
+fn testGoal() {
+  test.contains(app.get('/')->press('Compact', fields: {goal: '7'})->text(), 'Goal 7')
+  test.equal(app.get('/')->press('Compact', fields: {goal: 'seven'}).status, 422)
+}
+
+/// task board › @show hides the tips once they are dismissed
+fn testTips() {
+  let page = app.get('/')
+  assert(not page.body->contains('<p hidden>'))
+  test.contains(page->press('Hide tips').body, '<p hidden>')
+}
+
+/// task board › modifiers reach the browser
+fn testModifiers() {
+  let html = app.get('/').body
+  test.contains(html, 'Remove this task?')
+  test.contains(html, 'data-ks-mods-click')
+  test.contains(html, 'data-ks-bind-debounce="300"')
+}
