@@ -11,10 +11,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | Mistakes kept on purpose, which C# refuses | 207 |
 | Anything else that C# fails | 0 |
 | Test files, and their tests that C# passes | 127, 1378 of 1378 |
-| Same | 281 |
+| Same | 298 |
 | Different on purpose | 27 |
-| Gap | 160 |
-| Not yet converted | 111 |
+| Gap | 161 |
+| Not yet converted | 93 |
 
 ## Differences
 
@@ -207,7 +207,7 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-31 | worked around, ruled by the design owner: on purpose, no `|>` (AGENTS.md) | There is no `|>` pipe: the function is called | 2 |
 | B-32 | worked around, ruled by the design owner: on purpose, if the message names the first import | A file is imported once, not also a second time for one of its names: `KS_DUPLICATE_IMPORT` | 1 |
 | B-33 | worked around | There is no `expect_error(contains:)`: `try`, `catch` and asserts on the error | 1 |
-| B-34 | gap, ruled by the design owner: on purpose, a date is a day and that text a moment (native-types.md:119) | A `date` does not read a timestamp such as `2026-11-20T10:00:00Z` from data: `KS_DATE` | 1 |
+| B-34 | gap, ruled by the design owner: on purpose, a date is a day and that text a moment (native-types.md:119) | A `date` does not read a timestamp such as `2026-11-20T10:00:00Z` from data: `KS_DATE` | 2 |
 | B-35 | gap, documented: types.md, data from outside may not leave it out | A field with a default is required in data from outside, so one problem more is reported than on C# | 1 |
 | B-40 | gap, ruled by the design owner: 256 entries, texts and explicit time are on purpose; the cost of a full store is not ruled yet | `put` on a full store of kscript/cache takes time with its size: it reads and sorts every key. Goal: 500 new keys on a full store in 104,000 steps (about twice what they cost with room); today 4,168,528 at 256 entries. The store also holds at most 256 entries (C#: 10,000), texts only, takes the time and the life of each, and has no lazy `remember` | 1 |
 | B-41 | worked around, ruled by the design owner: on purpose, as A-108 and A-142 | No `**=` and no `??=` | 1 |
@@ -223,6 +223,10 @@ Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand
 | B-51 | gap, gap, ruled by the design owner: a line break at the very end makes no extra item | `->lines()` of a text that ends in a line break gives an empty last line, so a test that reads a script's lines sees one more | 1 |
 | B-52 | worked around | `echo` of a list prints it in brackets, where C# prints its items with commas: `->join(', ')` | 1 |
 | B-53 | worked around | There is no `as` cast: `->toInt()` | 1 |
+| B-70 | worked around | A list has no find, and a caught typed error has no status (A-27): the first of a filter, and the numbers are written into the message | 1 |
+| B-71 | worked around | input(into:) is terminal.ask, files() is the items of io.list, and trim of one end is a pattern (C-2) | 1 |
+| B-72 | worked around | A loop steps with `by`, a list in a `for` gives no position, and a `match` arm has no guard | 1 |
+| B-73 | worked around, on purpose: parity 02-091 | A native type with a factory is a function that reads the label and gives a union of structs; a neighbour, C# `.ahead` and `.behind`, is passed in | 14 |
 | S-3 | gap, a gap in the message, agreed; it must never show a hidden value | A value that fails its type says only `Invalid value type`; C# lists each item and the type's message. Native has them in err.errors, and an `else` message cannot name the value | 2 |
 | P-1 | on purpose, 15-115 | A speed limit of a test is counted in steps, about twice what the run takes now, not in milliseconds | 10 |
 | P-2 | on purpose, 02-021 | Money prints as its literal, GBP12.50 and -GBP12.50 | 2 |
@@ -420,7 +424,7 @@ Needed by a conversion, with no original:
 | `samples/queue-app/signup.kscript` | file | yes | no | not yet converted |
 | `samples/queue-app/tests/jobs.test.kscript` | test | yes, 3 of 3 | no | not yet converted |
 | `samples/scripts/counter.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/errors.kscript` | file | yes | no | not yet converted |
+| `samples/scripts/errors.kscript` | file | yes | yes | same (B-70) |
 | `samples/scripts/errors/order-not-found.kscript` | file | yes | yes | same (A-104) |
 | `samples/scripts/errors/out-of-stock.kscript` | file | yes | yes | same (A-104) |
 | `samples/scripts/imports.kscript` | file | yes | yes | same (B-31, B-32) |
@@ -428,23 +432,23 @@ Needed by a conversion, with no original:
 | `samples/scripts/lib/bookmarks.kscript` | file | yes | yes | same |
 | `samples/scripts/lib/limits.kscript` | file | yes | yes | same |
 | `samples/scripts/lib/strings.kscript` | file | yes | yes | same |
-| `samples/scripts/move-files.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/any-reply.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/backspace-entry.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/division-entry.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/long-tile.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/microwave-button.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/multiplier-entry.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/number-entry.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/number-setting.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/replacement-entry.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/reply.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/setting.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/short-reply.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/square-tile.kscript` | file | yes | no | not yet converted |
-| `samples/scripts/natives/tile.kscript` | file | yes | no | not yet converted |
+| `samples/scripts/move-files.kscript` | file | yes | yes | same (B-71) |
+| `samples/scripts/natives/any-reply.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/backspace-entry.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/division-entry.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/long-tile.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/microwave-button.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/multiplier-entry.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/number-entry.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/number-setting.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/replacement-entry.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/reply.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/setting.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/short-reply.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/square-tile.kscript` | file | yes | yes | same (B-73) |
+| `samples/scripts/natives/tile.kscript` | file | yes | yes | same (B-73) |
 | `samples/scripts/oldest.kscript` | file | yes | yes | same |
-| `samples/scripts/repos.kscript` | file | yes | no | not yet converted |
+| `samples/scripts/repos.kscript` | file | yes | yes | gap (B-34) |
 | `samples/scripts/tests/highlight.test.kscript` | test | yes, 10 of 10 | no | not yet converted |
 | `samples/scripts/tests/language/block-functions.test.kscript` | test | yes, 8 of 8 | yes | same (A-75, R-10) |
 | `samples/scripts/tests/language/boolean-negation.test.kscript` | test | yes, 4 of 4 | yes | different on purpose (A-155, A-68, A-91) |
@@ -846,7 +850,7 @@ Needed by a conversion, with no original:
 | `samples/scripts/tests/scripts.test.kscript` | test | yes, 6 of 6 | yes | same (B-30, B-33) |
 | `samples/scripts/tests/strings.test.kscript` | test | yes, 5 of 5 | yes | same |
 | `samples/scripts/tests/types.test.kscript` | test | yes, 2 of 2 | yes | gap (B-34, B-35) |
-| `samples/scripts/tour.kscript` | file | yes | no | not yet converted |
+| `samples/scripts/tour.kscript` | file | yes | yes | same (B-72) |
 | `samples/scripts/types/bookmark.kscript` | file | yes | yes | same |
 | `samples/scripts/types/link.kscript` | file | yes | yes | same |
 | `samples/scripts/types/medal.kscript` | file | yes | yes | same |

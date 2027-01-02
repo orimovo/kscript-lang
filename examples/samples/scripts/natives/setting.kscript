@@ -1,0 +1,9 @@
+/// A setting line such as `width = 12`, made into the kind of setting its value
+/// is. Numbers are the only kind.
+import "./number-setting.kscript" { NumberSetting }
+
+export fn setting(line: string): NumberSetting {
+    if not line->matches(/^[a-z]+ = [0-9]+$/) => throw Validation "Can't read '{line}'"
+    let parts = line->split(" = ")
+    return { key: parts[0], number: parts[1]->toInt() }
+}

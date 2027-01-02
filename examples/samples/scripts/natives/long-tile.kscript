@@ -1,0 +1,8 @@
+/// 'long 2x3': a tile 2 wide and 3 long.
+export struct LongTile {
+    kind: "long"
+    width: int
+    length: int
+
+    fn area(): int => this.width * this.length
+}

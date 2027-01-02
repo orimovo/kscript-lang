@@ -1575,7 +1575,8 @@
     }
    },
    "files": [
-    "samples/scripts/tests/types.test.kscript::Repo › maps the saved response"
+    "samples/scripts/tests/types.test.kscript::Repo › maps the saved response",
+    "samples/scripts/repos.kscript"
    ],
    "decision": "ruled by the design owner: on purpose, a date is a day and that text a moment (native-types.md:119)"
   },
@@ -1764,6 +1765,56 @@
    "id": "R-14",
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
+   ]
+  },
+  {
+   "id": "B-70",
+   "kind": "worked around",
+   "what": "A list has no find, and a caught typed error has no status (A-27): the first of a filter, and the numbers are written into the message",
+   "example": "orders->filter(fn(o) => o.id == id)->first()",
+   "files": [
+    "samples/scripts/errors.kscript"
+   ]
+  },
+  {
+   "id": "B-71",
+   "kind": "worked around",
+   "what": "input(into:) is terminal.ask, files() is the items of io.list, and trim of one end is a pattern (C-2)",
+   "example": "part->replace(/^\\.+/, '')",
+   "files": [
+    "samples/scripts/move-files.kscript"
+   ]
+  },
+  {
+   "id": "B-72",
+   "kind": "worked around",
+   "what": "A loop steps with `by`, a list in a `for` gives no position, and a `match` arm has no guard",
+   "example": "for i in 0..100 by 5 { echo i }",
+   "files": [
+    "samples/scripts/tour.kscript"
+   ]
+  },
+  {
+   "id": "B-73",
+   "kind": "worked around",
+   "what": "A native type with a factory is a function that reads the label and gives a union of structs; a neighbour, C# `.ahead` and `.behind`, is passed in",
+   "decision": "on purpose: parity 02-091",
+   "example": "type MicrowaveButton = NumberEntry | MultiplierEntry",
+   "files": [
+    "samples/scripts/natives/any-reply.kscript",
+    "samples/scripts/natives/backspace-entry.kscript",
+    "samples/scripts/natives/division-entry.kscript",
+    "samples/scripts/natives/long-tile.kscript",
+    "samples/scripts/natives/microwave-button.kscript",
+    "samples/scripts/natives/multiplier-entry.kscript",
+    "samples/scripts/natives/number-entry.kscript",
+    "samples/scripts/natives/number-setting.kscript",
+    "samples/scripts/natives/replacement-entry.kscript",
+    "samples/scripts/natives/reply.kscript",
+    "samples/scripts/natives/setting.kscript",
+    "samples/scripts/natives/short-reply.kscript",
+    "samples/scripts/natives/square-tile.kscript",
+    "samples/scripts/natives/tile.kscript"
    ]
   }
  ],

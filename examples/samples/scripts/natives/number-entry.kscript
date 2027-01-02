@@ -1,0 +1,11 @@
+/// A digit button: types its digits onto the end of the display.
+export struct NumberEntry {
+    kind: "number"
+    label: string with { pattern: /^[0-9]+$/ }
+
+    fn apply(total: int): int => total * 10 ** this.label.length + this.label->toInt()
+
+    /// True when the next button is a backspace, which takes these digits back.
+    /// `ahead` is the label of that button.
+    fn undone(ahead: string?): bool => ahead == "<"
+}
