@@ -24,8 +24,11 @@ fn testAFunctionAndAListCanUseTheSameQuote() {
     assert(
         money.total(amounts, money.rates("NOK", { SEK: Quotes.sekNok }))->toString() == "NOK3.55"
     )
+    // Two written amounts would not pass `check`.
+    let kronor: money = SEK2
+    let kroner: money = NOK1
     test.fails(fn() {
-        let _ = SEK2 + NOK1
+        let _ = kronor + kroner
     }, "Type")
 }
 

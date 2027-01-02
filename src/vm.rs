@@ -412,6 +412,31 @@ fn leave(locals: &mut Vec<Val>) {
     });
 }
 
+/// Whether the instruction at `at` checks what a method has just changed in
+/// place. The variable may have given the method its value, so nothing is left
+/// to go back to: a failure there ends the program, handler or not.
+pub(crate) fn follows_update<S: std::ops::Deref<Target = str>>(
+    ops: &[Op],
+    at: usize,
+    strings: &[S],
+) -> bool {
+    matches!(at.checked_sub(1).map(|at| ops[at]), Some(Op::Method(k, n))
+        if crate::values::updates(&strings[k as usize], n as usize))
+}
+
+/// The type that the next instruction checks the value just made against.
+pub(crate) fn checked_next<'a, S: std::ops::Deref<Target = str>>(
+    next: &[Op],
+    strings: &'a [S],
+) -> Option<std::borrow::Cow<'a, str>> {
+    use std::borrow::Cow;
+    match *next.first()? {
+        Op::Refine(id, ..) => Some(Cow::Owned(format!("#{id}"))),
+        Op::Cast(k) => Some(Cow::Borrowed(&*strings[k])),
+        _ => None,
+    }
+}
+
 /// Where the value just made goes, when the next instructions only check it
 /// and store it: a local and the number of keys under it. A failed check ends
 /// the program, even inside `try`, and `release_path` proved that the store
@@ -968,7 +993,9 @@ impl Program {
             ($code:expr, $null:expr) => {{
                 let code: std::string::String = $code.into();
                 let said = crate::memory::mark().filter(|_| code == LIMIT);
-                if !guards.iter().any(|(_, all)| *all) {
+                let taken = guards.iter().any(|(_, all)| *all)
+                    || !guards.is_empty() && crate::faults::any_catch(&code);
+                if !taken {
                     return Err(code);
                 }
                 // A stop of the whole run comes before a limit of one call.
@@ -1351,6 +1378,23 @@ impl Program {
                     raise!(value, code)
                 }
                 Method(k, n) => {
+                    if !guards.is_empty()
+                        && let Some(ty) = checked_next(&ops[f.pc..], strings)
+                        && crate::values::updates(&strings[k as usize], n as usize)
+                        && let Some(failure) = limited!(runtime::refused_addition(
+                            &stack,
+                            n as usize,
+                            &strings[k as usize],
+                            &ty,
+                            &self.rules,
+                        ))
+                    {
+                        let code = runtime::failure_code(&failure);
+                        runtime::first(&failure, places(f, frames));
+                        let value = raise!(failure, code);
+                        stack.push(value);
+                        continue;
+                    }
                     // A debugger may show the variable before it is stored.
                     if !observed
                         && let Some((slot, keys)) = destination(&ops[f.pc..])
@@ -1420,13 +1464,11 @@ impl Program {
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
                     let value = pop!();
-                    matched!(limited!(crate::refinement::refine(
-                        &self.rules,
-                        k,
-                        value,
-                        nullable,
-                        choice
-                    )))
+                    match crate::refinement::refine(&self.rules, k, value, nullable, choice) {
+                        // See `follows_update`.
+                        Err(code) if follows_update(ops, f.pc - 1, strings) => return Err(code),
+                        checked => matched!(limited!(checked)),
+                    }
                 }
                 Boundary(k) => match limited!({
                     let value = pop!();
@@ -1447,7 +1489,10 @@ impl Program {
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => {
                     let value = pop!();
-                    matched!(limited!(runtime::cast(value, &strings[k], &self.rules)))
+                    match runtime::cast(value, &strings[k], &self.rules) {
+                        Err(code) if follows_update(ops, f.pc - 1, strings) => return Err(code),
+                        checked => matched!(limited!(checked)),
+                    }
                 }
                 CastOwn(k, words) => {
                     let (kind, words) = (&strings[k as usize], &strings[words as usize]);

@@ -414,7 +414,7 @@ echo total([1, "wrong"])"#,
 #[test]
 fn limits_and_type_errors() {
     for (program, code) in [
-        ("echo [1] + [2]", "KS_OPERATOR"),
+        ("echo [1] + 2", "KS_OPERATOR"),
         ("echo 1 and true", "KS_TYPE"),
         ("echo not 1", "KS_TYPE"),
         ("fn f(a: int) => a\necho f(false)", "KS_TYPE"),
@@ -818,7 +818,8 @@ echo (3..0).length
         ("for k, v in [1] { echo k }", "KS_TYPE"),
         ("for k, v in 0..2 { echo k }", "KS_TYPE"),
         ("for i in 0..3 by 0 { echo i }", "KS_ARGUMENT"),
-        ("var s = 1\nfor i in 0..3 by s { echo i }", "KS_ARGUMENT"),
+        // A step from a variable was refused here until 1 January 2027 (ruling
+        // on A-31): see `set_values::a_range_step_of_the_run_..`.
         ("for i in [1] by 1 { echo i }", "KS_ARGUMENT"),
     ] {
         Script::new(source).fails("check", code);
@@ -1092,6 +1093,11 @@ fn only_throw_and_method_type_failures_are_catchable() {
     ] {
         Script::new(source).fails("run", code);
     }
+    // Data causes it, so every `catch` takes it. Written amounts fail `check`.
+    let two = "let a: money = \"GBP1\"\necho (a + USD1) catch => 5";
+    assert_eq!(Script::new(two).run(), "5");
+    Script::new("echo GBP1 - USD1").fails("check", "KS_CURRENCY");
+    Script::new("echo GBP1 + \"EUR1\"").fails("check", "KS_CURRENCY");
     assert_eq!(Script::new("echo \"x\"->toInt() catch => 5").run(), "5");
     assert_eq!(
         Script::new("echo \"x\"->toInt() catch Type => err.type").run(),

@@ -51,6 +51,59 @@ pub fn release(stack: &[Val], count: usize, name: &str, local: &mut Val) {
     }
 }
 
+/// The first value that a method is about to add and that the type of what it
+/// changes refuses, as the failure that a handler takes. The value is
+/// still whole here. The check of the result, which follows the method, ends
+/// the program, as it may then be the only holder of it.
+pub fn refused_addition(
+    stack: &[Val],
+    count: usize,
+    name: &str,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+) -> Result<Option<Val>, String> {
+    let Some(last) = stack.last() else {
+        return Ok(None);
+    };
+    let (rule, listed) = match crate::refinement::rule_id(ty.trim_end_matches('?')) {
+        Some(id) => (rules.get(id), None),
+        // A list of a built-in type has no rule of its own: `int[]`.
+        None => (None, ty.trim_end_matches('?').strip_suffix("[]")),
+    };
+    let listed = rule.map_or(listed, |rule| rule.fields.get("#item").map(|item| &**item));
+    let list = rule.is_none_or(|rule| matches!(rule.base, "list" | "set"));
+    // What the field or the item under `key` has to be.
+    let kind = |key: &str| listed.or_else(|| rule?.fields.get(key).map(|kind| &**kind));
+    let mut added: Vec<(Option<&str>, &Val)> = Vec::new();
+    match (list, name, count) {
+        (true, "push" | "prepend", 1) | (true, "insert" | "replaceAt", 2) => {
+            added.push((listed, last));
+        }
+        (false, "set", 2) => {
+            let key = stack.len().checked_sub(2).map(|at| &stack[at]);
+            let key = match key {
+                Some(Val::Str(key)) => &**key,
+                _ => "",
+            };
+            added.push((kind(key), last));
+        }
+        (false, "merge", 1) => {
+            if let Val::Map(map) = last {
+                added.extend(map.iter().map(|(key, value)| (kind(key), value)));
+            }
+        }
+        _ => {}
+    }
+    for (kind, value) in added {
+        if let Some(kind) = kind
+            && let Err(failure) = boundary(value.clone(), &["$", kind].concat(), rules)?
+        {
+            return Ok(Some(failure));
+        }
+    }
+    Ok(None)
+}
+
 pub fn boolean(v: &Val) -> Result<bool, String> {
     match v {
         Val::Bool(b) => Ok(*b),
@@ -1030,9 +1083,16 @@ fn keep(value: &Val, exposed: bool, places: Vec<Place>) {
     // A failed check says more by its code.
     let code = text("code").filter(|_| text("type") == Some("Type"));
     let kind = code.or(text("type")).filter(name).unwrap_or("Error");
+    // A value that does not fit its type ends a request without a handler as a
+    // fatal failure did: by its code, with no message.
+    let refused = crate::faults::code_of(value).is_some_and(|code| crate::faults::unfit(&code));
+    let message = match refused {
+        true => String::new(),
+        false => shown(text("message").unwrap_or_default(), MESSAGE),
+    };
     FAILED.set(Some(Failed {
         kind: kind.to_owned(),
-        message: shown(text("message").unwrap_or_default(), MESSAGE),
+        message,
         exposed,
         places,
     }));
@@ -1291,6 +1351,52 @@ pub fn boundary(
     if let Some(ty) = ty.strip_prefix('^') {
         return Ok(Ok(answer(value, ty, rules)));
     }
+    // `*` and `$` are the checks `Refine` and `Cast` where a handler can take
+    // the failure. They check as those do. What stops a run, and what keeps a
+    // value from being seen, stays fatal. `@` names the field of a constructor.
+    let checked = ty.strip_prefix('*').map(|ty| (true, ty));
+    if let Some((rule, ty)) = checked.or_else(|| ty.strip_prefix('$').map(|ty| (false, ty))) {
+        let (ty, at) = match ty.split_once('@') {
+            Some((ty, at)) => (ty, Some(at)),
+            None => (ty, None),
+        };
+        let kept = value.clone();
+        let checked = match crate::refinement::rule_id(ty.trim_end_matches('?')) {
+            Some(id) if rule => {
+                crate::refinement::refine(rules, id, value, ty.ends_with('?'), false)
+            }
+            _ => cast(value, ty, rules),
+        };
+        return match checked {
+            Ok(value) => Ok(Ok(value)),
+            Err(code) if stops(&code) => Err(code),
+            Err(code) if matches!(code.as_str(), "KS_HIDDEN" | "KS_PRIVATE" | "KS_CHECK") => {
+                Err(code)
+            }
+            Err(code) => {
+                let mut failures = crate::refinement::locate(kept, ty, rules, false);
+                if let Some(at) = at {
+                    for failure in &mut failures {
+                        // The place in a list or a map follows the name as it is.
+                        let dot = match failure.path.chars().next() {
+                            Some('[') | None => "",
+                            Some(_) => ".",
+                        };
+                        failure.path = [at, dot, &failure.path].concat();
+                    }
+                }
+                Ok(Err(crate::faults::keeps_code(type_failure(
+                    &code, &failures,
+                ))))
+            }
+        };
+    }
+    // `>` is a list that is compared with a set: made one where its items are
+    // the set's, and left as it is otherwise, so that it never fails.
+    if let Some(ty) = ty.strip_prefix('>') {
+        let made = boundary(value.clone(), ty, rules)?;
+        return Ok(Ok(made.unwrap_or(value)));
+    }
     // `|` asks whether the value is one the type takes. It never fails: a
     // library asks this of a value that it read from storage.
     if let Some(ty) = ty.strip_prefix('|') {
@@ -1341,6 +1447,7 @@ fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
             && rules.get(failure.mark() as usize - 2).is_some_and(|rule| rule.one_of));
         keep(&value, exposed, places.unwrap_or_default());
     }
+    let made = crate::faults::code_of(&value).is_some();
     let Val::Map(mut failure) = value else {
         return value;
     };
@@ -1370,7 +1477,14 @@ fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
         fields.retain(|field, _| !covered(field));
     }
     fields.insert("#answer".into(), answer.unwrap_or(Val::Null));
-    Val::Map(failure)
+    // A write takes the mark off. A refused value keeps its own, so that a
+    // hook that passes it on ends with its code and says nothing of it.
+    let refused = fields.get("code");
+    let refused = matches!(refused, Some(Val::Str(code)) if crate::faults::unfit(code));
+    match refused && made {
+        true => crate::faults::keeps_code(Val::Map(failure)),
+        false => Val::Map(failure),
+    }
 }
 
 /// Each field of a decoded request that is text, as its declared scalar type.
@@ -1464,7 +1578,9 @@ pub fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val 
     let mut error = failure_record(&failures[0]);
     let text = |v: &str| Val::Str(v.into());
     error.insert("type".into(), text("Type"));
-    error.insert("message".into(), text("Invalid value type"));
+    // A currency has two ways to fail, and the failure says which it was.
+    let said = crate::values::currency_said().filter(|_| code == "KS_CURRENCY");
+    error.insert("message".into(), text(said.unwrap_or("Invalid value type")));
     error.insert("code".into(), text(code));
     error.insert("errors".into(), Val::List(Shared::new(all.collect())));
     Val::Map(Shared::new(error))

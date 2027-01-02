@@ -223,9 +223,12 @@ fn typed_lists_check_what_is_added_or_changed() {
             .replace("{n: 1}", "1")
             .replace("{n: 2}", "2")
             .replace("{n: 'text'}", "'text'");
-        cases.extend([source, plain]);
+        cases.extend([(source, "[{n: 1}, {n: 2}]"), (plain, "[1, 2]")]);
     }
-    fail_cases("bad-items", row, &cases, "KS_TYPE");
+    // A handler takes the refused item, and the list is as it was.
+    for (source, kept) in cases {
+        prints("bad-items", &format!("{row}{source}"), &["caught", kept]);
+    }
 }
 
 #[test]
