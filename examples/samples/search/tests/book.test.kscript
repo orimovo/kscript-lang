@@ -3,7 +3,7 @@ import "kscript/orm" as orm
 import "kscript/test" as test
 import "../models/book.kscript" { Book, Genre, found, Filter }
 
-// kscript test gives this file its own database. Each test makes the tables and
+// kscript test gives each test its own database. Each one makes the tables and
 // starts with no books; the model searches the table itself.
 fn beforeEach() {
   database.migrate()
