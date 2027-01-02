@@ -4188,7 +4188,8 @@ impl Compiler<'_, '_> {
     fn rebuilt(&self, kind: &str) -> Option<usize> {
         let id = rule_id(kind)?;
         let rule = &self.cx.program.rules[id];
-        (rule.base == "map" && !rule.fields.is_empty() && self.cx.model_id(id).is_none()).then_some(id)
+        (rule.base == "map" && !rule.fields.is_empty() && self.cx.model_id(id).is_none())
+            .then_some(id)
     }
     /// The type of the field or item that `path` leads to from a struct. Every
     /// step is a declared field, or an item of a list or a map.
@@ -4200,7 +4201,11 @@ impl Compiler<'_, '_> {
                 && self.cx.program.rules[id].base == "map"
             {
                 let E::Str(name) = &key.kind else {
-                    return Err(err("KS_TYPE", span(key), "A struct's field is written by its name"));
+                    return Err(err(
+                        "KS_TYPE",
+                        span(key),
+                        "A struct's field is written by its name",
+                    ));
                 };
                 if self.cx.model_id(id).is_some() {
                     return Err(err("KS_TYPE", self.at, REBUILD));
