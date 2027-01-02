@@ -1676,8 +1676,17 @@ fn at_span(mut diagnostic: Value, path: &Path, span: Option<(usize, usize)>) -> 
     diagnostic
 }
 
+/// `at_span` of an import, once for every way that it can fail.
+#[inline(never)]
+#[cold]
+fn at_import(diagnostic: Value, path: &Path, written: (usize, usize)) -> Value {
+    at_span(diagnostic, path, Some(written))
+}
+
 /// A cycle is reported in the file that closes it. Its importer adds where it
 /// imports that file.
+#[cold]
+#[inline(never)]
 fn cycle(mut diagnostic: Value, importer: &Path, line: usize) -> Value {
     let text = diagnostic["message"].as_str().unwrap_or_default();
     if diagnostic["code"] == "KS_IMPORT_CYCLE"
@@ -1685,7 +1694,9 @@ fn cycle(mut diagnostic: Value, importer: &Path, line: usize) -> Value {
         && diagnostic["file"] != importer.to_string_lossy().as_ref()
     {
         let file = importer.file_name().unwrap_or_default().to_string_lossy();
-        diagnostic["message"] = json!(format!("{text}: {file} imports this file at line {line}"));
+        let line = line.to_string();
+        let text = [text, ": ", &file, " imports this file at line ", &line].concat();
+        diagnostic["message"] = json!(text);
     }
     diagnostic
 }
@@ -3835,9 +3846,8 @@ impl<'a> Graph<'a> {
                 path: spec, alias, ..
             } = &stmt.kind
             {
-                let source = &self.modules[id].source;
-                let written = syntax::written_path(source, stmt.start, stmt.end);
-                let here = |e| at_span(e, &path, Some(written));
+                let written = syntax::written_path(&self.modules[id].source, stmt.start, stmt.end);
+                let here = |e| at_import(e, &path, written);
                 let duplicate = || {
                     here(error(
                         "KS_DUPLICATE_IMPORT",

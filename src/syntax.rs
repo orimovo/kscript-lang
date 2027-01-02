@@ -1508,9 +1508,8 @@ impl<'a> Lexer<'a> {
             }
         } else if c.is_ascii_digit() {
             self.number();
-            let second = self.rest().strip_prefix('.');
-            if self.token(start).text.contains('.')
-                && second.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            if matches!(self.rest().as_bytes(), [b'.', next, ..] if next.is_ascii_digit())
+                && self.token(start).text.as_bytes().contains(&b'.')
             {
                 self.take(|c| c.is_ascii_digit() || c == '.');
                 return Err(self.token(start).error("A number has one decimal point"));
@@ -1531,7 +1530,7 @@ impl<'a> Lexer<'a> {
                 let suffix = self.pos;
                 self.take(|x| x.is_ascii_alphabetic());
                 if !matches!(self.token(suffix).text, "ms" | "s" | "m" | "h" | "d" | "w") {
-                    let text = format!("`{}` {NOT_A_UNIT}", self.token(suffix).text);
+                    let text = ["`", self.token(suffix).text, "` ", NOT_A_UNIT].concat();
                     return Err(self.token(start).error(&text));
                 }
                 if !self.digit() {
@@ -3207,23 +3206,21 @@ impl<'a> Parser<'a> {
     }
     /// A member whose name the declaration at `keyword` already has, at the
     /// name that is written at or after `from`.
+    #[cold]
+    #[inline(never)]
     fn twice(&self, keyword: Token, name: &str, from: usize) -> Value {
-        let mut named = self.tokens.iter().enumerate().filter(|(i, t)| {
-            t.start >= keyword.start
-                && t.text == name
-                && (t.newline || matches!(self.tokens[i - 1].text, "fn" | "{" | ","))
-        });
-        let first = named.clone().next().map(|(_, t)| t.start);
-        let again = named.find(|(_, t)| t.start >= from).map(|(_, t)| *t);
-        let mut text = "Duplicate declaration member".to_owned();
-        if let Some(first) = first.filter(|&first| first < from) {
-            let line = line_of(self.source, first);
-            text = format!("{text}: {name} is first declared at line {line}");
-        }
-        match again {
-            Some(token) => token.error(&text),
-            None => diagnostic_at("KS_SYNTAX", &text, from, from + name.len()),
-        }
+        let named = |token: &&Token| token.start >= keyword.start && token.text == name;
+        let at = self.tokens.iter().filter(named).find(|t| t.start >= from);
+        let first = self.tokens.iter().find(named).map_or(from, |t| t.start);
+        let line = line_of(self.source, first).to_string();
+        let parts = [
+            "Duplicate declaration member: ",
+            name,
+            " is first declared at line ",
+            &line,
+        ];
+        let (start, end) = at.map_or((from, from), |t| (t.start, t.end));
+        diagnostic_at("KS_SYNTAX", &parts.concat(), start, end)
     }
     /// The `{` that stands here and is the last of its line. A condition or a
     /// value missing before it reads it as the start of a map.
@@ -6735,42 +6732,56 @@ pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>
 
 /// Where `word` is first written as a whole word, from `start` to the end of
 /// that line or of `end`, whichever is further.
+#[cold]
+#[inline(never)]
 pub(crate) fn word_in(
     source: &str,
     start: usize,
     end: usize,
     word: &str,
 ) -> Option<(usize, usize)> {
-    let rest = source.get(start..)?;
-    let line = rest.find('\n').unwrap_or(rest.len());
-    let region = rest.get(..end.saturating_sub(start).max(line).min(rest.len()))?;
-    let inside = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    region.match_indices(word).find_map(|(at, _)| {
-        let whole = !inside(region[..at].chars().next_back())
-            && !inside(region[at + word.len()..].chars().next());
-        whole.then_some((start + at, start + at + word.len()))
-    })
+    let (bytes, word) = (source.as_bytes(), word.as_bytes());
+    let rest = bytes.get(start..)?;
+    let line = rest.iter().position(|&b| b == b'\n');
+    let stop = line.map_or(bytes.len(), |n| start + n);
+    let stop = stop.max(end).min(bytes.len());
+    let inside = |at: usize| {
+        let byte = bytes.get(at).copied().unwrap_or(b' ');
+        byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
+    };
+    let at = (start..stop).find(|&at| {
+        bytes[at..stop].starts_with(word)
+            && (at == 0 || !inside(at - 1))
+            && !inside(at + word.len())
+    })?;
+    Some((at, at + word.len()))
 }
 
 /// The quoted path of the import at `start`, or all of it.
+#[cold]
+#[inline(never)]
 pub(crate) fn written_path(source: &str, start: usize, end: usize) -> (usize, usize) {
-    let text = source.get(start..end).unwrap_or_default();
-    let found = || {
-        let from = text.find(['"', '\''])?;
-        let quote = &text[from..from + 1];
-        let to = from + 1 + text[from + 1..].find(quote)?;
-        Some((start + from, start + to + 1))
-    };
-    found().unwrap_or((start, end))
+    let text = source.as_bytes().get(start..end).unwrap_or_default();
+    let from = text.iter().position(|&b| b == b'"' || b == b'\'');
+    let found = from.and_then(|from| {
+        let mark = text[from];
+        let length = text[from + 1..].iter().position(|&b| b == mark)?;
+        Some((start + from, start + from + length + 2))
+    });
+    found.unwrap_or((start, end))
 }
 
 /// The line of `at`, from 1.
+#[cold]
+#[inline(never)]
 pub(crate) fn line_of(source: &str, at: usize) -> usize {
     let before = source.as_bytes().get(..at).unwrap_or_default();
     before.iter().filter(|&&b| b == b'\n').count() + 1
 }
 
 /// `error` at `token` instead.
+#[cold]
+#[inline(never)]
 fn moved(mut error: Value, token: Token) -> Value {
     if error["code"] == "KS_SYNTAX" {
         error["start"] = json!(token.start);
@@ -6780,6 +6791,8 @@ fn moved(mut error: Value, token: Token) -> Value {
 }
 
 /// `error` at the brace that a missing condition or value read as a map.
+#[cold]
+#[inline(never)]
 fn at_brace(error: Value, brace: Option<Token>) -> Value {
     match brace {
         Some(brace) => moved(error, brace),
@@ -6789,11 +6802,9 @@ fn at_brace(error: Value, brace: Option<Token>) -> Value {
 
 /// A line that stops after an operator or an open bracket is where the mistake
 /// is, not the word that the next line happens to start with.
+#[cold]
+#[inline(never)]
 fn at_unfinished_line(mut error: Value, tokens: &[Token], source: &str) -> Value {
-    const GOES_ON: [&str; 30] = [
-        "+", "-", "*", "/", "%", "=", "==", "!=", "<", ">", "<=", ">=", "&&", "||", "??", "?", ":",
-        ",", ".", "?.", "->", "?->", "=>", "..", "and", "or", "not", "(", "[", "{",
-    ];
     if error["code"] != "KS_SYNTAX" {
         return error;
     }
@@ -6808,20 +6819,55 @@ fn at_unfinished_line(mut error: Value, tokens: &[Token], source: &str) -> Value
         return error;
     };
     let later = source
+        .as_bytes()
         .get(last.end..start)
-        .is_some_and(|gap| gap.contains('\n'));
+        .is_some_and(|gap| gap.contains(&b'\n'));
     // An open bracket is unfinished only where nothing follows it but its end.
     let open = matches!(last.text, "(" | "[" | "{");
-    let closes = source
-        .get(start..)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with([')', ']', '}']));
+    let closes = matches!(
+        source.as_bytes().get(start),
+        None | Some(b')' | b']' | b'}')
+    );
     // At the end of the file, nothing else can be where something is missing.
     // A closing brace goes on a line of its own, so it stays where it was.
     let ended = error["message"] != "Expected }"
         && source
+            .as_bytes()
             .get(start..)
-            .is_some_and(|rest| rest.trim().is_empty());
-    if later && (ended || GOES_ON.contains(&last.text) && (!open || closes)) {
+            .is_some_and(|rest| rest.iter().all(u8::is_ascii_whitespace));
+    let goes_on = matches!(
+        last.text,
+        "+" | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "="
+            | "=="
+            | "!="
+            | "<"
+            | ">"
+            | "<="
+            | ">="
+            | "&&"
+            | "||"
+            | "??"
+            | "?"
+            | ":"
+            | ","
+            | "."
+            | "?."
+            | "->"
+            | "?->"
+            | "=>"
+            | ".."
+            | "and"
+            | "or"
+            | "not"
+            | "("
+            | "["
+            | "{"
+    );
+    if later && (ended || goes_on && (!open || closes)) {
         // On the last word of that line, where C# KScript reports it too.
         error["start"] = json!(last.start);
         error["end"] = json!(last.end);

@@ -140,12 +140,10 @@ fn known(t: &str) -> bool {
         })
 }
 /// `unknown_type` at the name of that type.
+#[cold]
+#[inline(never)]
 fn no_type(at: Span, t: &str) -> Value {
-    let part = t
-        .split('|')
-        .map(innermost)
-        .find(|&base| base != "any" && !TYPES.contains(&base))
-        .unwrap_or(t);
+    let part = innermost(t);
     let mut error = err("KS_TYPE", at, &unknown_type(t));
     // A misused `Self` is about the whole signature, and it is not unknown.
     if part != "Self" && !part.starts_with("Self.") {
@@ -1181,10 +1179,7 @@ impl<'a> Context<'a> {
                         // Refused here, before a program can keep one.
                         let marked = rule.fields.iter().find(|f| rule.private(f.0).is_some());
                         if let Some((name, _)) = marked {
-                            let text = format!(
-                                "A model cannot take the private or private set field {name} from a struct. Write the field on the model without a mark"
-                            );
-                            return Err(err("KS_PRIVATE", at, &text));
+                            return Err(private_column(at, name));
                         }
                         // A private field has a lock of its own.
                         let hidden = rule
@@ -2257,17 +2252,7 @@ impl<'a> Context<'a> {
                 || name == "assert"
                 || crate::syntax::money_literal(name)
             {
-                let mut text = "Duplicate or reserved function".to_owned();
-                let first = module
-                    .stmts
-                    .iter()
-                    .find(|s| matches!(&s.kind, S::Fn(f) if f.name == function.name));
-                if let Some(first) = first.filter(|first| first.start < stmt.start) {
-                    let line = crate::syntax::line_of(&module.source, first.start);
-                    text = format!("{text}: {name} is first declared at line {line}");
-                }
-                let mut error = err("KS_DUPLICATE", at, &text);
-                error["named"] = json!(name);
+                let error = taken_name(module, function, stmt);
                 return Err(in_module(module, error));
             }
             let checked = self.check_header(owner, name, function, at);
@@ -2345,6 +2330,36 @@ impl<'a> Context<'a> {
     }
 }
 
+/// A function's name that is taken, with the line of the function that has it.
+#[cold]
+#[inline(never)]
+fn taken_name(module: &Module, function: &Function, stmt: &Stmt) -> Value {
+    let name = function.name.as_str();
+    let mut text = "Duplicate or reserved function".to_owned();
+    let first = module
+        .stmts
+        .iter()
+        .find(|s| matches!(&s.kind, S::Fn(f) if f.name == name));
+    if let Some(first) = first.filter(|first| first.start < stmt.start) {
+        let line = crate::syntax::line_of(&module.source, first.start).to_string();
+        text = [&text, ": ", name, " is first declared at line ", &line].concat();
+    }
+    let mut error = err("KS_DUPLICATE", (stmt.start, stmt.end), &text);
+    error["named"] = json!(name);
+    error
+}
+
+#[cold]
+#[inline(never)]
+fn private_column(at: Span, name: &str) -> Value {
+    let text = [
+        "A model cannot take the private or private set field ",
+        name,
+        " from a struct. Write the field on the model without a mark",
+    ];
+    err("KS_PRIVATE", at, &text.concat())
+}
+
 fn in_declaration(module: &Module, index: usize, mut diagnostic: Value) -> Value {
     let file = module.statement_file(index);
     // The offsets of a statement of another part are into that file.
@@ -2369,6 +2384,8 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 }
 
 /// A message about one name of a statement points at that name.
+#[cold]
+#[inline(never)]
 fn narrow(source: &str, diagnostic: &mut Value) {
     let named = diagnostic
         .as_object_mut()
@@ -3544,13 +3561,16 @@ impl Compiler<'_, '_> {
     }
     /// A path ends without a value: at the name of the function, with the
     /// line where that path ends.
+    #[cold]
+    #[inline(never)]
     fn no_value(&self, name: &str, end: usize) -> Value {
         let source = &self.cx.modules[self.module].source;
         let text = "Function must return a value on every path";
-        let head = format!("fn {name}");
-        let found = source
-            .get(..self.at.0)
-            .and_then(|before| before.rfind(&head))
+        let head = ["fn ", name].concat();
+        let before = source.as_bytes().get(..self.at.0).unwrap_or_default();
+        let found = (0..before.len())
+            .rev()
+            .find(|&at| before[at..].starts_with(head.as_bytes()))
             .filter(|_| !name.is_empty());
         let Some(found) = found else {
             return err("KS_RETURN", self.at, text);
@@ -3558,8 +3578,8 @@ impl Compiler<'_, '_> {
         let path = source
             .get(..end)
             .map_or(end, |before| before.trim_end().len());
-        let line = crate::syntax::line_of(source, path);
-        let text = format!("{text}: one ends without it at line {line}");
+        let line = crate::syntax::line_of(source, path).to_string();
+        let text = [text, ": one ends without it at line ", &line].concat();
         err("KS_RETURN", (found + 3, found + head.len()), &text)
     }
     fn layout(&mut self, slots: Vec<usize>) -> usize {
