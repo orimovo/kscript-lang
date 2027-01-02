@@ -89,8 +89,13 @@ PAST = {}
 # its own README asks for, in the scratch copy. A grant of `listen` opens nothing
 # without `--listen`.
 GRANTED = {name: "service" for name in ("kscript/ai", "kscript/auth", "kscript/crypto", "kscript/database",
-                                        "kscript/job", "kscript/orm", "kscript/queue", "kscript/sql")}
+                                        "kscript/job", "kscript/orm", "kscript/queue", "kscript/shared", "kscript/sql")}
 GRANTED["kscript/routes"] = "listen"
+# Its sockets need `listen` and its rooms the shared store of the service.
+GRANTED["kscript/rooms"] = "service listen"
+# kscript/orm calls the application's own functions back, which need this right
+# where they use the service. `lib add` has no flag for it: only auth-app.
+HANDLERS = {"samples/auth-app": "kscript/orm"}
 SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 
@@ -271,7 +276,8 @@ def wrong_of(folder):
 
 def added_problems(kscript, work, added, env, wrong=()):
     """What is wrong with the files that have no original. Nothing of C# can be
-    compared with them, so each has to say why it is there and pass `check`."""
+    compared with them, so each has to say why it is there and pass `check`, a
+    test its own cases."""
     found = []
     for path, why in sorted(added.items()):
         file = work.parent / path
@@ -280,7 +286,17 @@ def added_problems(kscript, work, added, env, wrong=()):
         if not file.is_file():
             found.append(f"{path}: listed as added, and not there")
             continue
-        done = run([kscript, "check", file.name, "--json"], file.parent, env)
+        # A test of our own is run: `check` would not show that it holds.
+        if path.endswith(".test.kscript"):
+            # It can ask the app, which `rights_of` does not see from its imports.
+            service = ["--service", "local"] if needs_service(project_in(work, path)) else []
+            # What the project keeps in data/ it may read, in the scratch copy.
+            data = project_in(work, path) / "data"
+            read = ["--read", str(data)] if data.is_dir() else []
+            command = [kscript, "test", path, *service, *read, "--json"]
+            done = run(command, work.parent, env)
+        else:
+            done = run([kscript, "check", file.name, "--json"], file.parent, env)
         if path in wrong:
             if done["code"] == 0:
                 found.append(f"{path}: added as faulty, and passes check")
@@ -772,6 +788,19 @@ def compare(kscript, work, path, sample, known, recorded, env):
     return problems + unneeded(kscript, work, path, sample, known, env), {"programs": 1}
 
 
+def allow_handlers(kscript, project, library, env):
+    """Writes the right into the scratch manifest and locks the project again."""
+    manifest = project / "kscript.json"
+    found = json.loads(manifest.read_text(encoding="utf-8"))
+    found["dependencies"][library]["handlers"] = True
+    manifest.write_text(json.dumps(found, indent=2) + "\n", encoding="utf-8")
+    entry = found.get("main", "main.kscript")
+    for command in (["lib", "get"], ["lock", entry]):
+        done = run([kscript, *command], project, env, 300)
+        if done["code"] != 0:
+            raise ValueError(f"{' '.join(command)}: {done['out'] + done['err']}")
+
+
 def native(kscript, root=ROOT):
     """Runs every converted sample and compares. What has a gap has to fail or
     differ: when it no longer does, its gap is to be closed."""
@@ -790,11 +819,14 @@ def native(kscript, root=ROOT):
         for project in projects:
             needed = set(libraries_of(project, projects, refused))
             for library in libraries_of(project, projects):
-                allow = ["--allow", GRANTED[library]] if library in GRANTED else []
+                allow = [word for grant in GRANTED.get(library, "").split() for word in ("--allow", grant)]
                 added = run([kscript, "lib", "add", library, *allow], project, env, 300)
                 # A file that C# refuses can name a library there is not, on purpose.
                 if added["code"] != 0 and library in needed:
                     raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
+            handled = HANDLERS.get("samples/" + project.relative_to(work).as_posix())
+            if handled:
+                allow_handlers(kscript, project, handled, env)
         if any(needs_service(project) for project in projects):
             kscript = with_services(kscript, work.parent / "bin", env)
         failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env,

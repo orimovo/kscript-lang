@@ -3958,19 +3958,28 @@ impl<'a> Parser<'a> {
                 }
                 "pattern" => {
                     self.need(":")?;
+                    let first = self.at;
                     let t = self.bump();
-                    let (text, flags) = if t.pattern
+                    // A constant by name: `@` as its flags, read by the
+                    // compiler where the constant is known.
+                    let named =
+                        !t.pattern && t.text.starts_with(|c: char| c.is_alphabetic() || c == '_');
+                    let (text, flags, end) = if named {
+                        self.at = first;
+                        let (name, _, end) = self.constant_path()?;
+                        (name, "@".to_owned(), end)
+                    } else if t.pattern
                         && let Some((text, flags)) = pattern_parts(t.text)
                     {
-                        (text.to_owned(), flags.to_owned())
+                        (text.to_owned(), flags.to_owned(), t.end)
                     } else if t.text.starts_with(['\'', '"'])
                         && let E::Str(text) = self.string(t)?
                     {
-                        (text, String::new())
+                        (text, String::new(), t.end)
                     } else {
                         return Err(t.error(text!("Write a pattern: /[a-z]+/")));
                     };
-                    pattern = Some(Box::new((text, flags, t.start, t.end)));
+                    pattern = Some(Box::new((text, flags, t.start, end)));
                 }
                 "trim" | "lower" | "upper" => {
                     let bit = match rule.text {
@@ -4007,7 +4016,13 @@ impl<'a> Parser<'a> {
                 "not" | "oneOf" => {
                     self.need(":")?;
                     one_of = rule.text == "oneOf";
-                    let items = self.list_items()?;
+                    let text = self.text();
+                    let named = text.starts_with(|c: char| c.is_alphabetic() || c == '_');
+                    let items = match named {
+                        // A constant that holds the list.
+                        true => vec![self.expr(0)?],
+                        false => self.list_items()?,
+                    };
                     if one_of && items.is_empty() {
                         return Err(rule.error(text!("oneOf requires at least one value")));
                     }
@@ -4122,6 +4137,25 @@ impl<'a> Parser<'a> {
         found
     }
 
+    /// The const that a rule names, `MAX` or `limits.longest`, and where
+    /// it stands.
+    fn constant_path(&mut self) -> Result<(String, usize, usize)> {
+        let at = self.peek();
+        let named = self.expr(0)?;
+        let mut parts = vec![];
+        let mut part = &named;
+        while let E::Property(base, name, false, _) = &part.kind {
+            parts.push(name.as_str());
+            part = base;
+        }
+        let E::Name(root) = &part.kind else {
+            return Err(at.error("Write the name of a const, such as limits.longest"));
+        };
+        parts.push(root.as_str());
+        parts.reverse();
+        Ok((parts.join("."), named.start, named.end))
+    }
+
     fn bound(&mut self, whole: bool) -> Result<(i64, Option<Box<str>>)> {
         let sign = usize::from(self.text() == "-");
         let text = self.ahead(sign);
@@ -4129,6 +4163,16 @@ impl<'a> Parser<'a> {
         let marked = text.starts_with(|c: char| c.is_ascii_digit())
             && (text.ends_with(|c: char| c.is_ascii_alphabetic())
                 || text.contains(['.', 'e', 'E']));
+        // A constant that this file does not write as one number, such as
+        // an imported one: the compiler reads it.
+        if sign == 0
+            && text.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && !money_literal(text)
+            && (self.ahead(1) == "." || self.constant_bound(text).is_none())
+        {
+            let (name, ..) = self.constant_path()?;
+            return Ok((0, Some(format!("@{name}").into())));
+        }
         if whole || !(money_literal(text) || marked) {
             return Ok((self.integer_bound()?, None));
         }

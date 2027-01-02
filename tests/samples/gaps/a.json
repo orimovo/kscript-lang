@@ -1790,15 +1790,12 @@
   {
    "id": "A-135",
    "kind": "worked around",
-   "what": "A type rule cannot name a pattern, list or imported const, and a parameter type takes no rules: the values are written in a named type",
+   "what": "A parameter type takes no rules: they are written in a named type",
    "decision": "",
    "files": [
-    "samples/scripts/tests/language/rule-constants.test.kscript",
-    "samples/scripts/tests/language/types/name-line.kscript",
-    "samples/scripts/tests/language/types/person-name.kscript",
-    "samples/scripts/tests/language/types/shirt-size.kscript"
+    "samples/scripts/tests/language/rule-constants.test.kscript"
    ],
-   "example": "const sizes = [\"s\", \"m\"]\ntype Size with [string] { oneOf: sizes }\nfn main() { let s: Size = \"s\"\n echo s }\n"
+   "example": "fn slugged(text: string with { pattern: /[a-z]+/ }): string => text\nfn main() { echo slugged(\"a\") }\n"
   },
   {
    "id": "A-136",

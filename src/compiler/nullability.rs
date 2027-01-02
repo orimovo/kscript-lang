@@ -72,10 +72,9 @@ pub(super) fn merge(all: &mut Option<Facts>, facts: &Facts) {
     }
 }
 
-// The names a body assigns, at any depth. An element write cannot make its
-// binding null, and every field below a writable one is already `any`.
-// A bare `names->push(x)` keeps its binding present, so only the fields under
-// it are in doubt. The flag tells the two apart.
+// The names a body assigns, at any depth. A write of a field or an item, as a
+// bare `names->push(x)`, keeps its binding present, so only the fields under
+// it are in doubt. The flag tells that from a write of the whole value.
 pub(super) fn written(body: &[Stmt], takers: &HashSet<String>) -> HashSet<(String, bool)> {
     let mut names = HashSet::new();
     visit(body, &mut |item| {
@@ -91,8 +90,8 @@ pub(super) fn written(body: &[Stmt], takers: &HashSet<String>) -> HashSet<(Strin
         }
         let Item::Stmt(stmt) = item else { return };
         match &stmt.kind {
-            S::Assign { name, path, .. } if path.is_empty() => {
-                names.insert((name.clone(), true));
+            S::Assign { name, path, .. } => {
+                names.insert((name.clone(), path.is_empty()));
             }
             S::Expr(e) => {
                 let mut updated = vec![];
