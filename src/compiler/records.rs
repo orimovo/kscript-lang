@@ -505,26 +505,26 @@ impl Compiler<'_, '_> {
     }
 
     /// Another struct's value, which may be data, names no hidden or private
-    /// field of the model. Says whether `actual` is such a struct.
+    /// field of the model. Says whether `actual` is nothing but such structs.
     fn refuse_sealed(&self, record: usize, actual: &str, at: Span) -> Result<bool> {
-        let mut shaped = false;
+        let mut shaped = true;
         for part in actual.trim_end_matches('?').split('|') {
-            let Some(id) = rule_id(part.trim_end_matches('?')) else {
+            let part = part.trim_end_matches('?');
+            let id = rule_id(part).filter(|_| !self.same_model(part, record));
+            let Some(given) = id.map(|id| &self.cx.program.rules[id]) else {
+                shaped = false;
                 continue;
             };
-            if self.same_model(part.trim_end_matches('?'), record) {
-                continue;
-            }
-            let given = &self.cx.program.rules[id];
             if given.base == UNION {
                 for kind in given.fields.values() {
-                    shaped |= self.refuse_sealed(record, kind, at)?;
+                    shaped &= self.refuse_sealed(record, kind, at)?;
                 }
             } else if given.base == "map" && !given.fields.is_empty() {
-                shaped = true;
                 for name in given.fields.keys() {
                     self.sealed_field(record, name, at)?;
                 }
+            } else {
+                shaped = false;
             }
         }
         Ok(shaped)

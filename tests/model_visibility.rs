@@ -462,3 +462,34 @@ echo store(Input(name: \"b\"))",
         &["note:hidden name:a", "note:hidden name:b"],
     );
 }
+
+/// Only a value that is nothing but structs of visible fields makes a row: a
+/// map beside a struct is data still, and a wider struct's other fields are
+/// left behind.
+#[test]
+fn data_beside_a_struct_makes_no_row() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string = \"n\" }
+struct Input { name: string }
+struct Wide { name: string, note: string }
+interface Named { name: string }
+fn sent(): map => {name: \"a\", note: \"x\"}
+fn none(): Input? => null
+fn named(input: Named): string => Member->create(input)
+";
+    for call in [
+        "Member->create(none() ?? sent())",
+        "Member->create(false ? Input(name: \"a\") : sent())",
+        "Member->create([Input(name: \"a\"), sent()][1])",
+    ] {
+        p.main(&format!("{MEMBER}echo {call}"));
+        let (status, said) = p.invoke(&["run", "main.kscript"]);
+        let code = &said["diagnostics"][0]["code"];
+        assert_eq!((status, code), (Some(3), &"KS_HIDDEN".into()), "{call}");
+    }
+    p.parity(
+        &format!("{MEMBER}echo named(Wide(name: \"a\", note: \"x\"))"),
+        &["note:hidden name:a"],
+    );
+}
