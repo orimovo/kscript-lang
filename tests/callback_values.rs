@@ -74,6 +74,32 @@ echo ["a"]->map(held)"#,
 }
 
 #[test]
+fn a_method_of_your_own_takes_a_block_for_what_it_does() {
+    Program::new(
+        r#"struct Bag { items: list<string> }
+fn map(self: Bag, each: fn(string)) { for item in self.items { each(item) } }
+fn max(self: Bag, each: fn(string)) { self->map(each) }
+let bag = Bag(items: ["a"])
+bag->map(fn(w) { echo w })
+bag->max(fn(w) { echo w })"#,
+    )
+    .prints("a\na");
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn on_a_value_of_no_known_type_it_is_only_a_warning() {
+    let source = "fn f(xs: any): any => xs->map(fn(w) { let u = w })\necho f([1])";
+    let program = Program::new(source);
+    let found = program.run(&["check", "main.kscript"]);
+    let list = found["result"]["diagnostics"].as_array().unwrap();
+    let told: Vec<_> = list.iter().filter(|d| d["code"] == "KS_RETURN").collect();
+    assert_eq!(told.len(), 1, "{found}");
+    assert_eq!(told[0]["severity"], "warning");
+    program.prints("[null]");
+}
+
+#[test]
 fn a_value_that_is_never_a_list_is_refused() {
     let refused_of = |name: &str, value: &str, said: &str| {
         let source = format!("if false {{\n    echo [\"f\"]->{name}({value})\n}}");

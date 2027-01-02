@@ -7202,9 +7202,11 @@ impl Compiler<'_, '_> {
     }
 
     /// A `fn` block written at a call of a built-in that uses what it gives has
-    /// to give a value on every path. A named function, or one held in a
-    /// variable, is not judged here.
-    fn gives_back(&self, base: &str, name: &str, args: &[Arg]) -> Result<()> {
+    /// to give a value on every path. Where the receiver has no known type the
+    /// call may be a method of the program's own, which can take a block for
+    /// what it does, so that is only a warning. A named function, or one held in
+    /// a variable, is not judged here.
+    fn gives_back(&mut self, base: &str, name: &str, args: &[Arg]) -> Result<()> {
         let list = matches!(receiver(base), "list" | "any");
         let block = match name {
             "map" | "filter" | "count" | "countOf" | "indexOf" | "split" | "sortBy" | "max"
@@ -7226,7 +7228,16 @@ impl Compiler<'_, '_> {
         let text = format!(
             "This callback gives nothing back; {name} needs a value for each item. To do something for each item, use for"
         );
-        Err(err("KS_RETURN", at, &text))
+        if receiver(base) != "any" {
+            return Err(err("KS_RETURN", at, &text));
+        }
+        let mut note = err("KS_RETURN", at, &text);
+        note["severity"] = "warning".into();
+        note["file"] = json!(self.cx.modules[self.module].path.to_string_lossy());
+        if !self.cx.notes.contains(&note) {
+            self.cx.notes.push(note);
+        }
+        Ok(())
     }
 
     fn bind_call(
