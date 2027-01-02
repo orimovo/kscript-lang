@@ -1,0 +1,18 @@
+/// A floor tile read from its label, such as 'square 4' or 'long 2x3'.
+import "./square-tile.kscript" { SquareTile }
+import "./long-tile.kscript" { LongTile }
+
+export type Tile = SquareTile | LongTile
+
+export fn tile(label: string): Tile {
+    if label->matches(/^square [0-9]+$/) => return SquareTile(side: label->split(" ")[1]->toInt())
+    if not label->matches(/^long [0-9]+x[0-9]+$/) => throw Validation "No kind of tile reads '{label}'"
+    let sides = label->split(" ")[1]->split("x")
+    return LongTile(width: sides[0]->toInt(), length: sides[1]->toInt())
+}
+
+/// How much floor the tile covers. Each kind of tile works it out its own way.
+export fn floor(self: Tile): int => match self {
+    SquareTile => self->area()
+    LongTile => self->area()
+}

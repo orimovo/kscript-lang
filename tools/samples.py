@@ -96,6 +96,7 @@ GRANTED["kscript/rooms"] = "service listen"
 # kscript/orm calls the application's own functions back, which need this right
 # where they use the service. `lib add` has no flag for it: only auth-app.
 HANDLERS = {"samples/auth-app": "kscript/orm"}
+DATABASE = re.compile(r'(?m)^import "kscript/(?:database|orm|sql)"')
 SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 
@@ -657,11 +658,21 @@ def wanted(output, known):
 def program_problems(kscript, work, path, sample, env, known):
     """What differs in a program, on the VM and built."""
     file = work.parent / path
-    results = [("VM", run([kscript, file.name], file.parent, env))]
-    if env.get("KSCRIPT_SAMPLES_VM") != "1":
+    # A program with a grant for the service runs on its local data, fresh each time.
+    flags = rights_of(work, path) if DATABASE.search(file.read_text(encoding="utf-8")) else []
+    data = project_in(work, path) / ".kscript" / "services"
+
+    def start(command):
+        if flags:
+            shutil.rmtree(data, ignore_errors=True)
+        return run([*command, *flags], file.parent, env)
+
+    results = [("VM", start([kscript, file.name]))]
+    # A built program takes no local service, so one with a database runs on the VM only.
+    if env.get("KSCRIPT_SAMPLES_VM") != "1" and not flags:
         built = file.parent / ("built.exe" if os.name == "nt" else "built.bin")
         made = run([kscript, "build", file.name, "--out", str(built), "--env", "dev"], file.parent, env, 600)
-        results.append(("built", run([str(built)], file.parent, env) if made["code"] == 0 else made))
+        results.append(("built", start([str(built)]) if made["code"] == 0 else made))
         built.unlink(missing_ok=True)
     problems = []
     for label, result in results:
