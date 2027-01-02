@@ -69,7 +69,7 @@ fn testMinusTakesAwayItems() {
 fn testPlusJoinsASetAndAList() {
     let mine: set<string> = ["tea", "milk"]
     // C# keeps the order of first appearance.
-    assert(mine->union(["milk", "juice"]) == ["juice", "milk", "tea"])
+    assert(mine->union(["milk", "juice"])->join(",") == "juice,milk,tea")
 }
 
 /// Operators › in, += and -= work on one item
@@ -115,8 +115,8 @@ fn testALoopWalksTheItemsInOrder() {
 fn testAddAndRemoveGiveNewSets() {
     let basket: set<string> = ["apple", "pear"]
     // C# keeps the order of first appearance, here and below.
-    assert(basket->union(["fig", "pear"]) == ["apple", "fig", "pear"])
-    assert(basket->difference(["pear", "kiwi"]) == ["apple"])
+    assert(basket->union(["fig", "pear"])->join(",") == "apple,fig,pear")
+    assert(basket->difference(["pear", "kiwi"])->join(",") == "apple")
     assert(basket == ["apple", "pear"])
 }
 
@@ -125,10 +125,10 @@ fn testUnionIntersectAndDifference() {
     let mine: set<string> = ["tea", "milk", "sugar"]
     let yours = ["milk", "juice"]
     // C# keeps the order of first appearance; a native set is sorted.
-    assert(mine->union(yours) == ["juice", "milk", "sugar", "tea"])
-    assert(mine->intersect(yours) == ["milk"])
-    assert(mine->difference(yours) == ["sugar", "tea"])
-    assert(mine->difference(yours)->union(yours->difference(mine)) == ["juice", "sugar", "tea"])
+    assert(mine->union(yours)->join(",") == "juice,milk,sugar,tea")
+    assert(mine->intersect(yours)->join(",") == "milk")
+    assert(mine->difference(yours)->join(",") == "sugar,tea")
+    assert(mine->difference(yours)->union(yours->difference(mine))->join(",") == "juice,sugar,tea")
 }
 
 /// Set methods › is_subset and overlaps

@@ -272,7 +272,7 @@ fn the_folders_of_the_program_are_named_in_the_report_and_never_the_persons() {
 // request with the one text `v`.
 #[cfg(unix)]
 #[test]
-fn each_test_file_has_data_of_its_own_that_is_gone_afterwards() {
+fn each_case_has_data_of_its_own_unless_the_project_shares_it_in_a_file() {
     use std::os::unix::fs::PermissionsExt;
     let p = Project::new();
     let log = p.0.join("log");
@@ -310,6 +310,10 @@ done
         fn testTwo() { assert(host.ask()) }\n";
     p.write("a.test.kscript", case);
     p.write("tests/b.test.kscript", case);
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    let mut shared: Value = serde_json::from_str(&manifest).unwrap();
+    shared["test"] = json!({"data":"file"});
+    p.write("kscript.json", &shared.to_string());
     p.run(&["lock", "--tests"]);
     let args = [
         "test",
@@ -359,6 +363,19 @@ done
     }
     let kept = fs::read_to_string(p.0.join("service/kscript-services.json"));
     assert_eq!(kept.unwrap(), "the data of an app");
+
+    // By default each case has its own.
+    p.write("kscript.json", &manifest);
+    p.run(&["lock", "--tests"]);
+    fs::remove_dir_all(&log).unwrap();
+    fs::create_dir(&log).unwrap();
+    let given = p.run(&args);
+    assert_eq!(given["result"]["passed"], 4, "{given}");
+    let databases: std::collections::BTreeSet<String> = read("json")
+        .iter()
+        .map(|text| serde_json::from_str::<Value>(text).unwrap()["database"].to_string())
+        .collect();
+    assert_eq!(databases.len(), 4);
 }
 
 // Answers every request with the one text `v`.

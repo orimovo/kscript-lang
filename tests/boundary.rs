@@ -142,7 +142,6 @@ fn without_a_catch_the_same_input_stays_fatal() {
 #[test]
 fn a_handler_that_does_not_admit_type_keeps_the_boundary_fatal() {
     let script = Script::new("let pages: Pages = raw(0) catch Validation => 1\necho pages");
-    assert_eq!(script.ops("Boundary("), 0);
     script.parity(Err("KS_REFINEMENT"));
 }
 

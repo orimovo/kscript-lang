@@ -815,8 +815,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         reached().any(|(_, b)| b.ops.iter().any(held))
     };
     let (catches, mistakes) = (guards(false), guards(true));
+    // A handler can take what a method would add to a typed list.
+    let handled = program
+        .bodies
+        .iter()
+        .any(|body| body.ops.iter().any(|op| matches!(op, Op::Guard(..))));
     // Only these fail with a list of what is wrong.
-    let lists = throws
+    let lists = handled
+        || throws
         || reached().any(|(_, b)| {
             let listed =
                 |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..) | Op::CastOwn(..));
@@ -1153,6 +1159,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 if matches!(op, Op::LocalField(..)) {
                     writeln!(source, "s.tick({id},{pc})?;").unwrap();
                 }
+                if handled
+                    && let Op::Method(k, n) = op
+                    && let Some(ty) = crate::vm::checked_next(&body.ops[pc + 1..], &program.strings)
+                    && crate::values::updates(&program.strings[k as usize], n as usize)
+                {
+                    writeln!(
+                        source,
+                        "if let Some(e)=runtime::refused_addition(&s.stack,{n},{:?},{:?},&s.rules)?{{let code=runtime::failure_code(&e);s.threw(e);return Err(code)}}",
+                        program.strings[k as usize],
+                        &*ty
+                    )
+                    .unwrap();
+                }
                 if let Op::Method(k, n) = op
                     && let Some((slot, keys)) = crate::vm::destination(&body.ops[pc + 1..])
                     && crate::values::updates(&program.strings[k as usize], n as usize)
@@ -1180,7 +1199,15 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     true => format!(".map_err(|e|runtime::called(e,({id},{pc}),s.depth))"),
                     false => String::new(),
                 };
+                let last = matches!(op, Op::Refine(..) | Op::Cast(_))
+                    && crate::vm::follows_update(&body.ops, pc, &program.strings);
+                if last {
+                    source.push_str("s.updated=true;\n");
+                }
                 instruction(&mut source, program, op, operands, &passed, catches);
+                if last {
+                    source.push_str("s.updated=false;\n");
+                }
                 if patterns
                     && matches!(
                         op,
@@ -1228,11 +1255,16 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 ""
             };
-            // A mistake in a value becomes one only for a handler that names it.
-            let made = if body.ops.iter().any(|op| matches!(op, Op::Guard(_, true))) {
-                "if let Err(code)=&result && s.thrown.is_none() && guards.iter().any(|(_,all)|*all) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
-            } else {
-                ""
+            // A mistake in a value becomes one only for a handler that names
+            // it. Two currencies are caught by any handler.
+            let named = body.ops.iter().any(|op| matches!(op, Op::Guard(_, true)));
+            let made = match named {
+                true => {
+                    "if let Err(code)=&result && s.thrown.is_none() && (guards.iter().any(|(_,all)|*all) || !guards.is_empty() && faults::any_catch(code)) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
+                }
+                false => {
+                    "if let Err(code)=&result && s.thrown.is_none() && !guards.is_empty() && faults::any_catch(code) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
+                }
             };
             write!(source, "}})(); {made} if let Some(value)=s.thrown.take(){{if let Some((height,dest))=faults::landing(&mut guards,&value){{{reset}{caught}{spent}runtime::handled();s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
         }

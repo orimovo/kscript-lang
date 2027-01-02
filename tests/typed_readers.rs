@@ -268,7 +268,7 @@ fn a_record_written_in_the_function_is_still_checked_while_compiling() {
 }
 
 // Such a record is built field by field, as a direct `return` of it is: the
-// type of the field gives its value a meaning. A wrong field stays fatal there.
+// type of the field gives its value a meaning.
 #[test]
 fn a_record_may_need_the_types_of_its_fields() {
     let types = r#"enum Size { small, big }
