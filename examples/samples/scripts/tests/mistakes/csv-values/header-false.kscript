@@ -3,4 +3,4 @@ const prices = ```csv
   apple,3
   plum,5
   ```
-echo prices->cells(header: false)->length
+echo prices->cells(header: false).length

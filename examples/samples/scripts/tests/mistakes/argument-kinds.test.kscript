@@ -159,7 +159,7 @@ fn testEveryMistakeAboveIsAnErrorInTheEditorAndInKscriptCheck15() {
   assert(messages0->contains("Expected fn(any): any"))
   assert(messages0->contains("Expected a function, such as fn(x) => x or .name"))
   assert(messages0->contains("This fn block is empty, so it gives null each time it is called, and 'by' uses what it gives. Return a value: fn(item) \{ return ... \}, or write fn(item) => value."))
-  assert(messages0->contains("shouted is never used"))
+  assert(messages0->contains("This fn block never returns a value, so it gives null each time it is called, and 'fn' uses what it gives. Return a value: fn(item) \{ return ... \}, or write fn(item) => value."))
   assert(messages0->contains("The 'other' argument needs a list, but 'fig' is text."))
   assert(messages0->contains("The 'other' argument needs a list, but this is a number."))
   assert(messages0->contains("The 'other' argument needs a list, but this is a map."))
