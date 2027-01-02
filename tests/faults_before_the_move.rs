@@ -25,7 +25,7 @@ try { echo 1 } catch NotFuond { echo 6 }
             (code.to_owned(), d["span"]["line"].as_u64().unwrap())
         })
         .collect();
-    let unused = "KS_CATCH_UNUSED".to_owned();
+    let unused = "KS_CATCH_UNKNOWN".to_owned();
     assert_eq!(
         found,
         [

@@ -612,14 +612,7 @@ impl Lint<'_> {
             }
             let at = self.word(part, from, to, None);
             let said = format!("No file here names an error {part}");
-            self.warn("KS_CATCH_UNUSED", at, &said);
-            // The code's own words say that the catch never runs, and to remove
-            // it. A type made at run time is not seen, so it may be needed.
-            if let Some(found) = self.found.last_mut() {
-                found["title"] = json!("Catch of a name that no file has");
-                found["why"] = json!("No file declares or throws an error of this name.");
-                found["help"] = json!("Is the name right?");
-            }
+            self.warn("KS_CATCH_UNKNOWN", at, &said)
         }
     }
     // A lowercase word binds every failure. Flag one that names a known
