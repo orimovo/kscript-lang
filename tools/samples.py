@@ -11,12 +11,12 @@ examples/samples/. tests/samples/ holds the rest:
   refused/*.json  what native's `check` says of each converted file that it
                refuses, reviewed once, one file for each batch
 
-`inventory` prints the table of them all, counted from those and the converted
-files. It is not kept in git; CI puts it into the summary of its run. `native` runs the converted samples and compares with
+`inventory` writes plans/samples.md from those and the converted files, so no
+row is counted by hand. `native` runs the converted samples and compares with
 what C# did, on the VM and as a built program. It needs no C#.
 
   python3 -B tools/samples.py baseline --original DIR --reference KSCRIPT
-  python3 -B tools/samples.py inventory
+  python3 -B tools/samples.py inventory [--check]
   python3 -B tools/samples.py native --kscript KSCRIPT
 
 KSCRIPT_SAMPLES_VM=1 leaves the built programs out, for the quick checks of a
@@ -41,6 +41,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 CONVERTED = ROOT / "examples/samples"
 RECORD = ROOT / "tests/samples"
+INVENTORY = ROOT / "plans/samples.md"
 REVISION = "86248ad2"
 VERSION = "0.72.0"
 # The one place where two right outputs are made equal. Each rule names why.
@@ -354,9 +355,9 @@ def inventory(root=ROOT):
     lines = [
         "# The C# samples on native",
         "",
-        f"Printed by `python3 -B tools/samples.py inventory`. Originals: `samples/` of "
+        f"Written by `python3 -B tools/samples.py inventory`. Do not edit or count by hand. Originals: `samples/` of "
         f"[orimovo/kscript](https://github.com/orimovo/kscript) at `{csharp['revision']}`, run with C# "
-        f"{csharp['version']}. A converted sample has the same path under `examples/samples`.",
+        f"{csharp['version']}. A converted sample has the same path under [examples](../examples/samples).",
         "",
         "**Whoever writes a sample differently adds a row under [Differences](#differences), also when the output is "
         "the same.** The same thing in the native spelling of the language itself (decided 24 December) needs none; "
@@ -756,6 +757,7 @@ def main(argv=None):
     parser.add_argument("--original", type=Path, help="a checkout of orimovo/kscript")
     parser.add_argument("--reference", help="the C# kscript")
     parser.add_argument("--kscript", help="the native kscript")
+    parser.add_argument("--check", action="store_true", help="fail if plans/samples.md is not up to date")
     args = parser.parse_args(argv)
     if args.command == "baseline":
         if not args.original or not args.reference:
@@ -771,8 +773,13 @@ def main(argv=None):
         if not args.kscript:
             parser.error("native needs --kscript")
         return native(str(Path(args.kscript).resolve()))
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stdout.write(inventory())
+    text = inventory()
+    if args.check:
+        if not INVENTORY.is_file() or INVENTORY.read_text(encoding="utf-8") != text:
+            print("plans/samples.md is not up to date. Run python3 -B tools/samples.py inventory")
+            return 1
+        return 0
+    INVENTORY.write_text(text, encoding="utf-8", newline="\n")
     return 0
 
 

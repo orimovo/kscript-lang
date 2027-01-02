@@ -267,8 +267,8 @@ def main():
     check_test_filters(ROOT / ".github/workflows", ROOT / "tests")
     check_document_tests(ROOT / "tests", ROOT / ".github/workflows/tests.yml")
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
-    # Refuses a difference row or a converted file that fits no original.
-    samples.inventory()
+    if samples.main(["inventory", "--check"]):
+        raise ValueError("the sample inventory is out of date")
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))
     if not chapters:

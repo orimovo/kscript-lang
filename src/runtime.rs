@@ -51,22 +51,34 @@ pub fn release(stack: &[Val], count: usize, name: &str, local: &mut Val) {
     }
 }
 
-/// The first value that a method is about to add and that the rule `id` of
-/// what it changes refuses, as the failure that a handler takes. The value is
+/// The first value that a method is about to add and that the type of what it
+/// changes refuses, as the failure that a handler takes. The value is
 /// still whole here. The check of the result, which follows the method, ends
 /// the program, as it may then be the only holder of it.
 pub fn refused_addition(
     stack: &[Val],
     count: usize,
     name: &str,
-    id: usize,
+    ty: &str,
     rules: &[crate::refinement::Rule],
 ) -> Result<Option<Val>, String> {
-    let (Some(rule), Some(last)) = (rules.get(id), stack.last()) else {
+    let Some(last) = stack.last() else {
         return Ok(None);
     };
     let check = |value: &Val, kind: &str| {
         boundary(value.clone(), &format!("${kind}"), rules).map(Result::err)
+    };
+    // A list of a built-in type has no rule of its own: `int[]`.
+    let Some(id) = crate::refinement::rule_id(ty.trim_end_matches('?')) else {
+        return match (ty.trim_end_matches('?').strip_suffix("[]"), name, count) {
+            (Some(item), "push" | "prepend", 1) | (Some(item), "insert" | "replaceAt", 2) => {
+                check(last, item)
+            }
+            _ => Ok(None),
+        };
+    };
+    let Some(rule) = rules.get(id) else {
+        return Ok(None);
     };
     let item = rule.fields.get("#item");
     match (rule.base, name, count) {

@@ -1,6 +1,6 @@
 # Single test scripts, trailing commas and performance samples on native
 
-Milestone: sample parity (`tools/samples.py inventory`). Rule: every test and check of the C# sample is kept, and what is written another way has a row in `tests/samples/gaps/b.json`.
+Milestone: sample parity ([inventory](../plans/samples.md)). Rule: every test and check of the C# sample is kept, and what is written another way has a row in `tests/samples/gaps/b.json`.
 
 Converted `tests/{strings,types,random-bytes,scripts}.test.kscript`, `tests/performance`, `tests/mistakes/trailing-commas*.kscript` and the scripts and data they need. Two rows of batch A that waited for the trailing-comma files are put right.
 

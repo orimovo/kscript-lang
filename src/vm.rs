@@ -409,6 +409,19 @@ fn leave(locals: &mut Vec<Val>) {
     });
 }
 
+/// The type that the next instruction checks the value just made against.
+pub(crate) fn checked_next<'a, S: std::ops::Deref<Target = str>>(
+    next: &[Op],
+    strings: &'a [S],
+) -> Option<std::borrow::Cow<'a, str>> {
+    use std::borrow::Cow;
+    match *next.first()? {
+        Op::Refine(id, ..) => Some(Cow::Owned(format!("#{id}"))),
+        Op::Cast(k) => Some(Cow::Borrowed(&*strings[k])),
+        _ => None,
+    }
+}
+
 /// Where the value just made goes, when the next instructions only check it
 /// and store it: a local and the number of keys under it. A failed check ends
 /// the program, even inside `try`, and `release_path` proved that the store
@@ -1341,13 +1354,13 @@ impl Program {
                 }
                 Method(k, n) => {
                     if !guards.is_empty()
-                        && let Some(&Refine(id, ..)) = ops.get(f.pc)
+                        && let Some(ty) = checked_next(&ops[f.pc..], strings)
                         && crate::values::updates(&strings[k as usize], n as usize)
                         && let Some(failure) = limited!(runtime::refused_addition(
                             &stack,
                             n as usize,
                             &strings[k as usize],
-                            id,
+                            &ty,
                             &self.rules,
                         ))
                     {

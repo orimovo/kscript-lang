@@ -914,7 +914,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
              let mut s=State::new(vec![Val::Null;{}]);\
              s.locals[0]=value;\
              s.remaining=refinement::CHECK_STEPS;\
-             s.next_check=State::next_check(s.remaining);\
+             s.next_check=State::checked_next(s.remaining);\
              let result=f{body}(&mut s,0).and_then(|()|s.pop());\
              refinement::left(s.remaining);\
              result}}",
@@ -966,7 +966,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             let stack=std::mem::replace(&mut s.stack,vec![callee]);
             let (depth,remaining,next)=(s.depth,s.remaining,s.next_check);
             let _event=runtime::bounded();
-            s.depth=0; s.remaining=step_budget(); s.next_check=State::next_check(s.remaining);
+            s.depth=0; s.remaining=step_budget(); s.next_check=State::checked_next(s.remaining);
             let _allowed=room::allow(s.remaining,check_deadline,answering);
             let result=apply(s,0).and_then(|()|s.pop());
             s.locals=locals; s.stack=stack;
@@ -1161,13 +1161,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }
                 if handled
                     && let Op::Method(k, n) = op
-                    && let Some(&Op::Refine(id, ..)) = body.ops.get(pc + 1)
+                    && let Some(ty) = crate::vm::checked_next(&body.ops[pc + 1..], &program.strings)
                     && crate::values::updates(&program.strings[k as usize], n as usize)
                 {
                     writeln!(
                         source,
-                        "if let Some(e)=runtime::refused_addition(&s.stack,{n},{:?},{id},&s.rules)?{{let code=runtime::failure_code(&e);s.threw(e);return Err(code)}}",
-                        program.strings[k as usize]
+                        "if let Some(e)=runtime::refused_addition(&s.stack,{n},{:?},{:?},&s.rules)?{{let code=runtime::failure_code(&e);s.threw(e);return Err(code)}}",
+                        program.strings[k as usize],
+                        &*ty
                     )
                     .unwrap();
                 }
@@ -1730,10 +1731,10 @@ fn instruction(
             // What came before the wait is over: a window may stay open.
             let renew = match &*p.strings[k] {
                 "hostExtend" => {
-                    "s.remaining=s.remaining.saturating_add_signed(system::gained_steps());s.next_check=State::next_check(s.remaining);room::renew(s.remaining);"
+                    "s.remaining=s.remaining.saturating_add_signed(system::gained_steps());s.next_check=State::checked_next(s.remaining);room::renew(s.remaining);"
                 }
                 "hostOwnWait" => {
-                    "s.remaining=step_budget();s.next_check=State::next_check(s.remaining);room::renew(s.remaining);"
+                    "s.remaining=step_budget();s.next_check=State::checked_next(s.remaining);room::renew(s.remaining);"
                 }
                 _ => "",
             };

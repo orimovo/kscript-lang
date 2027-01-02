@@ -1,6 +1,6 @@
 # The sad paths of the C# samples on native
 
-Milestone: sample parity (`tools/samples.py inventory`). Rule: a file that C# refuses is refused on native for the same mistake at the same place.
+Milestone: sample parity ([inventory](../plans/samples.md)). Rule: a file that C# refuses is refused on native for the same mistake at the same place.
 
 Converted `tests/mistakes/sad-path` (237 files, and one helper file) and `sad-path.test.kscript` (472 cases). The files keep their `// expect` lines with native's codes and words; a line that native does not meet stays as C# writes it, and its case is listed as a gap in `tests/samples/gaps/b.json`.
 

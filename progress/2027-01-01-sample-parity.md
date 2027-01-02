@@ -5,7 +5,7 @@ The 579 `.kscript` files of `samples/` in orimovo/kscript at `86248ad2` are the 
 | Added | What |
 | --- | --- |
 | [tools/samples.py](../tools/samples.py) | `baseline` records what C# does, `inventory` writes the table, `native` compares the converted samples on the VM and built |
-| `tools/samples.py inventory` | One row for each sample, counted by the tool |
+| [plans/samples.md](../plans/samples.md) | One row for each sample, counted by the tool |
 | [gaps](../tests/samples/gaps/batch-1.json), one file a batch, `csharp.json` beside them | Each difference with its files, and what C# did |
 | [examples/samples](../examples/samples/README.md) | The converted samples |
 | `tests/sample_parity.rs` | Runs `native` in CI, where the released catalogue is |
