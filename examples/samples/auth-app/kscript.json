@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "http": {
+    "origin": "https://auth.example",
+    "port": 8080,
+    "headers": {"Content-Security-Policy": "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}
+  }
+}

@@ -1,0 +1,7 @@
+/// What a client sends to add a person. A body that doesn't fit is answered
+/// with 422 and every problem.
+export struct NewPerson {
+  name: string
+  age?: int
+  role?: string
+}

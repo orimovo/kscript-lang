@@ -623,6 +623,424 @@
    "files": [
     "samples/types/accounts.kscript"
    ]
+  },
+  {
+   "id": "C-56",
+   "kind": "worked around",
+   "what": "The bearer token of `http.auth.token_env` is not built in: a guard compares it with `crypto.sameSecret`, which needs the service and a token of 16 characters or more",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/api.kscript"
+   ]
+  },
+  {
+   "id": "C-57",
+   "kind": "worked around",
+   "what": "There is no `throttle` group: the sample sets a limit of 60 a minute with kscript/shared, which needs the service",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/api.kscript"
+   ]
+  },
+  {
+   "id": "C-58",
+   "kind": "worked around",
+   "what": "There is no `log` middleware: a request that succeeds is not logged",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/routes.kscript"
+   ]
+  },
+  {
+   "id": "C-59",
+   "kind": "on purpose",
+   "what": "The server sends `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff` on every answer and takes neither from a handler, so the middleware that added them is gone",
+   "decision": "docs/security.md:177",
+   "files": [
+    "samples/http-app/middleware/security.kscript"
+   ]
+  },
+  {
+   "id": "C-60",
+   "kind": "worked around",
+   "what": "`use:` takes a guard of its own file, so an imported guard is wrapped in one",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/api.kscript"
+   ]
+  },
+  {
+   "id": "C-61",
+   "kind": "worked around",
+   "what": "A refused request is an exposed error, so the JSON has `error` with the error's name and `message`, where C# wrote the text as `error`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/middleware/security.kscript",
+    "samples/http-app/controllers/people.kscript"
+   ]
+  },
+  {
+   "id": "C-62",
+   "kind": "gap",
+   "what": "A 201 takes no `Location` header, so the answer does not say where the new person is",
+   "decision": "a fault of kscript/http, to be fixed before the move, ruled by the design owner",
+   "files": [
+    "samples/http-app/controllers/people.kscript"
+   ]
+  },
+  {
+   "id": "C-63",
+   "kind": "worked around",
+   "what": "The write routes of the group are written with `/`. A route table that cannot serve is found only when a request arrives, not by check",
+   "decision": "a fault of kscript/routes, to be fixed before the move, ruled by the design owner",
+   "files": [
+    "samples/http-app/api.kscript"
+   ]
+  },
+  {
+   "id": "A-65",
+   "files": [
+    "samples/http-app/controllers/people.kscript"
+   ]
+  },
+  {
+   "id": "C-64",
+   "kind": "gap",
+   "what": "An accepted socket of a test has no status, where C# answers 101",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/tests/chat.test.kscript::chat room › open: welcomes the visitor with the room and who is online"
+   ],
+   "instead": [
+    [
+     "test.equal(ada.status, 101)",
+     "test.equal(ada.status, null)"
+    ]
+   ]
+  },
+  {
+   "id": "C-65",
+   "kind": "gap",
+   "what": "A socket that is refused carries the status and no body, so `Invite only.` is lost",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/tests/chat.test.kscript::socket answers › middleware can keep a socket from opening"
+   ],
+   "instead": [
+    [
+     "test.contains(next(client), 'Invite only.')",
+     "assert(client.id == null)"
+    ]
+   ]
+  },
+  {
+   "id": "C-66",
+   "kind": "gap",
+   "what": "`test.send` on a closed socket says nothing, where C# threw Http",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/tests/chat.test.kscript::socket answers › a closed socket refuses to send"
+   ],
+   "instead": [
+    [
+     "assert(refused)",
+     "assert(not refused)"
+    ]
+   ]
+  },
+  {
+   "id": "C-67",
+   "kind": "gap",
+   "what": "There is no `except:` for a message to every socket, and no broadcast or `sockets()`: every socket joins a room of kscript/rooms, which needs the shared store and the service",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/tests/chat.test.kscript::socket answers › @broadcast() reaches every open socket but those in except:",
+    "samples/chat/routes.kscript"
+   ],
+   "instead": [
+    [
+     "test.equal(rooms.send('all', 'not you'), rooms.members('all').length - 1)",
+     "test.equal(rooms.send('all', 'not you'), rooms.members('all').length)"
+    ]
+   ]
+  },
+  {
+   "id": "C-68",
+   "kind": "worked around",
+   "what": "A socket has no `open:`, `message:` and `close:` handlers of a route: one program takes each event, and finds the route again from a value kept with the socket",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/routes.kscript",
+    "samples/chat/controllers/chat.kscript",
+    "samples/chat/controllers/echo.kscript"
+   ]
+  },
+  {
+   "id": "C-69",
+   "kind": "worked around",
+   "what": "A message is not read into a type by itself: the program checks it and writes its own 422 answer",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/controllers/echo.kscript",
+    "samples/chat/types/reaction.kscript"
+   ]
+  },
+  {
+   "id": "C-70",
+   "kind": "worked around",
+   "what": "A socket lists the sites whose pages may open it; one that sends an `Origin` is refused otherwise",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/routes.kscript"
+   ]
+  },
+  {
+   "id": "C-71",
+   "kind": "worked around",
+   "what": "What a socket keeps is `rooms.keep` with its number, where C# wrote `socket.data`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/controllers/chat.kscript"
+   ]
+  },
+  {
+   "id": "C-72",
+   "kind": "worked around",
+   "what": "A middleware of a socket is a test in the code that opens it",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/middleware/invited.kscript",
+    "samples/chat/routes.kscript"
+   ]
+  },
+  {
+   "id": "C-73",
+   "kind": "worked around",
+   "what": "A secret is compared with `crypto.sameSecret`, which wants 16 characters or more, so the invite code of the sample is longer than C#'s `kscript`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/middleware/invited.kscript",
+    "samples/chat/tests/chat.test.kscript"
+   ]
+  },
+  {
+   "id": "C-74",
+   "kind": "worked around",
+   "what": "A PATCH is read back as a Person: a field that a person does not have is dropped, and a field of the wrong type is refused with 422, where C# stored both",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/http-app/controllers/people.kscript"
+   ]
+  },
+  {
+   "id": "C-75",
+   "kind": "worked around",
+   "what": "A page is sent with `default-src 'none'`, so kscript.json gives the chat page `default-src 'self'`, and its script and style are served with `--public public`; C# served the files of the folder as they were",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/chat/routes.kscript"
+   ]
+  },
+  {
+   "id": "C-76",
+   "kind": "worked around",
+   "what": "kscript/auth keeps the accounts itself: there is no User model and no `users` setting, and the app's own rows hang on `user.subject`",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/models/user.kscript",
+    "samples/auth-app/models/profile.kscript",
+    "samples/auth-app/_components/account-details.kscript"
+   ]
+  },
+  {
+   "id": "C-77",
+   "kind": "worked around",
+   "what": "A guest is an id from `auth.guestId`, not a model: nothing is stored for a guest",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/models/guest.kscript"
+   ]
+  },
+  {
+   "id": "C-78",
+   "kind": "worked around",
+   "what": "A password is 15 characters or more, as the provider asks, where C# set 10. The test passwords are longer than either",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/requests/sign-up.kscript",
+    "samples/auth-app/_components/sign-up-form.kscript",
+    "samples/auth-app/_components/reset-password-form.kscript"
+   ]
+  },
+  {
+   "id": "C-79",
+   "kind": "worked around",
+   "what": "Sign-up answers the same for a new and a taken address, so C#'s \"already taken\" message is gone",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript",
+    "samples/auth-app/_components/sign-up-form.kscript"
+   ]
+  },
+  {
+   "id": "C-80",
+   "kind": "worked around",
+   "what": "Sign-up signs nobody in: signing in right after would show whether the address was taken",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript",
+    "samples/auth-app/tests/notes.test.kscript"
+   ]
+  },
+  {
+   "id": "C-81",
+   "kind": "worked around",
+   "what": "The provider makes the reset link and writes the mail: the app builds no link from the request and logs none",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-82",
+   "kind": "worked around",
+   "what": "The reset link carries the provider's code in `?code=`, where C# had the token in the path",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/routes/web.kscript",
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-83",
+   "kind": "worked around",
+   "what": "A password reset ends every session and token and signs nobody in, where C# kept the person signed in",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-84",
+   "kind": "worked around",
+   "what": "\"Keep me signed in\" picks the lifetime: 30 days, out after two without a visit, else an hour",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/sign-in-form.kscript",
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-85",
+   "kind": "worked around",
+   "what": "A refused sign-in looks like a wrong password also after too many tries, so the 429 is a limit of the sample's own with kscript/shared, thirty a minute for each visitor, for sign-in, sign-up, reset and token requests",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-86",
+   "kind": "worked around",
+   "what": "Making a token asks for the password, so the form has a password box",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/api-tokens.kscript",
+    "samples/auth-app/controllers/accounts.kscript",
+    "samples/auth-app/tests/pages.test.kscript"
+   ]
+  },
+  {
+   "id": "C-87",
+   "kind": "worked around",
+   "what": "There is no model update route and no `autosave`: the profile is a form, and the handler reads the account from the session and takes only the bio. The saved bio is always shown",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/profile-editor.kscript",
+    "samples/auth-app/routes/web.kscript",
+    "samples/auth-app/tests/pages.test.kscript"
+   ]
+  },
+  {
+   "id": "C-88",
+   "kind": "worked around",
+   "what": "orm.Owned has no `mine()`: every read and write says `ownedBy`, and a changed owner is a ModelError, not Forbidden",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/models/note.kscript",
+    "samples/auth-app/controllers/notes.kscript",
+    "samples/auth-app/tests/notes.test.kscript"
+   ]
+  },
+  {
+   "id": "C-89",
+   "kind": "worked around",
+   "what": "The parts of the pages are views with plain forms, not components",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/api-tokens.kscript",
+    "samples/auth-app/_components/account-details.kscript",
+    "samples/auth-app/_components/forgot-password-form.kscript",
+    "samples/auth-app/_components/status-message.kscript"
+   ]
+  },
+  {
+   "id": "C-90",
+   "kind": "worked around",
+   "what": "A message after a redirect is written into the page that answers, not flashed to the next one",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/status-message.kscript",
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-91",
+   "kind": "gap",
+   "what": "The sample has no passkeys: a test cannot answer for an authenticator",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/_components/api-tokens.kscript"
+   ]
+  },
+  {
+   "id": "C-92",
+   "kind": "worked around",
+   "what": "kscript/orm needs `\"handlers\": true` beside functions of the app that use the service, which `lib add` cannot give",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/models/profile.kscript",
+    "samples/auth-app/controllers/accounts.kscript"
+   ]
+  },
+  {
+   "id": "C-93",
+   "kind": "worked around",
+   "what": "The two route files are joined by `bootstrap` in main.kscript",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/routes/web.kscript",
+    "samples/auth-app/routes/api.kscript"
+   ]
+  },
+  {
+   "id": "C-94",
+   "kind": "worked around",
+   "what": "Migrations are kscript/migration blocks. The third of C# only adds users and guests and their links, which native has no tables for",
+   "decision": "sent to the design owner",
+   "files": [
+    "samples/auth-app/database/migrations/2026_11_22_185206_create_profiles.kscript",
+    "samples/auth-app/database/migrations/2026_11_27_174401_create_notes.kscript"
+   ]
+  },
+  {
+   "id": "C-95",
+   "kind": "worked around",
+   "what": "`rooms.keep` and `rooms.join` give false for a socket that is already closing. A visitor who leaves before the join has finished keeps no seat: the sample says `left` for it at once, and a message it sent meanwhile is dropped. C# bound the handlers to the route, so it would deliver that message: not tried there",
+   "decision": "The crew's coordinator: no change to the host, as such a visitor was never let in",
+   "files": [
+    "samples/chat/controllers/chat.kscript"
+   ]
   }
  ],
  "added": [
@@ -633,6 +1051,46 @@
   {
    "file": "samples/task-board/main.kscript",
    "why": "The page of the C# sample is index.html, a file page, which native has no form of"
+  },
+  {
+   "file": "samples/http-app/main.kscript",
+   "why": "The C# sample has no entry: kscript serve found routes.kscript by its name. `bootstrap` joins the two route files"
+  },
+  {
+   "file": "samples/http-app/views.kscript",
+   "why": "The pages of the C# sample are .html files beside a layout, which native has no form of"
+  },
+  {
+   "file": "samples/http-app/middleware/auth.kscript",
+   "why": "The C# sample names the token in kscript.json. Native reads it as a setting and checks it in a guard"
+  },
+  {
+   "file": "samples/http-app/tests/api.test.kscript",
+   "why": "The C# sample has no test. This one shows that the guard refuses a write without the token"
+  },
+  {
+   "file": "samples/chat/views.kscript",
+   "why": "The page of the C# sample is views/index.html, which native has no form of"
+  },
+  {
+   "file": "samples/chat/tests/page.test.kscript",
+   "why": "The C# sample has no test of its page. This one shows that it answers as HTML and may load its script and style"
+  },
+  {
+   "file": "samples/auth-app/main.kscript",
+   "why": "The C# sample has no entry: kscript serve found its route files by their place"
+  },
+  {
+   "file": "samples/auth-app/pages.kscript",
+   "why": "The pages of the C# sample are .html files beside a layout, which native has no form of"
+  },
+  {
+   "file": "samples/auth-app/tests/safety.test.kscript",
+   "why": "The C# sample has no such tests. They show who may see and change what, with two made-up accounts"
+  },
+  {
+   "file": "samples/auth-app/tests/forms.test.kscript",
+   "why": "The C# sample has no such tests. They show a refused form shown again, where signing in goes, and what the account page says of a token"
   }
  ]
 }

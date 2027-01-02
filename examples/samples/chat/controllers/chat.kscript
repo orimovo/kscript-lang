@@ -1,0 +1,36 @@
+import "kscript/socket" as socket
+import "kscript/rooms" as rooms
+
+/// A visitor joins a room: the others hear about it, and they are told who is
+/// there.
+export fn join(id: int, room: string) {
+  // The visitor names the room, so it is kept apart from the room `all`.
+  let place = "chat:{room}"
+  // Every open socket is counted in one room of its own.
+  rooms.join('all', id, "socket-{id}")
+  // As the C# sample counts them, so two guests can share a name.
+  let name = "guest {rooms.members('all').length}"
+  rooms.send(place, {joined: name}->toJson())
+  rooms.join(place, id, name)
+  // Kept before the welcome: the visitor can answer it, or leave, at once.
+  if rooms.keep(id, {route: 'chat', room: room, name: name}->toJson()) {
+    socket.send(id, {room: room, name: name, online: rooms.members(place).length}->toJson())
+  } else {
+    // Already closing: nothing is kept for its close event to say this from.
+    rooms.send(place, {left: name}->toJson())
+  }
+}
+
+/// A message goes to everyone in the room, the sender too.
+export fn say(id: int, room: string, name: string, message: string) {
+  if message->trim() == '' {
+    socket.send(id, {error: 'Say something first.'}->toJson())
+  } else {
+    rooms.send("chat:{room}", {from: name, text: message->trim()}->toJson())
+  }
+}
+
+/// The others hear that the visitor has gone.
+export fn leave(room: string, name: string) {
+  rooms.send("chat:{room}", {left: name}->toJson())
+}

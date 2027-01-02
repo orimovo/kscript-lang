@@ -1,0 +1,10 @@
+import "kscript/auth" as auth
+import "kscript/http" as http
+
+// A browser without an account gets an id from kscript/auth, kept in a cookie
+// for a year. Nothing moves a guest's notes to an account at sign-up, as in the
+// C# sample. `Note->ownedBy(guest)->handOver(user.subject)` would move them, and
+// `auth.forgetGuest()` ends the id on a shared computer.
+
+/// The id of a browser without an account, and the cookie to send when it is new.
+export fn guest(request: http.Request): auth.Guest => auth.guestId(request)
