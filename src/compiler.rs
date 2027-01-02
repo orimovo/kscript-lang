@@ -4670,7 +4670,8 @@ impl Compiler<'_, '_> {
             let id = rule_id(kind.trim_end_matches('?'));
             id.is_some_and(|id| self.cx.set_item(id).is_some())
         };
-        if op == "+" && (set(left) || set(right)) && left != "string" && right != "string" {
+        let other = |kind: &str| matches!(kind, "string" | "any");
+        if op == "+" && (set(left) || set(right)) && !other(left) && !other(right) {
             return Err(err("KS_OPERATOR", self.at, "A set takes ->union(items)"));
         }
         let l = self.cx.underlying(left);
@@ -4734,9 +4735,8 @@ impl Compiler<'_, '_> {
             }
             (a, "+", b) if receiver(a) == "list" || receiver(b) == "list" => {
                 let item = if receiver(a) == "list" { b } else { a };
-                let message = format!(
-                    "Only a list is added to a list, not {item}. Use ->push(item) or ->prepend(item)"
-                );
+                let message =
+                    format!("Unsupported list + {item}. Use ->push(item) or ->prepend(item)");
                 return Err(err("KS_OPERATOR", self.at, &message));
             }
             ("int", "+" | "-" | "*" | "%", "int") => "int",

@@ -1352,7 +1352,11 @@ pub fn boundary(
         Err(code) if stops(&code) => Err(code),
         Err(code) => {
             let failures = crate::refinement::locate(value, ty, rules, decode);
-            Ok(Err(type_failure(&code, &failures)))
+            let mut failure = type_failure(&code, &failures);
+            if code == "KS_CURRENCY" {
+                failure = crate::faults::which_currency(failure);
+            }
+            Ok(Err(failure))
         }
     }
 }

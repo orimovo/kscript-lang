@@ -28,8 +28,12 @@ fn testEqualEndpointsAndStepsFacingAwayYieldNoValues() {
         up->push(i)
     }
     assert(up == [])
-    // A step of zero is refused when the file is compiled, so nothing can throw it here.
+    // A written step of zero would not pass `check`.
+    let none = 0
     test.fails(fn() {
+        for i in 2 .. 8 by none {
+            assert(false)
+        }
     }, "Argument")
 }
 

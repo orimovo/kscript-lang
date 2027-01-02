@@ -1,6 +1,6 @@
 # Moving from C#
 
-These forms look as they did in the C# KScript and mean something else here. Each is on purpose, and for most nothing says so when the program is checked or runs. [The samples](../plans/samples.md) record every other difference.
+These forms look as they did in the C# KScript and mean something else here. Each is on purpose, and for most nothing says so when the program is checked or runs. [The table of the samples](../examples/samples/README.md#the-table-of-them-all) records every other difference.
 
 | You wrote | Native does | Write instead |
 | --- | --- | --- |

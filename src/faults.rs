@@ -182,6 +182,17 @@ pub fn came(places: &[Place], table: &str) -> Val {
     made(first, 0)
 }
 
+/// A currency has two ways to fail, and the failure says which it was.
+#[cold]
+pub fn which_currency(failure: Val) -> Val {
+    let (Val::Map(fields), Some(said)) = (&failure, crate::values::currency_said()) else {
+        return failure;
+    };
+    let mut fields = (**fields).clone();
+    fields.insert("message".into(), text(&said));
+    Val::Map(Shared::new(fields))
+}
+
 /// A refused value keeps its code when a handler passes it on. `at` names the
 /// field of a constructor that it was given to.
 pub fn refused(failure: Val, at: Option<&str>) -> Val {
@@ -189,12 +200,6 @@ pub fn refused(failure: Val, at: Option<&str>) -> Val {
         return failure;
     };
     let mut fields = (*fields).clone();
-    let currency = crate::values::currency_said();
-    if let (Some(said), Some(Val::Str(code))) = (currency, fields.get("code"))
-        && &**code == "KS_CURRENCY"
-    {
-        fields.insert("message".into(), text(&said));
-    }
     if let Some(at) = at {
         let below = |fields: &mut crate::values::Entries| {
             let path = match fields.get("path") {

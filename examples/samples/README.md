@@ -1,6 +1,6 @@
 # The C# samples, in native KScript
 
-Each file here is the file of the same path in `samples/` of [orimovo/kscript](https://github.com/orimovo/kscript), written for native KScript with the same behaviour and the same checks. [The inventory](../../plans/samples.md) says which are converted and where they differ.
+Each file here is the file of the same path in `samples/` of [orimovo/kscript](https://github.com/orimovo/kscript), written for native KScript with the same behaviour and the same checks. [The table of them all](#the-table-of-them-all) says which are converted and where they differ.
 
 A test file needs `kscript/test`. Some programs need other libraries, which their imports name:
 
@@ -45,3 +45,7 @@ For `fails`, write any value first: the run prints what it saw. The value is wha
 ## A file with no original
 
 A conversion can need a file that C# never had, such as the entry of a site that was served from a page file. List it beside `differences` in the batch's gaps file: `"added": [{"file": "samples/.../main.kscript", "why": "..."}]`. It has to be there, say why and pass `kscript check`.
+
+## The table of them all
+
+Run `python3 -B tools/samples.py inventory` to print which originals are converted and where they differ. It is not kept in git, so that two changes to the samples do not meet in one file. CI puts it into the summary of each pull request's checks.

@@ -1,6 +1,6 @@
 # The C# samples on native: the language tests
 
-The 145 `.kscript` files of `samples/scripts/tests/language`, 93 of them test files with 704 tests, their data files and the helpers they import are converted to [examples/samples](../examples/samples/README.md). Each test and check is kept. Differences are in [gaps](../tests/samples/gaps/a.json) and counted in [plans/samples.md](../plans/samples.md).
+The 145 `.kscript` files of `samples/scripts/tests/language`, 93 of them test files with 704 tests, their data files and the helpers they import are converted to [examples/samples](../examples/samples/README.md). Each test and check is kept. Differences are in [gaps](../tests/samples/gaps/a.json) and counted in `tools/samples.py inventory`.
 
 ## Read with care
 
