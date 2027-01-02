@@ -81,6 +81,9 @@ The design owner ruled each of these on purpose on 1 and 2 January 2027. A row o
 | A-159 | `==` on a struct with a hidden field stops with KS_HIDDEN |
 | A-160 | `crypto.jwk` gives its keys as crv, kty, x, y; C# as kty, crv, x, y |
 | A-161 | kscript/crypto throws CryptoService where C# threw Type or Argument |
+| A-7 | A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT) |
+| A-13 | Text grows past 100 million characters with no Limit error; one value is capped at 2 GB |
+| A-136 | No password type with upper and not common: a hidden checked text with a pattern, without the list of common ones |
 
 ## The refused samples and the single scripts
 

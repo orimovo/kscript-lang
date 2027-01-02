@@ -204,6 +204,13 @@ class Silent(unittest.TestCase):
             self.assertEqual(samples.state_of("a", True, {"a": [{"kind": kind}]}), state)
 
 
+class After(unittest.TestCase):
+    def test_a_file_waits_for_after_the_move_only_when_all_its_open_rows_do(self):
+        later, now = {"kind": "gap", "after": True}, {"kind": "gap"}
+        self.assertEqual(samples.state_of("a", True, {"a": [later]}), samples.AFTER_THE_MOVE)
+        self.assertEqual(samples.state_of("a", True, {"a": [later, now]}), "gap")
+
+
 class _Text:
     def __init__(self, text):
         self.text = text

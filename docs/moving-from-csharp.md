@@ -13,6 +13,7 @@ These forms look as they did in the C# KScript and mean something else here. Eac
 | A-9 | Printing or looping over a `set<T>` | The items are sorted, not in the order they were added ([sets](native-types.md#sets)) | A `list<T>` where the order matters |
 | A-11 | `->captures` of a match | Starts with the whole match, so item `n` is group `n` | `->captures->skip(1)` |
 | C-43 | A database under `--service local`, to start empty on each run | Keeps what an earlier run stored: C#'s in-memory database forgot between runs, native's does not | Delete what you need gone at the start of the script |
+| A-13 | Text longer than 100 million characters | Is made: C# stopped with a Limit error. One value is capped at 2 GB | Give the run `--memory` to hold it lower |
 | A-14 | `->type()` of a struct, list, set or union | Gives `map` or `list`, not the name of the type; a union has none | Test the value with `match` |
 | A-24 | `i18n.longDuration(1h30m, "en")` | Writes `1 hour, 30 minutes`, with a comma | Nothing: compare against the new text |
 | A-44 | A `javascript:` link in Markdown | Stays as its source text, where C# wrote a link to `#` | Nothing: no link is made |
@@ -34,7 +35,6 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 
 | Row | Today |
 | --- | --- |
-| A-7 | A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT) |
 | A-32 | No trace level, and a test cannot set the level of the log: entries() keeps every level |
 | A-33 | combinations(2) of 1,500 items passes the step limit of a test before find looks at it; there is no lazy combinations |
 | A-34 | No typed graph: `as graph(of:, edge:, directed)` converts nothing and `->type()` does not name the types; an edge is not filled from its record type |
@@ -43,29 +43,18 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 | A-38 | No ->cells() or ->positions_of(), so their errors and messages are not there: reading past a grid is an Index error |
 | A-40 | A mask symbol cannot be a function or a regex: MaskError `Expected a scalar cell` |
 | A-42 | No read of a group by number or computed name that fails with a message listing the groups: a position past the end is KS_INDEX, a missing name is null |
-| A-56 | test.near does not say `within X of Y` |
 | A-57 | No matcher for part of a map or of each list item, and no message that names the path |
 | A-59 | A test cannot type the answers to a question (KS_ASK) |
 | A-84 | A type made from a type with tidy: cannot add a check: (KS_CHECK), so it repeats both rules |
-| A-88 | No partition, unique(by:), find(.., last), pick or omit |
-| A-89 | No parse_query for the text of a query |
 | A-94 | ->numbers() is on text only, not on a list |
-| A-96 | No range of dates: a while loop |
-| A-97 | A date has no quarter, week, day_of_year, is_weekend, start_of, since or is_same: kscript/calendar and code |
 | A-98 | A version 7 uuid gives no timestamp: read from its first 48 bits |
-| A-99 | No url type: kscript/url, and a new path is written by joining it with the query and fragment |
 | A-107 | bitAnd and bitOr are kscript/collections; no xor, shift or invert |
 | A-109 | A duration has no modFloor or divFloor: % and / with code |
-| A-110 | A filePath has no folder or segments: text methods |
 | A-120 | A lazy pipeline has no skip, sum, any, find, sort or combinations: ->toList() first |
 | A-126 | No ->cells() and no ->positions_of(): helper functions over the rows |
 | A-127 | permutations takes no size: take(2) of each and unique |
 | A-128 | A mask has one size: no squares or rectangles of any size, and diagonal lines are their own mask |
-| A-135 | A type rule cannot name a pattern, list or imported const, and a parameter type takes no rules: the values are written in a named type |
-| A-136 | No password type with upper and not common: a hidden checked text with a pattern, without the list of common ones |
-| A-152 | No count_by, take_while, skip_while, common(least), common(by:), difference(by:) or permutations(n): functions of the test |
 | A-153 | No variance or mode |
-| B-36 | `pattern:` takes a written regex only, never a const, so a wrong const cannot be told from a right one |
 | B-67 | A grid or a text has no `->shapes()`: kscript/mask finds drawn shapes only |
 | C-15 | The abstract of a document is plain text: it takes no maths |
 | C-24 | `hidden={false}` leaves the space before it: native writes `<ol >` where C# writes `<ol>`. A browser reads both alike |

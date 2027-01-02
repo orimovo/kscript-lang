@@ -1360,7 +1360,7 @@
     "samples/scripts/tests/mistakes/trailing-commas.kscript",
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:91"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:94"
   },
   {
    "id": "B-22",
@@ -1371,7 +1371,7 @@
     "samples/scripts/tests/mistakes/sad-path/dot-members/in-loop-unknown.kscript",
     "samples/scripts/tests/mistakes/sad-path/dot-members/in-method-unknown.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:92"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:95"
   },
   {
    "id": "B-23",
@@ -1383,7 +1383,7 @@
     "samples/scripts/tests/mistakes/sad-path/calls/unknown-named-arg-builtin.kscript",
     "samples/scripts/tests/mistakes/sad-path/syntax/call-double-comma.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:93"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:96"
   },
   {
    "id": "B-24",
@@ -1393,7 +1393,7 @@
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/bad-word-value.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:94"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:97"
   },
   {
    "id": "B-25",
@@ -1405,7 +1405,7 @@
     "samples/scripts/tests/mistakes/sad-path/types/extends-wrong-sig.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/extends-unknown.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:95"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:98"
   },
   {
    "id": "B-26",
@@ -1416,7 +1416,7 @@
     "samples/scripts/tests/mistakes/sad-path/types/word-union-typo.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/fields-typo.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:96"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:99"
   },
   {
    "id": "B-27",
@@ -1427,7 +1427,7 @@
     "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-a.kscript",
     "samples/scripts/tests/mistakes/sad-path/imports/im-cycle-b.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:97"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:100"
   },
   {
    "id": "B-28",
@@ -1437,7 +1437,7 @@
    "files": [
     "samples/scripts/tests/mistakes/sad-path/names/block-var-leaks.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:98"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:101"
   },
   {
    "id": "B-29",
@@ -1493,7 +1493,7 @@
    "id": "B-18",
    "kind": "on purpose",
    "what": "There is no `extra:` on a struct: every value of it is refused, so the file proves nothing about a wrong one",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:89",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:92",
    "example": "struct Repo(extra: drop) { name: string }",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/types/extra-error-option.kscript"
@@ -1503,7 +1503,7 @@
    "id": "B-19",
    "kind": "on purpose",
    "what": "A function value has no `->call`, with any number of arguments, so the file proves nothing about their number",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:90",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:93",
    "example": "let f = fn(a) => a\necho f->call(1)",
    "files": [
     "samples/scripts/tests/mistakes/sad-path/calls/lambda-call-method-too-many.kscript"
@@ -1530,7 +1530,7 @@
     "samples/scripts/tests/mistakes/sad-path/neighbours/other-type.kscript",
     "samples/scripts/tests/mistakes/sad-path/types/rule-const-not-pattern.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:103"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:106"
   },
   {
    "id": "B-30",
@@ -1552,7 +1552,7 @@
     "samples/scripts/imports.kscript",
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, no `|>` (AGENTS.md); plans/sample-decisions.md:99"
+   "decision": "ruled by the design owner: on purpose, no `|>` (AGENTS.md); plans/sample-decisions.md:102"
   },
   {
    "id": "B-32",
@@ -1562,7 +1562,7 @@
    "files": [
     "samples/scripts/imports.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, if the message names the first import; plans/sample-decisions.md:100"
+   "decision": "ruled by the design owner: on purpose, if the message names the first import; plans/sample-decisions.md:103"
   },
   {
    "id": "B-33",
@@ -1572,7 +1572,7 @@
    "files": [
     "samples/scripts/tests/scripts.test.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:101"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:104"
   },
   {
    "id": "B-34",
@@ -1594,7 +1594,7 @@
    "id": "B-35",
    "kind": "on purpose",
    "what": "A field with a default is required in data from outside, so one problem more is reported than on C#",
-   "decision": "documented: types.md, data from outside may not leave it out; plans/sample-decisions.md:102",
+   "decision": "documented: types.md, data from outside may not leave it out; plans/sample-decisions.md:105",
    "example": "struct R { topics: list<string> = [] }",
    "fails": {
     "samples/scripts/tests/types.test.kscript::Repo › reports every problem": {
@@ -1630,7 +1630,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-108 and A-142; plans/sample-decisions.md:104"
+   "decision": "ruled by the design owner: on purpose, as A-108 and A-142; plans/sample-decisions.md:107"
   },
   {
    "id": "B-42",
@@ -1640,7 +1640,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-106; the message should name `and`; plans/sample-decisions.md:105"
+   "decision": "ruled by the design owner: on purpose, as A-106; the message should name `and`; plans/sample-decisions.md:108"
   },
   {
    "id": "B-43",
@@ -1650,7 +1650,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-73; plans/sample-decisions.md:106"
+   "decision": "ruled by the design owner: on purpose, as A-73; plans/sample-decisions.md:109"
   },
   {
    "id": "B-44",
@@ -1660,7 +1660,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, two types that can never be equal; plans/sample-decisions.md:107"
+   "decision": "ruled by the design owner: on purpose, two types that can never be equal; plans/sample-decisions.md:110"
   },
   {
    "id": "B-45",
@@ -1670,7 +1670,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-63; the message should name divFloor; plans/sample-decisions.md:108"
+   "decision": "ruled by the design owner: on purpose, as A-63; the message should name divFloor; plans/sample-decisions.md:111"
   },
   {
    "id": "B-46",
@@ -1680,7 +1680,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, `?.` is about a null receiver, a missing key is read with ->get, as A-103; plans/sample-decisions.md:109"
+   "decision": "ruled by the design owner: on purpose, `?.` is about a null receiver, a missing key is read with ->get, as A-103; plans/sample-decisions.md:112"
   },
   {
    "id": "B-47",
@@ -1690,7 +1690,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, as A-51 and A-150; plans/sample-decisions.md:110"
+   "decision": "ruled by the design owner: on purpose, as A-51 and A-150; plans/sample-decisions.md:113"
   },
   {
    "id": "B-48",
@@ -1700,7 +1700,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:111"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:114"
   },
   {
    "id": "B-49",
@@ -1710,7 +1710,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose (AGENTS.md); plans/sample-decisions.md:112"
+   "decision": "ruled by the design owner: on purpose (AGENTS.md); plans/sample-decisions.md:115"
   },
   {
    "id": "B-50",
@@ -1721,7 +1721,7 @@
     "samples/scripts/tests/performance/syntax.test.kscript",
     "samples/scripts/tests/performance/graphs.test.kscript"
    ],
-   "decision": "ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter; plans/sample-decisions.md:113"
+   "decision": "ruled by the design owner: on purpose, the memory budget of the run is the limit (security.md); not a parity matter; plans/sample-decisions.md:116"
   },
   {
    "id": "P-1",
@@ -1755,7 +1755,7 @@
    "files": [
     "samples/scripts/tests/mistakes/trailing-commas-wrapped.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:114",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:117",
    "silent": true
   },
   {
@@ -1766,7 +1766,7 @@
    "files": [
     "samples/scripts/tests/performance/syntax.test.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:115"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:118"
   },
   {
    "id": "R-11",
@@ -1789,7 +1789,7 @@
    "files": [
     "samples/scripts/tests/highlight.test.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:116"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:119"
   },
   {
    "id": "B-55",
@@ -1849,13 +1849,13 @@
    "files": [
     "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › a provider called from a test adds to the setup the test holds"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:117"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:120"
   },
   {
    "id": "B-58",
    "kind": "on purpose",
    "what": "A setup is a value: another variable that holds it does not see a change",
-   "decision": "on purpose: values stay values (language.md, Methods on their own line); plans/sample-decisions.md:118",
+   "decision": "on purpose: values stay values (language.md, Methods on their own line); plans/sample-decisions.md:121",
    "example": "var same = setup\nsame->run(kind: 'site', port: 8080)",
    "fails": {
     "samples/scripts/tests/run/setup-handle.test.kscript::A setup is filled in where it is passed › every variable holding the setup sees the change": {
@@ -1875,7 +1875,7 @@
    "files": [
     "samples/scripts/tests/run/setup-handle.test.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:119"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:122"
   },
   {
    "id": "B-62",
@@ -1896,7 +1896,7 @@
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A flag takes true or false › text that reads as true or false is converted",
     "samples/scripts/tests/mistakes/argument-kinds.test.kscript::A number takes a number › text that reads as a number is converted"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:121"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:124"
   },
   {
    "id": "B-63",
@@ -2017,7 +2017,7 @@
     "samples/scripts/tests/mistakes/csv-values.test.kscript::Flags written with true or false › header: false runs, and kscript check asks for not header",
     "samples/scripts/tests/mistakes/csv-values.test.kscript::kscript check reports the same mistakes › the path and the quoted text"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:122"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:125"
   },
   {
    "id": "B-67",
@@ -2042,7 +2042,8 @@
     "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › a grid needs of:, as its cells can hold anything",
     "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › repeated is for a mask",
     "samples/scripts/tests/mistakes/grid-shapes.test.kscript::Shapes in a grid › kscript check reports the missing of: with a fix"
-   ]
+   ],
+   "after": true
   },
   {
    "id": "B-68",
@@ -2092,7 +2093,7 @@
     "samples/scripts/tests/mistakes/grid-shapes.test.kscript",
     "samples/scripts/tests/mistakes/text-arguments.test.kscript"
    ],
-   "decision": "ruled by the design owner: plans/sample-decisions.md:120"
+   "decision": "ruled by the design owner: plans/sample-decisions.md:123"
   }
  ],
  "added": [

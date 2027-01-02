@@ -321,10 +321,14 @@ def gaps(differences):
 ON_PURPOSE = "same result, native spelling or on purpose"
 
 
+AFTER_THE_MOVE = "gap, after the move"
+
+
 def state_of(path, converted, differences):
     # A file written around something counts as the row it is written around.
-    if any(item["kind"] in ("gap", "worked around") for item in differences.get(path, [])):
-        return "gap"
+    open_rows = [item for item in differences.get(path, []) if item["kind"] in ("gap", "worked around")]
+    if open_rows:
+        return AFTER_THE_MOVE if all(item.get("after") for item in open_rows) else "gap"
     if not converted:
         return "not yet converted"
     on_purpose = any(item["kind"] == "on purpose" for item in differences.get(path, []))
@@ -404,7 +408,7 @@ def inventory(root=ROOT):
         f"{sum(not s['passes'] and not kept_mistake(p, s) for p, s in samples.items())} |",
         f"| Test files, and their tests that C# passes | {len(tests)}, {cases.count('passed')} of {len(cases)} |",
         *[f"| {name.capitalize()} | {states.get(name, 0)} |"
-          for name in ("same", ON_PURPOSE, "gap", "not yet converted")],
+          for name in ("same", ON_PURPOSE, "gap", AFTER_THE_MOVE, "not yet converted")],
         "",
         "## Differences",
         "",
