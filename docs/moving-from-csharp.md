@@ -55,6 +55,6 @@ These wait until after the move. The id is the row in the [gap files](../tests/s
 | C-15 | The abstract of a document is plain text: it takes no maths |
 | C-24 | `hidden={false}` leaves the space before it: native writes `<ol >` where C# writes `<ol>`. A browser reads both alike |
 | C-40 | A job has no `unique_for`, `unique_by`, `retry_on` or `fail_on`, `failed` gets a reason and not the error, and kscript.json names no queues and how long failures are kept. Tries and waits belong to the queue. The receipt is tried 5 times where C# tried it 3 times, as one queue holds both mail jobs, and a worker runs the mail job before the high one |
-| C-42 | `kscript worker` needs an entry script, so kscript.json names signup.kscript as `main`, and the package kscript/worker with the service right. The original needs neither. the C# flag that stops an empty worker is `worker once` |
+| C-42 | `kscript worker` needs an entry script, so kscript.json names signup.kscript as `main`, and the package kscript/worker with the service right. The original needs neither. The C# flag that stops an empty worker is `worker once` |
 | C-43 | The C# shop keeps its database in memory. With `--service local` it stays, so a second run stops on the unique sku |
 | C-44 | A taken unique value is `Validation`, where C# throws `UniqueViolation` |
