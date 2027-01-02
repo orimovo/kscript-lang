@@ -457,7 +457,6 @@ impl Compiled {
     }
     /// What to say of a result that a package without the right to read rows
     /// gave with a plain value for a hidden field.
-    #[cfg(feature = "host")]
     fn unbelieved(&self, f: &Fault) -> Option<String> {
         let id = match *self.program.bodies.get(f.body)?.ops.get(f.pc)? {
             Op::Refine(id, ..) => id,
@@ -473,7 +472,6 @@ impl Compiled {
     }
     /// What to say of a plain map that stands where a model with a
     /// `private set` field is wanted.
-    #[cfg(feature = "host")]
     fn unmarked(&self, f: &Fault) -> Option<String> {
         let id = match *self.program.bodies.get(f.body)?.ops.get(f.pc)? {
             Op::Refine(id, ..) => id,
@@ -493,13 +491,11 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], text!("Execution failed"));
         diag["file"] = json!(path);
-        #[cfg(feature = "host")]
         if f.code == "KS_PRIVATE"
             && let Some(message) = self.unmarked(&f)
         {
             diag["message"] = json!(message);
         }
-        #[cfg(feature = "host")]
         if f.code == "KS_HIDDEN"
             && let Some(message) = self.unbelieved(&f)
         {
@@ -8193,14 +8189,7 @@ impl Compiler<'_, '_> {
             // package with the right to read rows is believed about a hidden
             // field: a program's own files cannot be told apart from data.
             if let Op::Refine(id, null, choice) = self.body.ops[at] {
-                #[cfg(feature = "host")]
-                let reads = self.cx.modules[owner].service_access;
-                #[cfg(not(feature = "host"))]
-                let reads = {
-                    let _ = owner;
-                    false
-                };
-                let checked = match reads {
+                let checked = match self.cx.modules[owner].service_access {
                     true => self.cx.row(id),
                     false => self.cx.held(id),
                 };

@@ -155,7 +155,6 @@ pub struct Module {
     pub stmts: Vec<Stmt>,
     // Statement offsets are relative to each part, not the package entry.
     part_starts: Vec<(usize, PathBuf)>,
-    #[cfg(feature = "host")]
     pub(crate) service_access: bool,
     #[cfg(feature = "host")]
     pub(crate) listen_access: bool,
@@ -1407,7 +1406,6 @@ fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
         #[cfg(feature = "lsp")]
         pinned: false,
         dev: false,
-        #[cfg(feature = "host")]
         service_access: false,
         #[cfg(feature = "host")]
         listen_access: false,
@@ -1613,7 +1611,6 @@ fn catalogue_visit(
         listed: Vec::new(),
         stmts: Vec::new(),
         part_starts,
-        #[cfg(feature = "host")]
         service_access: analysis,
         #[cfg(feature = "host")]
         listen_access: analysis,
@@ -3834,7 +3831,6 @@ impl<'a> Graph<'a> {
             parts: contracts.clone(),
             #[cfg(feature = "lsp")]
             listed: Vec::new(),
-            #[cfg(feature = "host")]
             service_access,
             #[cfg(feature = "host")]
             listen_access,
