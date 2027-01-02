@@ -161,11 +161,18 @@ pub const MADE: usize = 1;
 /// each 128 of what one operation takes above 16 MiB, which no cache holds.
 const NEAR: usize = 16 << 20;
 
+#[inline]
 pub fn copied(bytes: usize) -> Result<(), &'static str> {
-    let steps = bytes.min(NEAR) / 512 + bytes.saturating_sub(NEAR) / 128;
-    if steps == 0 {
+    // Most text is short, and costs nothing more than its instruction.
+    if bytes < 512 {
         return Ok(());
     }
+    count_text(bytes)
+}
+
+#[inline(never)]
+fn count_text(bytes: usize) -> Result<(), &'static str> {
+    let steps = bytes.min(NEAR) / 512 + bytes.saturating_sub(NEAR) / 128;
     let (spent, times) = TEXT.get();
     TEXT.set((spent.saturating_add(steps), times + 1));
     count(steps)

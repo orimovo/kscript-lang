@@ -32,4 +32,6 @@ Not done:
 - `window`, `split` and the like count their input, not the items they make. A typed list counts its items, not the fields inside them. A regular expression is counted after a match as before. A long map key costs nothing. Typed decoding of requests and forms is as before.
 - Work that is not yet settled when a program ends is not added to its count.
 
+Instructions of a release run against main, `tools/pr_profile.py`: `run mixed` +2.00%, `run types` +1.70%, checks unchanged. An earlier head added 12% to `run mixed` by reading each joined text twice.
+
 Checks: `step_weights::`, `budgets::`, `large_values::`, `language::`, `methods::`, `regex::`, the converted samples on the VM.

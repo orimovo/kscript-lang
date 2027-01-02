@@ -733,6 +733,14 @@ impl JoinBuffer {
         true
     }
 
+    /// As `text().len()`, without reading the bytes.
+    fn written(&self) -> usize {
+        match self.spill.is_empty() {
+            true => self.len,
+            false => self.spill.len(),
+        }
+    }
+
     fn text(&self) -> &str {
         if self.spill.is_empty() {
             std::str::from_utf8(&self.bytes[..self.len]).expect("whole UTF-8 fragments")
@@ -776,9 +784,9 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
             if let Val::List(items) = v {
                 crate::room::charge(items.len(), crate::room::MADE)?;
             }
-            let before = result.text().len();
+            let before = result.written();
             v.append_text(&mut result, LIMIT)?;
-            crate::room::charge(result.text().len() - before, crate::room::READ)?;
+            crate::room::charge(result.written() - before, crate::room::READ)?;
         }
     }
     let joined = Text::joined(result.text());
