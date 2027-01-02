@@ -547,8 +547,11 @@ impl Text {
 
     /// This text with `more` at its end, in place where nothing else holds it.
     fn push(&mut self, more: &str) -> Result<(), &'static str> {
-        if let Storage::Grown(text) = &mut self.0 {
-            return append(Rc::make_mut(text), more);
+        // A shared one is copied below, where the budget is asked first.
+        if let Storage::Grown(text) = &mut self.0
+            && let Some(text) = Rc::get_mut(text)
+        {
+            return append(text, more);
         }
         let mut text = String::new();
         append(&mut text, self)?;

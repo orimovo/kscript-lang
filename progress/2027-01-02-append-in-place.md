@@ -31,3 +31,7 @@ Checks: `cargo test --features ide,testing,host --test it append::`.
 ## The charge, once steps count copied text
 
 Whoever merges second, this or #1054, charges an append in place for the bytes added, and for the whole text where its room grew or another holder made it copy (ruled 2 January 2027). An append that cannot be done in place is charged in full by `+`. In `src/values.rs`, `Text::push` answers whether it copied the whole text, and `grow` then calls `room::copied(if whole { text.len() } else { more.len() })` in place of `room::work`. The figures above with #1054 are of that code.
+
+A shared text is no longer copied by `Rc::make_mut`: it takes the same path as a first append, which asks the memory budget for the length before the copy (Maren's LOW). The two paths end in the same limit error, so no test can tell them apart; the holder tests cover the copy.
+
+The growth case `string.append` is linear on both backends and has left `benchmarks/growth/known.json`: `python3 -B tools/growth.py --kscript target/release/kscript --only '^string\.append' --backends fast,native` gives order 1.00 for both. `string.append text` (interpolation) stays listed.
