@@ -43,6 +43,12 @@ class Pins(unittest.TestCase):
                 self.assertIn("b" * 64, text)
                 self.assertIn(NEWER, said.call_args.args[0])
 
+    def test_a_release_commit_runs_its_own_scripts(self):
+        with tempfile.TemporaryDirectory() as work, \
+                mock.patch.object(catalogue, "load_pin", return_value={"tag": NEWER, "sha256": "a" * 64}):
+            for name in ("install.sh", "install.ps1"):
+                self.assertEqual(fresh_install.install_script(name, Path(work), release=True), ROOT / name)
+
     @unittest.skipUnless(sys.platform == "linux", "runs install.sh")
     def test_a_catalogue_that_is_not_the_named_one_stops_the_copy(self):
         with tempfile.TemporaryDirectory() as work:

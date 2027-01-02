@@ -3439,7 +3439,7 @@ impl Compiler<'_, '_> {
             | Op::KeepTrue(d)
             | Op::KeepFalse(d)
             | Op::KeepValue(d) => *d = dest,
-            Op::RangeEnd(_, _, d) | Op::Advance(_, _, d) => *d = dest as u32,
+            Op::RangeEnd(_, _, d) | Op::Advance(_, _, d) | Op::Cached(_, d) => *d = dest as u32,
             _ => unreachable!(),
         }
     }

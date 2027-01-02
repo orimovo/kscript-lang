@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import samples
 
@@ -45,7 +46,8 @@ class Samples(unittest.TestCase):
         item = {"id": "X", "kind": "gap", "what": "w", "files": ["samples/a/main.kscript"]}
         with self.assertRaises(ValueError):
             samples.gaps([item])
-        samples.gaps([dict(item, past="set-in-method")])
+        with mock.patch.dict(samples.PAST, {"known": str}):
+            samples.gaps([dict(item, past="known")])
 
     def test_a_batch_adds_files_to_a_difference_it_does_not_define(self):
         with tempfile.TemporaryDirectory() as folder:
