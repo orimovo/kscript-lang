@@ -599,7 +599,8 @@ impl Lint<'_> {
             }
         }
     }
-    /// A `catch` of a name that no file declares or throws never runs.
+    /// A `catch` of a name that no file declares or throws. A type made when the program
+    /// runs is not seen, so the warning claims no more than that.
     fn thrown_by_nothing(&mut self, kind: &str, from: usize, to: usize) {
         for part in kind.split('|') {
             if !part.starts_with(char::is_uppercase)
@@ -610,7 +611,7 @@ impl Lint<'_> {
                 continue;
             }
             let at = self.word(part, from, to, None);
-            let said = format!("Nothing here throws {part}, so this catch never runs");
+            let said = format!("No file here declares or names an error {part}");
             self.warn("KS_CATCH_UNUSED", at, &said)
         }
     }
