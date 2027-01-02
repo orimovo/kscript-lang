@@ -1608,18 +1608,12 @@
   },
   {
    "id": "B-40",
-   "kind": "gap",
-   "what": "`put` on a full store of kscript/cache takes time with its size: it reads and sorts every key. Goal: 500 new keys on a full store in 104,000 steps (about twice what they cost with room); today 4,168,528 at 256 entries. The store also holds at most 256 entries (C#: 10,000), texts only, takes the time and the life of each, and has no lazy `remember`",
-   "decision": "ruled a fault by the design owner: kscript/cache is to repair the full store, the cost of a put must not grow with the entries; 256 entries, texts and explicit time are on purpose",
+   "kind": "on purpose",
+   "what": "A store of kscript/cache holds at most 256 entries (C#: 10,000), texts only, takes the time and the life of each, and has no lazy `remember`",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:123",
    "example": "full->remember('new', 'x', now, 1h)",
-   "instead": [
-    [
-     "steps: 104000",
-     "steps: 8400000"
-    ]
-   ],
    "files": [
-    "samples/scripts/tests/performance/cache.test.kscript::The memory cache \u203a keeping new keys once the store is full"
+    "samples/scripts/tests/performance/cache.test.kscript"
    ]
   },
   {
@@ -1808,10 +1802,6 @@
     "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are": {
      "code": "KS_ASSERT",
      "value": "Execution failed"
-    },
-    "samples/scripts/tests/highlight.test.kscript::the same code twice › gives the same HTML, whatever the case of the language": {
-     "code": "KS_ASSERT",
-     "value": "\"<pre><code>$total = $price * 2</code></pre>\""
     }
    },
    "files": [
@@ -1821,8 +1811,7 @@
     "samples/scripts/tests/highlight.test.kscript::other languages › a page has its tags, attributes and { values } coloured",
     "samples/scripts/tests/highlight.test.kscript::other languages › languages VS Code knows work by name",
     "samples/scripts/tests/highlight.test.kscript::other languages › text is only escaped",
-    "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are",
-    "samples/scripts/tests/highlight.test.kscript::the same code twice › gives the same HTML, whatever the case of the language"
+    "samples/scripts/tests/highlight.test.kscript::other languages › an unknown language names the ones there are"
    ]
   },
   {
