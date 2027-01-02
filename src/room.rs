@@ -328,7 +328,8 @@ fn whole(value: &Val) -> usize {
         Val::Bytes(bytes) => bytes.len(),
         Val::List(list) => list.measured().0.max(list.len()),
         Val::Map(map) => map.measured().0.max(map.len()),
-        Val::Hidden(value) => heft(value),
+        // No step count goes by the size of a hidden value: it would tell it.
+        Val::Hidden(_) => 0,
         _ => 0,
     }
 }

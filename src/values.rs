@@ -1515,12 +1515,14 @@ impl Val {
         if let (Int(a), Int(b)) = (&self, &right) {
             return Ok(Bool((a == b) != op.starts_with('!')));
         }
-        room::copied(room::heft(&self).max(room::heft(&right)))?;
-        room::charge(nested(&self).max(nested(&right)), room::LOOKED)?;
         let null = matches!(self, Null) || matches!(right, Null);
         if !null && (self.holds_hidden() || right.holds_hidden()) {
             return Err(covered().into());
         }
+        // Counted after: a step count by the size of a hidden value would tell
+        // it.
+        room::copied(room::heft(&self).max(room::heft(&right)))?;
+        room::charge(nested(&self).max(nested(&right)), room::LOOKED)?;
         let eq = if op.len() == 3 {
             self == right
         } else {
@@ -1909,7 +1911,6 @@ impl Val {
     }
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
-        cost(&self, name, args)?;
         let exposed = match &self {
             Hidden(_) => true,
             // Finding, grouping and removing elements compare them.
@@ -1937,6 +1938,8 @@ impl Val {
         if exposed {
             return Err(covered().into());
         }
+        // Only now: a step count by the size of a hidden value would tell it.
+        cost(&self, name, args)?;
         if !accepts_method(self.ty(), name, args.len()) {
             // These keep their own table, so they pack separately.
             return crate::codec::method(&self, name, args);

@@ -103,3 +103,21 @@ fn a_part_of_a_list_with_a_negative_end_costs_by_its_items() {
         "7999900",
     );
 }
+
+#[test]
+fn a_hidden_value_is_refused_before_it_costs_by_its_size() {
+    // A limit that the size alone would pass is not the answer.
+    for call in [
+        "\"x\"->contains(s)",
+        "\"x\"->replace(s, \"y\")",
+        "\"x\"->split(s)",
+        "s->upper()",
+        "\"x\" + s",
+        "s == \"x\"",
+    ] {
+        let source =
+            format!("let big = \"a\"->repeat(8000000)\nlet s: hidden string = big\necho {call}");
+        let failed = Program::new(&source).invoke("run", &["--steps", "40000"], 3);
+        assert_eq!(failed["code"], "KS_HIDDEN", "{call}: {failed}");
+    }
+}
