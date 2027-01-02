@@ -277,11 +277,11 @@ pub fn late() -> Result<(), &'static str> {
     LATE.get().map_or(Ok(()), Err)
 }
 
-/// Takes plain instructions off what built-ins may still take. By how many ran,
-/// not by what one run has left: a check runs inside another on less.
-pub fn ran(instructions: usize) {
+/// Says how many steps the run has left, instructions taken off, so that a
+/// built-in is held to that.
+pub fn remain(left: usize) {
     let mut work = WORK.get();
-    work.left = work.left.saturating_sub(instructions);
+    work.left = left;
     WORK.set(work);
 }
 
