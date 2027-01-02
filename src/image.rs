@@ -167,6 +167,7 @@ impl Encoder {
             self.usize(rule.hooks.len())?;
             for hook in &rule.hooks {
                 self.bool(hook.tidy)?;
+                self.text(hook.reads.as_deref().unwrap_or_default())?;
                 self.usize(hook.body)?;
             }
         }

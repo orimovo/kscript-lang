@@ -1,0 +1,108 @@
+//! `json field read function`: what JSON writes of a struct, and how it is
+//! read back from a text.
+use crate::support::program::Program;
+
+const BIG: &str = r#"struct Big {
+    digits: string
+    json digits read fromText
+}
+fn fromText(value: string): Big {
+    if value->contains(".") { throw Type "no fraction" }
+    return Big(digits: value)
+}
+struct Row { id: Big, many: list<Big> }
+fn raw(v: any): any => v
+fn big(v: any): string {
+    let x: Big = v catch Type => return "Type"
+    return x.digits
+}
+"#;
+
+fn program(body: &str) -> Program {
+    Program::new(&format!("{BIG}{body}"))
+}
+
+#[test]
+fn a_struct_is_written_as_the_field_and_read_from_a_text() {
+    program(
+        r#"let b = Big(digits: "123456789012345678901234567890")
+echo b->toJson()
+echo [b, b]->toJson()
+echo Row(id: b, many: [b])->toJson()
+let read: Row = '{"id":"99999999999999999999999","many":["1",2]}'->parseJson()
+echo read->toJson()
+echo read.many[1].digits
+var w = Big(digits: "8")
+w = w->set("digits", "9")
+echo w->toJson()
+let object: Big = raw({digits: "7"})
+echo object->toJson()"#,
+    )
+    .prints(concat!(
+        "\"123456789012345678901234567890\"\n",
+        "[\"123456789012345678901234567890\",\"123456789012345678901234567890\"]\n",
+        "{\"id\":\"123456789012345678901234567890\",\"many\":[\"123456789012345678901234567890\"]}\n",
+        "{\"id\":\"99999999999999999999999\",\"many\":[\"1\",\"2\"]}\n",
+        "2\n\"9\"\n\"7\""
+    ));
+}
+
+#[test]
+fn a_value_that_the_reader_does_not_take_is_a_type_failure() {
+    program(
+        r#"echo big(5)
+for v in [raw("1.5"), raw(1.5), raw(true), raw([1])] { echo big(v) }"#,
+    )
+    .prints("5\nType\nType\nType\nType");
+}
+
+#[test]
+fn a_line_that_cannot_stand_is_refused_at_check() {
+    for (line, code, at) in [
+        ("json nope read f", "KS_FIELD", "nope"),
+        ("json secret read f", "KS_FIELD", "secret"),
+        ("json covered read f", "KS_FIELD", "covered"),
+        ("json digits read missing", "KS_TYPE", "missing"),
+        ("json digits read wrong", "KS_TYPE", "wrong"),
+        (
+            "json digits read f\n    json digits read f",
+            "KS_DUPLICATE",
+            "json",
+        ),
+    ] {
+        let source = format!(
+            "struct Big {{
+    digits: string
+    secret: private string = \"s\"
+    covered: hidden string = \"h\"
+    {line}
+}}
+fn f(v: string): Big => Big(digits: v)
+fn wrong(v: int): Big => Big(digits: \"1\")
+"
+        );
+        let failed = Program::new(&source).invoke("check", &[], 1);
+        assert_eq!(failed["code"], code, "{line}: {failed}");
+        let place = source.find(line).unwrap() + line.rfind(at).unwrap();
+        assert_eq!(failed["start"], place, "{line}: {failed}");
+    }
+}
+
+#[test]
+fn a_reader_uses_its_argument_alone_and_other_structs_are_as_before() {
+    let failed = Program::new(
+        "struct Big {
+    digits: string
+    json digits read fromText
+}
+fn fromText(value: string): Big {
+    echo value
+    return Big(digits: value)
+}
+",
+    )
+    .invoke("check", &[], 1);
+    assert_eq!(failed["code"], "KS_CHECK", "{failed}");
+    Program::new("struct K { json: int, read: string }\necho K(json: 1, read: \"a\")->toJson()")
+        .prints("{\"json\":1,\"read\":\"a\"}");
+}

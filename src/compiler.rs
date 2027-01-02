@@ -808,6 +808,7 @@ static SIGNATURE: Refinement = Refinement {
     params: Vec::new(),
     contract: Vec::new(),
     defaults: Vec::new(),
+    reader: None,
 };
 
 /// A match arm's variant, its payload record and the names it binds.
@@ -827,7 +828,46 @@ fn private_error(at: Span) -> Value {
         "This field is private to the file that declares it",
     )
 }
+/// `json field read function`: the field is one that JSON may show, and the
+/// function is of this file and makes the struct from a text.
+fn check_reader(
+    cx: &Context<'_>,
+    owner: usize,
+    decl: &Refinement,
+    reader: &crate::syntax::Reader,
+) -> Result<()> {
+    let field = reader.field.as_str();
+    let found = decl.members.iter().find(|(name, _)| name == field);
+    let shown = found.is_some_and(|(_, kind)| !kind.starts_with("hidden "));
+    if !shown || decl.access(field).is_some() {
+        let message = "JSON writes a field of this struct that is not hidden or private";
+        return Err(err("KS_FIELD", reader.field_at, message));
+    }
+    let E::Name(name) = &reader.function.kind else {
+        return Ok(());
+    };
+    let reads = cx.modules[owner].stmts.iter().any(|stmt| match &stmt.kind {
+        S::Fn(f) => {
+            f.name == *name
+                && f.generic.is_none()
+                && f.result.as_deref() == Some(decl.name.as_str())
+                && matches!(&f.params[..], [p] if p.ty == "string" && p.default.is_none())
+        }
+        _ => false,
+    });
+    if reads {
+        return Ok(());
+    }
+    let message = format!(
+        "json reads with fn {name}(value: string): {} of this file",
+        decl.name
+    );
+    Err(err("KS_TYPE", span(&reader.function), &message))
+}
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
+    if let Some(reader) = &decl.reader {
+        check_reader(cx, owner, decl, reader)?;
+    }
     let blocks = &cx.blocks[owner];
     // A tagged enum's members name the record holding each variant's payload.
     let tagged = decl.base == "enum" && decl.members.iter().any(|(_, kind)| kind.contains('#'));
@@ -912,9 +952,16 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             .filter(|(named, _)| named.is_some())
             .map(|(_, tidy)| crate::refinement::Hook {
                 tidy,
+                reads: None,
                 body: usize::MAX,
                 run: None,
             })
+            .chain(decl.reader.as_ref().map(|reader| crate::refinement::Hook {
+                tidy: false,
+                reads: Some(reader.field.as_str().into()),
+                body: usize::MAX,
+                run: None,
+            }))
             .collect(),
         fields: BTreeMap::new(),
         optional: distinct(decl.optional.iter().cloned()),
@@ -2854,6 +2901,11 @@ fn compile_with_root(
                             descriptor["rules"][key]["check"] = json!(checks::written(named));
                         }
                     }
+                    if let Some(reader) = &decl.reader
+                        && let E::Name(function) = &reader.function.kind
+                    {
+                        descriptor["json"] = json!({"field":reader.field,"read":function});
+                    }
                     let cross = cx.cross_field_rules(id);
                     if !cross.is_empty() {
                         descriptor["crossFieldRules"] = json!(cross);
@@ -2980,8 +3032,9 @@ fn compile_with_root(
     for (id, tidy, m, f) in checking.get_or_init(|| built) {
         cx.functions.push((*m, f));
         let body = cx.functions.len();
+        let reads = f.params.first().is_some_and(|p| p.name == "#json");
         let mut hooks = cx.program.rules[*id].hooks.iter_mut();
-        if let Some(hook) = hooks.find(|hook| hook.tidy == *tidy) {
+        if let Some(hook) = hooks.find(|hook| hook.tidy == *tidy && hook.reads.is_some() == reads) {
             hook.body = body;
         }
     }
@@ -4810,7 +4863,10 @@ impl Compiler<'_, '_> {
             // Each field is checked above. Cross-field rules need the value,
             // and a model with a hidden field marks what code writes.
             let sealed = self.cx.closed(id);
-            if trusted || sealed || !self.cx.program.rules[id].checks.is_empty() {
+            // A struct with a reader is marked for how JSON writes it.
+            let rule = &self.cx.program.rules[id];
+            let marked = rule.hooks.iter().any(|hook| hook.reads.is_some());
+            if trusted || sealed || marked || !rule.checks.is_empty() {
                 let mut checked = if trusted { self.own_rule(id) } else { id };
                 if sealed {
                     checked = self.cx.opened(checked);

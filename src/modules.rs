@@ -6351,6 +6351,7 @@ fn lower_component(
             check: None,
             error: false,
             defaults: Vec::new(),
+            reader: None,
         })
     };
     let mut declared = vec![];
@@ -7017,6 +7018,7 @@ pub(crate) fn block_type(
         tidy: None,
         check: None,
         defaults: Vec::new(),
+        reader: None,
     };
     for child in children {
         if let Some((start, ty)) = &child.property
@@ -7217,6 +7219,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         tidy: None,
         check: None,
         defaults: Vec::new(),
+        reader: None,
     })
 }
 

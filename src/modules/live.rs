@@ -729,5 +729,6 @@ pub(super) fn interface(
         check: None,
         error: false,
         defaults: Vec::new(),
+        reader: None,
     }
 }

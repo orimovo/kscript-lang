@@ -886,8 +886,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for hook in &rule.hooks {
             write!(
                 source,
-                "refinement::Hook{{tidy:{},body:{1},run:Some(std::sync::Arc::new(check{1}))}},",
-                hook.tidy, hook.body
+                "refinement::Hook{{tidy:{},reads:{},body:{2},run:Some(std::sync::Arc::new(check{2}))}},",
+                hook.tidy,
+                hook.reads
+                    .as_ref()
+                    .map_or("None".into(), |field| format!("Some(Name({:?}.into()))", &**field)),
+                hook.body
             )
             .unwrap();
         }

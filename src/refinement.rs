@@ -88,6 +88,9 @@ pub struct Hook {
     /// `tidy:` gives the value to keep, before the rules. `check:` decides
     /// about it after them.
     pub tidy: bool,
+    /// The function is the reader of a struct's JSON, which makes a struct of
+    /// a text or a whole number. It names the field that JSON writes.
+    pub reads: Option<Name>,
     /// The body of the program that holds it.
     pub body: usize,
     /// Runs it. There is none while the program is built, and a value is then
@@ -341,6 +344,11 @@ impl Rule {
         if input.is_private() {
             return Err("KS_PRIVATE".into());
         }
+        if !self.hooks.is_empty()
+            && let Some(hook) = self.hooks.iter().find(|hook| hook.reads.is_some())
+        {
+            return self.read(hook, input, rules, depth, decode);
+        }
         if self.hidden {
             return self
                 .shape(input.reveal(), rules, depth, decode)
@@ -348,6 +356,39 @@ impl Rule {
         }
         let value = self.shape(input, rules, depth, decode)?;
         Ok(self.typed(value))
+    }
+
+    /// A struct with a reader: a text or a whole number goes to it, and what
+    /// it gives is checked as any value. JSON writes the one field.
+    #[cold]
+    fn read(
+        &self,
+        hook: &Hook,
+        input: Val,
+        rules: &[Rule],
+        depth: usize,
+        decode: bool,
+    ) -> Result<Val, String> {
+        let covered = matches!(input, Val::Hidden(_));
+        let input = match input.reveal() {
+            Val::Str(text) => hook.call(&Val::Str(text))?.ok_or("KS_TYPE")?,
+            Val::Int(n) => hook
+                .call(&Val::Str(n.to_string().as_str().into()))?
+                .ok_or("KS_TYPE")?,
+            other => other,
+        };
+        let value = match self.shape(input, rules, depth, decode)? {
+            Val::Map(items) => {
+                let field = hook.reads.as_deref().map(Into::into);
+                self.typed(Val::Map(items.with_written(field)))
+            }
+            _ => return Err("KS_TYPE".into()),
+        };
+        Ok(if self.hidden || covered {
+            value.hide()
+        } else {
+            value
+        })
     }
 
     /// `value`, which this rule accepted, as a struct of its type.
@@ -465,7 +506,8 @@ impl Rule {
     }
 
     fn hook(&self, tidy: bool) -> Option<&Hook> {
-        self.hooks.iter().find(|hook| hook.tidy == tidy)
+        let mut checks = self.hooks.iter().filter(|hook| hook.reads.is_none());
+        checks.find(|hook| hook.tidy == tidy)
     }
 
     /// What `min` and `max` measure, and whether the value is in the list.

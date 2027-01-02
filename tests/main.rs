@@ -217,6 +217,7 @@ mod settings;
 mod shell;
 mod sockets;
 mod start_notices;
+mod struct_json;
 mod struct_operators;
 mod struct_unions;
 mod stylesheets;

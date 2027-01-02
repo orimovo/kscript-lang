@@ -42,14 +42,6 @@ fn named_by(decl: &Refinement, tidy: bool) -> Option<&Expr> {
 /// the same with `base` as the result.
 fn caller(base: &str, result: &str, named: &Expr) -> Function {
     let (start, end) = (named.start, named.end);
-    let at = |kind| Expr { start, end, kind };
-    let value = vec![Arg {
-        label: None,
-        value: at(E::Name("#value".into())),
-        start,
-        end,
-    }];
-    let call = E::Call(Box::new(named.clone()), value);
     Function {
         builder: None,
         generic: None,
@@ -66,12 +58,26 @@ fn caller(base: &str, result: &str, named: &Expr) -> Function {
             end,
         }],
         result: Some(result.to_owned()),
-        body: vec![Stmt {
-            kind: S::Return(Some(at(call))),
-            start,
-            end,
-        }],
+        body: caller_body("#value", named),
     }
+}
+
+/// `return named(parameter)`
+fn caller_body(parameter: &str, named: &Expr) -> Vec<Stmt> {
+    let (start, end) = (named.start, named.end);
+    let at = |kind| Expr { start, end, kind };
+    let value = vec![Arg {
+        label: None,
+        value: at(E::Name(parameter.into())),
+        start,
+        end,
+    }];
+    let call = E::Call(Box::new(named.clone()), value);
+    vec![Stmt {
+        kind: S::Return(Some(at(call))),
+        start,
+        end,
+    }]
 }
 
 impl Context<'_> {
@@ -84,6 +90,15 @@ impl Context<'_> {
                 let Some(&decl) = self.declarations.get(id) else {
                     continue;
                 };
+                if hook.reads.is_some() {
+                    if let Some(reader) = &decl.reader {
+                        let mut call = caller("string", &decl.name, &reader.function);
+                        call.params[0].name = "#json".into();
+                        call.body = caller_body("#json", &reader.function);
+                        made.push((id, hook.tidy, self.owner_of(id), call));
+                    }
+                    continue;
+                }
                 let Some(named) = named_by(decl, hook.tidy) else {
                     continue;
                 };
@@ -97,7 +112,7 @@ impl Context<'_> {
 
     /// Whether a value of this type runs code, its own or that of a part.
     pub(super) fn runs_code(&self, id: usize) -> bool {
-        self.reaches(id, |_| true)
+        self.reaches(id, |hook| hook.reads.is_none())
     }
 
     /// Whether a value of this type is changed by a `tidy:` as it is checked.
@@ -171,6 +186,10 @@ impl Context<'_> {
                             NESTED
                         }
                         _ => continue,
+                    };
+                    let message = match hook.reads {
+                        Some(_) => "The function that json reads with uses its argument alone",
+                        None => message,
                     };
                     return Err(self.check_error(id, hook.tidy, message));
                 }
