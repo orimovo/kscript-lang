@@ -93,6 +93,9 @@ GRANTED = {name: "service" for name in ("kscript/ai", "kscript/auth", "kscript/c
 GRANTED["kscript/routes"] = "listen"
 # Its sockets need `listen` and its rooms the shared store of the service.
 GRANTED["kscript/rooms"] = "service listen"
+# kscript/orm calls the application's own functions back, which need this right
+# where they use the service. `lib add` has no flag for it: only auth-app.
+HANDLERS = {"samples/auth-app": "kscript/orm"}
 SOCKETS = re.compile(r"\btest\.(?:server|listen|mailServer)\(")
 SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 
@@ -781,6 +784,19 @@ def compare(kscript, work, path, sample, known, recorded, env):
     return problems + unneeded(kscript, work, path, sample, known, env), {"programs": 1}
 
 
+def allow_handlers(kscript, project, library, env):
+    """Writes the right into the scratch manifest and locks the project again."""
+    manifest = project / "kscript.json"
+    found = json.loads(manifest.read_text(encoding="utf-8"))
+    found["dependencies"][library]["handlers"] = True
+    manifest.write_text(json.dumps(found, indent=2) + "\n", encoding="utf-8")
+    entry = found.get("main", "main.kscript")
+    for command in (["lib", "get"], ["lock", entry]):
+        done = run([kscript, *command], project, env, 300)
+        if done["code"] != 0:
+            raise ValueError(f"{' '.join(command)}: {done['out'] + done['err']}")
+
+
 def native(kscript, root=ROOT):
     """Runs every converted sample and compares. What has a gap has to fail or
     differ: when it no longer does, its gap is to be closed."""
@@ -804,6 +820,9 @@ def native(kscript, root=ROOT):
                 # A file that C# refuses can name a library there is not, on purpose.
                 if added["code"] != 0 and library in needed:
                     raise ValueError(f"lib add {library}: {added['out'] + added['err']}")
+            handled = HANDLERS.get("samples/" + project.relative_to(work).as_posix())
+            if handled:
+                allow_handlers(kscript, project, handled, env)
         if any(needs_service(project) for project in projects):
             kscript = with_services(kscript, work.parent / "bin", env)
         failed += added_problems(kscript, work, added_of(root / "tests/samples/gaps"), env,
