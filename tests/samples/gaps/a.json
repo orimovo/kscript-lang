@@ -69,7 +69,7 @@
    "id": "A-7",
    "kind": "on purpose",
    "what": "A test cannot read a file through kscript/io in the sample run: the package needs a `host` grant that the runner does not give (KS_GRANT)",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:84",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:144",
    "files": [
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path fills in values",
     "samples/scripts/tests/language/file-paths.test.kscript::File paths › a path is read from the script folder",
@@ -145,7 +145,7 @@
    "id": "A-13",
    "kind": "on purpose",
    "what": "Text grows past 100 million characters with no Limit error; one value is capped at 2 GB",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:85",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:145",
    "files": [
     "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › multiplication rejects oversized output and a small product still works",
     "samples/scripts/tests/language/size-limits.test.kscript::Text allocation limits › repeat rejects oversized output and a small repeat still works",
@@ -1801,7 +1801,7 @@
    "id": "A-136",
    "kind": "on purpose",
    "what": "No password type with upper and not common: a hidden checked text with a pattern, without the list of common ones",
-   "decision": "ruled by the design owner: plans/sample-decisions.md:86",
+   "decision": "ruled by the design owner: plans/sample-decisions.md:146",
    "files": [
     "samples/scripts/tests/language/native-values.test.kscript"
    ],
