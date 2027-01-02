@@ -117,3 +117,39 @@ fn a_parallel_entry_appends_to_no_var_outside_it() {
     let refused = Program::new(source).invoke("check", &[], 1);
     assert_eq!(refused["code"], "KS_PARALLEL", "{refused}");
 }
+
+#[test]
+fn an_error_on_the_right_side_leaves_the_text_as_it_was() {
+    Program::new(
+        r#"fn fails(text: string): string { throw "no {text.length}" }
+fn twice(text: string): string => text + text
+fn inner(): string {
+    var s = "a text that is long enough to be shared"
+    s += "!"
+    for i in 0..3 {
+        try { s += fails(s) } catch e { s += "[{e.message}]" }
+    }
+    echo s
+    s += fails("")
+    return s
+}
+var s = "ab"
+s += "c"
+try { s += fails(s) } catch e { echo s }
+try { s = s + fails(s) } catch e { echo s }
+s += s
+echo s
+s += twice(s)
+echo s
+s = s + s
+echo s.length
+try { echo inner() } catch e { echo e.message }
+var kept = "start"
+kept += "-more"
+kept += fails(kept) catch => "-caught"
+echo kept"#,
+    )
+    .prints(
+        "abc\nabc\nabcabc\nabcabcabcabcabcabc\n36\na text that is long enough to be shared![no 40][no 47][no 54]\nno 0\nstart-more-caught",
+    );
+}
