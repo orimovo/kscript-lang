@@ -16,6 +16,10 @@ on:
         description: The commit to build
         type: string
         required: true
+      release:
+        description: The commit is a release, so its scripts must pin the catalogue it names
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/fresh-install.yml
@@ -73,6 +77,6 @@ jobs:
       - name: Package the installer
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install, cut the network and run a project
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/fresh_install.py --dist dist --services target/kscript-services${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/fresh_install.py --dist dist --services target/kscript-services${{ runner.os == 'Windows' && '.exe' || '' }} ${{ inputs.release && '--release' || '' }}
       - name: Run the installer's smoke test on both setups
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist

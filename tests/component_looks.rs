@@ -361,6 +361,7 @@ fn an_action_with_a_default_is_a_handler_of_its_required_inputs() {
 
 /// Each look is a function of its own, listed before the function that makes
 /// the whole component, so a name read in one look is not read in another.
+#[cfg(feature = "lsp")]
 #[test]
 fn a_name_that_one_look_reads_is_still_unused_in_another() {
     let p = Project::new("unused");

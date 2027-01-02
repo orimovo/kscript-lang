@@ -206,7 +206,7 @@ impl Compiler<'_, '_> {
                 && matches!(&s.kind, S::Bind { name: n, .. } | S::Constant { name: n, .. } if n == name)
         });
         (self.function.is_none() && below).then(|| {
-            let text = format!("{name} is declared below. Move its line above this one");
+            let text = format!("{name} is declared below; move it above this line");
             err("KS_NAME", self.at, &text)
         })
     }

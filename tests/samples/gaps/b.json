@@ -289,7 +289,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/names/used-before-declared.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below. Move its line above this one]"
+     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below; move it above this line]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/break-with-body.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -398,7 +398,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/power-negative.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got []"
+     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got [warning KS_MINUS at 6:6: The minus belongs to the number; write `(-2)**…` or `-(2**…)`]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/wrap-mod.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -965,7 +965,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/names/used-before-declared.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below. Move its line above this one]"
+     "value": "expected warning KS6003 at 8:2: The variable $total is never used., got [error KS_NAME at 7:6: total is declared below; move it above this line]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/statements/break-with-body.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
@@ -1081,7 +1081,7 @@
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/power-negative.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_THROW",
-     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got []"
+     "value": "expected warning KS6023 at 6:6: The power is worked out before the minus, so this is -(2 ** 2). Add brackets to say which you mean: -(2 ** 2), or (-2) ** 2 to raise the negative number., got [warning KS_MINUS at 6:6: The minus belongs to the number; write `(-2)**…` or `-(2**…)`]"
     },
     "samples/scripts/tests/mistakes/sad-path.test.kscript::Scripts that are wrong on purpose › sad-path/syntax/print.kscript › kscript check reports each mistake where it is, in its words": {
      "code": "KS_ASSERT",

@@ -1049,7 +1049,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 | Op::KeepValue(d) => {
                     blocks.insert(d);
                 }
-                Op::RangeEnd(_, _, d) | Op::Advance(_, _, d) => {
+                Op::RangeEnd(_, _, d) | Op::Advance(_, _, d) | Op::Cached(_, d) => {
                     blocks.insert(d as usize);
                 }
                 _ => {}
@@ -1782,6 +1782,12 @@ fn instruction(
                 Pop => "s.pop()?;".into(),
                 Echo => "let v=s.pop()?;s.output.echo(v)?;".into(),
                 Jump(d) => format!("block={d};continue;"),
+                Cached(slot, end) => format!(
+                    "if let Some(Some(v))=s.constants.get({slot}){{s.stack.push(v.clone());block={end};continue}}"
+                ),
+                Keep(slot) => format!(
+                    "{{if s.constants.len()<={slot}{{s.constants.resize({slot}+1,None);}}s.constants[{slot}]=s.stack.last().cloned();}}"
+                ),
                 BranchFalse(d) => format!("if !boolean(&s.pop()?)?{{block={d};continue}}"),
                 KeepTrue(d) | KeepFalse(d) | KeepValue(d) => {
                     let cond = match op {

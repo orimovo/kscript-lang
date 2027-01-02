@@ -11,6 +11,6 @@ Gap R-1 of the converted C# samples, decided by the design owner on 1 January 20
 
 Each such constant is made by a hidden function (`src/compiler/constants.rs`), chosen over a new instruction by the design owner. Its type is what compiling its own value gives, so `check` answers the same inside and outside a function. A constant names only constants written above it or imported ones. A scalar constant can still be read above its line at the top level, as before.
 
-⚠️ A function builds the value on each read: [suggestion 11](../SUGGESTIONS.md#11-build-a-list-map-or-struct-constant-once) has the numbers.
+Each value is made once in a run and kept ([suggestion 11](../SUGGESTIONS.md#11-build-a-list-map-or-struct-constant-once)): two instructions, `Cached` and `Keep`, in the interpreter, the generated code of built programs and the image format.
 
 Checks: `constants_in_functions::`, `language::`, `refinements::` and neighbouring modules.
