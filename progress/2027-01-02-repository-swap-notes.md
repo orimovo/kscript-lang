@@ -13,7 +13,7 @@ The C# repository, `orimovo/kscript`, is to be renamed `kscript-csharp` and arch
 
 ## What rests on the redirect
 
-The install scripts, `src/update.sh`, `src/releases.rs`, `src/make/deploy.rs`, the site's scripts and tools, and `tests/installer/smoke.py`, which tells the two repositories apart by `kscript-lang/`. Every installed release from 0.2.0 asks for `orimovo/kscript-lang`. **Nobody may ever create a repository of that name again, a fork included.** Whether `raw.githubusercontent.com` redirects decides whether these releases can still update, and only a trial on throw-away repositories can say.
+The install scripts, `src/update.sh`, `src/releases.rs`, `src/make/deploy.rs`, the site's scripts and tools, and `tests/installer/smoke.py`, which tells the two repositories apart by `kscript-lang/`. Every installed release from 0.2.0 asks for `orimovo/kscript-lang`. **Nobody may ever create a repository of that name again, a fork included.** Whether `raw.githubusercontent.com` redirects decides whether these releases can still update, and only a trial on throw-away repositories can say. The trial also has to fetch by a `source:` string like the language-cost one, which is taken to have no redirect until tried. An old release that cannot update today for a reason of its own is listed as broken before the swap.
 
 ## Safe before the swap
 
