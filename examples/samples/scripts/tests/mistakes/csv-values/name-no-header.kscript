@@ -1,0 +1,5 @@
+const readings = ```csv
+  387
+  942
+  ```
+echo readings->cells(column: 'reading')

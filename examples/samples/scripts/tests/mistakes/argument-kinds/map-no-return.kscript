@@ -1,0 +1,3 @@
+echo ['fig']->map(fn(word) {
+  let shouted = word->upper()
+})

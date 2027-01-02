@@ -1,0 +1,6 @@
+const ragged = ```csv
+  fruit,price
+  apple,3
+  plum
+  ```
+echo ragged->cells()
