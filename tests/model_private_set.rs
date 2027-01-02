@@ -237,3 +237,27 @@ echo m.User->pick([.admin])"
     let found = &said["diagnostics"][0]["code"];
     assert_eq!((status, found), (Some(1), &"KS_PRIVATE".into()), "{said}");
 }
+
+#[test]
+fn a_field_type_that_asks_learns_of_private_set() {
+    let p = Project::new();
+    p.put(
+        "orm.kscript",
+        &LIB.replace("default: any }", "default: any, setPrivately?: bool }")
+            .replace(
+                "FieldType): Model => self",
+                "FieldType): Model {\n    if type.setPrivately ?? false { throw NoSet \"no {name}\" }\n    return self\n}",
+            ),
+    );
+    p.main("export orm User { id: int, role: private set string = '' }\necho User.table");
+    let (status, said) = p.invoke(&["run", "main.kscript"]);
+    assert!(
+        status != Some(0) && said["diagnostics"][0]["message"] == "no role",
+        "{said}"
+    );
+    // It is no flag that a program writes.
+    p.main("export orm User { id: int, role: string(setPrivately) }");
+    let (status, said) = p.invoke(&["check", "main.kscript"]);
+    let found = &said["diagnostics"][0]["code"];
+    assert_eq!((status, found), (Some(1), &"KS_ARGUMENT".into()), "{said}");
+}
