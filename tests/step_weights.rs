@@ -82,3 +82,24 @@ fn a_run_that_joining_text_used_up_says_so() {
     );
     assert!(said.ends_with("join them once"), "{said}");
 }
+
+#[test]
+fn a_run_that_one_call_used_up_names_it() {
+    // One list of six million ends a run that has no loop to look at.
+    let source = "let xs = 0..6000000\necho xs.length";
+    let failed = Program::new(source).invoke("run", &["--steps", "1000000"], 3);
+    assert_eq!(failed["code"], "KS_STEP_LIMIT", "{failed}");
+    let said = failed["message"].as_str().unwrap();
+    assert_eq!(
+        said,
+        "Out of steps. A range on 6000000 items took 6000000 of them"
+    );
+    let source = "let s = \"secret\"->repeat(1000000)\necho s->chars().length";
+    let failed = Program::new(source).invoke("run", &["--steps", "1000000"], 3);
+    let said = failed["message"].as_str().unwrap();
+    assert!(
+        said.starts_with("Out of steps. ->chars on 6000000 bytes of text took "),
+        "{said}"
+    );
+    assert!(!said.contains("secret"), "{said}");
+}

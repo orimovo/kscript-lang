@@ -5,7 +5,7 @@ use crate::{
     memory,
     values::{LIMIT, MAX_BYTES, MAX_ITEMS, Val},
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 /// The largest single value.
 pub const MOST: usize = i32::MAX as usize;
@@ -178,15 +178,52 @@ fn count_text(bytes: usize) -> Result<(), &'static str> {
     count(steps)
 }
 
-/// What to say of a run that ended out of steps after text took many of them.
-/// Counts alone, nothing of a value.
-pub fn text_took() -> Option<String> {
+/// From how many steps joined text in all, or one call, is worth naming: a
+/// fifth and a tenth of the default limit.
+const NAMED: usize = 10_000_000;
+const NAMED_CALL: usize = 5_000_000;
+
+/// The steps that wait to be counted.
+pub fn pending() -> usize {
+    WORK.get().spent
+}
+
+/// Remembers a call that began with `before` steps waiting, where it took many
+/// of them, or ended the run. A hidden value takes no call, so its size is
+/// never said.
+pub fn one_call(name: &str, size: (usize, &str), before: usize, failed: bool) {
+    let took = pending().saturating_sub(before);
+    if took >= NAMED_CALL || failed && took > 0 {
+        let (size, unit) = size;
+        let call = match name {
+            ".." => "A range".into(),
+            "#sortBy" => "->sortBy".into(),
+            "#best" => "->max or ->min".into(),
+            "#items" | "#pairs" => "A loop".into(),
+            _ => format!("->{name}"),
+        };
+        ONE.with_borrow_mut(|one| {
+            if one.as_ref().is_none_or(|(most, _)| took > *most) {
+                let said = format!("Out of steps. {call} on {size} {unit} took {took} of them");
+                *one = Some((took, said));
+            }
+        });
+    }
+}
+
+/// What to say of a run that ended out of steps, where one thing took many of
+/// them. Names and counts alone, nothing of a value.
+pub fn spent_on() -> Option<String> {
     let (steps, times) = TEXT.get();
-    (steps >= 10_000_000).then(|| {
-        format!(
-            "Out of steps. Joining and comparing text took {steps} of them, in {times} operations. To build a long text in a loop, collect the parts in a list and join them once"
-        )
-    })
+    let one = ONE.with_borrow(Clone::clone);
+    match one {
+        Some((most, said)) if most >= steps => Some(said),
+        _ => (steps >= NAMED).then(|| {
+            format!(
+                "Out of steps. Joining and comparing text took {steps} of them, in {times} operations. To build a long text in a loop, collect the parts in a list and join them once"
+            )
+        }),
+    }
 }
 
 /// Counts `units` of one kind of work, rounded down: the instruction itself
@@ -234,6 +271,8 @@ thread_local! {
     static WALKED: Cell<usize> = const { Cell::new(0) };
     /// The steps that copied text took, and in how many operations.
     static TEXT: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    /// The one call that took the most, as it is to be said.
+    static ONE: RefCell<Option<(usize, String)>> = const { RefCell::new(None) };
     static LATE: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
@@ -269,6 +308,7 @@ pub fn settle() {
     LATE.set(None);
     WALKED.set(0);
     TEXT.set((0, 0));
+    ONE.take();
 }
 
 /// Why a walk stopped before its end.
