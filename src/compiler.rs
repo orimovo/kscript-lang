@@ -4330,8 +4330,8 @@ impl Compiler<'_, '_> {
         let mut temps = vec![];
         for key in path {
             self.operand(key, true)?;
-            if op != "=" {
-                // Evaluate each key once, for both the read and the write.
+            if op != "=" || rebuilt.is_some() {
+                // Evaluate each key once, for the read, the write and the marks.
                 let slot = self.slot()?;
                 self.emit(Op::Store(slot));
                 temps.push(slot);
@@ -4388,7 +4388,10 @@ impl Compiler<'_, '_> {
         // write took away.
         self.emit(Op::Load(b.slot));
         self.emit(Op::Load(copy));
-        self.emit(Op::Reproof(id));
+        for &slot in &temps {
+            self.emit(Op::Load(slot));
+        }
+        self.emit(Op::Reproof(id as u32, temps.len() as u32));
         self.emit(Op::Refine(id, false, false));
         self.emit(Op::Store(b.slot));
         self.emit(Op::Clear(copy as u32, copy as u32 + 1));
