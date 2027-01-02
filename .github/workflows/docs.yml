@@ -33,7 +33,7 @@ jobs:
   # and deployment both wait for this.
   released:
     needs: site
-    if: ${{ contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'orimovo/kscript-lang' }}
+    if: ${{ contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.repository_id == '1497869698' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -61,7 +61,7 @@ jobs:
   # no key the step reports what is missing and the pages stay English.
   translate:
     needs: [site, released]
-    if: ${{ needs.released.outputs.ok == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'orimovo/kscript-lang' }}
+    if: ${{ needs.released.outputs.ok == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.repository_id == '1497869698' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -127,7 +127,7 @@ jobs:
     needs: [site, released, translate]
     # A main push has no translations. A failed one leaves the pages in English.
     if: >-
-      ${{ !cancelled() && needs.site.result == 'success' && github.repository == 'orimovo/kscript-lang'
+      ${{ !cancelled() && needs.site.result == 'success' && github.repository_id == '1497869698'
       && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.DOCS_DEPLOY == 'staging' || vars.DOCS_DEPLOY == 'true'))
       || (needs.released.outputs.ok == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && vars.DOCS_DEPLOY == 'true')) }}
     runs-on: ubuntu-24.04

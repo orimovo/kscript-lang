@@ -8,6 +8,7 @@ if [ -z "$root" ] || [ "$root" = "$1" ] || [ -L "$root/bin" ] || [ -L "$1" ] ||
     fail "Expected a managed KScript installation."
 fi
 asset=kscript-setup-$3-$4-$5
+repository=orimovo/kscript-lang
 umask 077
 d=$(mktemp -d "$root/.kscript-update.XXXXXXXX")
 trap 'rm -rf "$d"' EXIT
@@ -33,14 +34,14 @@ get() {
 }
 # Without a release, install.sh is printed for the command to read.
 if [ -z "$6" ]; then
-    get pin 65536 https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.sh
+    get pin 65536 "https://raw.githubusercontent.com/$repository/main/install.sh"
     cat pin
     exit 0
 fi
 version=$6
 printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?' ||
     fail "Invalid version"
-base=https://github.com/orimovo/kscript-lang/releases/download/v$version
+base=https://github.com/$repository/releases/download/v$version
 get SHA256SUMS 65536 "$base/SHA256SUMS"
 hash=$(awk -v name="$asset" '$2==name {n++; h=$1; fields=NF} END {
     if(n!=1 || fields!=2 || length(h)!=64 || h~/[^0-9a-f]/) exit 1

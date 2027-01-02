@@ -21,7 +21,8 @@ if ($Rc) {
     if ($candidate) { $release = $candidate }
     else { "No release candidate is newer than $version. Installing $version." }
 }
-$base = "https://github.com/orimovo/kscript-lang/releases/download/v$release"
+$repository = 'orimovo/kscript-lang'
+$base = "https://github.com/$repository/releases/download/v$release"
 $arch = $env:PROCESSOR_ARCHITEW6432
 if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
 $cpu = switch ($arch) {
@@ -128,7 +129,7 @@ try {
         # It is data, never run.
         $target = $env:KSCRIPT_UPDATE_TARGET
         if (-not $target) {
-            $base = 'https://raw.githubusercontent.com/orimovo/kscript-lang/main'
+            $base = "https://raw.githubusercontent.com/$repository/main"
             Get-KScriptAsset 'install.sh' 65536
             [Console]::Out.Write([IO.File]::ReadAllText((Join-Path $temp 'install.sh')))
             return
@@ -136,7 +137,7 @@ try {
         if ($target -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?\z') {
             throw 'Invalid KScript release version.'
         }
-        $base = "https://github.com/orimovo/kscript-lang/releases/download/v$target"
+        $base = "https://github.com/$repository/releases/download/v$target"
     }
     Get-KScriptAsset SHA256SUMS 65536
     Get-VerifiedAsset $asset 33554432
