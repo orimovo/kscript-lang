@@ -1203,7 +1203,7 @@ const REVIEWED: [Adapter; 36] = [
     // 0.1.0-rc.7 waits for a key.
     ("kscript/terminal", "a4c7eb419137f5bec977423d5145fa02dbdb2f8d88dc3432b11d6d3480a66758", &[]),
     // 0.1.0-rc.8 clears a terminal and gives a piped progress bar one line.
-    ("kscript/terminal", "f915faf43e507149e193109fdf9de301514398c379df6750a6b3d2932fdcf52d", &[]),
+    ("kscript/terminal", "ad757e5e36fa089bb802f47fe1920cd51058c435f9ae8e85e078c2cb7fc68355", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
