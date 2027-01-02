@@ -69,7 +69,7 @@ pub(super) fn relation_error(at: Span) -> Value {
     err(
         "KS_ARGUMENT",
         at,
-        "A relation is not part of the record. Leave it out",
+        text!("A relation is not part of the record. Leave it out"),
     )
 }
 
@@ -79,7 +79,7 @@ fn filled_error(name: &str, at: Span) -> Value {
 }
 
 pub(super) fn unknown_label(at: Span) -> Value {
-    err("KS_LABEL", at, "Unknown field of this model")
+    err("KS_LABEL", at, text!("Unknown field of this model"))
 }
 
 /// A record beside its own fields, reported at the first field.
@@ -87,7 +87,7 @@ pub(super) fn mixed(first: &Arg) -> Value {
     err(
         "KS_ARGUMENT",
         (first.start, first.end),
-        "Give one record, or name its fields together",
+        text!("Give one record, or name its fields together"),
     )
 }
 
@@ -425,7 +425,7 @@ impl Compiler<'_, '_> {
             && !matches!(base.trim_end_matches('?'), "map" | "any" | "null")
             && !base.contains('|')
         {
-            return Err(err("KS_TYPE", span(value), "Expected one record"));
+            return Err(err("KS_TYPE", span(value), text!("Expected one record")));
         }
         let mut actual = actual;
         let fresh = view == self.cx.view(record, View::Fresh);
@@ -641,7 +641,7 @@ impl Compiler<'_, '_> {
         let at = span(value);
         if form == View::Some && items.is_empty() {
             if !optional {
-                return Err(err("KS_MISSING", at, "Name at least one field"));
+                return Err(err("KS_MISSING", at, text!("Name at least one field")));
             }
             self.emit(Op::Null);
             return Ok(None);
@@ -699,7 +699,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_TYPE",
                 at,
-                "Check the data as a struct first, or name the fields",
+                text!("Check the data as a struct first, or name the fields"),
             ));
         };
         let fields = self.cx.program.rules[given].fields.clone();

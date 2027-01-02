@@ -81,14 +81,18 @@ pub(crate) fn chosen<'a>(
     });
     let list = lists.next();
     if let Some((_, second)) = lists.next() {
-        return Err((second.start, second.end, "Give only: or except: once"));
+        return Err((
+            second.start,
+            second.end,
+            text!("Give only: or except: once"),
+        ));
     }
     let mut names = vec![];
     if let Some((label, arg)) = list {
         let shape = (
             arg.start,
             arg.end,
-            "Write a list of actions, such as [index, show]",
+            text!("Write a list of actions, such as [index, show]"),
         );
         let E::List(items) = &arg.value.kind else {
             return Err(shape);
@@ -99,10 +103,10 @@ pub(crate) fn chosen<'a>(
             };
             let fail = |why| Err((item.start, item.end, why));
             if !table.iter().any(|(action, ..)| action == name) {
-                return fail("A resource has no action of this name");
+                return fail(text!("A resource has no action of this name"));
             }
             if label == "only" && !exports(name) {
-                return fail("The module does not export this action");
+                return fail(text!("The module does not export this action"));
             }
             names.push(name.as_str());
         }
@@ -269,7 +273,7 @@ fn collect(
             let Some(path) = literal(child).filter(|_| prefix.iter().all(Option::is_some)) else {
                 return Err(fail(
                     "KS_ROUTE_NAME",
-                    "A named child needs literal arguments in every enclosing group",
+                    text!("A named child needs literal arguments in every enclosing group"),
                 ));
             };
             // A resource names each of its routes. Two verbs of one action
@@ -285,10 +289,10 @@ fn collect(
             };
             for (word, path) in named {
                 if out.len() >= 256 {
-                    return Err(fail("KS_MODULE_LIMIT", "Too many named children"));
+                    return Err(fail("KS_MODULE_LIMIT", text!("Too many named children")));
                 }
                 if out.iter().any(|(w, _)| *w == word) {
-                    return Err(fail("KS_DUPLICATE", "Duplicate child name"));
+                    return Err(fail("KS_DUPLICATE", text!("Duplicate child name")));
                 }
                 let mut args: Vec<&str> = prefix.iter().flatten().map(String::as_str).collect();
                 args.push(&path);

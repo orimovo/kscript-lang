@@ -62,11 +62,11 @@ pub(super) fn condition(value: &Expr, own: Option<&crate::syntax::Param>) -> boo
 pub(super) fn one_condition(fields: bool, test: bool, at: Span) -> Result<()> {
     match (fields, test) {
         (true, true) => {
-            let text = "Name fields or write one condition, not both. Join them with and";
+            let text = text!("Name fields or write one condition, not both. Join them with and");
             Err(err("KS_ARGUMENT", at, text))
         }
         (false, false) => {
-            let text = "Name a field or write a condition, as in .pages > 300";
+            let text = text!("Name a field or write a condition, as in .pages > 300");
             Err(err("KS_MISSING", at, text))
         }
         _ => Ok(()),
@@ -77,7 +77,9 @@ fn unwritten(at: Span) -> Value {
     err(
         "KS_ARGUMENT",
         at,
-        "Write a condition on the model's fields, as in .pages > 300 and .title->startsWith(\"The\")",
+        text!(
+            "Write a condition on the model's fields, as in .pages > 300 and .title->startsWith(\"The\")"
+        ),
     )
 }
 
@@ -226,7 +228,7 @@ impl Compiler<'_, '_> {
                     return Err(err("KS_ARGUMENT", span(right), &text));
                 }
                 if op == "in" {
-                    let text = "`in` takes a list of values, not another field";
+                    let text = text!("`in` takes a list of values, not another field");
                     return Err(err("KS_ARGUMENT", span(right), text));
                 }
                 word(self, "op");
@@ -247,7 +249,8 @@ impl Compiler<'_, '_> {
         if let Some((field, start)) = queries::dotted(value) {
             let kind = self.filter_field(record, field, start)?;
             if self.filter_base(&kind) != "bool" {
-                let text = "Only a bool field is a condition by itself. Compare it with a value";
+                let text =
+                    text!("Only a bool field is a condition by itself. Compare it with a value");
                 return Err(err("KS_TYPE", (start, start + field.len()), text));
             }
             word(self, "op");
@@ -262,7 +265,7 @@ impl Compiler<'_, '_> {
         };
         let place = (place, place + method.len());
         if !matches!(method, "startsWith" | "endsWith" | "contains") {
-            let text = "A condition takes startsWith, endsWith and contains";
+            let text = text!("A condition takes startsWith, endsWith and contains");
             return Err(err("KS_METHOD", place, text));
         }
         if let E::Property(_, field, false, start) = &target.kind {
@@ -329,7 +332,7 @@ impl Compiler<'_, '_> {
         };
         // The side with a field says what the other one has to be.
         if !computed(left) && queries::dotted(left).is_none() {
-            let text = "Start with the field, as in .price ?? 0 or .pages + 1";
+            let text = text!("Start with the field, as in .price ?? 0 or .pages + 1");
             return Err(err("KS_ARGUMENT", at, text));
         }
         let key = self.key(word);
@@ -342,8 +345,8 @@ impl Compiler<'_, '_> {
         };
         if !fits || self.is_enum(&kind) {
             let text = match word {
-                "else" => "?? takes a number, a text or a bool here",
-                _ => "Only two numbers are added, taken away, multiplied or divided",
+                "else" => text!("?? takes a number, a text or a bool here"),
+                _ => text!("Only two numbers are added, taken away, multiplied or divided"),
             };
             return Err(err("KS_TYPE", at, text));
         }
@@ -365,7 +368,7 @@ impl Compiler<'_, '_> {
         // with decimals, and the other way round.
         let numbers = word == "div" && matches!(second, "int" | "float");
         if (second != plain && !numbers) || self.is_enum(&other) {
-            let text = "Both sides have to hold the same kind of value";
+            let text = text!("Both sides have to hold the same kind of value");
             return Err(err("KS_TYPE", span(right), text));
         }
         self.emit(Op::List(2));
@@ -430,7 +433,7 @@ impl Compiler<'_, '_> {
     ) -> Result<()> {
         let at = (start, start + other.len());
         if field == other {
-            let text = "A field compared with itself says nothing. Name another field";
+            let text = text!("A field compared with itself says nothing. Name another field");
             return Err(err("KS_ARGUMENT", at, text));
         }
         let second = self.filter_named(record, other, start)?;
@@ -455,7 +458,7 @@ impl Compiler<'_, '_> {
         } else if !matches!(op, "eq" | "ne")
             && !matches!(base, "int" | "float" | "string" | "date" | "datetime")
         {
-            let text = "Only a number or a text has an order. Use == or !=";
+            let text = text!("Only a number or a text has an order. Use == or !=");
             return Err(err("KS_TYPE", at, text));
         }
         // A number that happens to equal an ID says nothing about the row.
@@ -477,7 +480,7 @@ impl Compiler<'_, '_> {
         let (text, flag) = match args {
             [text] if text.label.is_none() => (text, None),
             [text, flag] if text.label.is_none() => (text, Some(flag)),
-            _ => return Err(err("KS_ARGUMENT", at, "Give the text to look for")),
+            _ => return Err(err("KS_ARGUMENT", at, text!("Give the text to look for"))),
         };
         let actual = self.expr_for(&text.value, "string")?;
         self.cast(&actual, "string", Some(&text.value))?;
@@ -496,7 +499,7 @@ impl Compiler<'_, '_> {
                 self.cast(&actual, "bool", Some(&flag.value))?;
             }
             _ => {
-                let text = "The only option is ignoreCase";
+                let text = text!("The only option is ignoreCase");
                 return Err(err("KS_ARGUMENT", place, text));
             }
         }
@@ -517,10 +520,11 @@ impl Compiler<'_, '_> {
     fn filter_named(&mut self, record: usize, field: &str, start: usize) -> Result<String> {
         let at = (start, start + field.len());
         let Some(kind) = self.cx.program.rules[record].fields.get(field).cloned() else {
-            return Err(err("KS_ENUM", at, "Unknown field of this model"));
+            return Err(err("KS_ENUM", at, text!("Unknown field of this model")));
         };
         if self.cx.is_relation(record, &kind) {
-            let text = "A relation has no value to compare. Compare the field that holds the ID";
+            let text =
+                text!("A relation has no value to compare. Compare the field that holds the ID");
             return Err(err("KS_RELATION", at, text));
         }
         // Asking which rows match would tell what the field holds.
@@ -565,7 +569,7 @@ impl Compiler<'_, '_> {
         }
         // The ID of one of several models is compared whole.
         if base.is_empty() && !(equal && id.is_some_and(|id| self.cx.id_union(id))) {
-            let text = "A field of this type has no such comparison";
+            let text = text!("A field of this type has no such comparison");
             return Err(err("KS_TYPE", at, text));
         }
         if equal {
@@ -586,7 +590,7 @@ impl Compiler<'_, '_> {
         }
         let listed = id.is_some_and(|id| !self.cx.program.rules[id].variants.is_empty());
         if !matches!(base, "int" | "float" | "string" | "date" | "datetime") || listed {
-            let text = "Only a number or a text has an order. Use == or in";
+            let text = text!("Only a number or a text has an order. Use == or in");
             return Err(err("KS_TYPE", at, text));
         }
         // A bound may lie outside what the field's own type allows, as in

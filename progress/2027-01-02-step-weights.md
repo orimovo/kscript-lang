@@ -9,6 +9,7 @@ Step budgets of tests that moved, each to about twice what the test now takes:
 | Test | Took on main | Takes now | Old budget | New budget |
 | --- | ---: | ---: | ---: | ---: |
 | `planner.test.kscript`, stays quick joining many machines | 81,969 | 338,671 | 170,000 | 700,000 |
+| `samples/scripts/tests/performance/cache.test.kscript` | 196,000 | 798,948 | 392,000 | 1,000,000 |
 | `warehouse.test.kscript`, stays quick spreading a spill over a big floor | 1,948,241 | 9,722,656 | 3,800,000 | 19,000,000 |
 
 No default limit was raised, and no sample trips one.
@@ -39,5 +40,7 @@ After Maren's review: a list or map converted to a built-in type is two steps an
 A first repair charged every item of such a list, also a list of lists that was already converted, and `kscript/graph`'s `testReadsFullDrawings` ran out of the default. Only an item that is really converted costs two steps; one that is looked at costs as one looked at. `tests/library_examples.py`: 365 tests and examples pass.
 
 The `benchmarks / performance` job now prints nanoseconds for a charged step, one loop per weight, and fails nothing by them. On one Linux machine, release build: text copied 56, walked 75, searched 3 (a byte that is not there, which the search skips fast), changed 120, JSON read 113, items looked at 45, items made 31, a list converted 175.
+
+Not taken from Maren's last review: a step for each inner list or map of a converted list (today one for 8, up to about 1,100 ns a step for many small ones). `kscript/graph`'s `testReadsFullDrawings` converts the same `int[][]` thousands of times: it takes 19.5 million steps on main and 25.8 million here, about 49.7 million at a step for 2 lists, and more than the default of 50,000,000 at a step a list. Remembering that a list of lists was already converted would remove the repeat, and is its own change.
 
 Checks: `step_weights::`, `budgets::`, `large_values::`, `language::`, `methods::`, `regex::`, the converted samples on the VM.

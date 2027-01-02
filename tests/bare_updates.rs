@@ -46,6 +46,10 @@ impl Script {
         let shown = source[at("start")..at("end")].to_owned();
         (error, shown)
     }
+    fn stops(&self, code: &str) {
+        let (error, _) = self.fails("run");
+        assert_eq!(error["code"], code, "{error}");
+    }
     fn passes(&self) {
         let vm = self.cli(&["run", "main.test.kscript"]);
         assert!(vm.status.success(), "{vm:?}");
@@ -633,9 +637,15 @@ if held != null {
 fn updates_keep_the_checks_of_an_assignment() {
     // Refused while compiling.
     for (source, code) in [
+        // A field of a struct is written as `u.tags = u.tags->push(2)` is, so
+        // only a `var` takes it.
         (
-            "struct User { tags: list }\nvar u = User(tags: [1])\nu.tags->push(2)",
-            "KS_TYPE",
+            "struct User { tags: list }\nlet u = User(tags: [1])\nu.tags->push(2)",
+            "KS_IMMUTABLE",
+        ),
+        (
+            "struct User { tags: list? = null }\nvar u = User()\nu.tags->push(2)",
+            "KS_NULLABLE",
         ),
         ("var xs: list? = null\nxs->push(1)", "KS_NULLABLE"),
         (
@@ -654,6 +664,13 @@ fn updates_keep_the_checks_of_an_assignment() {
     ] {
         fails(source, code);
     }
+    passes(
+        "struct User { tags: list }\nvar u = User(tags: [1])\nu.tags->push(2)\nassert(u.tags == [1, 2])",
+    );
+    // The checks of the field's type run on the list that the update gives.
+    let few = "type Few with [list<int>] { max: 1 }\nstruct R { xs: Few = [] }\nvar r = R()";
+    passes(&format!("{few}\nr.xs->push(1)\nassert(r.xs == [1])"));
+    Script::new(&format!("{few}\nr.xs->push(1)\nr.xs->push(2)")).stops("KS_REFINEMENT");
     // Refused when run, with the same code as the written assignment.
     for (start, target, call, code) in [
         ("var x: list<int> = [1]", "x", "push('a')", "KS_TYPE"),

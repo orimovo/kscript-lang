@@ -471,7 +471,7 @@ impl<'a> Scan<'a> {
     fn push(&mut self, piece: Piece, at: usize, end: usize) -> Result<(), Bad> {
         self.count += 1;
         if self.count > MAX_REFERENCES {
-            return Err(self.reject("The view has too many references", at, end));
+            return Err(self.reject(text!("The view has too many references"), at, end));
         }
         self.pieces.push(piece);
         self.from = end;
@@ -617,7 +617,7 @@ impl<'a> Scan<'a> {
             return Err(self.reject("bind writes the name", from, to));
         }
         if let Some((from, to)) = sent.odd {
-            return Err(self.reject("bind writes this", from, to));
+            return Err(self.reject(text!("bind writes this"), from, to));
         }
         let several = sent.multiple.is_some();
         if let Some((from, to)) = sent.multiple.filter(|m| opens(source, m.0)) {
@@ -1033,7 +1033,11 @@ impl<'a> Scan<'a> {
         let from = at + 1 + "error(".len();
         self.declares(from, from + name.len())?;
         if !self.foreign.is_empty() {
-            return Err(self.reject("A slot cannot appear inside svg or math", at, close + 1));
+            return Err(self.reject(
+                text!("A slot cannot appear inside svg or math"),
+                at,
+                close + 1,
+            ));
         }
         self.flush(at);
         self.push(Piece::Problem((from, from + name.len())), at, close + 1)?;
@@ -1053,7 +1057,7 @@ impl<'a> Scan<'a> {
             return Err(self.reject(fix, at, end));
         }
         if partial(&self.source[..at]) {
-            return Err(self.reject("A slot cannot follow <", at, end));
+            return Err(self.reject(text!("A slot cannot follow <"), at, end));
         }
         // An attribute is read the same way in svg. What svg follows as a URL
         // is still refused.
@@ -1063,7 +1067,7 @@ impl<'a> Scan<'a> {
             _ => false,
         };
         if !(self.foreign.is_empty() || attribute && self.vector()) {
-            return Err(self.reject("A slot cannot appear inside svg or math", at, end));
+            return Err(self.reject(text!("A slot cannot appear inside svg or math"), at, end));
         }
         self.flush(at);
         self.push(Piece::Slot((at + 1, close), context), at, end)?;
@@ -1083,7 +1087,7 @@ impl<'a> Scan<'a> {
                 let mut parts = value.split(':');
                 let social = parts.next().is_some_and(|root| {
                     listed(
-                        "og twitter article book profile product music video fb",
+                        text!("og twitter article book profile product music video fb"),
                         root,
                     )
                 });
@@ -1138,7 +1142,7 @@ impl<'a> Scan<'a> {
         let closing = source[at + 1..].starts_with('/');
         let start = at + if closing { 4 } else { 3 };
         if !source[at..start].ends_with("k:") {
-            return Err(self.reject("Write k: tags in lower case", at, start));
+            return Err(self.reject(text!("Write k: tags in lower case"), at, start));
         }
         let name = word(&source[start..]);
         let after = start + name.len();
@@ -1147,30 +1151,34 @@ impl<'a> Scan<'a> {
             limit -= 1;
         }
         let Some(angle) = closing_angle(&source[..limit], after) else {
-            return Err(self.reject("Expected > to close this k: tag within 1 KiB", at, after));
+            return Err(self.reject(
+                text!("Expected > to close this k: tag within 1 KiB"),
+                at,
+                after,
+            ));
         };
         let end = angle + 1;
         let span = (at, end);
         if partial(&source[..at]) {
-            return Err(self.reject("A k: tag cannot follow <", at, end));
+            return Err(self.reject(text!("A k: tag cannot follow <"), at, end));
         }
         self.flush(at);
         if closing {
             if !source[after..angle].trim().is_empty() {
-                return Err(self.reject("A closing k: tag holds only its name", at, end));
+                return Err(self.reject(text!("A closing k: tag holds only its name"), at, end));
             }
             let kind = match name {
                 "if" => Kind::If,
                 "for" => Kind::For,
                 "match" => Kind::Match,
                 "page" => Kind::Page,
-                _ => return Err(self.reject("This k: tag is not closed", at, end)),
+                _ => return Err(self.reject(text!("This k: tag is not closed"), at, end)),
             };
             let Some(index) = self.innermost(kind) else {
-                return Err(self.reject("This tag does not close the open block", at, end));
+                return Err(self.reject(text!("This tag does not close the open block"), at, end));
             };
             if self.blocks[index].kind == Kind::Match && self.blocks[index].cases == 0 {
-                return Err(self.reject("k:match needs a k:case", at, end));
+                return Err(self.reject(text!("k:match needs a k:case"), at, end));
             }
             self.balanced(index, span)?;
             if kind == Kind::Page {
@@ -1178,12 +1186,18 @@ impl<'a> Scan<'a> {
                     Document::Start | Document::Rest => {}
                     Document::End if source[self.page_from..at].trim().is_empty() => {}
                     Document::End => {
-                        return Err(self.reject("Nothing follows </body>", self.page_from, at));
+                        return Err(self.reject(
+                            text!("Nothing follows </body>"),
+                            self.page_from,
+                            at,
+                        ));
                     }
-                    _ => return Err(self.reject("Close head and body before this", at, end)),
+                    _ => {
+                        return Err(self.reject(text!("Close head and body before this"), at, end));
+                    }
                 }
                 if !source[end..].trim().is_empty() {
-                    return Err(self.reject("k:page is the whole view", at, end));
+                    return Err(self.reject(text!("k:page is the whole view"), at, end));
                 }
             }
             self.blocks.pop();
@@ -1197,28 +1211,28 @@ impl<'a> Scan<'a> {
         let rest = code.trim();
         if !closed && code.ends_with(|c: char| c.is_ascii_whitespace()) {
             return Err(self.reject(
-                "No space before > in a k: tag. Put a comparison in brackets",
+                text!("No space before > in a k: tag. Put a comparison in brackets"),
                 at,
                 end,
             ));
         }
         if closed != single {
             let message = if single {
-                "End this k: tag with />"
+                text!("End this k: tag with />")
             } else {
-                "This k: tag has a body, so it does not end with />"
+                text!("This k: tag has a body, so it does not end with />")
             };
             return Err(self.reject(message, at, end));
         }
         if name == "raw" {
             if !rest.is_empty() {
-                return Err(self.reject("k:raw takes nothing", at, end));
+                return Err(self.reject(text!("k:raw takes nothing"), at, end));
             }
             return self.literal(at, end);
         }
         if let Some(found) = self.bare_angle(end) {
             return Err(self.reject(
-                "Write &gt; here, or put a comparison in the k: tag in brackets",
+                text!("Write &gt; here, or put a comparison in the k: tag in brackets"),
                 at,
                 found + 1,
             ));
@@ -1244,18 +1258,18 @@ impl<'a> Scan<'a> {
             }
             "case" => {
                 let Some(index) = self.innermost(Kind::Match) else {
-                    return Err(self.reject("k:case belongs in k:match", at, end));
+                    return Err(self.reject(text!("k:case belongs in k:match"), at, end));
                 };
                 self.balanced(index, span)?;
                 if self.blocks[index].otherwise {
-                    return Err(self.reject("k:case cannot follow k:else", at, end));
+                    return Err(self.reject(text!("k:case cannot follow k:else"), at, end));
                 }
                 self.blocks[index].cases += 1;
                 if self.blocks[index].cases == 1 {
                     // Only blank text sits between `k:match` and its first case.
                     let from = self.blocks[index].at.1;
                     if !source[from..at].trim().is_empty() {
-                        return Err(self.reject("Expected k:case after k:match", from, at));
+                        return Err(self.reject(text!("Expected k:case after k:match"), from, at));
                     }
                     if matches!(self.pieces.last(), Some(Piece::Static(_))) {
                         self.pieces.pop();
@@ -1278,7 +1292,7 @@ impl<'a> Scan<'a> {
                             Kind::For | Kind::Page => false,
                         }
                 }) else {
-                    return Err(self.reject("k:else does not belong here", at, end));
+                    return Err(self.reject(text!("k:else does not belong here"), at, end));
                 };
                 self.balanced(index, span)?;
                 if chained {
@@ -1294,7 +1308,7 @@ impl<'a> Scan<'a> {
                     return Err(self.reject("A component is part of a page", at, end));
                 }
                 if self.count != 0 || !source[..at].trim().is_empty() {
-                    return Err(self.reject("k:page is the whole view", at, end));
+                    return Err(self.reject(text!("k:page is the whole view"), at, end));
                 }
                 self.open(Kind::Page, span)?;
                 self.page = Document::Start;
@@ -1303,7 +1317,7 @@ impl<'a> Scan<'a> {
             }
             "layout" => {
                 if self.count != 0 || !source[..at].trim().is_empty() {
-                    return Err(self.reject("k:layout opens the view", at, end));
+                    return Err(self.reject(text!("k:layout opens the view"), at, end));
                 }
                 Piece::Block(Directive::Layout, (after, to), span)
             }
@@ -1344,12 +1358,12 @@ impl<'a> Scan<'a> {
     fn literal(&mut self, at: usize, from: usize) -> Result<usize, Bad> {
         let source = self.source;
         let Some(len) = source[from..].find("</k:raw>") else {
-            return Err(self.reject("k:raw is not closed", at, from));
+            return Err(self.reject(text!("k:raw is not closed"), at, from));
         };
         let to = from + len;
         self.count += 1;
         if self.count > MAX_REFERENCES {
-            return Err(self.reject("The view has too many references", at, from));
+            return Err(self.reject(text!("The view has too many references"), at, from));
         }
         // Only the body is copied, so many bodies stay linear.
         let masked = source[from..to].replace('{', "_");
@@ -1391,7 +1405,7 @@ impl<'a> Scan<'a> {
             || body.submit != self.submit
             || partial(&masked)
         {
-            return Err(self.reject("k:raw holds complete markup", at, to));
+            return Err(self.reject(text!("k:raw holds complete markup"), at, to));
         }
         self.form = body.form;
         // The empty text on each side takes the trimming of the outer text.
@@ -1405,7 +1419,7 @@ impl<'a> Scan<'a> {
 
     fn open(&mut self, kind: Kind, at: Range) -> Result<(), Bad> {
         if self.blocks.len() >= MAX_NESTING {
-            return Err(self.reject("Blocks nest too deeply", at.0, at.1));
+            return Err(self.reject(text!("Blocks nest too deeply"), at.0, at.1));
         }
         self.blocks.push(Block {
             kind,
@@ -1431,7 +1445,7 @@ impl<'a> Scan<'a> {
             Ok(())
         } else {
             Err(self.reject(
-                "A block opens and closes svg, math, select and on:submit forms equally",
+                text!("A block opens and closes svg, math, select and on:submit forms equally"),
                 at.0,
                 at.1,
             ))
@@ -1443,10 +1457,10 @@ impl<'a> Scan<'a> {
     fn skip(&self, at: usize) -> Result<usize, Bad> {
         let rest = &self.source[at..];
         let Some(n) = rest.find('>') else {
-            return Err(self.reject("This markup is not closed", at, at + 2));
+            return Err(self.reject(text!("This markup is not closed"), at, at + 2));
         };
         if holds_brace(&rest[..n]) {
-            return Err(self.reject("A slot cannot appear here", at, at + n + 1));
+            return Err(self.reject(text!("A slot cannot appear here"), at, at + n + 1));
         }
         Ok(at + n + 1)
     }
@@ -1458,7 +1472,7 @@ impl<'a> Scan<'a> {
         if !source[at..].starts_with("<!--")
             && let Some(found) = (at..next).find(|&i| k_tag(source, i))
         {
-            return Err(self.reject("A k: tag belongs in element text", found, found + 3));
+            return Err(self.reject(text!("A k: tag belongs in element text"), found, found + 3));
         }
         Ok(next)
     }
@@ -1473,7 +1487,7 @@ impl<'a> Scan<'a> {
                 || body[..len].ends_with("-->")
                 || body[..len].ends_with("--!>");
             if !closed {
-                return Err(self.reject("A comment is not closed", at, at + 4));
+                return Err(self.reject(text!("A comment is not closed"), at, at + 4));
             }
             if self.page_blank(at) {
                 self.page_from = at + 4 + len;
@@ -1481,7 +1495,7 @@ impl<'a> Scan<'a> {
             return Ok(at + 4 + len);
         }
         if rest.starts_with("<![CDATA[") {
-            return Err(self.reject("A view holds no CDATA section", at, at + 9));
+            return Err(self.reject(text!("A view holds no CDATA section"), at, at + 9));
         }
         if self.page != Document::Absent
             && let Some(next) = self.document(at)?
@@ -1496,7 +1510,7 @@ impl<'a> Scan<'a> {
             if tail.starts_with(|c: char| c.is_ascii_alphabetic()) {
                 // A quoted `>` would not end the tag in a browser.
                 if source[at + 2..next - 1].contains(['"', '\'', '<']) {
-                    return Err(self.reject("An end tag holds only its name", at, next));
+                    return Err(self.reject(text!("An end tag holds only its name"), at, next));
                 }
                 // `</br>` would start the body too.
                 if self.page == Document::Head
@@ -1504,7 +1518,11 @@ impl<'a> Scan<'a> {
                         .iter()
                         .any(|name| closes(source, at, name))
                 {
-                    return Err(self.reject("This element does not belong in head", at, next));
+                    return Err(self.reject(
+                        text!("This element does not belong in head"),
+                        at,
+                        next,
+                    ));
                 }
                 for name in ["svg", "math"] {
                     if closes(source, at, name)
@@ -1534,14 +1552,15 @@ impl<'a> Scan<'a> {
         }
         let outer = self.submit;
         let (next, name) = self.tag(at)?;
-        if self.page == Document::Head && !listed("link meta script style noscript template", &name)
+        if self.page == Document::Head
+            && !listed(text!("link meta script style noscript template"), &name)
         {
-            return Err(self.reject("This element does not belong in head", at, next));
+            return Err(self.reject(text!("This element does not belong in head"), at, next));
         }
         self.form |= name == "form";
         // A browser ignores `</form>` in there, so the two would disagree.
         if name == "template" && outer.is_some() {
-            return Err(self.reject("An on:submit form holds no template", at, next));
+            return Err(self.reject(text!("An on:submit form holds no template"), at, next));
         }
         if outer.is_none() && self.submit.is_some() {
             self.flush(next);
@@ -1550,18 +1569,22 @@ impl<'a> Scan<'a> {
         if !self.foreign.is_empty() {
             // An svg icon's description: literal text with no markup or slot.
             if name == "desc" {
-                return plain_label(source, next, &name)
-                    .ok_or_else(|| self.reject("A desc in svg holds only plain text", at, next));
+                return plain_label(source, next, &name).ok_or_else(|| {
+                    self.reject(text!("A desc in svg holds only plain text"), at, next)
+                });
             }
             // A browser parses what these hold as HTML again.
-            if listed("foreignobject mi mo mn ms mtext annotation-xml", &name) {
-                return Err(self.reject("svg and math hold no HTML elements", at, next));
+            if listed(
+                text!("foreignobject mi mo mn ms mtext annotation-xml"),
+                &name,
+            ) {
+                return Err(self.reject(text!("svg and math hold no HTML elements"), at, next));
             }
         }
         match name.as_str() {
             "svg" | "math" => {
                 if self.foreign.len() >= MAX_FOREIGN {
-                    return Err(self.reject("svg and math nest too deeply", at, next));
+                    return Err(self.reject(text!("svg and math nest too deeply"), at, next));
                 }
                 self.foreign.push(name);
                 Ok(next)
@@ -1571,8 +1594,10 @@ impl<'a> Scan<'a> {
                 Ok(next)
             }
             // An older parser ignores `</select>` inside a template.
-            "template" if self.select => Err(self.reject("A select holds no template", at, next)),
-            "plaintext" => Err(self.reject("A view holds no plaintext element", at, next)),
+            "template" if self.select => {
+                Err(self.reject(text!("A select holds no template"), at, next))
+            }
+            "plaintext" => Err(self.reject(text!("A view holds no plaintext element"), at, next)),
             // Raw text to a browser (`noscript` when scripting is on).
             _ if listed("script style xmp iframe noembed noframes noscript", &name) => {
                 if name == "script"
@@ -1592,7 +1617,7 @@ impl<'a> Scan<'a> {
                 self.foreign_body(next, end)?;
                 if let Some(input) = self.area.take() {
                     if !source[next..end].trim().is_empty() {
-                        return Err(self.reject("bind writes this text", next, end));
+                        return Err(self.reject(text!("bind writes this text"), next, end));
                     }
                     self.flush(next);
                     self.push(Piece::Area(input), next, end)?;
@@ -1615,7 +1640,7 @@ impl<'a> Scan<'a> {
     fn head_text(&self, from: usize, to: usize) -> Result<(), Bad> {
         let text = &self.source[from..to];
         if self.page == Document::Head && !text.bytes().all(blank) {
-            return Err(self.reject("Text does not belong in head", from, to));
+            return Err(self.reject(text!("Text does not belong in head"), from, to));
         }
         Ok(())
     }
@@ -1633,7 +1658,7 @@ impl<'a> Scan<'a> {
             })
         };
         let whole = !self.raw && self.blocks.len() == 1;
-        let refused = |this: &Self| Err(this.reject("k:page writes this", at, at + 2));
+        let refused = |this: &Self| Err(this.reject(text!("k:page writes this"), at, at + 2));
         if source[at..].starts_with("<!") || closes(source, at, "html") {
             return refused(self);
         }
@@ -1649,7 +1674,7 @@ impl<'a> Scan<'a> {
             }
             let next = self.skip(at)?;
             if source[at + 2..next - 1].trim_end().len() != name.len() {
-                return Err(self.reject("An end tag holds only its name", at, next));
+                return Err(self.reject(text!("An end tag holds only its name"), at, next));
             }
             self.balanced(0, (at, next))?;
             if after == Document::Rest {
@@ -1662,11 +1687,15 @@ impl<'a> Scan<'a> {
         }
         if opened("head") {
             if self.page != Document::Start || !self.page_blank(at) {
-                return Err(self.reject("Write one head, first in k:page", at, at + 5));
+                return Err(self.reject(text!("Write one head, first in k:page"), at, at + 5));
             }
             let next = at + "<head>".len();
             if source.as_bytes()[next - 1] != b'>' {
-                return Err(self.reject("The head of a k:page takes no attributes", at, next));
+                return Err(self.reject(
+                    text!("The head of a k:page takes no attributes"),
+                    at,
+                    next,
+                ));
             }
             self.flush(at);
             self.push(Piece::Head, at, next)?;
@@ -1676,7 +1705,7 @@ impl<'a> Scan<'a> {
         if opened("body") {
             if !matches!(self.page, Document::Start | Document::Rest) || !self.page_blank(at) {
                 return Err(self.reject(
-                    "Write one body, around everything after the head",
+                    text!("Write one body, around everything after the head"),
                     at,
                     at + 5,
                 ));
@@ -1710,7 +1739,9 @@ impl<'a> Scan<'a> {
                 let slots = (self.count, self.bound.len());
                 let (next, name) = self.tag(at)?;
                 let plain = !listed(
-                    "script style xmp iframe noembed noframes textarea title plaintext svg math select",
+                    text!(
+                        "script style xmp iframe noembed noframes textarea title plaintext svg math select"
+                    ),
                     &name,
                 );
                 (next <= to && plain && (self.count, self.bound.len()) == slots).then_some(next)
@@ -1720,7 +1751,11 @@ impl<'a> Scan<'a> {
                 Some(at + 1)
             };
             at = next.ok_or_else(|| {
-                self.reject("A noscript body holds only complete plain tags", at, to)
+                self.reject(
+                    text!("A noscript body holds only complete plain tags"),
+                    at,
+                    to,
+                )
             })?;
         }
         Ok(())
@@ -1733,7 +1768,7 @@ impl<'a> Scan<'a> {
             && let Some(at) = self.source[from..to].find('<')
         {
             return Err(self.reject(
-                "This element holds no markup here",
+                text!("This element holds no markup here"),
                 from + at,
                 from + at + 1,
             ));
@@ -1753,7 +1788,11 @@ impl<'a> Scan<'a> {
         }
         let end = space(self.slot(at, Site::Json)?);
         if !closes(source, end, "script") {
-            return Err(self.reject("A JSON script holds one slot and nothing else", at, end));
+            return Err(self.reject(
+                text!("A JSON script holds one slot and nothing else"),
+                at,
+                end,
+            ));
         }
         Ok(Some(end))
     }
@@ -1764,7 +1803,11 @@ impl<'a> Scan<'a> {
         for (at, c) in source[from..].char_indices().map(|(i, c)| (from + i, c)) {
             if c == '<' && closes(source, at, name) {
                 if name == "script" && source[from..at].contains("<!--") {
-                    return Err(self.reject("A script holds no <!-- comment opener", from, at));
+                    return Err(self.reject(
+                        text!("A script holds no <!-- comment opener"),
+                        from,
+                        at,
+                    ));
                 }
                 return Ok(at);
             }
@@ -1775,14 +1818,14 @@ impl<'a> Scan<'a> {
                     && after.starts_with(['}', '.'])
                 {
                     return Err(self.reject(
-                        "A raw text body takes no slots",
+                        text!("A raw text body takes no slots"),
                         at,
                         at + found.len() + 2,
                     ));
                 }
             }
         }
-        Err(self.reject("A raw text element is not closed", from, from))
+        Err(self.reject(text!("A raw text element is not closed"), from, from))
     }
 
     /// Text that holds slots but no markup, up to `</name`.
@@ -1799,7 +1842,11 @@ impl<'a> Scan<'a> {
                         before.len() >= n
                             && before[before.len() - n..].eq_ignore_ascii_case(&end[..n])
                     }) {
-                        return Err(self.reject("A slot cannot finish an end tag", at, at + 1));
+                        return Err(self.reject(
+                            text!("A slot cannot finish an end tag"),
+                            at,
+                            at + 1,
+                        ));
                     }
                     at = self.slot(at, Site::Rcdata)?;
                 }
@@ -1807,7 +1854,7 @@ impl<'a> Scan<'a> {
                 _ => at += source[at..].chars().next().map_or(1, char::len_utf8),
             }
         }
-        Err(self.reject("A title or textarea is not closed", at, at))
+        Err(self.reject(text!("A title or textarea is not closed"), at, at))
     }
 
     /// A start tag at `at`, which holds `<`. Returns the index after `>` and
@@ -1820,20 +1867,20 @@ impl<'a> Scan<'a> {
             at += 1;
         }
         if holds_brace(&source[start..at]) {
-            return Err(self.reject("A slot cannot name a tag", start, at));
+            return Err(self.reject(text!("A slot cannot name a tag"), start, at));
         }
         let name = source[start + 1..at].to_ascii_lowercase();
         if name == "base" && self.component().is_some() {
             return Err(self.reject("A component holds no base element", start, at));
         }
         if name == "form" && self.submit.is_some() {
-            return Err(self.reject("A form holds no other form", start, at));
+            return Err(self.reject(text!("A form holds no other form"), start, at));
         }
         // An svg has titles of its own.
         if self.page != Document::Absent
             && (listed("html base", &name) || name == "title" && self.foreign.is_empty())
         {
-            return Err(self.reject("k:page writes this", start, at));
+            return Err(self.reject(text!("k:page writes this"), start, at));
         }
         self.sent = Sent::default();
         let mut last = at;
@@ -1849,7 +1896,7 @@ impl<'a> Scan<'a> {
                 at += 1;
             }
             if at >= bytes.len() {
-                return Err(self.reject("A tag is not closed", start, start + 1));
+                return Err(self.reject(text!("A tag is not closed"), start, start + 1));
             }
             if bytes[at] == b'>' {
                 self.control(&name, last)?;
@@ -1863,22 +1910,22 @@ impl<'a> Scan<'a> {
                 at += 1;
             }
             if holds_brace(&source[from..at]) {
-                return Err(self.reject("A slot cannot name an attribute", from, at));
+                return Err(self.reject(text!("A slot cannot name an attribute"), from, at));
             }
             if at - from > MAX_ATTRIBUTE {
-                return Err(self.reject("Attribute name is too long", from, at));
+                return Err(self.reject(text!("Attribute name is too long"), from, at));
             }
             let attribute = source[from..at].to_ascii_lowercase();
             // A slot before this one was read without it.
-            if self.relied && listed("rel name property http-equiv", &attribute) {
-                return Err(self.reject("Write this attribute before the slot", from, at));
+            if self.relied && listed(text!("rel name property http-equiv"), &attribute) {
+                return Err(self.reject(text!("Write this attribute before the slot"), from, at));
             }
             // `on:submit` comes first, so it is known here.
             if name == "form"
                 && self.submit.is_some()
-                && listed("method action enctype", &attribute)
+                && listed(text!("method action enctype"), &attribute)
             {
-                return Err(self.reject("on:submit writes this", from, at));
+                return Err(self.reject(text!("on:submit writes this"), from, at));
             }
             // A component's forms carry a token, which these send elsewhere or
             // put in the address.
@@ -1952,7 +1999,7 @@ impl<'a> Scan<'a> {
                         }
                     }
                     if at >= bytes.len() {
-                        return Err(self.reject("A tag is not closed", start, start + 1));
+                        return Err(self.reject(text!("A tag is not closed"), start, start + 1));
                     }
                     value.1 = at;
                     at += 1;
@@ -1967,7 +2014,7 @@ impl<'a> Scan<'a> {
                     while at < bytes.len() && !blank(bytes[at]) && bytes[at] != b'>' {
                         if opens(source, at) {
                             return Err(self.reject(
-                                "A slot is the whole of an unquoted value",
+                                text!("A slot is the whole of an unquoted value"),
                                 at,
                                 at + 1,
                             ));
@@ -1981,14 +2028,14 @@ impl<'a> Scan<'a> {
             last = at;
             // A browser would read a reference as the character it names.
             if self.page != Document::Absent
-                && (name == "meta" && listed("name property http-equiv", &attribute)
+                && (name == "meta" && listed(text!("name property http-equiv"), &attribute)
                     || name == "link" && attribute == "rel")
                 && source[value.0..value.1].contains('&')
             {
-                return Err(self.reject("Write this value without &", from, at));
+                return Err(self.reject(text!("Write this value without &"), from, at));
             }
             if self.page != Document::Absent && self.writes(&name, &attribute, value) {
-                return Err(self.reject("k:page writes this from its value", from, at));
+                return Err(self.reject(text!("k:page writes this from its value"), from, at));
             }
             let sink = Self::describes(&name, &attribute, &source[value.0..value.1]);
             if sink > self.sink {
@@ -2076,10 +2123,10 @@ impl<'a> Scan<'a> {
         let takes =
             (flag || control || names(attribute)) && retired(&self.source[at + 1..close]).is_none();
         if !ends || !takes {
-            return Err(self.reject("Quote an attribute value that holds a slot", at, end));
+            return Err(self.reject(text!("Quote an attribute value that holds a slot"), at, end));
         }
         if !(self.foreign.is_empty() || self.vector() && names(attribute)) {
-            return Err(self.reject("A slot cannot appear inside svg or math", at, end));
+            return Err(self.reject(text!("A slot cannot appear inside svg or math"), at, end));
         }
         if control {
             let live = self.live().is_some();
@@ -2177,7 +2224,7 @@ impl<'a> Scan<'a> {
                         || matches!(after, Some(b'(' | b'{'))
                     {
                         return Err(self.reject(
-                            "A slot in style is one whole value, or a number and its unit",
+                            text!("A slot in style is one whole value, or a number and its unit"),
                             at,
                             end,
                         ));
@@ -2214,12 +2261,12 @@ impl<'a> Scan<'a> {
             };
             if !ok {
                 let end = at + source[at..].chars().next().map_or(1, char::len_utf8);
-                return Err(self.reject("A style with a slot cannot hold this", at, end));
+                return Err(self.reject(text!("A style with a slot cannot hold this"), at, end));
             }
             at += 1;
         }
         if depth != 0 {
-            return Err(self.reject("A bracket in this style is not closed", from, at));
+            return Err(self.reject(text!("A bracket in this style is not closed"), from, at));
         }
         Ok(at)
     }
@@ -2252,7 +2299,7 @@ impl<'a> Scan<'a> {
         if next == from || bytes.get(next) != Some(&quote) {
             let end = self.close(at)? + 1;
             return Err(self.reject(
-                "Expected one slot, or url(#id) with slots in the id",
+                text!("Expected one slot, or url(#id) with slots in the id"),
                 at,
                 end,
             ));
@@ -2283,7 +2330,7 @@ impl<'a> Scan<'a> {
         let source = self.source;
         let refused = || {
             self.reject(
-                "A slot cannot appear in this attribute",
+                text!("A slot cannot appear in this attribute"),
                 at,
                 self.close(at).map_or(at + 1, |c| c + 1),
             )
@@ -2352,7 +2399,7 @@ impl<'a> Scan<'a> {
                 '/' | '?' | '#' => break,
                 _ if c == ':' || c == '&' || c.is_control() => {
                     return Err(self.reject(
-                        "A URL slot cannot be followed by this character",
+                        text!("A URL slot cannot be followed by this character"),
                         at,
                         i + 1,
                     ));
@@ -2385,17 +2432,21 @@ impl<'a> Scan<'a> {
         }
         self.flush(source.len());
         if let Some(block) = self.blocks.last() {
-            return Err(self.reject("This k: block is not closed", block.at.0, block.at.1));
+            return Err(self.reject(text!("This k: block is not closed"), block.at.0, block.at.1));
         }
         if !self.foreign.is_empty() {
-            return Err(self.reject("svg or math is not closed", source.len(), source.len()));
+            return Err(self.reject(
+                text!("svg or math is not closed"),
+                source.len(),
+                source.len(),
+            ));
         }
         if let Some((from, to)) = self.submit {
-            return Err(self.reject("This form is not closed", from - 1, to + 1));
+            return Err(self.reject(text!("This form is not closed"), from - 1, to + 1));
         }
         let text = source.trim_end_matches(|c: char| c.is_ascii_whitespace());
         if partial(text) {
-            return Err(self.reject("The view ends inside markup", text.len(), text.len()));
+            return Err(self.reject(text!("The view ends inside markup"), text.len(), text.len()));
         }
         Ok(())
     }
@@ -2440,7 +2491,7 @@ pub(crate) fn check(
         blocks: vec![],
     };
     if source.len() > MAX_SOURCE {
-        return Err(*scan.reject("The view is too large", 0, 1));
+        return Err(*scan.reject(text!("The view is too large"), 0, 1));
     }
     scan.run().map_err(|rejection| *rejection)?;
     let mut pieces = scan.pieces;

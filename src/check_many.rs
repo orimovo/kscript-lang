@@ -14,7 +14,7 @@ const MOST: usize = 4096;
 /// The scripts below `folder`, but for those of a hidden or a build folder, of
 /// an installed library and of another project. No link is followed.
 fn scripts(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> {
-    let unread = |_| json!({"code":"KS_INPUT","message":"Cannot read the folder to check"});
+    let unread = |_| json!({"code":"KS_INPUT","message":text!("Cannot read the folder to check")});
     let mut entries: Vec<_> = fs::read_dir(folder)
         .map_err(unread)?
         .collect::<std::io::Result<_>>()
@@ -33,7 +33,7 @@ fn scripts(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> 
         } else if kind.is_file() && name.ends_with(".kscript") {
             if found.len() == MOST {
                 return Err(
-                    json!({"code":"KS_INPUT","message":"Too many scripts to check at once. Name a smaller folder"}),
+                    json!({"code":"KS_INPUT","message":text!("Too many scripts to check at once. Name a smaller folder")}),
                 );
             }
             found.push(path);
@@ -67,7 +67,7 @@ pub(crate) fn targets(args: &mut Vec<String>) -> Result<Option<Vec<String>>> {
             let link = Path::new(word.trim_end_matches(['/', '\\'])).symlink_metadata();
             if link.is_ok_and(|found| found.is_symlink()) {
                 return Err(
-                    json!({"code":"KS_INPUT","message":"Name the folder itself, not a link to it"}),
+                    json!({"code":"KS_INPUT","message":text!("Name the folder itself, not a link to it")}),
                 );
             }
             scripts(Path::new(word), 0, &mut files)?;
@@ -83,7 +83,7 @@ pub(crate) fn targets(args: &mut Vec<String>) -> Result<Option<Vec<String>>> {
         .filter_map(|file| file.to_str().map(str::to_owned))
         .collect();
     let Some(first) = files.first() else {
-        return Err(json!({"code":"KS_INPUT","message":"There is no script to check"}));
+        return Err(json!({"code":"KS_INPUT","message":text!("There is no script to check")}));
     };
     args.splice(1..1 + named, [first.clone()]);
     Ok(Some(files))
@@ -110,7 +110,9 @@ pub(crate) fn run(
     let (mut more, mut checked) = (0, 0);
     for file in files {
         let Ok(path) = Path::new(file).canonicalize() else {
-            return Err(json!({"code":"KS_INPUT","message":"Cannot read source file","file":file}));
+            return Err(
+                json!({"code":"KS_INPUT","message":text!("Cannot read source file"),"file":file}),
+            );
         };
         // What a program before reached has told its mistakes there. Read by
         // itself it still has warnings of its own to give.

@@ -37,9 +37,9 @@ pub(super) fn source(p: &mut Parser<'_>, field: &str) -> Result<String> {
         path.push(field.to_owned());
     }
     if p.text() == "with" && !p.peek().newline {
-        return Err(p
-            .peek()
-            .error("A derived field takes the type and rules of its source alone"));
+        return Err(p.peek().error(text!(
+            "A derived field takes the type and rules of its source alone"
+        )));
     }
     Ok(format!("from {}", path.join(".")))
 }
@@ -53,10 +53,10 @@ pub(super) fn literal(
 ) -> Result<(Refinement, Expr)> {
     let token = p.bump();
     let E::Str(text) = p.string(token)? else {
-        return Err(token.error("A literal field holds plain text"));
+        return Err(token.error(text!("A literal field holds plain text")));
     };
     if marked {
-        return Err(token.error("A literal field is always present and public"));
+        return Err(token.error(text!("A literal field is always present and public")));
     }
     let value = Expr {
         start: token.start,

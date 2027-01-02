@@ -76,7 +76,7 @@ impl Context<'_> {
                 .and_then(|kind| rule_id(kind))
                 .map(|id| self.signature_parts(id));
             let Some((wanted_params, wanted_result)) = wanted else {
-                return Err(missing("the contract is malformed"));
+                return Err(missing(text!("the contract is malformed")));
             };
             let own = &function.params[1..];
             if own.len() != sig.params.len()
@@ -261,7 +261,7 @@ impl Compiler<'_, '_> {
             ("push" | "prepend" | "insert" | "replaceAt", _) => Err(err(
                 "KS_CONTRACT",
                 self.at,
-                "Add to a list of a contract with ->push(item) or ->prepend(item)",
+                text!("Add to a list of a contract with ->push(item) or ->prepend(item)"),
             )),
             _ => Ok(None),
         }
@@ -299,7 +299,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_LABEL",
                     (arg.start, arg.end),
-                    "Labels follow the contract's parameter names in order",
+                    text!("Labels follow the contract's parameter names in order"),
                 ));
             }
             plain.push(Arg {

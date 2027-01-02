@@ -1,3 +1,6 @@
+// The modules that follow use its macro.
+#[macro_use]
+mod texts;
 #[cfg(feature = "host")]
 mod agents;
 #[cfg(feature = "host")]
@@ -321,7 +324,7 @@ fn bad_budget(flags: &[String]) -> Option<Value> {
 
 #[cold]
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":text!("Run 'kscript help' or 'kscript help COMMAND' for usage.")})
 }
 
 /// Whether a test started this program with words of its own.
@@ -393,7 +396,7 @@ fn command(
     let [_, file, extra @ ..] = args else {
         return match action {
             "context" => {
-                let result = json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":help::listed(),"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()});
+                let result = json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":text!("zero-based UTF-8 bytes, end exclusive"),"commands":help::listed(),"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()});
                 #[cfg(feature = "ide")]
                 let result = {
                     let mut value = result;
@@ -461,7 +464,7 @@ fn command(
         }
         let root = Path::new(directory);
         modules::directory(root.parent().ok_or_else(usage)?)?;
-        let fail = |_| diagnostic("KS_CREATE", "Use a fresh application directory.");
+        let fail = |_| diagnostic("KS_CREATE", text!("Use a fresh application directory."));
         fs::create_dir(root).map_err(fail)?;
         for (file, contents) in [
             (
@@ -1334,7 +1337,9 @@ fn environment(args: &mut Vec<String>) -> Result<&'static str> {
     let invalid = || {
         diagnostic(
             "KS_ENVIRONMENT",
-            "Use prod, dev, local or ci. An explicit production environment cannot be promoted.",
+            text!(
+                "Use prod, dev, local or ci. An explicit production environment cannot be promoted."
+            ),
         )
     };
     let parse = |value: &str| match value {
@@ -1379,7 +1384,7 @@ fn formatter(args: &[String], environment: Option<&str>, json_mode: bool) -> Res
     let unavailable = || {
         diagnostic(
             "KS_FMT_UNAVAILABLE",
-            "Install the CLI and kscript-fmt together with the fmt feature.",
+            text!("Install the CLI and kscript-fmt together with the fmt feature."),
         )
     };
     #[cfg(feature = "fmt")]
@@ -1492,7 +1497,7 @@ fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
     let unavailable = || {
         diagnostic(
             "KS_CSS_UNAVAILABLE",
-            "Install the CLI and kscript-css together with the css feature.",
+            text!("Install the CLI and kscript-css together with the css feature."),
         )
     };
     #[cfg(feature = "css")]
@@ -1869,7 +1874,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if fast && !cfg!(feature = "fast-build") {
             return Err(diagnostic(
                 "KS_FAST_UNAVAILABLE",
-                "Install the developer CLI to build without Rust.",
+                text!("Install the developer CLI to build without Rust."),
             ));
         }
         if flags == ["--session"] {
@@ -1961,7 +1966,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if environment == "prod" && !implicit {
             return Err(diagnostic(
                 "KS_FMT_ENVIRONMENT",
-                "Formatting is available in dev, local and ci.",
+                text!("Formatting is available in dev, local and ci."),
             ));
         }
         let chosen = (!implicit).then_some(environment);
@@ -2006,7 +2011,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if !matches!(environment, "dev" | "local") {
             return Err(diagnostic(
                 "KS_DEBUG_ENVIRONMENT",
-                "Debugging requires dev or local.",
+                text!("Debugging requires dev or local."),
             ));
         }
         modules::check_tool(&tool_root()?, "kscript/debug", "KS_DEBUG_OMITTED")?;
@@ -2060,7 +2065,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         #[cfg(not(feature = "debug"))]
         return Err(diagnostic(
             "KS_DEBUG_UNAVAILABLE",
-            "Install the development CLI.",
+            text!("Install the development CLI."),
         ));
     }
     if args.first().is_some_and(|s| s == "lsp") {
@@ -2082,7 +2087,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if !matches!(environment, "dev" | "local") {
             return Err(diagnostic(
                 "KS_LSP_ENVIRONMENT",
-                "LSP requires dev or local.",
+                text!("LSP requires dev or local."),
             ));
         }
         modules::check_tool(&tool_root()?, "kscript/lsp", "KS_LSP_OMITTED")?;
@@ -2109,7 +2114,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         #[cfg(not(feature = "lsp"))]
         return Err(diagnostic(
             "KS_LSP_UNAVAILABLE",
-            "Install the development CLI with LSP support.",
+            text!("Install the development CLI with LSP support."),
         ));
     }
     if args.first().is_some_and(|s| s == "mcp") {
@@ -2119,7 +2124,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if !matches!(environment, "dev" | "local") {
             return Err(diagnostic(
                 "KS_MCP_ENVIRONMENT",
-                "MCP requires the dev or local environment.",
+                text!("MCP requires the dev or local environment."),
             ));
         }
         #[cfg(feature = "mcp")]
@@ -2129,7 +2134,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         #[cfg(not(feature = "mcp"))]
         return Err(diagnostic(
             "KS_MCP_UNAVAILABLE",
-            "Install a development CLI built with the mcp feature.",
+            text!("Install a development CLI built with the mcp feature."),
         ));
     }
     #[cfg(feature = "ide")]
@@ -2239,7 +2244,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if fix && !implicit && environment == "prod" {
         return Err(diagnostic(
             "KS_TOOL_ENVIRONMENT",
-            "Fix mistakes with --env dev, before the program is released.",
+            text!("Fix mistakes with --env dev, before the program is released."),
         ));
     }
     #[allow(unused_mut)] // Without tools there is nothing to take.
@@ -2263,7 +2268,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         let data = match fix {
             true => Err(diagnostic(
                 "KS_FIX_UNAVAILABLE",
-                "Fix mistakes with the developer CLI. This one lists them.",
+                text!("Fix mistakes with the developer CLI. This one lists them."),
             )),
             false => run(args),
         };
@@ -2355,7 +2360,7 @@ fn omit_hidden(descriptor: &mut Value) {
 /// Why the words after a script's name do not fit it.
 #[cold]
 fn misfit(problem: words::Problem) -> Value {
-    let mut error = json!({"code":"KS_USAGE","message":problem.to_string(),"reason":problem.reason,"help":"Add --help after the file's name to see what the script takes."});
+    let mut error = json!({"code":"KS_USAGE","message":problem.to_string(),"reason":problem.reason,"help":text!("Add --help after the file's name to see what the script takes.")});
     #[cfg(feature = "host")]
     if words::from_setup() {
         error["help"] = json!(

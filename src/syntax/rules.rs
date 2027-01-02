@@ -56,10 +56,10 @@ fn names(p: &mut Parser<'_>, close: &str, limit: usize) -> Result<Vec<Named>> {
         let at = p.peek();
         let name = p.name()?;
         if found.len() >= limit {
-            return Err(at.error("This list names too many fields"));
+            return Err(at.error(text!("This list names too many fields")));
         }
         if !seen.insert(at.text) {
-            return Err(at.error("This field is already listed"));
+            return Err(at.error(text!("This field is already listed")));
         }
         found.push((name, (at.start, at.end)));
         if !p.take(",") {
@@ -86,7 +86,7 @@ pub(super) fn ask(p: &mut Parser<'_>) -> Result<Ask> {
     let word = |p: &mut Parser<'_>| -> Result<Named> {
         let at = p.peek();
         if at.newline {
-            return Err(at.error("Write the whole ask on one line"));
+            return Err(at.error(text!("Write the whole ask on one line")));
         }
         Ok((p.name()?, (at.start, at.end)))
     };
@@ -169,7 +169,7 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
     let open = p.bump();
     let fields = names(p, ")", 8)?;
     if fields.is_empty() {
-        return Err(open.error("A rule match names one to eight fields"));
+        return Err(open.error(text!("A rule match names one to eight fields")));
     }
     p.tokens[p.at].block = true;
     p.need("{")?;
@@ -184,7 +184,7 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
         } else if p.take("any") {
             None
         } else {
-            let mut error = line.error("A rule match line starts with where or any");
+            let mut error = line.error(text!("A rule match line starts with where or any"));
             error["expected"] = json!("where");
             return Err(error);
         };
@@ -195,12 +195,14 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
         } else if p.take("refuse") {
             None
         } else {
-            let mut error = p.peek().error("A line gives a list of fields or refuse");
+            let mut error = p
+                .peek()
+                .error(text!("A line gives a list of fields or refuse"));
             error["expected"] = json!("[");
             return Err(error);
         };
         if lines.len() >= 32 {
-            return Err(line.error("A rule match has at most 32 lines"));
+            return Err(line.error(text!("A rule match has at most 32 lines")));
         }
         lines.push(RuleLine {
             test,
@@ -211,7 +213,7 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
         p.take(",");
     }
     if lines.is_empty() {
-        return Err(p.peek().error("A rule match needs a line"));
+        return Err(p.peek().error(text!("A rule match needs a line")));
     }
     p.tokens[p.at].block = true;
     p.need("}")?;

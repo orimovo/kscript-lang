@@ -29,7 +29,8 @@ pub(super) struct Recur {
 }
 
 fn passed_on(at: Span) -> Value {
-    let message = "A local function that changes an outer var is called by its name, not passed on";
+    let message =
+        text!("A local function that changes an outer var is called by its name, not passed on");
     err("KS_IMMUTABLE", at, message)
 }
 
@@ -40,7 +41,7 @@ impl Compiler<'_, '_> {
         let by_name = std::mem::take(&mut self.by_name);
         self.lambda_work += lambda.size + lambda.bindings.len() * 64;
         if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
-            return Err(err("KS_LIMIT", self.at, "Function value limit"));
+            return Err(err("KS_LIMIT", self.at, text!("Function value limit")));
         }
         let declared = match lambda.declared {
             Some((owner, id)) => {
@@ -53,7 +54,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_SIGNATURE",
                         self.at,
-                        "A function value takes required positional parameters",
+                        text!("A function value takes required positional parameters"),
                     ));
                 }
                 Some((owner, id, f))
@@ -190,7 +191,7 @@ impl Compiler<'_, '_> {
         let expected = &self.cx.program.rules[expected].name;
         // Two modules may give different types one name.
         let note = match expected == actual {
-            true => " from a different declaration",
+            true => text!(" from a different declaration"),
             false => "",
         };
         err(
@@ -487,7 +488,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_LABEL",
                 (arg.start, arg.end),
-                "A function value takes positional arguments",
+                text!("A function value takes positional arguments"),
             ));
         }
         let called = self.at;
