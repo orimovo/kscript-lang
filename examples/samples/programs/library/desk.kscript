@@ -1,0 +1,47 @@
+import "kscript/orm" as orm
+import "kscript/database" as database
+import "kscript/convert" as formats
+import "kscript/sql" as sql { atomic }
+import "../models/author.kscript" { Author, authorTable }
+import "../models/book.kscript" { Book, bookTable }
+import "../models/loan.kscript" { Loan, available, loanTable }
+
+/// Makes the tables and fills the shelves.
+export fn openLibrary() {
+    database.migrate([authorTable(), bookTable(), loanTable()])
+    var authors: map = {}
+    for writer in [
+        { name: 'Ann Vale', born: 1951 },
+        { name: 'Bo Pike', born: 1979 },
+        { name: 'Cy Moor', born: 1990 },
+    ] {
+        authors[writer.name] = Author->create(name: writer.name, born: writer.born).id
+    }
+    let shelf = ```csv
+      isbn,title,author,genre,published,copies
+      978-01,Salt Roads,Ann Vale,history,1988,2
+      978-02,Glass Rivers,Ann Vale,fiction,2001,1
+      978-03,Small Engines,Bo Pike,science,2015,3
+      978-04,Night Orchard,Bo Pike,poetry,2019,1
+      978-05,Iron Weather,Cy Moor,fiction,2022,2
+      978-06,The Long Count,Cy Moor,science,2024,1
+      ```
+    for row in shelf->convert(from: csv, numbers: ["published", "copies"]) {
+        Book->create({ isbn: row.isbn, title: row.title, author_id: authors[row.author], genre: row.genre, published: row.published, copies: row.copies })
+    }
+}
+
+/// Lends a copy of the book with `isbn`, unless every copy is out.
+export fn lend(isbn: string, member: string, on: date): Loan->atomic() {
+    let book = Book->findBy(isbn: isbn)
+    if book == null => throw NotFound "No book with the ISBN {isbn}"
+    if book->available() == 0 => throw Conflict "Every copy of { book.title } is out"
+    return Loan->create({ book_id: book.id, member: member, out: on, due: on + 14d })
+}
+
+/// Takes a book back from a member.
+export fn giveBack(isbn: string, member: string, on: date) {
+    let book = Book->findBy(isbn: isbn)
+    if book == null => throw NotFound "No book with the ISBN {isbn}"
+    Loan->where(book_id: book.id, member: member, returned: null)->updateAll(returned: on)
+}

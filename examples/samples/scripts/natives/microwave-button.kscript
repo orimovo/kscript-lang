@@ -1,0 +1,28 @@
+/// A button on the microwave's keypad, read from its label: 7, [*2], [/3],
+/// [5>8] or <.
+import "./number-entry.kscript" { NumberEntry }
+import "./multiplier-entry.kscript" { MultiplierEntry }
+import "./division-entry.kscript" { DivisionEntry }
+import "./replacement-entry.kscript" { ReplacementEntry }
+import "./backspace-entry.kscript" { BackspaceEntry }
+
+export type MicrowaveButton = NumberEntry | MultiplierEntry | DivisionEntry | ReplacementEntry | BackspaceEntry
+
+export fn microwaveButton(label: string): MicrowaveButton {
+    if label->contains(" ") => throw Validation "a label has no spaces"
+    if label == "<" => return BackspaceEntry(label: "<")
+    if label->matches(/^[0-9]+$/) => return NumberEntry(label: label)
+    if label->matches(/^\[\*[0-9]+\]$/) => return MultiplierEntry(label: label)
+    if label->matches(/^\[\/[0-9]+\]$/) => return DivisionEntry(label: label)
+    if label->matches(/^\[[0-9]+>[0-9]+\]$/) => return ReplacementEntry(label: label)
+    throw Validation "No kind of button reads '{label}'"
+}
+
+/// The time on the display after pressing this button.
+export fn press(self: MicrowaveButton, total: int): int => match self {
+    NumberEntry => self->apply(total)
+    MultiplierEntry => self->apply(total)
+    DivisionEntry => self->apply(total)
+    ReplacementEntry => self->apply(total)
+    BackspaceEntry => self->apply(total)
+}

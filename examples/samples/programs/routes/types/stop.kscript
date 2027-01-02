@@ -1,0 +1,15 @@
+/// Where a van stops on its round, and the clock when it gets there.
+export struct Stop {
+    town: string
+    arrives: int
+    late: bool = false
+
+    /// The arrival time as hh:mm.
+    fn clock(): string {
+        let hours = twoDigits(this.arrives->divFloor(60))
+        let minutes = twoDigits(this.arrives % 60)
+        return "{ hours }:{ minutes }"
+    }
+}
+
+fn twoDigits(value: int): string => (value < 10 ? "0" : "") + value->toString()

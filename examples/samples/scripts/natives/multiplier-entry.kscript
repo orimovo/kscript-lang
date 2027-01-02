@@ -1,0 +1,7 @@
+/// [*2] multiplies the display.
+export struct MultiplierEntry {
+    kind: "multiplier"
+    label: string with { pattern: /^\[\*[0-9]+\]$/ }
+
+    fn apply(total: int): int => total * this.label->slice(2, this.label.length - 1)->toInt()
+}

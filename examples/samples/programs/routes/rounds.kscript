@@ -1,0 +1,23 @@
+import "kscript/graph" as graph
+import "./network.kscript" { minutesBetween }
+import "./types/road.kscript" { Road }
+import "./types/drop.kscript" { Drop, crates, town, deadline }
+import "./types/stop.kscript" { Stop }
+
+/// Plans a van's round: from the depot, always drive to the drop with the
+/// earliest deadline among those still to visit, breaking ties by distance.
+export fn planRound(roads: graph.Graph<string, Road>, depot: string, drops: list<Drop>, leaves: int): list<Stop> {
+    var stops: list<Stop> = []
+    var left = drops
+    var here = depot
+    var clock = leaves
+    while left.length > 0 {
+        let from = here
+        let next: Drop = left->sortBy(fn(drop) => [drop->deadline(), minutesBetween(roads, from, drop->town())])->first() ?? left[0]
+        clock += minutesBetween(roads, here, next->town()) + next->crates() * 2
+        stops->push(Stop(town: next->town(), arrives: clock, late: clock > next->deadline()))
+        here = next->town()
+        left = left->filter(fn(drop) => drop != next)
+    }
+    return stops
+}

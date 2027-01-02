@@ -1,0 +1,11 @@
+/// < removes the display's last digit.
+export struct BackspaceEntry {
+    kind: "backspace"
+    label: "<"
+
+    fn apply(total: int): int => total->divFloor(10)
+
+    /// The button pressed just before this one, which it takes back. Null when
+    /// it is the first button.
+    fn undoes(behind: string?): string? => behind
+}

@@ -1,0 +1,39 @@
+// Error types: declare each in its own file (errors/), throw them with their
+// fields, and catch them by type.
+
+import "./errors/order-not-found.kscript" { OrderNotFound }
+import "./errors/out-of-stock.kscript" { OutOfStock }
+
+interface Order { id: int, item: string, qty: int }
+
+fn place(id: int): string {
+  let stock = { tea: 2, coffee: 10 }
+  let orders: list<Order> = [{ id: 1, item: 'tea', qty: 5 }, { id: 2, item: 'coffee', qty: 1 }]
+  let order = orders->filter(fn(o) => o.id == id)->first()
+  if order == null => throw OrderNotFound "No order {id}" { id: id }
+  let left: int = stock[order.item]
+  if left < order.qty {
+    throw OutOfStock "Only {left} {order.item} left, {order.qty} wanted" { item: order.item, left: left, wanted: order.qty }
+  }
+  return 'Order ' + id->toString() + ': ' + order.qty->toString() + ' ' + order.item
+}
+
+for id in [1, 2, 3] {
+  try {
+    echo place(id)
+  } catch OutOfStock as e {
+    echo "{ e.message } (409)"
+  } catch NotFound as e {
+    echo "{ e.message } (OrderNotFound, 404)"
+  }
+}
+
+try {
+  try {
+    echo place(3)
+  } catch err {
+    throw Validation(message: "Couldn't place the order", cause: err)
+  }
+} catch Validation as e {
+  echo "{ e.message }: { e.cause.message }"
+}

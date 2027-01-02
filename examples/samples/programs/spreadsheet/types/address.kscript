@@ -1,0 +1,24 @@
+/// A cell's address, such as B3: a column letter and a row number.
+export struct Address {
+    column: string with { pattern: /^[A-Z]$/ }
+    row: int
+
+    /// The address written the way a sheet writes it.
+    fn label(): string => "{ this.column }{ this.row }"
+
+    /// Every address in the rectangle from this one to `corner`, row by row.
+    fn through(corner: Address): list<Address> {
+        let letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+        let first = letters->indexOf(this.column)
+        let last = letters->indexOf(corner.column)
+        var found: list<Address> = []
+        for row in this.row..=corner.row {
+            for column in first..=last {
+                found->push(Address(column: letters[column], row: row))
+            }
+        }
+        return found
+    }
+}
+
+export fn address(text: string): Address => Address(column: text->slice(0, 1), row: text->slice(1)->toInt())

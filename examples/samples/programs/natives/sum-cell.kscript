@@ -1,0 +1,29 @@
+/// `C1 = A1 * 3`: two cells or numbers joined by + - * or /.
+export error CellError {}
+
+export struct SumCell {
+    kind: "sum"
+    line: string
+
+    fn address(): string => this.line->before(" = ")
+
+    fn reads(): list<string> {
+        let parts = this.line->after(" = ")->split(" ")
+        return [parts[0], parts[2]]->filter(fn(part) => not part->matches(/^-?[0-9]+$/))
+    }
+
+    fn value(known: map): float {
+        let parts = this.line->after(" = ")->split(" ")
+        let left = this->side(parts[0], known)
+        let right = this->side(parts[2], known)
+        if parts[1] == '+' => return left + right
+        if parts[1] == '-' => return left - right
+        if parts[1] == '*' => return left * right
+        if right == 0.0 => throw CellError "{ this->address() } divides by zero"
+        return left / right
+    }
+
+    /// One side of the sum: a number as written, or the value of the cell it
+    /// names.
+    fn side(part: string, known: map): float => part->matches(/^-?[0-9]+$/) ? part->toInt() * 1.0 : known[part]
+}

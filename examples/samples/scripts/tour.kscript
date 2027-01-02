@@ -1,0 +1,103 @@
+import "kscript/io" as io
+import "kscript/convert" as formats
+import "kscript/math" as math
+
+// Functions
+fn greet(who: string, greeting: string = 'Hello'): string {
+  return "{greeting}, {who}!"
+}
+fn double(x: int): int => x * 2
+
+// Expressions, interpolation and variables
+var n = 3
+let name = 'Kyle'
+if n < 10 and name != '' => echo "{ n == 1 ? 'item' : 'items' }"
+let price = 2.5
+let qty = 4
+var total = 0.0
+total = total + price * qty
+total += 1
+var x = 3
+x += 1
+x = 3
+total += price * qty
+echo "{ x } { total }"
+const config: map = { debug: false, retries: 3 }
+echo "Hello, { name }! Total: { math.round(price * qty, 2) }. Use \{ and } for braces."
+
+// Lists, maps, lambdas and pipes
+let colours = ['red', 'green', 'blue']
+echo colours[1]
+let person = { name: 'Joan', age: 82 }
+echo "{ person.name } is { person['age'] }"
+let people = [{ name: 'Joseph', age: 28 }, { name: 'Joan', age: 82 }]
+let names = people
+  ->filter(fn(p) => p.age >= 18)
+  ->map(.name)
+  ->join(', ')
+let sorted = people->sortBy(.age)
+echo "Youngest: {sorted[0].name}"
+echo greet(names->lower(), 'Hi')
+
+// Loops
+for i in 0..10 {
+  echo i
+}
+for i in 0..100 by 5 {
+  echo i
+}
+for k in 0..colours.length {
+  echo "{ k }: { colours[k] }"
+}
+for key, value in config {
+  echo "{ key } = { value }"
+}
+while n < 3 {
+  n += 1
+}
+
+// Branches
+let score = 80
+if score >= 90 {
+  echo 'A'
+} else if score >= 75 {
+  echo 'B'
+} else {
+  echo 'C'
+}
+let choice: int = 2
+match choice {
+  1 => echo greet('settings')
+  2, 3 => {
+    echo 'Coming soon'
+  }
+  any => if choice > 9 { echo 'Out of range' } else { echo 'Unknown option' }
+}
+let label = match choice { 1 => 'settings', 2 => 'exit', any => '?' }
+echo label
+
+echo greet('World')
+echo "{ greet('Kyle', 'Hi') } { double(4) }"
+
+// Errors
+let path = 'data.json'
+try {
+  let data = io.readText(path)->convert(from: json)
+  echo data
+} catch FileNotFound {
+  echo "No file at {path}, using defaults."
+} catch err {
+  echo "Failed: {err.message} (line {err.line})"
+} finally {
+  echo 'done'
+}
+let age = -1
+try {
+  if age < 0 => throw Validation "Age must be positive, got {age}"
+} catch Validation as err {
+  echo "{err.type}: {err.message}"
+}
+
+// Null handling and membership
+let user: map? = null
+echo "{ user?.name ?? 'guest' } { '.cs' in ['.cs', '.xml'] }"

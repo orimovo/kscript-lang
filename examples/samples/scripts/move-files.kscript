@@ -1,0 +1,15 @@
+import "kscript/terminal" as terminal
+import "kscript/io" as io
+
+let oldDir = terminal.ask("Move files from: ")
+let newDir = terminal.ask("Move files to: ")
+let fileTypes = terminal.ask("File types (comma separated, such as txt, pdf): ")
+
+let types = fileTypes->split(',')->map(fn(t) => t->trim()->replace(/^\.+/, ""))
+let found = io.list(oldDir)
+for file in found.items->filter(fn(file) => not file.folder and types->contains(file.name->split(".")->last())) {
+  let name = file.name->split("/")->last()
+  let target = newDir + "/" + name
+  io.move(file.name, target)
+  echo "Moved {name} to {target}"
+}

@@ -1,0 +1,9 @@
+/// `B1 = A1`: a cell that shows another cell's value.
+export struct CopyCell {
+    kind: "copy"
+    line: string
+
+    fn address(): string => this.line->before(" = ")
+    fn reads(): list<string> => [this.line->after(" = ")]
+    fn value(known: map): float => known[this.line->after(" = ")]
+}
