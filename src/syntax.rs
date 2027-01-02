@@ -7523,6 +7523,7 @@ mod tests {
         assert_eq!(
             nodes[0].kind,
             S::Type(Refinement {
+                structural: false,
                 sealed: false,
                 export: false,
                 members: vec![],
