@@ -79,7 +79,7 @@ pub fn start(numbers: Numbers, strings: Strings) {{
         if entry.len() + image.len() > 16 * 1024 * 1024 {
             return Err(crate::diagnostic(
                 "KS_NATIVE_LIMIT",
-                "Generated program too large",
+                text!("Generated program too large"),
             ));
         }
     }
@@ -1228,7 +1228,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             if source.len() > 16 * 1024 * 1024 || source.len() - begin > 8 * 1024 * 1024 {
                 return Err(crate::diagnostic(
                     "KS_NATIVE_LIMIT",
-                    "Generated program too large",
+                    text!("Generated program too large"),
                 ));
             }
         }

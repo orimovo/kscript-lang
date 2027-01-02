@@ -63,7 +63,13 @@ impl Context<'_> {
                 && !decl.error
                 && self.program.rules[id].base == "map"
         });
-        id.ok_or_else(|| err("KS_TYPE", (*start, *end), "A JSON mapping names a struct"))
+        id.ok_or_else(|| {
+            err(
+                "KS_TYPE",
+                (*start, *end),
+                text!("A JSON mapping names a struct"),
+            )
+        })
     }
 
     /// The mapping `name` in the module `owner`, for the struct `target`.
@@ -75,12 +81,13 @@ impl Context<'_> {
         at: Span,
     ) -> Result<usize> {
         let found = self.lookup(owner, name).filter(|&id| self.is_mapping(id));
-        let id = found.ok_or_else(|| err("KS_TYPE", at, "Expected the name of a JSON mapping"))?;
+        let id = found
+            .ok_or_else(|| err("KS_TYPE", at, text!("Expected the name of a JSON mapping")))?;
         let mapping = self.declarations[id].mapping.as_ref().unwrap();
         let own = self.mapped_struct(self.owner_of(id), mapping).ok();
         match own.is_some() && own == target {
             true => Ok(id),
-            false => Err(err("KS_TYPE", at, "The mapping is for another type")),
+            false => Err(err("KS_TYPE", at, text!("The mapping is for another type"))),
         }
     }
 
@@ -105,7 +112,7 @@ impl Context<'_> {
         for key in &mapping.keys {
             let at = (key.start, key.end);
             let Some(kind) = rule.fields.get(&key.field) else {
-                return Err(err("KS_FIELD", at, "Unknown interface field"));
+                return Err(err("KS_FIELD", at, text!("Unknown interface field")));
             };
             if rule.private(&key.field) == Some(true) {
                 return Err(private_error(at));
@@ -114,13 +121,17 @@ impl Context<'_> {
             // field could ever be read from it.
             let first = key.path.split(STEP).next().unwrap_or_default();
             if first != key.field && rule.private(first).is_some() {
-                return Err(err("KS_DUPLICATE", at, "Two fields share a JSON key"));
+                return Err(err(
+                    "KS_DUPLICATE",
+                    at,
+                    text!("Two fields share a JSON key"),
+                ));
             }
             if mapping.strict && key.path.contains(AT) {
                 return Err(err(
                     "KS_TYPE",
                     at,
-                    "A strict mapping cannot read one entry of a list",
+                    text!("A strict mapping cannot read one entry of a list"),
                 ));
             }
             if table.insert(key.field.clone(), key.path.clone()).is_some() {
@@ -140,16 +151,24 @@ impl Context<'_> {
         if let Some((field, start, end)) = rest {
             let at = (*start, *end);
             if mapping.strict {
-                return Err(err("KS_TYPE", at, "A strict mapping keeps no unknown keys"));
+                return Err(err(
+                    "KS_TYPE",
+                    at,
+                    text!("A strict mapping keeps no unknown keys"),
+                ));
             }
             let Some(kind) = rule.fields.get(field) else {
-                return Err(err("KS_FIELD", at, "Unknown interface field"));
+                return Err(err("KS_FIELD", at, text!("Unknown interface field")));
             };
             if rule.private(field).is_some() {
                 return Err(private_error(at));
             }
             if kind.trim_end_matches('?') != "map" {
-                return Err(err("KS_TYPE", at, "Unknown keys are kept in a map field"));
+                return Err(err(
+                    "KS_TYPE",
+                    at,
+                    text!("Unknown keys are kept in a map field"),
+                ));
             }
             if table.contains_key(field) {
                 return Err(err("KS_DUPLICATE", at, "Duplicate field"));
@@ -180,11 +199,13 @@ impl Context<'_> {
                 // The later entry. A field without one has no place to show.
                 let at = one.max(two).unwrap_or((mapping.target.1, mapping.target.2));
                 return Err(match shared {
-                    true => err("KS_DUPLICATE", at, "Two fields share a JSON key"),
+                    true => err("KS_DUPLICATE", at, text!("Two fields share a JSON key")),
                     false => err(
                         "KS_TYPE",
                         at,
-                        "Another path reads an object where this reads a list, or the other way round",
+                        text!(
+                            "Another path reads an object where this reads a list, or the other way round"
+                        ),
                     ),
                 });
             }
@@ -208,7 +229,9 @@ impl Context<'_> {
         }
         let mut nested = table.iter().filter(|(field, _)| field.starts_with("#="));
         match table.values().any(|path| path.contains(AT)) {
-            true => Some("This mapping reads one entry of a list, which is not enough to write it"),
+            true => Some(text!(
+                "This mapping reads one entry of a list, which is not enough to write it"
+            )),
             false => nested.find_map(|(_, id)| self.unwritable(rule_id(id)?, seen)),
         }
     }
@@ -269,8 +292,8 @@ impl Compiler<'_, '_> {
             return Ok(());
         }
         let hint = match list {
-            true => "A list is read with the mapping in brackets: parseJson([Name])",
-            false => "One value is read with the mapping without brackets: parseJson(Name)",
+            true => text!("A list is read with the mapping in brackets: parseJson([Name])"),
+            false => text!("One value is read with the mapping without brackets: parseJson(Name)"),
         };
         Err(err("KS_TYPE", span(value), hint))
     }
@@ -302,7 +325,11 @@ impl Compiler<'_, '_> {
         let reads = name == "parseJson";
         if reads {
             if !matches!(&*self.cx.underlying(&kind), "string" | "any") {
-                return Err(err("KS_TYPE", span(receiver), "parseJson reads a string"));
+                return Err(err(
+                    "KS_TYPE",
+                    span(receiver),
+                    text!("parseJson reads a string"),
+                ));
             }
             self.cx.decodable(&one, span(call))?;
             let k = self.key(name);
@@ -319,12 +346,12 @@ impl Compiler<'_, '_> {
             if kind != target {
                 let other = match mapping.list {
                     _ if kind == format!("{one}[]") => {
-                        "A list takes the mapping in brackets: toJson([Name])"
+                        text!("A list takes the mapping in brackets: toJson([Name])")
                     }
                     true if kind == one => {
-                        "One value takes the mapping without brackets: toJson(Name)"
+                        text!("One value takes the mapping without brackets: toJson(Name)")
                     }
-                    _ => "The mapping is for another type",
+                    _ => text!("The mapping is for another type"),
                 };
                 return Err(err("KS_TYPE", span(receiver), other));
             }

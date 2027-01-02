@@ -41,7 +41,7 @@ pub(super) fn present(kind: &str, at: Span) -> Result<()> {
         return Err(err(
             "KS_NULLABLE",
             at,
-            "Value may be null. Check it against null or give a default with ??",
+            text!("Value may be null. Check it against null or give a default with ??"),
         ));
     }
     Ok(())

@@ -657,7 +657,7 @@ pub(crate) fn errors(module: &Module, graph: &[Module]) -> Vec<Value> {
                 {
                     found.push(error(
                         "KS_DOC",
-                        "Not a parameter of this function",
+                        text!("Not a parameter of this function"),
                         *at,
                         *at + line.len(),
                     ));
@@ -686,31 +686,31 @@ fn check_entry(
             };
         }
         if !allowed(&a.name, entry, member) {
-            bad!("This attribute does not apply to this declaration");
+            bad!(text!("This attribute does not apply to this declaration"));
             continue;
         }
         if !matches!(a.name.as_str(), "example" | "see") && seen.contains(&a.name.as_str()) {
-            bad!("Duplicate attribute");
+            bad!(text!("Duplicate attribute"));
         }
         seen.push(&a.name);
         match a.name.as_str() {
             "example" => {
                 if a.body.is_none() {
-                    bad!("Expected an example body");
+                    bad!(text!("Expected an example body"));
                 }
                 if a.args.len() > 1 || a.args.iter().any(|x| x.0.is_some()) {
-                    bad!("Expected at most one example title");
+                    bad!(text!("Expected at most one example title"));
                 }
             }
             "deprecated" => {
                 if a.args.len() > 1 || a.args.iter().any(|x| x.0.as_deref() != Some("use")) {
-                    bad!("Expected deprecated or deprecated(use: name)");
+                    bad!(text!("Expected deprecated or deprecated(use: name)"));
                 }
                 for (_, target) in &a.args {
                     if !resolves(target, module, graph) {
                         found.push(error(
                             "KS_DOC_LINK",
-                            "Names nothing in scope",
+                            text!("Names nothing in scope"),
                             a.start,
                             a.end,
                         ));
@@ -719,13 +719,13 @@ fn check_entry(
             }
             "see" => {
                 if a.args.is_empty() || a.args.iter().any(|x| x.0.is_some()) {
-                    bad!("Expected one or more names");
+                    bad!(text!("Expected one or more names"));
                 }
                 for (_, target) in &a.args {
                     if !resolves(target, module, graph) {
                         found.push(error(
                             "KS_DOC_LINK",
-                            "Names nothing in scope",
+                            text!("Names nothing in scope"),
                             a.start,
                             a.end,
                         ));
@@ -733,24 +733,26 @@ fn check_entry(
                 }
             }
             "category" if a.args.len() != 1 || a.args[0].0.is_some() => {
-                bad!("Expected a category name")
+                bad!(text!("Expected a category name"))
             }
             "throws"
                 if a.args.is_empty()
                     || a.args.iter().any(|x| !x.1.starts_with(char::is_uppercase)) =>
             {
-                bad!("Expected one or more error type names")
+                bad!(text!("Expected one or more error type names"))
             }
             "cases" if a.args.len() != 1 || a.args[0].0.is_some() => {
-                bad!("Expected the name of the function that gives the rows")
+                bad!(text!(
+                    "Expected the name of the function that gives the rows"
+                ))
             }
             "experimental" | "internal" | "only" if !a.args.is_empty() || a.body.is_some() => {
-                bad!("Takes no arguments")
+                bad!(text!("Takes no arguments"))
             }
             _ => {}
         }
         if a.name == "internal" && !entry.export {
-            bad!("Only an export can be internal");
+            bad!(text!("Only an export can be internal"));
         }
     }
 }

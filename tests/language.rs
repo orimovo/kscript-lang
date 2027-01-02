@@ -135,13 +135,10 @@ fn native_and_vm_agree() {
 #[test]
 fn checked_failures() {
     for (source, code) in [
-        ("echo 9223372036854775807 + 1", "KS_OVERFLOW"),
-        ("echo 1 / 0", "KS_DIV_ZERO"),
-        ("echo [1][1]", "KS_INDEX"),
-        (
-            "let a: money = \"GBP1.50\"\necho a + USD1.50",
-            "KS_CURRENCY",
-        ),
+        ("echo 9223372036854775807 + (2 - 1)", "KS_OVERFLOW"),
+        ("echo 1 / (1 - 1)", "KS_DIV_ZERO"),
+        ("echo [1][1 + 0]", "KS_INDEX"),
+        ("echo GBP1.50 + USD1.50", "KS_CURRENCY"),
         ("assert(false)", "KS_ASSERT"),
         ("fn loop() => loop()\nloop()", "KS_RESOURCE_LIMIT"),
         ("let input = \"bad\"\nlet addr: email = input", "KS_EMAIL"),
@@ -1088,9 +1085,13 @@ echo "done""#;
 #[test]
 fn only_throw_and_method_type_failures_are_catchable() {
     for (source, code) in [
-        ("echo (1 / 0) catch => 5", "KS_DIV_ZERO"),
-        ("echo [1][5] catch => 5", "KS_INDEX"),
-        ("echo (9223372036854775807 + 1) catch => 5", "KS_OVERFLOW"),
+        ("echo (1 / (1 - 1)) catch => 5", "KS_DIV_ZERO"),
+        ("echo [1][5 + 0] catch => 5", "KS_INDEX"),
+        (
+            "echo (9223372036854775807 + (2 - 1)) catch => 5",
+            "KS_OVERFLOW",
+        ),
+        ("echo (GBP1 + USD1) catch => 5", "KS_CURRENCY"),
         ("echo {a: 1}.b catch => 5", "KS_KEY"),
         ("echo (throw 5) catch => 5", "KS_THROW"),
     ] {

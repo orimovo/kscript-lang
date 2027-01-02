@@ -52,7 +52,7 @@ impl Compiler<'_, '_> {
             }
             let at = (m.start, m.start + m.name.len());
             match m.args.as_slice() {
-                [] => return Err(err("KS_MISSING", at, "Expected a function")),
+                [] => return Err(err("KS_MISSING", at, text!("Expected a function"))),
                 [arg] if arg.label.is_none() => found.push(self.after(&arg.value)),
                 [arg, ..] => {
                     let at = (arg.start, arg.end);

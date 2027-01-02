@@ -187,7 +187,7 @@ impl Lower<'_> {
     fn invalid(&self, at: Range) -> Rejection {
         Rejection {
             code: "KS_VIEW",
-            message: "Expected a KScript expression".into(),
+            message: text!("Expected a KScript expression").into(),
             span: at,
         }
     }
@@ -232,7 +232,8 @@ impl Lower<'_> {
                 if !args.is_empty() {
                     let mut rejection = self.invalid(at);
                     rejection.message =
-                        "Pass the value itself here. Build a struct to choose its fields".into();
+                        text!("Pass the value itself here. Build a struct to choose its fields")
+                            .into();
                     return Err(rejection);
                 }
                 *value

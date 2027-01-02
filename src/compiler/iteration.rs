@@ -106,13 +106,17 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_ARGUMENT",
                     span(step),
-                    "A step needs a range, such as 3..0 by -1",
+                    text!("A step needs a range, such as 3..0 by -1"),
                 ));
             };
             return self.stepped_range(l, a, b, inclusive, step);
         }
         if range.is_some() && l.value.is_some() {
-            return Err(err("KS_TYPE", span(e), "Use for key, value with a map"));
+            return Err(err(
+                "KS_TYPE",
+                span(e),
+                text!("Use for key, value with a map"),
+            ));
         }
         // What the second name of `for key, value` holds.
         let mut values = "any".to_owned();
@@ -238,7 +242,11 @@ impl Compiler<'_, '_> {
         let dynamic = base == "any" || base.contains('|');
         if pairs {
             if !(dynamic || receiver(base) == "map") {
-                return Err(err("KS_TYPE", span(e), "Use for key, value with a map"));
+                return Err(err(
+                    "KS_TYPE",
+                    span(e),
+                    text!("Use for key, value with a map"),
+                ));
             }
             return Ok((Some("#pairs"), "string".into()));
         }
@@ -262,10 +270,18 @@ impl Compiler<'_, '_> {
 
     fn range_variable(&mut self, name: &str, counter: usize) -> Result<()> {
         if self.cx.modules[self.module].imports.contains_key(name) {
-            return Err(err("KS_DUPLICATE", self.at, "Loop variable shadows import"));
+            return Err(err(
+                "KS_DUPLICATE",
+                self.at,
+                text!("Loop variable shadows import"),
+            ));
         }
         if crate::syntax::money_literal(name) {
-            return Err(err("KS_DUPLICATE", self.at, "Reserved for a money literal"));
+            return Err(err(
+                "KS_DUPLICATE",
+                self.at,
+                text!("Reserved for a money literal"),
+            ));
         }
         self.forget(counter);
         self.scopes.last_mut().unwrap().insert(
@@ -303,14 +319,14 @@ impl Compiler<'_, '_> {
             _ => None,
         };
         if written == Some(0) {
-            let message = "A range step is not 0. Use a step such as by -1";
+            let message = text!("A range step is not 0. Use a step such as by -1");
             return Err(err("KS_ARGUMENT", span(step), message));
         }
         if l.value.is_some() {
             return Err(err(
                 "KS_TYPE",
                 span(&l.items),
-                "Use for key, value with a map",
+                text!("Use for key, value with a map"),
             ));
         }
         self.scopes.push(HashMap::new());
@@ -455,7 +471,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 written::CODE,
                 span(e),
-                "This function takes SQL, so it is no value here. Call it by name",
+                text!("This function takes SQL, so it is no value here. Call it by name"),
             ));
         }
         // As a value it would be called with whatever a built-in, or another
@@ -486,7 +502,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_PRIVATE",
                 span(e),
-                "A struct with private fields has no constructor value. Call it by name",
+                text!("A struct with private fields has no constructor value. Call it by name"),
             ));
         }
         Ok(found)
@@ -637,14 +653,14 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_METHOD",
                 self.at,
-                "Unknown method or wrong argument count",
+                text!("Unknown method or wrong argument count"),
             ));
         }
         if args[0].label.is_some() {
             return Err(err(
                 "KS_LABEL",
                 (args[0].start, args[0].end),
-                "Expected a positional function",
+                text!("Expected a positional function"),
             ));
         }
         let inline = self.function_value(&args[0].value)?;
@@ -678,7 +694,7 @@ impl Compiler<'_, '_> {
                     return Err(err(
                         "KS_ARGUMENT",
                         (args[0].start, args[0].end),
-                        "Expected a function, such as fn(x) => x or .name",
+                        text!("Expected a function, such as fn(x) => x or .name"),
                     ));
                 }
                 let slot = self.slot()?;
@@ -874,7 +890,7 @@ impl Compiler<'_, '_> {
         let at = (arg.start, arg.end);
         if let Some(label) = &arg.label {
             if label != "descending" {
-                return Err(err("KS_LABEL", at, "Unknown method option"));
+                return Err(err("KS_LABEL", at, text!("Unknown method option")));
             }
         } else {
             self.refuse_listed(&arg.value, |word| word == "descending")?;

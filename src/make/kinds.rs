@@ -377,7 +377,7 @@ impl Build<'_> {
         if self.plan.new.insert(path.clone(), text).is_some() {
             return Err(refused(
                 "Two parts need the same file",
-                "Choose another name",
+                text!("Choose another name"),
             ));
         }
         Ok(path)

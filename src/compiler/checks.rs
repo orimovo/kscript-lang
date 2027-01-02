@@ -152,7 +152,7 @@ impl Context<'_> {
                     return Err(self.check_error(
                         id,
                         hook.tidy,
-                        "A tidy or check could not be followed",
+                        text!("A tidy or check could not be followed"),
                     ));
                 };
                 *seen = true;
