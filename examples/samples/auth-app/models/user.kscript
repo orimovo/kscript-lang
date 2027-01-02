@@ -1,0 +1,7 @@
+import "kscript/auth" as auth
+
+// kscript/auth keeps the accounts itself, so the project has no User model:
+// rows of the app hang on `user.subject`.
+
+/// What they're called, else their address.
+export fn shownName(user: auth.User): string => user.name == '' ? user.address->toString() : user.name

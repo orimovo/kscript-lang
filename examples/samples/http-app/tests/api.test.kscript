@@ -1,0 +1,40 @@
+// Who may change people, and that the pages answer. Run with:
+// kscript test samples/http-app --service local --read samples/http-app/data
+// The token is made up, and `.env.test` gives it to the test alone.
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+fn add(sent: string): app.Reply {
+  return app.post('/api/people', body: '{}', headers: {Authorization: sent, 'Content-Type': 'text/plain'})
+}
+
+/// api › a write without the token is refused
+fn testNoToken() {
+  test.equal(add('').status, 401)
+}
+
+/// api › a write with another token is refused
+fn testWrongToken() {
+  test.equal(add('Bearer made-up-token-for-this-tesT').status, 401)
+}
+
+/// api › with the token the request reaches the check of what was sent
+fn testToken() {
+  test.equal(add('Bearer made-up-token-for-this-test').status, 415)
+}
+
+/// api › wrong tokens are limited too
+fn testLimited() {
+  var status = 0
+  for _ in 0..61 { status = add('Bearer made-up-token-for-this-tesT').status }
+  test.equal(status, 429)
+}
+
+/// pages › the home page and the list are HTML
+fn testPages() {
+  for path in ['/', '/people', '/people?min_age=18', '/people/1'] {
+    let page = app.get(path)
+    test.equal(page.status, 200)
+    test.contains(page->header('content-type') ?? '', 'text/html')
+  }
+}

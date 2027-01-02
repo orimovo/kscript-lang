@@ -51,6 +51,7 @@ pub(crate) use manifest::{series, set_version_pin};
 mod members;
 pub(crate) mod mistakes;
 mod named;
+pub(crate) mod named_rules;
 mod publisher;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) mod shell;
@@ -1367,7 +1368,7 @@ pub(crate) fn memory(source: &str) -> Result<Module> {
 
 pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
     if source.len() as u64 > MAX_BYTES {
-        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+        return Err(error("KS_MODULE_LIMIT", text!("Module exceeds size limit")));
     }
     let stmts = syntax::parse_source(source, test)?;
     if let Some(stmt) = stmts
@@ -1376,7 +1377,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
     {
         return Err(syntax::diagnostic_at(
             "KS_IMPORT",
-            "Imports are disabled for isolated sources",
+            text!("Imports are disabled for isolated sources"),
             stmt.start,
             stmt.end,
         ));
@@ -1537,12 +1538,12 @@ fn catalogue_visit(
     seen: &mut BTreeMap<String, Option<usize>>,
 ) -> Result<usize> {
     if let Some(id) = seen.get(name) {
-        return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
+        return id.ok_or_else(|| error("KS_IMPORT_CYCLE", text!("Cyclic module import")));
     }
     if depth > 32 || modules.len() >= 256 {
         return Err(error(
             "KS_MODULE_LIMIT",
-            "Too many modules or imports too deeply nested",
+            text!("Too many modules or imports too deeply nested"),
         ));
     }
     let (raw, source) = catalogue.package(name)?;
@@ -1566,7 +1567,9 @@ fn catalogue_visit(
                 return Err(at(
                     error(
                         "KS_MODULE_BODY",
-                        "Contract files may only declare types, interfaces, enums and constants",
+                        text!(
+                            "Contract files may only declare types, interfaces, enums and constants"
+                        ),
                     ),
                     &file,
                     Some(stmt),
@@ -1635,7 +1638,7 @@ fn catalogue_visit(
             if imports.contains_key(alias) {
                 return Err(here(error(
                     "KS_DUPLICATE_IMPORT",
-                    "Repeated import or module alias",
+                    text!("Repeated import or module alias"),
                 )));
             }
             if !dependencies.contains(spec) {
@@ -1683,7 +1686,7 @@ fn test_only(from: &Path, to: &Path) -> Result<()> {
     {
         return Err(error(
             "KS_TEST_ONLY",
-            "Only .test.kscript files can import test modules",
+            text!("Only .test.kscript files can import test modules"),
         ));
     }
     Ok(())
@@ -1733,14 +1736,14 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
     if !meta.is_file() {
         return Err(denied());
     }
-    let limit = || error("KS_MODULE_LIMIT", "Module graph exceeds size limit");
+    let limit = || error("KS_MODULE_LIMIT", text!("Module graph exceeds size limit"));
     if meta.len() > *budget {
         return Err(limit());
     }
     let mut text = String::new();
     fs::File::open(path)
         .and_then(|f| f.take(*budget + 1).read_to_string(&mut text))
-        .map_err(|_| error("KS_INPUT", "Cannot read UTF-8 source"))?;
+        .map_err(|_| error("KS_INPUT", text!("Cannot read UTF-8 source")))?;
     *budget = budget.checked_sub(text.len() as u64).ok_or_else(limit)?;
     Ok(match path.ends_with(MANIFEST) {
         true => crate::jsonc::plain(text),
@@ -1756,7 +1759,9 @@ pub(crate) fn keeps_comments(path: &Path) -> Result<()> {
     match lost {
         true => Err(error(
             "KS_MANIFEST",
-            "This would drop the comments or last commas of kscript.json. Edit the file by hand",
+            text!(
+                "This would drop the comments or last commas of kscript.json. Edit the file by hand"
+            ),
         )),
         false => Ok(()),
     }
@@ -2308,7 +2313,7 @@ pub(crate) fn compiler_meets(range: &str) -> Result<()> {
         Ok(false) => {
             let mut diagnostic = error(
                 "KS_PACKAGE_VERSION",
-                "This library requires a different KScript compiler",
+                text!("This library requires a different KScript compiler"),
             );
             diagnostic["required"] = json!(range);
             diagnostic["compiler"] = json!(compiler);
@@ -2321,7 +2326,7 @@ pub(crate) fn compiler_meets(range: &str) -> Result<()> {
 fn manifest_error() -> Value {
     error(
         "KS_MANIFEST",
-        "Invalid local kscript.json or unsupported fields",
+        text!("Invalid local kscript.json or unsupported fields"),
     )
 }
 
@@ -2438,7 +2443,7 @@ impl Package {
         if fields.get("app").is_some_and(older) {
             return Err(error(
                 "KS_RENAMED",
-                "kscript.json no longer has a main in app: use a top-level main and paths",
+                text!("kscript.json no longer has a main in app: use a top-level main and paths"),
             ));
         }
         if data["schemaVersion"] != 1
@@ -2699,7 +2704,7 @@ impl Package {
             if name != Some(id) || data["kind"] != "library" {
                 return Err(error(
                     "KS_PACKAGE_ID",
-                    "Expected the declared library identity",
+                    text!("Expected the declared library identity"),
                 ));
             }
             let exports = data["exports"]
@@ -2765,7 +2770,13 @@ impl Package {
         if !lock_exists(&path)? {
             return Ok(Labels::new());
         }
-        let invalid = || at(error("KS_LOCK", "Invalid kscript.libs.lock"), &path, None);
+        let invalid = || {
+            at(
+                error("KS_LOCK", text!("Invalid kscript.libs.lock")),
+                &path,
+                None,
+            )
+        };
         let text = read(&path, &mut (64 * 1024))?;
         let data: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
         let hash = data["manifestSha256"].as_str().ok_or_else(invalid)?;
@@ -2792,7 +2803,7 @@ impl Package {
         if !refresh && !(self.manifest.as_ref()).is_some_and(|m| *locked_sha256(m) == hash) {
             let mut changed = error(
                 "KS_LOCK_DRIFT",
-                "Project manifest changed. Review it and run lib get again.",
+                text!("Project manifest changed. Review it and run lib get again."),
             );
             // `kscript lock` alone stops here too, so the order counts.
             changed["help"] =
@@ -2880,7 +2891,7 @@ pub fn require_mcp(root: &Path) -> Result<()> {
     Err(at(
         error(
             "KS_MCP_DEPENDENCY",
-            "Declare kscript/mcp version 0.1.0 and include it in the library selection",
+            text!("Declare kscript/mcp version 0.1.0 and include it in the library selection"),
         ),
         &root.join(MANIFEST),
         None,
@@ -2909,7 +2920,7 @@ pub fn check_tool(root: &Path, id: &str, code: &str) -> Result<()> {
     if !selected {
         return Err(error(
             code,
-            "Library selection excludes the requested developer tool",
+            text!("Library selection excludes the requested developer tool"),
         ));
     }
     Ok(())
@@ -2927,7 +2938,7 @@ pub fn check_fmt(root: &Path) -> Result<()> {
     if !selected {
         return Err(error(
             "KS_FMT_OMITTED",
-            "Library selection excludes kscript/fmt",
+            text!("Library selection excludes kscript/fmt"),
         ));
     }
     Ok(())
@@ -2945,7 +2956,7 @@ fn selection(root: &Path, omit: &[String], write: bool) -> Result<Value> {
     if omit.iter().any(|label| !identifier_part(label)) {
         return Err(error(
             "KS_LABEL",
-            "Use lowercase letters, digits and interior hyphens in labels",
+            text!("Use lowercase letters, digits and interior hyphens in labels"),
         ));
     }
     let app = Rc::new(Package::load(root.to_owned(), None, PathBuf::new())?);
@@ -2964,7 +2975,7 @@ fn selection(root: &Path, omit: &[String], write: bool) -> Result<Value> {
     }
     let text = locks::canonical(&lock);
     if text.len() > 64 * 1024 {
-        return Err(error("KS_LOCK", "Library selection too large"));
+        return Err(error("KS_LOCK", text!("Library selection too large")));
     }
     let mut graph = Graph::new(&app, omit, true, None);
     let mut queue = VecDeque::from([(Rc::clone(&app), 0)]);
@@ -2993,7 +3004,7 @@ fn selection(root: &Path, omit: &[String], write: bool) -> Result<Value> {
     if !selected.is_disjoint(&omitted) {
         return Err(error(
             "KS_PACKAGE_CONFLICT",
-            "Conflicting library selections for the same package identity",
+            text!("Conflicting library selections for the same package identity"),
         ));
     }
     if write {
@@ -3176,7 +3187,9 @@ impl<'a> Graph<'a> {
         let unavailable = || {
             error(
                 "KS_IMPORT",
-                "Expected a declared dependency in this environment or a relative .kscript file",
+                text!(
+                    "Expected a declared dependency in this environment or a relative .kscript file"
+                ),
             )
         };
         let dep = package.dependencies.get(spec).ok_or_else(unavailable)?;
@@ -3196,7 +3209,7 @@ impl<'a> Graph<'a> {
         if self.omitted(spec, dep) {
             return Err(error(
                 "KS_IMPORT",
-                "Library excluded by lib get. Review the omitted labels.",
+                text!("Library excluded by lib get. Review the omitted labels."),
             ));
         }
         // A dev command may share another explicitly selected dev command.
@@ -3262,7 +3275,7 @@ impl<'a> Graph<'a> {
         {
             return Err(error(
                 "KS_PACKAGE_CONFLICT",
-                "Package resolves to multiple locations",
+                text!("Package resolves to multiple locations"),
             ));
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
@@ -3281,7 +3294,7 @@ impl<'a> Graph<'a> {
             if loaded.root != root {
                 return Err(error(
                     "KS_PACKAGE_CONFLICT",
-                    "Package resolves to multiple locations",
+                    text!("Package resolves to multiple locations"),
                 ));
             }
             return Ok(Rc::clone(loaded));
@@ -3293,7 +3306,7 @@ impl<'a> Graph<'a> {
             {
                 return Err(error(
                     "KS_LOCK_DRIFT",
-                    "Installed package manifest differs from the selected version",
+                    text!("Installed package manifest differs from the selected version"),
                 ));
             }
         }
@@ -3313,7 +3326,7 @@ impl<'a> Graph<'a> {
             if !loaded.held || loaded.root != self.app.root.join(path) {
                 return Err(error(
                     "KS_PACKAGE_CONFLICT",
-                    "Package resolves to multiple locations",
+                    text!("Package resolves to multiple locations"),
                 ));
             }
             return Ok(Rc::clone(loaded));
@@ -3445,7 +3458,7 @@ impl<'a> Graph<'a> {
         if !installed.is_empty() {
             let tool = match cfg!(feature = "ide") {
                 true => "",
-                false => " with the developer CLI",
+                false => text!(" with the developer CLI"),
             };
             // Without names it brings all of them back.
             let names = match installed.len() <= NAMED {
@@ -3468,7 +3481,7 @@ impl<'a> Graph<'a> {
         }
         let mut e = error(
             "KS_LIBRARY_MISSING",
-            "Libraries of this project are not in their folders",
+            text!("Libraries of this project are not in their folders"),
         );
         e["packages"] = json!(all);
         e["help"] = json!(help.join(" "));
@@ -3488,7 +3501,7 @@ impl<'a> Graph<'a> {
     fn read(&mut self, path: &Path) -> Result<String> {
         // What was checked is what is compiled: the file is not read again.
         if let Some(text) = self.held.get(path) {
-            let limit = || error("KS_MODULE_LIMIT", "Module graph exceeds size limit");
+            let limit = || error("KS_MODULE_LIMIT", text!("Module graph exceeds size limit"));
             let left = self.budget.checked_sub(text.len() as u64);
             self.budget = left.ok_or_else(limit)?;
             return Ok(match path.ends_with(MANIFEST) {
@@ -3526,13 +3539,13 @@ impl<'a> Graph<'a> {
         #[cfg(feature = "host")]
         let route_part = std::mem::take(&mut self.route_part);
         if let Some(id) = self.seen.get(&path) {
-            return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
+            return id.ok_or_else(|| error("KS_IMPORT_CYCLE", text!("Cyclic module import")));
         }
         let id = self.modules.len();
         if depth > 32 || id >= 256 {
             return Err(error(
                 "KS_MODULE_LIMIT",
-                "Too many modules or imports too deeply nested",
+                text!("Too many modules or imports too deeply nested"),
             ));
         }
         let source = match self.text.take() {
@@ -3563,7 +3576,7 @@ impl<'a> Graph<'a> {
         {
             return Err(error(
                 "KS_LOCK_DRIFT",
-                "Installed package source differs from the selected version",
+                text!("Installed package source differs from the selected version"),
             ));
         }
         let mut stmts = if let Some(stmts) = self.partial.take() {
@@ -3586,7 +3599,9 @@ impl<'a> Graph<'a> {
                     return Err(at(
                         error(
                             code,
-                            "Contract files may only declare types, interfaces, enums and constants",
+                            text!(
+                                "Contract files may only declare types, interfaces, enums and constants"
+                            ),
                         ),
                         file,
                         Some(stmt),
@@ -3825,7 +3840,7 @@ impl<'a> Graph<'a> {
                 let duplicate = || {
                     here(error(
                         "KS_DUPLICATE_IMPORT",
-                        "Repeated import or module alias",
+                        text!("Repeated import or module alias"),
                     ))
                 };
                 if imports.contains_key(alias) {
@@ -3833,7 +3848,10 @@ impl<'a> Graph<'a> {
                 }
                 if syntax::money_literal(alias) {
                     // An expression would read the literal, never this alias.
-                    return Err(here(error("KS_DUPLICATE", "Reserved for a money literal")));
+                    return Err(here(error(
+                        "KS_DUPLICATE",
+                        text!("Reserved for a money literal"),
+                    )));
                 }
                 let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
                 // The file system may fold more than ASCII case, so also
@@ -3871,7 +3889,9 @@ impl<'a> Graph<'a> {
                 _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
-                        "Imported modules may only declare functions, types, constants and imports",
+                        text!(
+                            "Imported modules may only declare functions, types, constants and imports"
+                        ),
                     )));
                 }
                 _ => {}
@@ -4230,7 +4250,7 @@ pub fn load(path: &Path, dev: bool) -> Result<Vec<Module>> {
 /// The package whose files the program at `path` may import, and the library
 /// it is a test of, if any.
 fn application(path: &Path) -> Result<(Rc<Package>, Option<PathBuf>)> {
-    let input = || error("KS_INPUT", "Cannot read source file");
+    let input = || error("KS_INPUT", text!("Cannot read source file"));
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -4317,9 +4337,9 @@ pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
 /// Loads source as if it were the file `name` in `dir`. It is never written.
 #[cfg(any(feature = "testing", feature = "mcp"))]
 pub(crate) fn load_text(dir: &Path, name: &str, source: &str) -> Result<Vec<Module>> {
-    let input = || error("KS_INPUT", "Cannot read source file");
+    let input = || error("KS_INPUT", text!("Cannot read source file"));
     if source.len() as u64 > MAX_BYTES {
-        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+        return Err(error("KS_MODULE_LIMIT", text!("Module exceeds size limit")));
     }
     let dir = dir.canonicalize().map_err(|_| input())?;
     let entry = dir.join(name);
@@ -4423,7 +4443,10 @@ fn library_environment(owner: &Path, manifest: &Value, entry: &Path) -> Result<O
     };
     let mut allowed = distinct(declared(manifest));
     if allowed.len() >= LIMIT {
-        return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
+        return Err(error(
+            "KS_MODULE_LIMIT",
+            text!("Too many example dependencies"),
+        ));
     }
     let own = manifest["name"].as_str().map(str::to_owned);
     allowed.extend(own.clone());
@@ -4447,7 +4470,10 @@ fn library_environment(owner: &Path, manifest: &Value, entry: &Path) -> Result<O
         let library = Package::load(root, Some(&id), PathBuf::new())?;
         for next in library.dependencies.keys() {
             if allowed.len() >= LIMIT {
-                return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
+                return Err(error(
+                    "KS_MODULE_LIMIT",
+                    text!("Too many example dependencies"),
+                ));
             }
             if allowed.insert(next.clone()) {
                 work.push(next.clone());
@@ -4556,7 +4582,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
                     .ok_or_else(|| {
                         error(
                             "KS_MODULE_LIMIT",
-                            "Expanded block signatures exceed size limit",
+                            text!("Expanded block signatures exceed size limit"),
                         )
                     })?;
                 f.result = Some(format!("{alias}.{result}"));
@@ -5605,7 +5631,7 @@ fn check_layouts(layouts: &Layouts) -> Result<()> {
             next = after;
             if depth >= 8 {
                 return Err(at_span(
-                    error("KS_VIEW", "Layouts nest at most 8 deep"),
+                    error("KS_VIEW", text!("Layouts nest at most 8 deep")),
                     file,
                     Some(*span),
                 ));
@@ -5643,7 +5669,9 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
                 return Err(at_span(
                     error(
                         "KS_VIEW",
-                        "Import \"kscript/component\" as component to write html in a component",
+                        text!(
+                            "Import \"kscript/component\" as component to write html in a component"
+                        ),
                     ),
                     module.statement_file(at),
                     Some((child.start, child.end)),
@@ -5765,7 +5793,7 @@ fn lower_view_declaration(
     if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
         return reject(
             "KS_VIEW",
-            "A view name starts with an uppercase letter",
+            text!("A view name starts with an uppercase letter"),
             (start, end),
         );
     }
@@ -5780,10 +5808,14 @@ fn lower_view_declaration(
             }
         }
         let (Some(label), Some(ty)) = (&arg.label, type_name(&arg.value)) else {
-            return reject("KS_VIEW", "Expected `name: Type` view parameters", span);
+            return reject(
+                "KS_VIEW",
+                text!("Expected `name: Type` view parameters"),
+                span,
+            );
         };
         if params.iter().any(|p| &p.name == label) {
-            return reject("KS_DUPLICATE", "Duplicate view parameter", span);
+            return reject("KS_DUPLICATE", text!("Duplicate view parameter"), span);
         }
         params.push(Param {
             name: label.clone(),
@@ -5816,7 +5848,7 @@ fn lower_view_declaration(
     let (Some(fence), None) = (html.next(), html.next()) else {
         return reject(
             "KS_VIEW",
-            "A view holds exactly one html fence",
+            text!("A view holds exactly one html fence"),
             (start, end),
         );
     };
@@ -5826,7 +5858,7 @@ fn lower_view_declaration(
     {
         return reject(
             "KS_VIEW",
-            "A view holds only its html fence, and let lines before it",
+            text!("A view holds only its html fence, and let lines before it"),
             (other.start, other.end),
         );
     }
@@ -7368,7 +7400,7 @@ fn builder_header(args: &[syntax::Arg]) -> Result<(bool, Option<String>)> {
             _ => {
                 return Err(syntax::diagnostic_at(
                     "KS_SYNTAX",
-                    "Expected default or extends: name once",
+                    text!("Expected default or extends: name once"),
                     arg.start,
                     arg.end,
                 ));
@@ -7393,7 +7425,7 @@ fn builder_steps(
     if children.len() > syntax::LIMIT {
         return Err(syntax::diagnostic_at(
             "KS_SYNTAX",
-            "Expression chain exceeds nesting limit",
+            text!("Expression chain exceeds nesting limit"),
             start,
             end,
         ));
@@ -7413,7 +7445,7 @@ fn builder_steps(
         if !plain {
             return Err(syntax::diagnostic_at(
                 "KS_SYNTAX",
-                "A builder step is a call such as run(as: site)",
+                text!("A builder step is a call such as run(as: site)"),
                 child.start,
                 child.end,
             ));
@@ -7530,7 +7562,7 @@ fn commit_lock(path: &Path, text: &str) -> Result<()> {
     use std::io::Write;
     keeps_comments(path)?;
     let tmp = path.with_file_name(format!(".kscript-lock-{}", std::process::id()));
-    let fail = |_| error("KS_LOCK", "Cannot write lockfile");
+    let fail = |_| error("KS_LOCK", text!("Cannot write lockfile"));
     let mut file = fs::File::create_new(&tmp).map_err(fail)?;
     let result = file
         .write_all(text.as_bytes())
@@ -7538,7 +7570,7 @@ fn commit_lock(path: &Path, text: &str) -> Result<()> {
     drop(file);
     if result.and_then(|_| fs::rename(&tmp, path)).is_err() {
         let _ = fs::remove_file(tmp);
-        return Err(error("KS_LOCK", "Cannot commit lockfile"));
+        return Err(error("KS_LOCK", text!("Cannot commit lockfile")));
     }
     Ok(())
 }
@@ -7546,14 +7578,19 @@ fn commit_lock(path: &Path, text: &str) -> Result<()> {
 /// The `check` of the package that a project takes its standard from. It is
 /// data: nothing of the package runs.
 pub(crate) fn standard(root: &Path, name: &str) -> Result<Value> {
-    let wrong = |why: &str| error("KS_MANIFEST", &["check.standard: ", name, why].concat());
+    let wrong = |why: &str| {
+        error(
+            "KS_MANIFEST",
+            &[text!("check.standard: "), name, why].concat(),
+        )
+    };
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let dependency = app.dependencies.get(name);
     let package = match app.line_manifest(name)? {
         Some(manifest) => Package::held(&app, name, &manifest)?,
         None => {
             let path = dependency.and_then(|dependency| dependency.path.as_ref());
-            let path = path.ok_or_else(|| wrong(" is no dependency of this project"))?;
+            let path = path.ok_or_else(|| wrong(text!(" is no dependency of this project")))?;
             let root = resolve_path(&app, &app.root, path, true)?;
             Package::load(root, Some(name), PathBuf::new())?
         }
@@ -7563,7 +7600,7 @@ pub(crate) fn standard(root: &Path, name: &str) -> Result<Value> {
         if manifest["sha256"] != pin["manifestSha256"] || manifest["version"] != pin["version"] {
             return Err(error(
                 "KS_LOCK_DRIFT",
-                "Installed package manifest differs from the selected version",
+                text!("Installed package manifest differs from the selected version"),
             ));
         }
     }
@@ -7575,12 +7612,12 @@ pub(crate) fn standard(root: &Path, name: &str) -> Result<Value> {
         .as_ref()
         .map(|manifest| manifest["check"].clone());
     let check = check.filter(Value::is_object);
-    let check = check.ok_or_else(|| wrong(" offers no standard"))?;
+    let check = check.ok_or_else(|| wrong(text!(" offers no standard")))?;
     if !matches!(
         check["standard"].as_str(),
         None | Some("recommended" | "strict")
     ) {
-        return Err(wrong(" cannot build on another package"));
+        return Err(wrong(text!(" cannot build on another package")));
     }
     Ok(check)
 }
@@ -7609,7 +7646,7 @@ pub fn new_library(name: &str, root: &Path) -> Result<Value> {
     if !identity(name) {
         return Err(error(
             "KS_PACKAGE_ID",
-            "Use a qualified name such as acme/math",
+            text!("Use a qualified name such as acme/math"),
         ));
     }
     directory(root.parent().ok_or_else(crate::usage)?)?;
@@ -7618,7 +7655,7 @@ pub fn new_library(name: &str, root: &Path) -> Result<Value> {
     let fail = |_| {
         error(
             "KS_CREATE",
-            "Use a new directory under an existing trusted parent",
+            text!("Use a new directory under an existing trusted parent"),
         )
     };
     fs::create_dir(root).map_err(fail)?;
@@ -7627,7 +7664,7 @@ pub fn new_library(name: &str, root: &Path) -> Result<Value> {
         (MANIFEST, text.as_str()),
         (
             "src/index.kscript",
-            "export fn double(value: int): int => value * 2\n",
+            text!("export fn double(value: int): int => value * 2\n"),
         ),
     ] {
         fs::File::create_new(root.join(path))

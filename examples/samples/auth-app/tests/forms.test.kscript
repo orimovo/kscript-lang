@@ -1,0 +1,111 @@
+// What a browser is shown when a form is refused, and where signing in goes.
+// The C# sample has no such tests.
+import "kscript/auth" as auth
+import "kscript/database" as database
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+const site = {Host: 'auth.example', Origin: 'https://auth.example'}
+const password = 'correct-horse-battery-9'
+// A browser asks for a page. Without this, a refused form is answered as JSON.
+const browser = {Host: 'auth.example', Origin: 'https://auth.example', Accept: 'text/html'}
+
+fn beforeEach() {
+  database.migrate()
+}
+
+fn account(email: string): app.Reply {
+  let address: email = email
+  let _made = auth.register(address, password, name: 'Ada')
+  return app.get('/login', headers: site)
+}
+
+fn signIn(page: app.Reply, email: string): app.Reply {
+  return page->press('Sign in', fields: {email: email, password: password}, headers: site)
+}
+
+fn proof(page: app.Reply): string {
+  return page->element('input[name=csrf]')->attribute('value') ?? ''
+}
+
+/// Forms › a short password and a wrong address show the sign-up page again
+fn testSignUp() {
+  let sent = app.get('/register', headers: site)->press('Create account', fields: {name: 'Bea', email: 'nonsense', password: 'short'}, headers: site)
+  test.equal(sent.status, 422)
+  test.contains(sent->text(), 'Create an account')
+  test.contains(sent->text(), 'email:')
+  test.contains(sent->text(), 'password:')
+  test.equal(sent->element('input[name=name]')->attribute('value'), 'Bea')
+  assert(not sent.body->contains('short"'))
+  assert(proof(sent) != '')
+}
+
+/// Forms › a refused sign-up form from another session shows no form
+fn testSignUpElsewhere() {
+  let page = app.get('/register', headers: site)
+  let sent = page->post('/register', form: {csrf: 'no', name: 'Bea', email: 'nonsense', password: 'short'}, headers: browser)
+  test.equal(sent.status, 403)
+  assert(not sent.body->contains('nonsense'))
+}
+
+/// Forms › a short new password keeps the code of the link
+fn testReset() {
+  let page = app.get('/reset-password?code=abc123', headers: site)
+  let sent = page->press('Change password', fields: {password: 'short'}, headers: site)
+  test.equal(sent.status, 422)
+  test.contains(sent->text(), 'Choose a new password')
+  test.equal(sent->element('input[name=code]')->attribute('value'), 'abc123')
+}
+
+/// Forms › a bio that is too long is shown again beside the saved one
+fn testBio() {
+  let profile = signIn(account('cy@example.test'), 'cy@example.test')->visit('/profile', headers: site)
+  let long = 'x'->repeat(161)
+  let sent = profile->post('/profile', form: {csrf: proof(profile), bio: long}, headers: browser)
+  test.equal(sent.status, 422)
+  test.contains(sent->text(), 'Edit profile')
+  test.contains(sent->text(), 'bio:')
+  assert(not profile->visit('/profile', headers: site)->text()->contains('xxxx'))
+}
+
+/// Forms › signing in goes back to the profile that asked for it
+fn testBack() {
+  let first = account('dee@example.test')->visit('/profile', headers: site)
+  test.equal(first.location, '/login')
+  let page = first->visit(first.location ?? '', headers: site)
+  test.equal(signIn(page, 'dee@example.test').path, '/profile')
+}
+
+/// Forms › signing in goes nowhere that a cookie names
+fn testElsewhere() {
+  let page = account('eve@example.test')
+  let sent = page->post('/login', form: {csrf: proof(page), email: 'eve@example.test', password: password}, headers: {Host: 'auth.example', Origin: 'https://auth.example', Cookie: '__Host-asked=https://other.example/'})
+  assert(sent.location != 'https://other.example/')
+}
+
+/// Forms › a wrong password for a new token shows the account page again
+fn testToken() {
+  let page = signIn(account('fay@example.test'), 'fay@example.test')
+  let sent = page->press('Make a token', fields: {name: 'laptop', password: 'not-the-password-9'}, headers: site)
+  test.equal(sent.status, 403)
+  test.contains(sent->text(), 'That is not your password')
+  assert(not sent->text()->contains('Your new token is'))
+}
+
+/// Forms › a token says the day it was made
+fn testDate() {
+  let page = signIn(account('gil@example.test'), 'gil@example.test')
+  let made = page->press('Make a token', fields: {name: 'laptop', password: password}, headers: site)
+  test.contains(made->text(), "laptop, made {date.today()}")
+}
+
+/// Forms › revoking a token without the proof of the session leaves it
+fn testRevokeProof() {
+  let address: email = 'hal@example.test'
+  let page = signIn(account('hal@example.test'), 'hal@example.test')
+  let token = auth.token(address, password, 'laptop')
+  let sent = page->post('/account/revoke-token', form: {csrf: '', id: "{token?.id ?? 0}"}, headers: site)
+  test.equal(sent.status, 303)
+  let bearer = {Host: 'auth.example', Authorization: "Bearer {token?.token ?? ''}"}
+  test.equal(app.get('/api/me', headers: bearer).status, 200)
+}

@@ -79,7 +79,7 @@ pub fn start(numbers: Numbers, strings: Strings) {{
         if entry.len() + image.len() > 16 * 1024 * 1024 {
             return Err(crate::diagnostic(
                 "KS_NATIVE_LIMIT",
-                "Generated program too large",
+                text!("Generated program too large"),
             ));
         }
     }
@@ -1205,7 +1205,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             if source.len() > 16 * 1024 * 1024 || source.len() - begin > 8 * 1024 * 1024 {
                 return Err(crate::diagnostic(
                     "KS_NATIVE_LIMIT",
-                    "Generated program too large",
+                    text!("Generated program too large"),
                 ));
             }
         }
@@ -1733,6 +1733,9 @@ fn instruction(
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
+        Reproof(k) => format!(
+            "{{let after=s.pop()?;let before=s.pop()?;refinement::reproof(&s.rules,{k},&before,after)}}"
+        ),
         Refine(k, nullable, choice) => {
             format!(
                 "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"
