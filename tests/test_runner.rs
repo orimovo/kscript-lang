@@ -186,6 +186,24 @@ fn each_row_of_a_table_is_a_test_and_setup_gives_its_value() {
 }
 
 #[test]
+fn a_sentence_above_a_table_names_its_row() {
+    let p = Project::new("sentence");
+    p.write(
+        "a.test.kscript",
+        "fn rows(): list<int> => [4, 5]\n/// a square of {}\n@cases(rows)\nfn testSquare(n: int) {}\n",
+    );
+    let report = p.test(&[]);
+    let about: Vec<_> = report["result"]["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["about"].as_str().unwrap())
+        .collect();
+    assert_eq!(about, ["a square of 0", "a square of 1"], "{report}");
+    assert_eq!(p.names(&["--filter", "square of 1"]), ["testSquare[1]"]);
+}
+
+#[test]
 fn a_table_or_a_parameter_that_cannot_be_filled_is_a_mistake() {
     let p = Project::new("unfilled");
     p.write(

@@ -52,24 +52,25 @@
   },
   {
    "id": "C-3",
-   "kind": "worked around",
-   "what": "`round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math",
-   "decision": "gap, ruled by the design owner: float gets round(places)",
+   "kind": "on purpose",
+   "what": "`round(places)` of a float goes by the digits that the number prints: `2.675->round(2)` is 2.68, where C# gives 2.67",
+   "decision": "docs/language.md:73, ruled by the design owner",
    "files": [
     "samples/life-lab/lib/life.kscript",
     "samples/documents/report.kscript"
    ],
-   "example": "fn main() {\n echo (1 / 3.0)->round(1)\n}\n"
+   "example": "fn main() {\n echo 2.675->round(2)\n}\n",
+   "silent": true
   },
   {
    "id": "C-4",
    "kind": "worked around",
-   "what": "The rows of `@cases` all report the `///` name of the function, so a table of cases cannot name each row's test: one function for each row",
+   "what": "These samples write one function for each row. `{}` in the `///` sentence of a `@cases` test is the row now; the files are not yet rewritten",
    "decision": "gap in the test report, ruled by the design owner. The runner of #989 fills {} in the sentence with the row",
    "files": [
     "samples/life-lab/tests/life.test.kscript"
    ],
-   "example": "import \"kscript/test\" as test\nstruct R { name: string }\nfn rows(): list<R> => [R(name: \"a\"), R(name: \"b\")]\n/// group › case\n@cases(rows)\nfn testIt(row: R) { assert(row.name != \"\") }\n"
+   "example": "import \"kscript/test\" as test\nstruct R { name: string }\nfn rows(): list<R> => [R(name: \"a\"), R(name: \"b\")]\n/// group › case {}\n@cases(rows)\nfn testIt(row: R) { assert(row.name != \"\") }\n"
   },
   {
    "id": "C-5",
