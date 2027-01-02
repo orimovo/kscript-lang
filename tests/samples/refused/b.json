@@ -531,7 +531,7 @@
   {
    "file": "samples/scripts/tests/mistakes/sad-path/errors/try-no-catch.kscript",
    "code": "KS_SYNTAX",
-   "line": 7,
+   "line": 6,
    "column": 1
   }
  ],
@@ -999,8 +999,8 @@
   {
    "file": "samples/scripts/tests/mistakes/sad-path/syntax/arrow-no-method.kscript",
    "code": "KS_SYNTAX",
-   "line": 6,
-   "column": 1
+   "line": 5,
+   "column": 7
   }
  ],
  "samples/scripts/tests/mistakes/sad-path/syntax/assign-in-if.kscript": [
@@ -1221,8 +1221,8 @@
   {
    "file": "samples/scripts/tests/mistakes/sad-path/syntax/lambda-no-body.kscript",
    "code": "KS_SYNTAX",
-   "line": 5,
-   "column": 1
+   "line": 4,
+   "column": 15
   }
  ],
  "samples/scripts/tests/mistakes/sad-path/syntax/leading-comma.kscript": [
@@ -1253,16 +1253,16 @@
   {
    "file": "samples/scripts/tests/mistakes/sad-path/syntax/member-trailing-dot.kscript",
    "code": "KS_SYNTAX",
-   "line": 6,
-   "column": 1
+   "line": 5,
+   "column": 7
   }
  ],
  "samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript": [
   {
    "file": "samples/scripts/tests/mistakes/sad-path/syntax/method-no-parens.kscript",
    "code": "KS_SYNTAX",
-   "line": 6,
-   "column": 1
+   "line": 5,
+   "column": 12
   }
  ],
  "samples/scripts/tests/mistakes/sad-path/syntax/missing-colon-map.kscript": [
@@ -1341,8 +1341,8 @@
   {
    "file": "samples/scripts/tests/mistakes/sad-path/syntax/trailing-operator.kscript",
    "code": "KS_SYNTAX",
-   "line": 5,
-   "column": 1
+   "line": 4,
+   "column": 15
   }
  ],
  "samples/scripts/tests/mistakes/sad-path/syntax/triple-equals-assign.kscript": [

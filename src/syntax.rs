@@ -2167,6 +2167,7 @@ impl<'a> Parser<'a> {
     fn recover(&mut self, from: usize, top: bool, e: Value) {
         let failed = self.at;
         let source = self.source;
+        let e = at_unfinished_line(e, &self.tokens, source);
         let column = |t: Token<'_>| t.start - source[..t.start].rfind('\n').map_or(0, |n| n + 1);
         let deepest = column(self.tokens[from]);
         let faults = self.faults.as_mut().expect("checked by the caller");
@@ -6645,7 +6646,51 @@ pub(crate) fn assertion_error(start: usize, end: usize) -> Value {
 pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>> {
     let mut parser = Parser::new(source, 0, 0)?;
     parser.allow_assert = allow_assert;
-    parser.statements(true)
+    parser
+        .statements(true)
+        .map_err(|error| at_unfinished_line(error, &parser.tokens, source))
+}
+
+/// A line that stops after an operator or an open bracket is where the mistake
+/// is, not the word that the next line happens to start with.
+fn at_unfinished_line(mut error: Value, tokens: &[Token], source: &str) -> Value {
+    const GOES_ON: [&str; 30] = [
+        "+", "-", "*", "/", "%", "=", "==", "!=", "<", ">", "<=", ">=", "&&", "||", "??", "?", ":",
+        ",", ".", "?.", "->", "?->", "=>", "..", "and", "or", "not", "(", "[", "{",
+    ];
+    if error["code"] != "KS_SYNTAX" {
+        return error;
+    }
+    let Some(start) = error["start"].as_u64().map(|at| at as usize) else {
+        return error;
+    };
+    let before = tokens.partition_point(|token| token.end <= start);
+    let Some(last) = tokens[..before]
+        .iter()
+        .rfind(|token| !token.text.is_empty())
+    else {
+        return error;
+    };
+    let later = source
+        .get(last.end..start)
+        .is_some_and(|gap| gap.contains('\n'));
+    // An open bracket is unfinished only where nothing follows it but its end.
+    let open = matches!(last.text, "(" | "[" | "{");
+    let closes = source
+        .get(start..)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([')', ']', '}']));
+    // At the end of the file, nothing else can be where something is missing.
+    // A closing brace goes on a line of its own, so it stays where it was.
+    let ended = error["message"] != "Expected }"
+        && source
+            .get(start..)
+            .is_some_and(|rest| rest.trim().is_empty());
+    if later && (ended || GOES_ON.contains(&last.text) && (!open || closes)) {
+        // On the last word of that line, where C# KScript reports it too.
+        error["start"] = json!(last.start);
+        error["end"] = json!(last.end);
+    }
+    error
 }
 
 /// The statements from the byte `from` on, as if they stood after `earlier`.

@@ -237,6 +237,7 @@ mod typed_forms;
 mod typed_maps;
 mod typed_readers;
 mod uncaught_problems;
+mod unfinished_lines;
 mod update;
 mod value_rules;
 mod value_tables;
