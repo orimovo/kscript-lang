@@ -6,7 +6,11 @@ export struct NumberCell {
     fn address(): string => this.line->before(" = ")
     fn reads(): list<string> => []
     fn value(known: map): float {
-        let written: float = this.line->after(" = ")->parseJson()
-        return written
+        // Read digit by digit, as `007` is a number here and no JSON.
+        let written = this.line->after(" = ")
+        let parts = written->replace("-", "")->split(".")
+        var value = parts[0]->toInt() * 1.0
+        if parts.length > 1 { value += parts[1]->toInt() / 10 ** parts[1].length }
+        return written->startsWith("-") ? -value : value
     }
 }

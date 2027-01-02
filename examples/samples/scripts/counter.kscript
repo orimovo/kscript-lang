@@ -3,7 +3,7 @@
 import "kscript/desktop" as ui
 
 fn view(count: int): ui.Element => ui.column([
-  ui.text("{count}"),
+  ui.text("{count}", size: 32.0),
   ui.row([
     ui.button("Add one", fn() => count + 1, primary),
     ui.button("Reset", fn() => 0)

@@ -457,7 +457,8 @@
    "what": "The C# shop keeps its database in memory. With `--service local` it stays, so a second run stops on the unique sku",
    "decision": "sent to the design owner",
    "files": [
-    "samples/data/shop.kscript"
+    "samples/data/shop.kscript",
+    "samples/programs/library/main.kscript"
    ]
   },
   {
