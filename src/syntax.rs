@@ -3928,20 +3928,16 @@ impl<'a> Parser<'a> {
                 }
                 "pattern" => {
                     self.need(":")?;
+                    let first = self.at;
                     let t = self.bump();
                     // A constant by name: `@` as its flags, read by the
                     // compiler where the constant is known.
                     let named =
                         !t.pattern && t.text.starts_with(|c: char| c.is_alphabetic() || c == '_');
                     let (text, flags, end) = if named {
-                        let mut text = t.text.to_owned();
-                        let mut end = t.end;
-                        while self.take(".") {
-                            let part = self.bump();
-                            text = format!("{text}.{}", part.text);
-                            end = part.end;
-                        }
-                        (text, "@".to_owned(), end)
+                        self.at = first;
+                        let (name, _, end) = self.constant_path()?;
+                        (name, "@".to_owned(), end)
                     } else if t.pattern
                         && let Some((text, flags)) = pattern_parts(t.text)
                     {
@@ -4105,6 +4101,25 @@ impl<'a> Parser<'a> {
         found
     }
 
+    /// The const that a rule names, `MAX` or `limits.longest`, and where
+    /// it stands.
+    fn constant_path(&mut self) -> Result<(String, usize, usize)> {
+        let at = self.peek();
+        let named = self.expr(0)?;
+        let mut parts = vec![];
+        let mut part = &named;
+        while let E::Property(base, name, false, _) = &part.kind {
+            parts.push(name.as_str());
+            part = base;
+        }
+        let E::Name(root) = &part.kind else {
+            return Err(at.error("Write the name of a const, such as limits.longest"));
+        };
+        parts.push(root.as_str());
+        parts.reverse();
+        Ok((parts.join("."), named.start, named.end))
+    }
+
     fn bound(&mut self, whole: bool) -> Result<(i64, Option<Box<str>>)> {
         let sign = usize::from(self.text() == "-");
         let text = self.ahead(sign);
@@ -4119,14 +4134,7 @@ impl<'a> Parser<'a> {
             && !money_literal(text)
             && (self.ahead(1) == "." || self.constant_bound(text).is_none())
         {
-            let first = self.bump();
-            let (start, mut end) = (first.start, first.end);
-            let mut name = first.text.to_owned();
-            while self.take(".") {
-                let part = self.bump();
-                name = format!("{name}.{}", part.text);
-                end = part.end;
-            }
+            let (name, start, end) = self.constant_path()?;
             // Where it stands goes along, for a name that is wrong.
             return Ok((0, Some(format!("@{start}:{end}:{name}").into())));
         }
