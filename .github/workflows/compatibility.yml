@@ -153,6 +153,47 @@ jobs:
       - name: Run the first application guide
         run: python3 -B tests/installer/guide.py target/debug/kscript
 
+  # The C# samples on the newest libraries: a gap that a release closed shows on
+  # the day of the release, and not when a later one is cut. The libraries are
+  # published without this run. A failure lists each file with its rows.
+  samples:
+    needs: sources
+    if: ${{ !inputs.cli && !inputs.pinned-only && needs.sources.outputs.newest != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/samples-catalogue/kscript-libraries-v1.json
+      KSCRIPT_SAMPLES_VM: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Fetch the newest catalogue release and its service
+        env:
+          NEWEST: ${{ needs.sources.outputs.newest }}
+        run: python3 -B tools/catalogue.py fetch --tag "$NEWEST" --services --output target/samples-catalogue
+      - run: cargo build --locked --release --features host,lsp,mcp,fmt,debug,ide,fast-build --bins
+      - name: Run the samples
+        env:
+          NEWEST: ${{ needs.sources.outputs.newest }}
+        run: |
+          set -uo pipefail
+          KSCRIPT_HOME="$RUNNER_TEMP/samples-home" python3 -B tools/samples.py native \
+            --kscript target/release/kscript | tee samples.log
+          result=${PIPESTATUS[0]}
+          if [[ "$result" != 0 ]]; then
+            {
+              echo "## Samples that differ from their records with $NEWEST"
+              echo 'Where a test or a program no longer fails, close that gap in tests/samples/gaps/.'
+              echo '```text'
+              cat samples.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Samples differ from their records with $NEWEST: the run summary names the files and rows."
+          fi
+          exit "$result"
+
   # CI starts this alongside the compiler and supplies its outputs.
   # Standalone compatibility runs build it here, except for pinned releases.
   library-service:

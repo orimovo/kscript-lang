@@ -851,7 +851,9 @@ def native(kscript, root=ROOT):
                 for name, count in ran.items():
                     counted[name] += count
                 if problems:
-                    failed.append(f"{path}:\n  " + "\n  ".join(problems))
+                    rows = sorted({item["id"] for item in differences.get(path, [])})
+                    named = [f"rows: {', '.join(rows)}"] if rows else []
+                    failed.append(f"{path}:\n  " + "\n  ".join(problems + named))
     for line in failed:
         print(line)
     print(f"{counted['tests']} tests and {counted['programs']} programs run, {counted['checked']} other files checked, "
