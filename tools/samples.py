@@ -464,9 +464,7 @@ def libraries_of(root, others=(), refused=()):
 
 def run_cases(kscript, work, path, env, flags):
     """The tests of a file as native reports them, each with its name."""
-    # 300 s until native's set->add is fast: it takes time with the square of the
-    # size, and language/sets adds 20,000 items. Then back to the 120 s of `run`.
-    done = run([kscript, "test", path, *flags, "--json"], work.parent, env, 300)
+    done = run([kscript, "test", path, *flags, "--json"], work.parent, env)
     try:
         cases = native_cases(done["out"])
     except (ValueError, KeyError):
