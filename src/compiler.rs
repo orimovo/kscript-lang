@@ -3595,14 +3595,9 @@ impl Compiler<'_, '_> {
                 .imports
                 .get(alias)
                 .is_some_and(|&owner| {
-                    // A library that takes a model's records or names
-                    // their columns. A component says to call it, as before.
-                    exposure::library(&modules[owner], member).is_some_and(|library| {
-                        modules[library].stmts.iter().any(|stmt| {
-                            matches!(&stmt.kind, S::Fn(f)
-                                if f.params.iter().any(|p| p.ty.contains("Self.")))
-                        })
-                    })
+                    // A component says to call it, as before.
+                    exposure::library(&modules[owner], member)
+                        .is_some_and(|library| modules[library].keeps_records())
                 })
     }
     /// Whether `e` is `alias.Name` for an exported block of an imported module.
