@@ -6,6 +6,12 @@ A visitor's room is kept as `chat:NAME`, so that no name reaches the room that c
 
 Checked: the sample runner and `tools/check.py`, on Linux x64. A socket that joined `/chat/all` was tried once and reached no other socket.
 
-The page was opened in two Chromium windows: join, message and leave. A case failed under load until the seat was kept before the welcome; 30 runs, six at a time, then had no other failure than the 4 gaps.
+The page was opened in two Chromium windows: join, message and leave. A case failed under load until the seat was kept before the welcome.
+
+## A case that failed now and then
+
+A join failed with `The room is busy`, and the socket closed before its welcome. The cases of a test file share one data folder, and the server of a case is stopped without warning when the case ends. A lock of the shared store that it then held stayed taken for its 5 seconds, and `rooms.join` of the next case waits 2. Without any load: a first case takes `shared.lock` in a socket event and ends while it holds it, and the next case gets no lock.
+
+C# gave each case a new app, so `kscript.json` now says `"test": {"data": "case"}`. With all 4 cores kept busy, 7 joins failed in 20 runs of the 15 cases before, and no case failed unexpectedly in 20 runs after. `kscript test` serves the source, so no built program was tried.
 
 Not checked: Windows and macOS.
