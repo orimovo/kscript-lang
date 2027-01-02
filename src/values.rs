@@ -63,6 +63,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("int", "modFloor", 1, "int"),
     ("float", "abs", 0, "float"),
     ("float", "round", 0, "int"),
+    ("float", "round", 1, "float"),
     ("float", "floor", 0, "int"),
     ("float", "ceil", 0, "int"),
     ("string", "trim", 0, "string"),
@@ -1949,6 +1950,13 @@ impl Val {
                     rest
                 }))
             }
+            (Float(n), "round", [Int(places)]) => {
+                // Catchable as Math, since the number can come from data.
+                if *places < 0 {
+                    return Err(OVERFLOW.into());
+                }
+                Ok(Float(round_to(n, *places)))
+            }
             (Float(n), "round" | "floor" | "ceil", _) => {
                 let whole = match name {
                     "round" => n.round(),
@@ -2916,6 +2924,32 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         _ => {}
     }
     list(groups.into_iter().take(count).map(|(v, _)| v.clone()))
+}
+
+/// `n` with so many decimal places. The shortest digits that read back as `n`
+/// decide, so 2.675 gives 2.68, and a half goes away from zero. Past 15 places
+/// the number is as it was.
+fn round_to(n: f64, places: i64) -> f64 {
+    if places > 15 {
+        return n;
+    }
+    let digits = n.abs().to_string();
+    let Some((whole, fraction)) = digits.split_once('.') else {
+        return n;
+    };
+    let places = places as usize;
+    let Some(&next) = fraction.as_bytes().get(places) else {
+        return n;
+    };
+    // Below 2^53 with at most 15 places, so the digits fit.
+    let kept = whole.bytes().chain(fraction.bytes().take(places));
+    let kept = kept.fold(0u128, |sum, d| sum * 10 + u128::from(d - b'0'));
+    let kept = kept + u128::from(next >= b'5');
+    // No minus on a result of zero.
+    match format!("{kept}e-{places}").parse::<f64>() {
+        Ok(found) if found != 0.0 => found.copysign(n),
+        _ => 0.0,
+    }
 }
 
 fn pluck(xs: &[Val], selector: &Val) -> ValueResult {

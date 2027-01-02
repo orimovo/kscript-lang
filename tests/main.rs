@@ -198,6 +198,7 @@ mod refinements;
 mod regex;
 mod request_log;
 mod resource_routes;
+mod round;
 mod route_literals;
 mod rule_match;
 mod rule_messages;

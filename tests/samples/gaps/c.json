@@ -52,14 +52,15 @@
   },
   {
    "id": "C-3",
-   "kind": "worked around",
-   "what": "`round` of a float takes no number of places: `math.round(x, places: 1)` of kscript/math",
-   "decision": "gap, ruled by the design owner: float gets round(places)",
+   "kind": "on purpose",
+   "what": "`round(places)` of a float goes by the digits that the number prints: `2.675->round(2)` is 2.68, where C# gives 2.67",
+   "decision": "docs/language.md:73, ruled by the design owner",
    "files": [
     "samples/life-lab/lib/life.kscript",
     "samples/documents/report.kscript"
    ],
-   "example": "fn main() {\n echo (1 / 3.0)->round(1)\n}\n"
+   "example": "fn main() {\n echo 2.675->round(2)\n}\n",
+   "silent": true
   },
   {
    "id": "C-4",

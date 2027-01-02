@@ -6337,6 +6337,21 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
+                // Written out, so it is a mistake in the source. From data
+                // it is a `Math` failure when it runs.
+                if name == "round"
+                    && receiver(&base) == "float"
+                    && let [places] = args.as_slice()
+                    && let E::Unary(op, of) = &places.value.kind
+                    && op == "-"
+                    && matches!(of.kind, E::Int(n) if n != 0)
+                {
+                    return Err(err(
+                        "KS_ARGUMENT",
+                        self.at,
+                        "A number has 0 decimal places or more",
+                    ));
+                }
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, &mark)?
                 {
