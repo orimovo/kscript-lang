@@ -262,3 +262,23 @@ fn only_the_table_parameter_takes_a_positional_table() {
         format!("{import}keyed User(\"uid\", \"people\") {{ id: keyed.Id }}\necho User.table");
     assert_eq!(p.output(&third), "people");
 }
+
+#[test]
+fn a_model_default_takes_an_enum_member_bare_or_qualified() {
+    let p = Project::new("bare-default");
+    for source in [
+        "enum S { open }\norm Book { id: orm.Id, state: S = open }\necho Book.table",
+        "enum S { open }\norm Book { id: orm.Id, state: S = S.open }\necho Book.table",
+    ] {
+        assert_eq!(p.output(source), "books", "{source}");
+    }
+    p.write(
+        "models.kscript",
+        "import \"./orm.kscript\" as orm\nexport enum S { open }\nexport orm Book { id: orm.Id, state: S = open }\n",
+    );
+    // The file that imports the model is checked through it.
+    assert_eq!(
+        p.output("import \"./models.kscript\" as models\necho 1"),
+        "1"
+    );
+}
