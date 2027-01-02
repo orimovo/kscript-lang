@@ -147,7 +147,10 @@ fn no_type(at: Span, t: &str) -> Value {
         .find(|&base| base != "any" && !TYPES.contains(&base))
         .unwrap_or(t);
     let mut error = err("KS_TYPE", at, &unknown_type(t));
-    error["named"] = json!(part.trim_end_matches(['?', '[', ']']));
+    // A misused `Self` is about the whole signature, and it is not unknown.
+    if part != "Self" && !part.starts_with("Self.") {
+        error["named"] = json!(part.trim_end_matches(['?', '[', ']']));
+    }
     error
 }
 // Name the core type that replaces a removed alias.
