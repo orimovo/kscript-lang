@@ -1,6 +1,8 @@
 //! Faults that converting the C# samples found.
 use crate::support::program::Program;
 
+// Only a command with the host reports warnings.
+#[cfg(feature = "host")]
 #[test]
 fn check_warns_of_a_catch_that_nothing_can_reach() {
     let program = Program::new(
