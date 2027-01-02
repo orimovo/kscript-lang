@@ -6839,6 +6839,9 @@ fn at_unfinished_line(mut error: Value, tokens: &[Token], source: &str) -> Value
         source.as_bytes().get(start),
         None | Some(b')' | b']' | b'}')
     );
+    // Only a mistake at the next word, or at the end: one inside a text has
+    // its own place.
+    let word = tokens.get(before).is_some_and(|next| next.start == start);
     // At the end of the file, nothing else can be where something is missing.
     // A closing brace goes on a line of its own, so it stays where it was.
     let ended = error["message"] != "Expected }"
@@ -6878,7 +6881,7 @@ fn at_unfinished_line(mut error: Value, tokens: &[Token], source: &str) -> Value
             | "["
             | "{"
     );
-    if later && (ended || goes_on && (!open || closes)) {
+    if later && (ended || word && goes_on && (!open || closes)) {
         // On the last word of that line, where C# KScript reports it too.
         error["start"] = json!(last.start);
         error["end"] = json!(last.end);
