@@ -471,40 +471,33 @@ impl Compiler<'_, '_> {
         Err(err("KS_HIDDEN", at, &text))
     }
 
-    /// A write that keeps a value a model with a hidden field names the
-    /// fields in code, so data never chooses them.
-    pub(super) fn chosen_fields(
-        &self,
-        base: &str,
-        method: &str,
-        args: &[Arg],
-        at: Span,
-    ) -> Result<Option<usize>> {
-        let Some(record) = rule_id(base.trim_end_matches('?')).filter(|&id| self.cx.closed(id))
-        else {
-            return Ok(None);
-        };
-        let written = args.first().is_some_and(|arg| match method {
-            "set" => matches!(arg.value.kind, E::Str(_)),
-            _ => matches!(arg.value.kind, E::Map(..)),
-        });
+    /// Who chooses the field of a write, code or data, is decided where it is
+    /// written. A name in quotes or of a constant and a written `{...}` are
+    /// code. Anything else is data: it takes a model's mark off the value, and
+    /// does not compile on a value typed as the model.
+    pub(super) fn chosen_fields(&mut self, base: &str, method: &str, args: &[Arg]) -> Result<()> {
+        let written = args
+            .first()
+            .is_some_and(|arg| match (method, &arg.value.kind) {
+                ("merge", kind) => matches!(kind, E::Map(..)),
+                (_, E::Str(_)) => true,
+                _ => self.inline_constant(&arg.value).is_some(),
+            });
         if written {
-            return Ok(Some(record));
+            return Ok(());
         }
-        let model = &self.cx.declarations[record].name;
-        let text = format!(
-            "{model} has a hidden field, so {method} names its fields in code, as in set(\"name\", value)"
-        );
-        Err(err("KS_HIDDEN", at, &text))
-    }
-
-    /// `row->set("name", x)`, or a `merge` written so, on a value typed as the model names its field in
-    /// code, so what it gives is the model still. Every write takes the shape
-    /// off, and this is the one that puts it back.
-    pub(super) fn restamp(&mut self, record: usize, at: Span) {
-        let opened = self.cx.opened(record);
-        let pc = self.emit(Op::Refine(opened, false, false));
-        self.spans[pc] = at;
+        let model = rule_id(base.trim_end_matches('?')).filter(|&id| self.cx.closed(id));
+        if let Some(record) = model.filter(|_| method != "remove") {
+            let model = &self.cx.declarations[record].name;
+            let text = format!(
+                "{model} has a hidden field, so {method} names its fields in code, as in set(\"name\", value)"
+            );
+            let at = args.first().map_or((0, 0), |arg| (arg.start, arg.end));
+            return Err(err("KS_HIDDEN", at, &text));
+        }
+        let data = self.key("#data");
+        self.emit(Op::Method(data as u32, 0));
+        Ok(())
     }
 
     /// Another struct's value, which may be data, names no hidden or private

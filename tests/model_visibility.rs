@@ -258,12 +258,12 @@ echo put(again)"
     p.refused(
         &format!("{MEMBER}{row}echo row->merge(sent)"),
         "KS_HIDDEN",
-        "row->merge(sent)",
+        "sent",
     );
     p.refused(
         &format!("{MEMBER}{row}let key: string = \"note\"\necho row->set(key, null)"),
         "KS_HIDDEN",
-        "row->set(key, null)",
+        "key",
     );
 }
 
@@ -277,21 +277,22 @@ fn data_that_chooses_a_field_through_an_untyped_value_ends_the_model() {
 fn raw(v: any): any => v
 fn put(m: Member): string => Member->save(m)
 fn patch(value: any, sent: map): any => value->merge(sent)
+fn change(value: any, field: string): any => value->set(field, null)
 let row = Member->give({id: 1, name: \"a\", note: null})
 let key: string = raw(\"note\")
 var r: any = row
+const NAMED = \"name\"
 ";
     for write in [
         "r = r->set(key, null)",
         "r = r->merge(raw({note: null}))",
         "r = r->merge(raw({other: 1}))",
         "r = r->remove(key)",
-        "r = r->set(\"name\", \"b\")",
-        "r = r->merge({name: \"b\"})",
-        "r.name = \"b\"",
         "r[key] = null",
         "r.note = \"x\"",
         "r = patch(row, raw({note: null}))",
+        "r = r->set(key, \"x\")",
+        "r = change(r, \"note\")",
         "var held: map = row\nheld[key] = null\nr = held",
     ] {
         p.main(&format!("{MEMBER}{write}\necho put(r)"));
@@ -402,6 +403,46 @@ echo Member->save(next->set(\"name\", \"e\"))"
             "id:1 name:c note:null",
             "id:1 name:g note:null",
             "id:1 name:e note:null",
+        ],
+    );
+}
+
+/// Code that names the field in the source keeps the model, whatever type the
+/// value has where it is written: nothing that `check` passes then fails.
+#[test]
+fn a_written_name_keeps_the_model_on_any_receiver() {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    const MEMBER: &str = "orm Member { id: orm.Id, name: string, note: hidden string? }
+fn raw(v: any): any => v
+const NAMED = \"name\"
+let row = Member->give({id: 1, name: \"a\", note: null})
+var l: list<Member> = [row]
+var r: any = row
+";
+    p.parity(
+        &format!(
+            "{MEMBER}l[0] = l[0]->set(\"name\", \"list\")
+echo Member->save(l[0])
+echo Member->save([row]->map(fn(x) => x->set(\"name\", \"map\"))[0])
+for x in [row] {{ echo Member->save(x->set(\"name\", \"for\")) }}
+r = r->set(NAMED, \"constant\")
+echo Member->save(r)
+r = r->merge({{name: \"merged\"}})
+echo Member->save(r)
+r.name = \"property\"
+echo Member->save(r)
+r[\"name\"] = \"index\"
+echo Member->save(r)"
+        ),
+        &[
+            "id:1 name:list note:null",
+            "id:1 name:map note:null",
+            "id:1 name:for note:null",
+            "id:1 name:constant note:null",
+            "id:1 name:merged note:null",
+            "id:1 name:property note:null",
+            "id:1 name:index note:null",
         ],
     );
 }

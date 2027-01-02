@@ -1806,6 +1806,14 @@ impl Val {
     pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
         match (self, name, args) {
             (v, "#own", []) => Ok(v.unseal()),
+            // The compiler puts this before a write that data names.
+            (Map(mut xs), "#data", []) => {
+                if closed_shape(xs.shape()) {
+                    xs.unshape();
+                }
+                Ok(Map(xs))
+            }
+            (v, "#data", []) => Ok(v),
             (Hidden(_), _, _) => Err(SECRET.into()),
             (_, "#sortBy" | "#best", [keys, _]) if keys.holds_hidden() => Err(covered().into()),
             (v @ List(_), "#items", []) => Ok(v),
@@ -1960,9 +1968,7 @@ impl Val {
             // An error stays the one it is, and a struct while no new field joins it.
             (Map(xs), "set" | "merge" | "remove" | "sortKeys", _) if xs.shape() != 0 => {
                 Ok(match map_method(&xs, name, args)? {
-                    Map(out) if name == "sortKeys" || !closed_shape(xs.shape()) => {
-                        Map(out.with_shape(xs.shape()))
-                    }
+                    Map(out) => Map(out.with_shape(xs.shape())),
                     other => other,
                 })
             }
@@ -1985,10 +1991,14 @@ impl Val {
     }
 }
 
-/// Set in the shape of a model with a hidden field. Any write takes such a
-/// shape off its value, whatever it names: the value is data from then on. The
-/// shape itself says so, so two programs in one process never share it.
+/// Set in the shape of a model with a hidden field. A write whose field name
+/// comes from data takes such a shape off its value (`#data`, and any write by
+/// index). The shape itself says so, so two programs in one process never share
+/// it.
 pub(crate) const CLOSED: u32 = 1 << 31;
+
+/// Set in the key count of `SetPath` when the last key stands in the source.
+pub(crate) const WRITTEN: u32 = 1 << 31;
 
 pub(crate) fn closed_shape(shape: u32) -> bool {
     shape & CLOSED != 0
@@ -2127,10 +2137,6 @@ fn update_map(
         ("set", [Str(_), _]) | ("merge", [Map(_)]) | ("remove", [Str(_)])
     ) {
         return Ok(false);
-    }
-    // A written model is a plain map.
-    if xs.shape() != 0 && closed_shape(xs.shape()) {
-        xs.unshape();
     }
     // As in a copy, no attached method survives.
     xs.metadata = Default::default();
