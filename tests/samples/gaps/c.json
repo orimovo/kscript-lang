@@ -1032,6 +1032,15 @@
     "samples/auth-app/database/migrations/2026_11_22_185206_create_profiles.kscript",
     "samples/auth-app/database/migrations/2026_11_27_174401_create_notes.kscript"
    ]
+  },
+  {
+   "id": "C-95",
+   "kind": "worked around",
+   "what": "`rooms.keep` and `rooms.join` give false for a socket that is already closing. A visitor who leaves before the join has finished keeps no seat: the sample says `left` for it at once, and a message it sent meanwhile is dropped. C# bound the handlers to the route, so it would deliver that message: not tried there",
+   "decision": "The crew's coordinator: no change to the host, as such a visitor was never let in",
+   "files": [
+    "samples/chat/controllers/chat.kscript"
+   ]
   }
  ],
  "added": [

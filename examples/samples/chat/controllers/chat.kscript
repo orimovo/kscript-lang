@@ -13,8 +13,12 @@ export fn join(id: int, room: string) {
   rooms.send(place, {joined: name}->toJson())
   rooms.join(place, id, name)
   // Kept before the welcome: the visitor can answer it, or leave, at once.
-  rooms.keep(id, {route: 'chat', room: room, name: name}->toJson())
-  socket.send(id, {room: room, name: name, online: rooms.members(place).length}->toJson())
+  if rooms.keep(id, {route: 'chat', room: room, name: name}->toJson()) {
+    socket.send(id, {room: room, name: name, online: rooms.members(place).length}->toJson())
+  } else {
+    // Already closing: nothing is kept for its close event to say this from.
+    rooms.send(place, {left: name}->toJson())
+  }
 }
 
 /// A message goes to everyone in the room, the sender too.

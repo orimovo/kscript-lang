@@ -12,6 +12,10 @@ The page was opened in two Chromium windows: join, message and leave. A case fai
 
 A join failed with `The room is busy`, and the socket closed before its welcome. The cases of a test file share one data folder, and the server of a case is stopped without warning when the case ends. A lock of the shared store that it then held stayed taken for its 5 seconds, and `rooms.join` of the next case waits 2. Without any load: a first case takes `shared.lock` in a socket event and ends while it holds it, and the next case gets no lock.
 
-C# gave each case a new app, so `kscript.json` now says `"test": {"data": "case"}`. With all 4 cores kept busy, 7 joins failed in 20 runs of the 15 cases before, and no case failed unexpectedly in 20 runs after. `kscript test` serves the source, so no built program was tried.
+C# gave each case a new app, so `kscript.json` now says `"test": {"data": "case"}`. With all 4 cores kept busy, 7 joins failed in 20 runs of the 15 cases before, and no case failed unexpectedly in 20 runs after. `kscript test` serves the source, so no built program was tried. `docs/testing.md` now says so beside `test.server`.
+
+## Leaving during the join
+
+`rooms.keep` gives false for a socket that is closing. The join then says `left` itself, as no close event can: row C-95. A message and a close sent while a 1 second upgrading request still ran showed the refusal. The events themselves ran in their order. No case of the sample reaches this path.
 
 Not checked: Windows and macOS.
